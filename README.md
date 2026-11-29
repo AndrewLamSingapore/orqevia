@@ -106,7 +106,7 @@ Owner / trusted device
   operations-intelligence portfolio and evidence hub.
 - [VELYQUA product website](https://velyqua-website.vercel.app/) and [application](https://velyqua.vercel.app/) — software-first living-water intelligence with clearly labelled research goals.
 - [The Portal](https://the-portal-ten.vercel.app/) — guided solo discovery, collective discussion rooms and an open intelligence Observatory.
-- [Living Worlds](https://game-platform-wine-nine.vercel.app/) — governed,
+- [Living Worlds](https://living-worlds-andrew-lam-singapore.vercel.app/) — governed,
   persistent world simulation.
 - [The Sky Tablet](https://sky-tablet.vercel.app/) — Mesopotamian astronomy and
   cuneiform experience.
