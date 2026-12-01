@@ -137,3 +137,9 @@ documented in [clients/pwa/README.md](clients/pwa/README.md).
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Cinematic experience standard
+
+[Shared Authority cinematic design standard](https://github.com/AndrewLamSingapore/authority-engine/blob/main/docs/CINEMATIC-STANDARD.md) · [Cinematic showcase source](https://github.com/AndrewLamSingapore/authority-engine/blob/main/src/pages/CinematicShowcase.jsx).
+
+Use the [public walkthrough](https://authority-engine-app.vercel.app/orqevia) for visual explanation, the official brand symbol for identity, and observable decision evidence for trust. Richer public illustrations are an opportunity, not an implemented capability. The protected workspace, auth, runtime authority and operational evidence are unchanged; avoid decorative motion in execution controls.
