@@ -29,6 +29,18 @@ durable memory and operational evidence.
 The public walkthrough is open. The owner workspace is protected by Cloudflare
 Access, TLS and server-side session authorization.
 
+## How it works — public engine and evidence
+
+**Governed AI orchestration workspace — bounded execution, durable memory, evidence receipts and authenticated interfaces.**
+
+**Decision/data flow:** Task envelope → authority and scope checks → capability selection → execution → verification and artifact receipt → durable decision history.
+
+**Inspect the implementation:** [System architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md), [current source state](ORQEVIA-CURRENT-STATE.md), [status pointer](STATUS.md), [PWA](clients/pwa/README.md).
+
+**Reproduce and understand the limits:** Public walkthrough is illustrative. Follow owning verification procedures; actual execution requires authorized host and runtime receipts. No private tasks, credentials, operational configuration or admission authority are exposed.
+
+[Public CI history](https://github.com/AndrewLamSingapore/orqevia/actions) · [Reviewed source revision](https://github.com/AndrewLamSingapore/orqevia/tree/2bebfe715e89918ea6bc83061fbebb6b695a7998). Source, CI, deployment and independent outcomes are distinct. Public algorithms and tests are inspectable; private records, secrets and protected runtime contents remain protected. AI-assisted development is not a claim of unaided authorship.
+
 ## Current execution model - 6 November 2026
 
 Read [the current source state](ORQEVIA-CURRENT-STATE.md) and [the consolidated estate sweep](docs/ESTATE-SWEEP-20261106.md). The native capability inventory has no lead/reporting authority; desktop and mobile share one HTTPS workspace. Parked useful engineering is consolidated with the dependency updates. Historical data, trust boundaries and recovery evidence are retained. Source facts and actual deployment verification remain separate.
