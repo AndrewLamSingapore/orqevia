@@ -143,3 +143,13 @@ MIT. See [LICENSE](LICENSE).
 [Shared Authority cinematic design standard](https://github.com/AndrewLamSingapore/authority-engine/blob/main/docs/CINEMATIC-STANDARD.md) · [Cinematic showcase source](https://github.com/AndrewLamSingapore/authority-engine/blob/main/src/pages/CinematicShowcase.jsx).
 
 Use the [public walkthrough](https://authority-engine-app.vercel.app/orqevia) for visual explanation, the official brand symbol for identity, and observable decision evidence for trust. Richer public illustrations are an opportunity, not an implemented capability. The protected workspace, auth, runtime authority and operational evidence are unchanged; avoid decorative motion in execution controls.
+
+<!-- portfolio-cinematic-alignment-20261202 -->
+## The wider journey — from experience to possibility
+
+Active orchestration and accountable intelligence; retired JARVIS PRIME is historical only. This is one chapter in Andrew Lam's wider work connecting operations experience, applied AI, scientific curiosity and ongoing cloud engineering learning.
+
+[Follow the cinematic journey](https://authority-engine-app.vercel.app/cinematic) · [Inspect operating evidence](https://authority-engine-app.vercel.app/evidence) · [Explore the complete GitHub portfolio](https://github.com/AndrewLamSingapore) · [Connect on LinkedIn](https://www.linkedin.com/in/lam-teck-sing-andrew-79886719/)
+
+Sky Tablet's Project Genesis and Authority Engine's updated cinematic journey have been merged in source; deployment and independent acceptance remain separate. Each product retains ownership of its source, data, runtime and release gates. No new private integration, commercial availability or verified outcome is implied by this narrative alignment.
+<!-- /portfolio-cinematic-alignment-20261202 -->
