@@ -48,6 +48,10 @@ Deployment receipts, not source documentation, establish what is running.
 Older release/status material below remains dated evidence where its assumptions
 have been superseded by the Owner mission.
 
+## Portfolio connection
+
+ORQEVIA remains an independent authenticated execution workspace. The [public project directory](https://github.com/AndrewLamSingapore/AndrewLamSingapore#selected-work) provides context for the wider portfolio; it is not an ORQEVIA deployment receipt or authority to resume parked work. The [public walkthrough](https://authority-engine-app.vercel.app/orqevia) is separate from operational access. No new ORQEVIA release or live execution acceptance is claimed.
+
 ## Start here
 
 | You want to… | Go to |
