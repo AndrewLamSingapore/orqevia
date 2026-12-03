@@ -146,7 +146,7 @@ try {
         throw "PRIME is healthy but the signed public trace heartbeat was not observed within 60 seconds. Check 'docker compose logs prime'."
     }
 
-    Write-Host "JARVIS PRIME is healthy and the signed sanitized trace relay is active."
+    Write-Host "ORQEVIA runtime is healthy and the signed sanitized trace relay is active."
     Write-Host "Public read: https://authority-engine-app.vercel.app/api/orqevia-agent-trace"
 } finally {
     Pop-Location
