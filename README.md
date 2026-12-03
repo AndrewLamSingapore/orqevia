@@ -29,6 +29,14 @@ durable memory and operational evidence.
 The public walkthrough is open. The owner workspace is protected by Cloudflare
 Access, TLS and server-side session authorization.
 
+## Verifiable agentic intelligence — AI × Web3
+
+**AI that reasons. Agents that act. Evidence that can be independently verified.**
+
+[Trust Fabric proposal, evidence register and release gates](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [Portable action envelope source](app/evidence_product.py) · [Ed25519 verifier source](app/agent_cert_ed25519.py) · [Read-only Ethereum evidence lab](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
+
+Existing source components are inspectable; cross-repository interoperability, current runtime signing and blockchain anchoring remain unverified or proposed. No wallet authority is granted. JARVIS PRIME is retired.
+
 ## How it works — public engine and evidence
 
 **Governed AI orchestration workspace — bounded execution, durable memory, evidence receipts and authenticated interfaces.**
