@@ -1,15 +1,15 @@
 @echo off
 setlocal
-title JARVIS PRIME - Governed Execution Demo
+title ORQEVIA - Governed Execution Demo
 cd /d "%~dp0"
 
 echo.
 echo ================================================
-echo   JARVIS PRIME - GOVERNED EXECUTION DEMO
+echo   ORQEVIA - GOVERNED EXECUTION DEMO
 echo ================================================
 echo.
 echo This runs one real read-only governed task through
-echo PRIME and verifies its sanitized trace in J Console.
+echo ORQEVIA and verifies its sanitized trace in J Console.
 echo.
 
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0run-governed-demo.ps1"
