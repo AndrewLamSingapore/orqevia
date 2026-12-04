@@ -1,4 +1,5 @@
 """Public synthetic-only reference vector; no production signing or runtime import."""
+
 import hashlib
 import json
 import re
@@ -58,7 +59,10 @@ def test_synthetic_public_lab_vector():
     assert verify(FIELDS, SIGNATURE, ARTIFACT) == "VALID"
 
 
-@pytest.mark.parametrize("index,value", [(0, "v2"), (1, "other"), (2, "unknown"), (3, "PRODUCTION"), (4, "2027-01-01T00:00:00Z"), (5, "0" * 64)])
+@pytest.mark.parametrize(
+    "index,value",
+    [(0, "v2"), (1, "other"), (2, "unknown"), (3, "PRODUCTION"), (4, "2027-01-01T00:00:00Z"), (5, "0" * 64)],
+)
 def test_tampered_fields(index, value):
     fields = list(FIELDS)
     fields[index] = value
