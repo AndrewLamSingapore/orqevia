@@ -1,0 +1,48 @@
+name: Genesis synthetic experiment interoperability
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/demo_genesis_receipt.py'
+      - 'scripts/verify_genesis_receipt.mjs'
+      - '.github/workflows/genesis-synthetic-interop.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/demo_genesis_receipt.py'
+      - 'scripts/verify_genesis_receipt.mjs'
+      - '.github/workflows/genesis-synthetic-interop.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          path: orqevia
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/sky-tablet
+          ref: 0282dd1166621aef59b505a3a533113fdebd0758
+          persist-credentials: false
+          path: genesis
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+      - run: python -m pip install cryptography==50.0.2
+      - name: Execute pinned experiment twice and independently verify
+        run: |
+          python -I -B orqevia/scripts/demo_genesis_receipt.py genesis "$RUNNER_TEMP/genesis-demo"
+          node orqevia/scripts/verify_genesis_receipt.mjs "$RUNNER_TEMP/genesis-demo"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: genesis-synthetic-receipt
+          path: ${{ runner.temp }}/genesis-demo/
+          retention-days: 14
