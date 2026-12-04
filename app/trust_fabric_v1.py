@@ -27,9 +27,7 @@ def hex_value(value, size):
 
 
 def utc(value):
-    if not isinstance(value, str) or not re.fullmatch(
-        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value
-    ):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value):
         raise ValueError("strict UTC timestamp required")
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
@@ -109,7 +107,9 @@ def verify(record, artifact, pins, grants, now):
             return "INVALID"
         if expires > utc(grant["expires"]):
             return "INVALID"
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin["key"])).verify(bytes.fromhex(signature), canonical(fields))
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin["key"])).verify(
+            bytes.fromhex(signature), canonical(fields)
+        )
         return "VALID"
     except (ValueError, TypeError, KeyError, InvalidSignature, OverflowError):
         return "INVALID"
