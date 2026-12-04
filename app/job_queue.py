@@ -117,19 +117,25 @@ class JobQueue:
                 self.guardian.install(connection)
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
-        """Commit or roll back, then release the connection on every exit."""
-        c = sqlite3.connect(self.db_path, timeout=20, check_same_thread=False)
+    def connect(self, *, create: bool = False, read_only: bool = False) -> Iterator[sqlite3.Connection]:
+        """Open an existing queue; only explicit initialization may create it."""
+        if create and read_only:
+            raise ValueError("Cannot create a read-only queue")
+        mode = "ro" if read_only else "rwc" if create else "rw"
+        c = sqlite3.connect(Path(self.db_path).resolve().as_uri() + "?mode=" + mode,
+                            uri=True, timeout=20, check_same_thread=False)
         try:
             c.row_factory = sqlite3.Row
             c.execute("PRAGMA busy_timeout=15000")
+            if read_only:
+                c.execute("PRAGMA query_only=ON")
             with c:
                 yield c
         finally:
             c.close()
 
     def _init(self) -> None:
-        with self.connect() as c:
+        with self.connect(create=True) as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript("""
             CREATE TABLE IF NOT EXISTS compute_jobs(
@@ -340,7 +346,7 @@ class JobQueue:
         return self.get(job_id)
 
     def get(self, job_id: str) -> dict:
-        with self.connect() as c: row=c.execute("SELECT * FROM compute_jobs WHERE id=?",(job_id,)).fetchone()
+        with self.connect(read_only=True) as c: row=c.execute("SELECT * FROM compute_jobs WHERE id=?",(job_id,)).fetchone()
         if not row: raise KeyError(job_id)
         return dict(row)
 
