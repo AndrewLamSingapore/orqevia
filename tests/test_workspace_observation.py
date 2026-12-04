@@ -548,3 +548,39 @@ def test_invalid_display_page_never_reads_canonical_records(workspace, monkeypat
     monkeypatch.setattr(w["api"], "_get", lambda *a, **kw: pytest.fail("Invalid page must not load task JSON"))
     value = w["observe"](limit=limit)
     assert value["status"] == "UNAVAILABLE" and value["reason"] == "INVALID_DISPLAY_PAGE"
+
+
+def test_queue_get_and_existing_connection_never_recreate_missing_store(tmp_path, monkeypatch):
+    from app.job_queue import JobQueue
+    queue = JobQueue(tmp_path / "initialized-queue.db")
+    job = queue.submit(agent="a17", prompt="synthetic fixture", model="fixture-only")
+    assert queue.get(job["id"])["id"] == job["id"]
+    with queue.connect(read_only=True) as db:
+        assert db.execute("PRAGMA query_only").fetchone()[0] == 1
+        with pytest.raises(sqlite3.OperationalError):
+            db.execute("CREATE TABLE prohibited_read_path(id INTEGER)")
+    missing = tmp_path / "never-created-queue.db"
+    monkeypatch.setattr(queue, "db_path", str(missing))
+    with pytest.raises(sqlite3.OperationalError):
+        queue.get(job["id"])
+    with pytest.raises(sqlite3.OperationalError):
+        with queue.connect():
+            pytest.fail("An ordinary connection must not recreate a missing queue")
+    assert not missing.exists()
+
+
+def test_queue_disappearing_after_observation_preflight_is_not_recreated(workspace, monkeypatch):
+    w = workspace
+    w["persist"]()
+    original = w["api"]._get
+    missing = w["root"] / "missing-after-preflight.db"
+    calls = []
+    def change_path(task, authorization, **kwargs):
+        calls.append(task)
+        monkeypatch.setattr(w["queue"], "db_path", str(missing))
+        return original(task, authorization, **kwargs)
+    monkeypatch.setattr(w["api"], "_get", change_path)
+    result = w["observe"]()
+    assert calls, "Exercise the race after the existing existence check"
+    assert result["status"] == "UNAVAILABLE" and result["tasks"] == []
+    assert not missing.exists()
