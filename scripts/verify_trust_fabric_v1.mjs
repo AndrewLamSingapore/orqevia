@@ -38,3 +38,15 @@ export function verifyReceipt(record,artifact,pins,grants,now){
     return verifySignature(null,Buffer.from(JSON.stringify(f),'ascii'),key,Buffer.from(record.signature,'hex'))?'VALID':'INVALID';
   }catch{return 'INVALID';}
 }
+
+// Strict canonical envelope: ASCII bytes, bounded before parsing, no duplicate keys.
+export function verifyWire(wire,artifact,pins,grants,now){
+  if(!Buffer.isBuffer(wire)||wire.length<1||wire.length>2048||wire.some(b=>b>127))return 'INVALID';
+  try{
+    const record=JSON.parse(wire.toString('ascii'));
+    if(!exact(record,['fields','signature']))return 'INVALID';
+    const expected=Buffer.from(JSON.stringify({fields:record.fields,signature:record.signature}),'utf8');
+    if(!wire.equals(expected))return 'INVALID';
+    return verifyReceipt(record,artifact,pins,grants,now);
+  }catch{return 'INVALID';}
+}
