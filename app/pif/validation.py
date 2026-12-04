@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from typing import Any, Iterable, Sequence
 
 from .core import History, digest, estimate_markov, integer, timestamp, validate_histories
+
+
+def _outcome_frequencies(values, states):
+    counts = Counter(outcome for _, outcome in values)
+    return {state: counts[state] / len(values) for state in states}
 
 
 def chronological_validation(
@@ -81,16 +87,20 @@ def chronological_validation(
         {"lower": i / 10, "upper": (i + 1) / 10, "count": 0, "predicted_sum": 0.0, "observed_sum": 0.0}
         for i in range(10)
     ]
+    state_indices = {state: i for i, state in enumerate(model.states)}
+    unobserved_sources = {
+        state for i, state in enumerate(model.states) if not sum(model.counts[i]) and state not in model.absorbing_states
+    }
     unseen_sources = set()
     outcomes: list[tuple[str, str]] = []
     for history in test:
         for previous, target in zip(history.observations, history.observations[1:]):
-            if previous.state not in model.states or target.state not in model.states:
+            if previous.state not in state_indices or target.state not in state_indices:
                 raise ValueError("unrecognized held-out state")
-            source_index = model.states.index(previous.state)
-            target_index = model.states.index(target.state)
+            source_index = state_indices[previous.state]
+            target_index = state_indices[target.state]
             markov = model.matrix[source_index]
-            if not sum(model.counts[source_index]) and previous.state not in model.absorbing_states:
+            if previous.state in unobserved_sources:
                 unseen_sources.add(previous.state)
             persistence = [float(i == source_index) for i in range(len(model.states))]
             for name, probs in (("markov", markov), ("frequency", frequency), ("persistence", persistence)):
@@ -120,13 +130,12 @@ def chronological_validation(
     outcomes.sort(key=lambda row: row[0])
     halfway = len(outcomes) // 2
 
-    def frequencies(values):
-        return {state: sum(outcome == state for _, outcome in values) / len(values) for state in model.states}
-
-    earlier = frequencies(outcomes[:halfway])
-    later = frequencies(outcomes[halfway:])
-    shift = 0.5 * math.fsum(abs(earlier[s] - later[s]) for s in model.states)
-    observed_frequency = frequencies(outcomes)
+    shift = None
+    if halfway:
+        earlier = _outcome_frequencies(outcomes[:halfway], model.states)
+        later = _outcome_frequencies(outcomes[halfway:], model.states)
+        shift = 0.5 * math.fsum(abs(earlier[s] - later[s]) for s in model.states)
+    observed_frequency = _outcome_frequencies(outcomes, model.states)
     train_frequency = dict(zip(model.states, (n / total for n in destinations)))
     train_test_shift = 0.5 * math.fsum(abs(train_frequency[s] - observed_frequency[s]) for s in model.states)
     calibration_count = sum(b["count"] for b in calibration)
@@ -149,6 +158,10 @@ def chronological_validation(
         "test_outcome_frequency": observed_frequency,
         "train_test_outcome_shift_total_variation": train_test_shift,
         "held_out_outcome_shift_total_variation": shift,
-        "shift_scope": "TWO_CHRONOLOGICAL_HALVES_DESCRIPTIVE_NOT_SIGNIFICANCE_TEST",
+        "shift_scope": (
+            "TWO_CHRONOLOGICAL_HALVES_DESCRIPTIVE_NOT_SIGNIFICANCE_TEST"
+            if halfway
+            else "UNAVAILABLE_FEWER_THAN_TWO_HELD_OUT_OUTCOMES"
+        ),
         "test_period": [test[0].observations[0].timestamp, max(h.observations[-1].timestamp for h in test)],
     }
