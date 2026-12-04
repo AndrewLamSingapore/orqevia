@@ -88,6 +88,9 @@ def configured_provider_health():
 
 
 def execute_cloud(job,provider,data,cancelled, *, include_identity=False, expected_entry=None):
+    from .local_inference_policy import local_only
+    if local_only():
+        raise ProviderFailure('LOCAL_ONLY_POLICY', pre_execution=True)
     if not classify_for_cloud(job.get('data_classification','LOCAL_ONLY'),job['prompt']):raise ProviderFailure('DATA_LOCALITY')
     catalog=load_catalog()
     entries=[x for x in catalog if x['id']==provider.name and x.get('enabled')]
