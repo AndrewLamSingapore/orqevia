@@ -1,4 +1,5 @@
 """Regression tests for the deterministic chronological validation path."""
+
 import itertools
 
 from app.pif.core import History, Observation
@@ -10,9 +11,7 @@ def test_frequency_counts_preserve_previous_results_exactly():
     for size in range(1, 6):
         for labels in itertools.product(states, repeat=size):
             outcomes = [(str(i), label) for i, label in enumerate(labels)]
-            previous = {
-                state: sum(outcome == state for _, outcome in outcomes) / len(outcomes) for state in states
-            }
+            previous = {state: sum(outcome == state for _, outcome in outcomes) / len(outcomes) for state in states}
             actual = _outcome_frequencies(outcomes, states)
             assert actual == previous
             assert list(actual) == list(states)
