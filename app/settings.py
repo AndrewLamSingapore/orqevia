@@ -46,6 +46,9 @@ class PrimeSettings:
     def __post_init__(self) -> None:
         if not self.evaluator_model:
             object.__setattr__(self, "evaluator_model", self.deep_model)
+        from .local_inference_policy import local_only, validate_local_runtime
+        if local_only():
+            validate_local_runtime(self.ollama_base_url, self.required_models)
 
     @classmethod
     def from_env(cls) -> "PrimeSettings":

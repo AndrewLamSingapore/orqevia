@@ -59,7 +59,8 @@ class ModelGateway:
 
     @property
     def frontier_available(self) -> bool:
-        return bool(self.frontier_url and self.frontier_key and self.frontier_model)
+        from .local_inference_policy import local_only
+        return not local_only() and bool(self.frontier_url and self.frontier_key and self.frontier_model)
 
     def manifest(self) -> dict[str, Any]:
         readiness = self.settings.ollama_readiness()

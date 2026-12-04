@@ -71,6 +71,9 @@ def providers() -> list[Provider]:
         if model and not any(p.model==model for p in result):
             result.append(Provider(f"ollama-{role}","local",model,local_ram,local_vram,
                                    _int("OLLAMA_NUM_PARALLEL",2) or 1))
+    from .local_inference_policy import local_only
+    if local_only():
+        return result
     from .compute_catalog import load_catalog,model_spec
     for entry in load_catalog():
         if not entry.get('enabled') or entry['location']!='cloud':continue
@@ -113,6 +116,9 @@ def _execute(job: dict, provider: Provider) -> dict:
     from .direct_stream import infer
     from .action_records import ActionRecord,DirectExecutor,action_ledger
     if provider.kind!='local':
+        from .local_inference_policy import local_only
+        if local_only():
+            raise PermissionError('External inference retired in local-only profile')
         from .cloud_execution import execute_cloud
         return execute_cloud(job,provider,DATA,lambda:queue.get(job['id'])['status']=='cancelled')
     record=ActionRecord(job['id'],job['agent'],'inference.run','ollama',
@@ -375,6 +381,9 @@ class SubmitHFQA(BaseModel):
 @router.post('/hf/qa')
 def submit_hf_qa(body: SubmitHFQA, authorization: str | None = Header(None)):
     authorize(authorization)
+    from .local_inference_policy import local_only
+    if local_only():
+        raise HTTPException(410, 'External inference retired in local-only profile')
     from .hf_qa_server import execute_governed_qa, execute_governed_router_qa
     from .provider_runtime import ProviderFailure
     try:
@@ -389,6 +398,9 @@ def submit_hf_qa(body: SubmitHFQA, authorization: str | None = Header(None)):
 @router.post("/jobs",status_code=202)
 def submit_job(body: SubmitJob,authorization: str|None=Header(None)):
     authorize(authorization)
+    from .local_inference_policy import local_only
+    if local_only() and (body.allow_cloud or body.external_execution):
+        raise HTTPException(422, 'Local-only inference excludes external execution')
     if open_access.enabled():
         try:
             row = queue.submit(**body.model_dump())
