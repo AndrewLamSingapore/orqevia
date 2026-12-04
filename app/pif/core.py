@@ -497,18 +497,36 @@ def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
     return {"status": "AVAILABLE", "states": result}
 
 
+def _irreducible(matrix: Sequence[Sequence[float]]) -> bool:
+    """Two graph traversals suffice for strong connectivity of a dense matrix.
+
+    Every vertex must be reachable from vertex zero and must reach vertex zero
+    in the original graph (equivalently, be reachable in the reversed graph).
+    Positive transitions alone define edges, including arbitrarily small ones.
+    Each traversal scans at most n rows or columns: O(n²) time, O(n) workspace.
+    """
+    size = len(matrix)
+    for reverse in (False, True):
+        seen = {0}
+        pending = [0]
+        while pending and len(seen) < size:
+            index = pending.pop()
+            neighbors = (matrix[j][index] for j in range(size)) if reverse else matrix[index]
+            for j, probability in enumerate(neighbors):
+                if probability > 0 and j not in seen:
+                    seen.add(j)
+                    pending.append(j)
+        if len(seen) != size:
+            return False
+    return True
+
+
 def stationary_distribution(model: MarkovModel) -> dict[str, Any]:
     # Distinguish a stationary solution from convergence of P^n. A periodic
     # irreducible chain has a unique stationary law but no general pointwise limit.
     size = len(model.states)
-    for start in range(size):
-        reachable = {start}
-        for _ in range(size):
-            if len(reachable) == size:
-                break
-            reachable.update(j for i in tuple(reachable) for j, p in enumerate(model.matrix[i]) if p > 0)
-        if len(reachable) != size:
-            return {"status": "NOT_APPLICABLE", "reason": "REDUCIBLE_CHAIN_NO_UNIQUE_LAW_ASSERTED"}
+    if not _irreducible(model.matrix):
+        return {"status": "NOT_APPLICABLE", "reason": "REDUCIBLE_CHAIN_NO_UNIQUE_LAW_ASSERTED"}
     matrix = [[model.matrix[j][i] - float(i == j) for j in range(size)] for i in range(size)]
     matrix[-1] = [1.0] * size
     try:
