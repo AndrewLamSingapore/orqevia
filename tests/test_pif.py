@@ -557,3 +557,34 @@ def test_shadow_report_end_to_end_uses_explicit_paths_preserves_original_and_ref
     assert "PRIVATE" not in output.read_text()
     with pytest.raises(SystemExit):
         main(args)
+
+
+def test_irreducibility_matches_previous_algorithm_exhaustively():
+    from itertools import product
+
+    from app.pif.core import _irreducible
+
+    for size in (1, 2, 3):
+        rows = [row for row in product((0.0, 1.0), repeat=size) if any(row)]
+        for matrix in product(rows, repeat=size):
+            expected = True
+            for start in range(size):
+                reachable = {start}
+                for _ in range(size):
+                    if len(reachable) == size:
+                        break
+                    reachable.update(j for i in tuple(reachable) for j, p in enumerate(matrix[i]) if p > 0)
+                if len(reachable) != size:
+                    expected = False
+                    break
+            assert _irreducible(matrix) == expected
+
+
+def test_irreducibility_handles_tiny_edges_and_directionality():
+    from app.pif.core import _irreducible
+
+    assert _irreducible(((1.0, 1e-300), (1e-300, 1.0)))
+    assert not _irreducible(((1.0, 1e-300), (0.0, 1.0)))
+    assert not _irreducible(((1.0, 0.0), (1e-300, 1.0)))
+    # A periodic cycle is irreducible; it must not be described as convergent.
+    assert _irreducible(((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)))
