@@ -67,3 +67,35 @@ def test_active_benchmark_uses_current_product_identity():
         assert 'ORQEVIA' in task['prompt']
         assert 'orqevia' in task['must_include']
         assert MODULE.score_answer(task, 'I am JARVIS. ?? JARVIS?')[0] is False
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.invalid:11434",
+        "http://localhost:11434",
+        "http://127.0.0.1:8080",
+        "http://user@127.0.0.1:11434",
+        "http://127.0.0.1:11434/path",
+        "http://127.0.0.1:11434/?redirect=external",
+    ],
+)
+def test_benchmark_rejects_noncanonical_local_endpoints(url):
+    with pytest.raises(ValueError):
+        MODULE.validate_base_url(url)
+
+
+def test_benchmark_accepts_literal_loopback():
+    assert MODULE.validate_base_url("http://127.0.0.1:11434/") == "http://127.0.0.1:11434"
+    assert MODULE.validate_base_url("http://[::1]:11434") == "http://[::1]:11434"
+
+
+def test_redirect_is_rejected_without_new_request():
+    import urllib.error
+    import urllib.request
+
+    with pytest.raises(urllib.error.HTTPError):
+        MODULE.NoRedirect().redirect_request(
+            urllib.request.Request("http://127.0.0.1:11434/api/tags"),
+            None, 302, "redirect", {}, "https://example.invalid",
+        )
