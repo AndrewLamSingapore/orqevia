@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import statistics
@@ -76,11 +77,41 @@ def score_answer(task: dict, answer: str) -> tuple[bool, list[str]]:
     return not failures, failures
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect prohibited", headers, fp)
+
+
+def validate_base_url(url: str, *, allow_docker_internal: bool = False) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    docker = allow_docker_internal and parsed.hostname == "ollama" and Path("/.dockerenv").exists()
+    if (
+        parsed.scheme != "http"
+        or (parsed.hostname not in {"127.0.0.1", "::1"} and not docker)
+        or parsed.port != 11434
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("benchmark endpoint must be the explicit loopback or isolated Docker Ollama service")
+    return url.rstrip("/")
+
+
 def request_json(url: str, payload: dict | None = None, timeout: int = 180) -> dict:
     data = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="GET" if data is None else "POST")
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.load(response)
+    # Do not inherit environment proxy settings or follow server redirects.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    with opener.open(request, timeout=timeout) as response:
+        raw = response.read(4 * 1024 * 1024 + 1)
+    if len(raw) > 4 * 1024 * 1024:
+        raise ValueError("benchmark response exceeds bounded size")
+    body = json.loads(raw)
+    if not isinstance(body, dict):
+        raise ValueError("benchmark response must be an object")
+    return body
 
 
 def main() -> int:
@@ -91,12 +122,15 @@ def main() -> int:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--allow-docker-internal", action="store_true")
     args = parser.parse_args()
-    host = urllib.parse.urlsplit(args.base_url).hostname
-    docker_internal = args.allow_docker_internal and host == "ollama" and Path("/.dockerenv").exists()
-    if host not in {"127.0.0.1", "localhost", "::1"} and not docker_internal:
-        raise SystemExit("benchmark endpoint must be loopback or the internal Ollama service from inside Docker")
+    try:
+        args.base_url = validate_base_url(args.base_url, allow_docker_internal=args.allow_docker_internal)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    docker_internal = urllib.parse.urlsplit(args.base_url).hostname == "ollama"
     tasks = validate_tasks(json.loads(args.tasks.read_text(encoding="utf-8")) if args.tasks else DEFAULT_TASKS)
-    available = [item["name"] for item in request_json(args.base_url.rstrip("/") + "/api/tags").get("models", [])]
+    installed = request_json(args.base_url + "/api/tags").get("models", [])
+    model_digests = {item["name"]: item.get("digest") for item in installed if isinstance(item, dict) and "name" in item}
+    available = [name for name in model_digests if "cloud" not in name.lower()]
     configured = []
     for key in ("ORQEVIA_FAST_MODEL", "ORQEVIA_DEEP_MODEL"):
         model = os.environ.get(key, "").strip()
@@ -131,6 +165,9 @@ def main() -> int:
                 body = request_json(args.base_url.rstrip("/") + "/api/generate", {"model": model, "prompt": task["prompt"], "stream": False})
                 answer = str(body.get("response", ""))
                 passed, failures = score_answer(task, answer)
+                if body.get("done") is not True:
+                    passed = False
+                    failures.append("incomplete_generation")
                 eval_count = int(body.get("eval_count") or 0)
                 eval_duration = int(body.get("eval_duration") or 0)
                 result = {
@@ -143,11 +180,22 @@ def main() -> int:
                     "generated_tokens": eval_count,
                     "tokens_per_second": round(eval_count / (eval_duration / 1_000_000_000), 3) if eval_count and eval_duration else None,
                 }
-            except (urllib.error.URLError, TimeoutError) as error:
+            except (urllib.error.URLError, TimeoutError, ValueError, OSError) as error:
                 result = {"category": task["category"], "language": task.get("language", "unspecified"), "passed": False, "response_chars": 0, "error_type": type(error).__name__}
             result["latency_seconds"] = round(time.perf_counter() - started, 3)
             results.append(result)
-        report["models"].append({"model": model, "pass_rate": sum(x["passed"] for x in results) / len(results), "median_latency_seconds": round(statistics.median(x["latency_seconds"] for x in results), 3), "tasks": results})
+        latencies = sorted(x["latency_seconds"] for x in results)
+        rates = [x["tokens_per_second"] for x in results if x.get("passed") and x.get("tokens_per_second") is not None]
+        report["models"].append({
+            "model": model,
+            "reported_model_digest": model_digests[model],
+            "pass_rate": sum(x["passed"] for x in results) / len(results),
+            "median_latency_seconds": round(statistics.median(latencies), 3),
+            "p95_latency_seconds": latencies[math.ceil(len(latencies) * 0.95) - 1],
+            "latency_sample_count": len(latencies),
+            "median_successful_tokens_per_second": round(statistics.median(rates), 3) if rates else None,
+            "tasks": results,
+        })
     encoded = json.dumps(report, indent=2, sort_keys=True)
     if args.output:
         args.output.write_text(encoded + "\n", encoding="utf-8")
