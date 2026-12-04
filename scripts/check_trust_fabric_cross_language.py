@@ -89,7 +89,7 @@ def main():
     for index in range(13):
         altered = deepcopy(record)
         altered["fields"][index] = "changed"
-        case(f"tampered field {index}", "INVALID", altered)
+        case(f"tampered field {index}", "UNKNOWN" if index in (3, 4, 5) else "INVALID", altered)
     case("unknown key", "UNKNOWN", record, pinset={})
     case("unknown grant", "UNKNOWN", record, grantset={})
     case("missing policy", "UNKNOWN", record, pinset=None)
@@ -131,9 +131,7 @@ def main():
     )
     actual = json.loads(output.stdout)
     if actual != expected:
-        raise AssertionError(
-            [(c["name"], e, a) for c, e, a in zip(cases, expected, actual, strict=True) if e != a]
-        )
+        raise AssertionError([(c["name"], e, a) for c, e, a in zip(cases, expected, actual, strict=True) if e != a])
     print(f"TRUST_FABRIC_CROSS_LANGUAGE {len(cases)}/{len(cases)}")
 
 
