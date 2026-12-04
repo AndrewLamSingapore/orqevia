@@ -8,8 +8,7 @@ class PublicExecutionLabTests(unittest.TestCase):
     def test_real_sdk_receipt_without_network(self):
         with patch("socket.socket", side_effect=AssertionError("network forbidden")):
             data = execute("800", "70")
-        self.assertEqual(data["result"], {"quantity": 800, "units_per_batch": 70,
-                                          "batches": 12, "unused_capacity": 40})
+        self.assertEqual(data["result"], {"quantity": 800, "units_per_batch": 70, "batches": 12, "unused_capacity": 40})
         self.assertEqual(data["receipt_check"]["verdict"], "VALID")
         self.assertEqual(data["ledger_check"]["verdict"], "VALID")
         self.assertEqual(data["ledger_check"]["events"], 5)
