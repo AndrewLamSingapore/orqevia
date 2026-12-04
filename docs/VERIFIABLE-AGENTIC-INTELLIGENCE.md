@@ -20,6 +20,9 @@ Versioned receipt carries schema version, public action identifier, issuer/key I
 
 Publish synthetic test vectors and negative cases: tampered bytes, wrong issuer, expired/revoked key, replay, unsupported schema, Unicode and number canonicalization, missing evidence. Separate public receipts from private artifacts; no unsalted digest of low-entropy private records. Do not expose secrets, host configuration or operational authority. Use explicit allowlists and redaction review. Blockchain anchoring, if ever approved, must be optional, aggregate synthetic evidence first, and avoid personal or sensitive data.
 
+## Synthetic interoperability reference — candidate
+A fixed synthetic Ed25519/SHA-256 test vector and independent Python verifier are provided in [tests/test_public_trust_vector.py](../tests/test_public_trust_vector.py). The matching JavaScript verifier and browser lab are reviewed in [Authority Engine PR #180](https://github.com/AndrewLamSingapore/authority-engine/pull/180). Both use the same restricted six-field JSON array and pinned demonstration public key. Reproduce the Python checks with `python -m pytest tests/test_public_trust_vector.py`. Check each owning CI result before promoting the evidence status. This is not live agent signing, key lifecycle management, production interoperability, or blockchain anchoring. No private key is included and no execution rights change.
+
 ## Portfolio integration
 | Repository | Proposed responsibility |
 | --- | --- |
