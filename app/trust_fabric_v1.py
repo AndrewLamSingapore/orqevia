@@ -113,3 +113,22 @@ def verify(record, artifact, pins, grants, now):
         return "VALID"
     except (ValueError, TypeError, KeyError, InvalidSignature, OverflowError):
         return "INVALID"
+
+
+def verify_wire(wire, artifact, pins, grants, now):
+    """Verify the bounded canonical ASCII envelope; no network or execution authority."""
+    if not isinstance(wire, bytes) or not 1 <= len(wire) <= 2048:
+        return "INVALID"
+    try:
+        record = json.loads(wire.decode("ascii"))
+        if not isinstance(record, dict) or set(record) != {"fields", "signature"}:
+            return "INVALID"
+        if not valid_fields(record["fields"]) or not hex_value(record["signature"], 128):
+            return "INVALID"
+        # Byte equality rejects duplicate keys, alternate encodings and whitespace.
+        expected = canonical({"fields": record["fields"], "signature": record["signature"]})
+        if wire != expected:
+            return "INVALID"
+        return verify(record, artifact, pins, grants, now)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return "INVALID"
