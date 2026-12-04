@@ -137,7 +137,8 @@ def registered_agent_ids(*, include_orchestrator: bool = True) -> set[str]:
 def canonical_agent_id(value: str) -> str:
     """Resolve owned identities, including historical record aliases."""
     raw = (value or '').strip()
-    if raw in registered_agent_ids():
+    registered = registered_agent_ids()
+    if raw in registered:
         return raw
     # This retired spelling reads saved identities; it cannot create a separate
     # coordinator or grant execution permission to a task or tool.
@@ -148,7 +149,7 @@ def canonical_agent_id(value: str) -> str:
     if raw.startswith('lead_'):
         alias = AGENT_ALIASES.get(raw.removeprefix('lead_'))
     alias = SUCCESSORS.get(alias or raw, alias)
-    if alias and alias in registered_agent_ids():
+    if alias and alias in registered:
         return alias
     raise RegistryError(f'unregistered agent identity: {raw}')
 
@@ -211,7 +212,7 @@ def public_agent_registry() -> dict[str, Any]:
         'registry_id': data['registry_id'],
         'orchestrator': {key: value for key, value in {**data['orchestrator'], 'name': CORE_DISPLAY_NAME}.items()
                          if key in {'id', 'name', 'role', 'public_description'}},
-        'agents': [{key: value for key, value in agent.items() if key in allowed} for agent in data['agents']],
+        'agents': [{key: deepcopy(value) for key, value in agent.items() if key in allowed} for agent in data['agents']],
         'relationships': public_relationships(),
         'relationship_policy': {'execution_model': 'DIRECT_CAPABILITY_HANDOFF',
                                 'consequential_actions_require_owner_approval': True,

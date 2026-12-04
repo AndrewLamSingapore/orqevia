@@ -99,3 +99,28 @@ def test_duplicate_json_fields_fail_closed(tmp_path, monkeypatch):
         with pytest.raises(registry.RegistryError, match='duplicate'):
             registry.load_agent_registry()
     registry.load_agent_registry.cache_clear()
+
+
+def test_public_projection_cannot_modify_cached_capability_ownership():
+    before = registry.agent_record('a17')
+    public = registry.public_agent_registry()
+    exposed = next(agent for agent in public['agents'] if agent['id'] == 'a17')
+    exposed['capability_requirements'].append('responsibility.invented')
+    assert registry.agent_record('a17') == before
+    with pytest.raises(registry.RegistryError):
+        registry.responsibility_owner('responsibility.invented')
+
+
+def test_identity_resolution_reads_membership_once(monkeypatch):
+    original = registry.registered_agent_ids
+    calls = []
+    def observed(**kwargs):
+        calls.append(kwargs)
+        return original(**kwargs)
+    monkeypatch.setattr(registry, 'registered_agent_ids', observed)
+    assert registry.canonical_agent_id('engineering') == 'a15'
+    assert len(calls) == 1
+    calls.clear()
+    with pytest.raises(registry.RegistryError):
+        registry.canonical_agent_id('invented-agent')
+    assert len(calls) == 1
