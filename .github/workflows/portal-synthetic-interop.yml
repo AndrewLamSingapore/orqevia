@@ -1,0 +1,48 @@
+name: Portal synthetic research provenance interoperability
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/demo_portal_receipt.mjs'
+      - 'scripts/verify_portal_receipt.py'
+      - '.github/workflows/portal-synthetic-interop.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/demo_portal_receipt.mjs'
+      - 'scripts/verify_portal_receipt.py'
+      - '.github/workflows/portal-synthetic-interop.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          path: orqevia
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: 192be83268dc72d6f686e3570e3d400fc2df0ec8
+          persist-credentials: false
+          path: portal
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install cryptography==50.0.2
+      - name: Execute pinned export and independently verify
+        run: |
+          node orqevia/scripts/demo_portal_receipt.mjs portal "$RUNNER_TEMP/portal-demo"
+          python -I -B orqevia/scripts/verify_portal_receipt.py "$RUNNER_TEMP/portal-demo"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: portal-synthetic-receipt
+          path: ${{ runner.temp }}/portal-demo/
+          retention-days: 14
