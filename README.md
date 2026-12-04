@@ -37,6 +37,18 @@ Access, TLS and server-side session authorization.
 
 Existing source components are inspectable; cross-repository interoperability, current runtime signing and blockchain anchoring remain unverified or proposed. No wallet authority is granted. JARVIS PRIME is retired.
 
+## Independent local execution laboratory
+
+Run from a disposable checkout using Python 3.12 (standard library only; no API keys or model weights required):
+
+```sh
+python -m scripts.public_execution_lab --quantity 800 --units 70
+python -m scripts.public_execution_lab --serve
+python -m unittest discover -s tests -p test_public_execution_lab.py -v
+```
+
+Open `http://127.0.0.1:8765/` for the optional local browser interface. It runs a bounded synthetic batch calculation, invokes the actual portable evidence SDK in a new temporary SQLite ledger, checks the receipt and chain, and rejects an altered receipt. The calculation is local and the receipt is unsigned, with PARTIAL verification. No private workspace, host tasks, production records or trusted signer are accessed. The loopback server is not a public deployment and must not be exposed to the network. The demonstration proves only the scoped local calculation and integrity checks, not independent operation of all ORQEVIA capabilities.
+
 ## Public verification pathway
 
 [Portfolio public Trust Centre](https://authority-engine-app.vercel.app/about#trust) · [Dated public browser audit history](https://github.com/AndrewLamSingapore/authority-engine/actions/workflows/live-public-browser-evidence.yml) · [Ecosystem evidence profile](https://github.com/AndrewLamSingapore).
