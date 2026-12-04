@@ -1,0 +1,50 @@
+name: Maxwell synthetic evidence interoperability
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/demo_maxwell_receipt.py'
+      - 'scripts/verify_maxwell_receipt.mjs'
+      - '.github/workflows/maxwell-synthetic-interop.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/demo_maxwell_receipt.py'
+      - 'scripts/verify_maxwell_receipt.mjs'
+      - '.github/workflows/maxwell-synthetic-interop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          path: orqevia
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/maxwell-operations-toolkit
+          ref: 50a07f7d538092b3af882f88ac42c870de801756
+          persist-credentials: false
+          path: maxwell
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+      - name: Install reviewed cryptography version
+        run: python -m pip install cryptography==50.0.2
+      - name: Generate and independently verify fixed synthetic evidence
+        run: |
+          python -I -B orqevia/scripts/demo_maxwell_receipt.py maxwell "$RUNNER_TEMP/maxwell-demo-evidence"
+          node orqevia/scripts/verify_maxwell_receipt.mjs "$RUNNER_TEMP/maxwell-demo-evidence"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: maxwell-synthetic-receipt
+          path: ${{ runner.temp }}/maxwell-demo-evidence/
+          retention-days: 14
