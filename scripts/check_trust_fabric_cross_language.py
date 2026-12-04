@@ -9,7 +9,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from app.trust_fabric_v1 import DOMAIN, PRODUCTS, canonical, verify
+from app.trust_fabric_v1 import DOMAIN, PRODUCTS, canonical, verify, verify_wire
 
 
 def main():
@@ -124,6 +124,34 @@ def main():
         case(name, "INVALID", signed(altered))
     case("bad signature", "INVALID", {**record, "signature": "0" * 128})
     case("additional fields", "INVALID", {**record, "authority": "production"})
+
+
+    # Canonical wire format is an additional boundary, not a migration of old receipts.
+    wire = canonical(record)
+    wire_cases = [
+        ("canonical wire", wire, "VALID"),
+        ("duplicate fields", b'{"fields":[],' + wire[1:], "INVALID"),
+        ("duplicate signature", b'{"signature":"bad",' + wire[1:], "INVALID"),
+        ("escaped duplicate key", b'{"fi' + bytes([92]) + b'u0065lds":[],' + wire[1:], "INVALID"),
+        ("leading whitespace", b" " + wire, "INVALID"),
+        ("trailing newline", wire + bytes([10]), "INVALID"),
+        ("reordered keys", canonical({"signature": record["signature"], "fields": fields}), "INVALID"),
+        ("extra key", canonical({**record, "extra": True}), "INVALID"),
+        ("utf8 BOM", bytes.fromhex("efbbbf") + wire, "INVALID"),
+        ("invalid byte", bytes([255]) + wire, "INVALID"),
+        ("oversize", b" " * 2049, "INVALID"),
+        ("deep nesting", b"[" * 1024 + b"]" * 1024, "INVALID"),
+        ("empty wire", b"", "INVALID"),
+        ("truncated wire", wire[:-1], "INVALID"),
+        ("tampered canonical signature", canonical({**record, "signature": "0" * 128}), "INVALID"),
+    ]
+    for name, raw, verdict in wire_cases:
+        observed = verify_wire(raw, artifact, pins, grants, now)
+        if observed != verdict:
+            raise AssertionError(f"{name}: Python {observed}, expected {verdict}")
+        cases.append({"name": name, "wire": raw.hex(), "artifact": artifact.hex(),
+                      "pins": {":".join(k): v for k, v in pins.items()}, "grants": grants, "now": now})
+        expected.append(verdict)
 
     runner = Path(__file__).with_name("trust_fabric_v1_fixture_runner.mjs")
     output = subprocess.run(
