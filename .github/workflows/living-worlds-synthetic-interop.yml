@@ -1,0 +1,48 @@
+name: Living Worlds synthetic simulation interoperability
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/demo_living_worlds_receipt.mjs'
+      - 'scripts/verify_living_worlds_receipt.py'
+      - '.github/workflows/living-worlds-synthetic-interop.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/demo_living_worlds_receipt.mjs'
+      - 'scripts/verify_living_worlds_receipt.py'
+      - '.github/workflows/living-worlds-synthetic-interop.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          path: orqevia
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/living-worlds
+          ref: aaf25c87c81ae0b135aa0afdf089f037e53bef7b
+          persist-credentials: false
+          path: living-worlds
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install cryptography==50.0.2
+      - name: Execute pinned deterministic simulation and independently verify
+        run: |
+          node orqevia/scripts/demo_living_worlds_receipt.mjs living-worlds "$RUNNER_TEMP/living-worlds-demo"
+          python -I -B orqevia/scripts/verify_living_worlds_receipt.py "$RUNNER_TEMP/living-worlds-demo"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: living-worlds-synthetic-receipt
+          path: ${{ runner.temp }}/living-worlds-demo/
+          retention-days: 14
