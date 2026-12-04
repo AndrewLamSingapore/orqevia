@@ -1,0 +1,11 @@
+# Trust Fabric receipt v1 — synthetic reference candidate
+
+This new domain does not reinterpret the five existing dated receipts or the certification domain. Each original vector remains valid only under its original schema and demo key.
+
+Signed bytes: compact JSON array of exactly 13 ASCII strings in this order: domain, product, action ID, issuer ID, key ID, grant ID, scope, classification, full source commit SHA, issued UTC, expires UTC, request SHA-256, artifact SHA-256. ASCII identifier allowlists, lower-case hex, strict UTC second precision, maximum five-minute lifetime, no floating-point fields. Signature is Ed25519 over these exact array bytes. Envelope object has exactly fields and signature. Callers must reject duplicate JSON object keys and excessive input sizes before decoding; this reference accepts already parsed records and does not provide a network parser.
+
+Only synthetic-read-only and SYNTHETIC_ONLY are supported. Five product identifiers are allowed. Caller supplies separate trusted pin and grant maps, never selected or populated by the receipt. Grant binds action, product, issuer, key, scope and request digest. Key validity, revocation, grant expiry/revocation and receipt expiry are evaluated against an explicit trusted clock. Missing pins/grants return UNKNOWN; malformed, expired, mismatched or revoked evidence returns INVALID. VALID means this reference accepted the synthetic receipt under the supplied policies; it does not establish independent issuer identity, external truth, fresh production policy, or permission to execute an action.
+
+Replay: repeated verification is legitimate; do not consume receipts during public viewing. Actual execution admission requires separately authenticated grants, atomic durable nonce/idempotency storage and effect reconciliation. Not implemented here. The grant map must be integrity-protected and independently provisioned. Production key custody, signed policy snapshots and revocation distribution, real execution, privacy review, independent JS verifier, strict transport parser and durable replay admission are separate gates. No production credentials, secrets, live runtime changes or new permissions.
+
+Existing demonstrations are preserved as immutable historical vectors. This is a candidate reference, not a claim of completed migration.
