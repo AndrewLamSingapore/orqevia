@@ -3,6 +3,7 @@
 Compares the former predicate to the actual candidate predicate. No model
 inference, private data, network, native extension or hardware tuning.
 """
+
 from __future__ import annotations
 
 import json
