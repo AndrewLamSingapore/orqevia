@@ -10,7 +10,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 REVISION = "0282dd1166621aef59b505a3a533113fdebd0758"
-LIMIT = "Exploratory numerical comparison only; no inference of intention, lost civilisation or statistical significance."
+LIMIT = (
+    "Exploratory numerical comparison only; no inference of intention, lost civilisation or statistical significance."
+)
 
 
 def canonical(value):
