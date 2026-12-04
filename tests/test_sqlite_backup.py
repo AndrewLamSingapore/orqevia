@@ -109,3 +109,41 @@ def test_backup_never_overwrites_existing_recovery_copy(tmp_path, monkeypatch):
     with pytest.raises(FileExistsError):
         backup_one(source, tmp_path / "backups")
     assert Path(first["backup"]).read_bytes() == saved
+
+
+def test_manifest_checksum_and_counts_verified_before_restore(tmp_path):
+    source = _make_db(tmp_path / "data" / "source.db")
+    result = backup_one(source, tmp_path / "backups")
+    assert result["status"] == "PASS"
+    assert result["foreign_key_violations"] == 0
+    assert result["row_counts"] == {"parent": 3, "child": 3}
+    destination = tmp_path / "restore.db"
+    denied = restore_test(result["backup"], destination=destination, expected_sha256="0" * 64)
+    assert denied["reason"] == "CHECKSUM_MISMATCH"
+    assert not destination.exists()
+    invalid = restore_test(result["backup"], expected_sha256="invalid")
+    assert invalid["reason"] == "INVALID_EXPECTED_SHA256"
+    restored = restore_test(
+        result["backup"],
+        destination=destination,
+        expected_row_counts=result["row_counts"],
+        expected_sha256=result["sha256"],
+    )
+    assert restored["status"] == "PASS"
+
+
+def test_empty_backup_is_not_accepted(tmp_path):
+    data = tmp_path / "empty"
+    data.mkdir()
+    assert run_backup(data, tmp_path / "backup")["status"] == "FAIL"
+    assert main(["backup", str(data), "--backup-dir", str(tmp_path / "backup")]) == 1
+
+
+def test_backup_with_broken_foreign_keys_fails_manifest(tmp_path):
+    source = _make_db(tmp_path / "data" / "source.db")
+    with sqlite3.connect(source) as db:
+        db.execute("INSERT INTO child(parent_id) VALUES(9999)")
+    report = run_backup(source.parent, tmp_path / "backups")
+    assert report["status"] == "FAIL"
+    assert report["databases"][0]["foreign_key_violations"] == 1
+    assert report["scope"] == "PER_DATABASE_SNAPSHOT_NOT_CROSS_DATABASE_ATOMIC"
