@@ -98,3 +98,31 @@ test('saved experiment summaries wrap complete 64-character identifiers on compa
  }
  await summary.click();await expect(page.locator('#evolution-history pre')).toBeVisible();await expect(page.locator('#evolution-history pre')).toContainText(runID);await expectNoHorizontalOverflow(page);
 });
+
+test('Chinese intelligence and permission copy switches without altering draft or dispatching a write',async({page})=>{
+ await mockSession(page);const writes=[];
+ await page.route('**/interface/v1/osip/**',route=>{
+  const req=route.request();if(req.method()!=='GET')writes.push(req.method());
+  const approvals=req.url().endsWith('/approvals');
+  return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(approvals?{protocol:'orqevia.osip.v1',approvals:[{action_type:'fixture-action',status:'PENDING',reviewable:true,idempotency_key:'fixture-id',correlation_id:'fixture-correlation',envelope_sha256:'a'.repeat(64),review:{original:'unchanged'}}]}:{protocol:'orqevia.osip.v1',observed_at:'2026-12-05T00:00:00Z',correlation_id:'fixture',models:{entries:[],inference_policy:{profile:'STRICT_OFFLINE'}},memory:{task_state:{status:'OBSERVED'}},agents:[]})});
+ });
+ await page.goto('/pwa/?view=intelligence');await waitForSession(page);
+ await expect(page.locator('#osip-content')).toContainText('Model intelligence');
+ await page.locator('#osip-objective').fill('保留此任务草稿');
+ await page.locator('#osip-language').click();
+ await expect(page.locator('#osip-view')).toHaveAttribute('lang','zh-CN');
+ await expect(page.locator('#osip-title')).toHaveText('有上下文的智能');
+ await expect(page.locator('#osip-content')).toContainText('严格离线');
+ await expect(page.locator('#osip-content')).toContainText('记忆与连续性');
+ await expect(page.locator('#osip-objective')).toHaveValue('保留此任务草稿');
+ await page.locator('.desktop-navigation [data-view="settings"]').click();
+ await expect(page.locator('#approval-content')).toContainText('批准操作');
+ const note=page.locator('#approval-content textarea');await note.fill('保留审批理由');
+ await page.locator('#approval-language').click();
+ await expect(page.locator('#approval-title')).toHaveText('Action permissions');
+ await expect(note).toHaveValue('保留审批理由');
+ await expect(page.locator('#approval-content')).toContainText('Approve action');
+ await expect(page.locator('#approval-content')).toContainText('unchanged');
+ expect(writes).toEqual([]);
+ for(const width of [390,320]){await page.setViewportSize({width,height:844});await expectNoHorizontalOverflow(page);}
+});
