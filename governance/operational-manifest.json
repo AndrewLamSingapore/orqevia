@@ -22,10 +22,9 @@
     "rule": "CURRENT requires fresh source/deployment evidence and an independently verified ABEX receipt for the selected source, registry and product manifest. Historical Dell acceptance cannot satisfy ABEX acceptance."
   },
   "human_resume_mirror": {
-    "library_file_id": "libfile_79bbf3a6138c8191a69bce305ea6094b",
-    "title": "JARVIS_PRIME_CURRENT_SSOT.md",
+    "title": "ORQEVIA recorded resume checkpoint (historical; not an SSOT)",
     "generator": "scripts/generate_resume_checkpoint.py",
-    "generated_repository_path": "governance/JARVIS_Resume_Checkpoint.generated.md",
+    "generated_repository_path": "governance/ORQEVIA_Resume_Checkpoint.generated.md",
     "rule": "generated from this manifest; never maintained as an independent truth source"
   },
   "scope": {

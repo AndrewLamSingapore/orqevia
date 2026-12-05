@@ -10,7 +10,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "governance" / "operational-manifest.json"
-DEFAULT_OUTPUT = ROOT / "governance" / "JARVIS_Resume_Checkpoint.generated.md"
+DEFAULT_OUTPUT = ROOT / "governance" / "ORQEVIA_Resume_Checkpoint.generated.md"
 
 
 def short(value: Any) -> str:
@@ -27,7 +27,7 @@ def generate(value: dict[str, Any]) -> str:
         f"- Recorded architecture release: `{release['id']}`",
         f"- Manifest snapshot state: **{value['status']}** (dated, not a current runtime verdict)",
         f"- Source observation: `{value['as_of_utc']}`",
-        '- Architecture: ABEX PRIME; Dell/PWA/voice clients; 21 agents; direct observed bounded work.',
+        '- Historical architecture observation: ABEX ORQEVIA; Dell/PWA/voice clients; 21 recorded agent identities; direct observed bounded work.',
         '- This applies to ChatGPT, Codex, Sol and Astra. Model memory and old chats are not current authority.',
         '- Source publication does not prove deployment. Historical Dell observations do not prove ABEX identity.',
         '', '## Source observations and deployment evidence', '',

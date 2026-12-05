@@ -1,11 +1,77 @@
 // Authorized projections only. No credentials, prompts or result bodies are cached.
 const $=id=>document.getElementById(id);
-const make=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;};
+const make=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined)copyText(node,text);if(cls)node.className=cls;return node;};
 let session=null,epoch=0,pending=null,active=new URL(location.href).searchParams.get('view')||'home';
 const ownViews=new Set(['intelligence','settings']);
 let modelChinese=false;
+const COPY=Object.freeze({
+  "MODELS & MEMORY": "模型与记忆",
+  "Intelligence, with context.": "有上下文的智能",
+  "Inspect configured models, available capabilities and persistent memory.": "查看已配置的模型、可用能力与持久化记忆。",
+  "Refresh observations": "刷新观察记录",
+  "Restore your trusted connection.": "恢复可信连接。",
+  "Plan a mission": "规划任务",
+  "Prepare a focused plan, then use it in a mission. The plan itself does not execute tools.": "准备明确的计划，再将其用于任务。计划本身不会执行工具。",
+  "What outcome do you need?": "您需要什么结果？",
+  "Describe a bounded objective": "描述范围明确的目标",
+  "Prepare plan": "准备计划",
+  "CONSEQUENTIAL ACTIONS": "有重大影响的操作",
+  "Action permissions": "操作授权",
+  "Review the existing approval queue. GOD’S EYE remains a separate read-only observatory.": "检查现有审批队列。GOD’S EYE 仍是独立的只读观察平台。",
+  "Refresh action records": "刷新操作记录",
+  "Memory & continuity": "记忆与连续性",
+  "Open knowledge": "打开知识库",
+  "Agent capabilities": "智能体能力",
+  "Registration is distinct from activity. Queue observations show recorded execution state and its timestamp, rather than an invented heartbeat.": "注册不等于活跃。队列观察仅展示已记录的执行状态与时间，而非虚构的心跳。",
+  "Read-only observation of the existing server store.": "对现有服务端存储的只读观察。",
+  "No recorded queue activity.": "没有已记录的队列活动。",
+  "Restore your trusted connection to load this private view.": "请恢复可信连接以加载此私有界面。",
+  "The bound owner account is required for this view.": "此界面仅限已绑定的所有者账号。",
+  "Offline. Reconnect and refresh to obtain a current observation.": "当前离线。重新连接并刷新以获取最新观察记录。",
+  "Loading an authorized service observation…": "正在加载获授权的服务观察记录…",
+  "The service timed out. Refresh to retry.": "服务超时，请刷新重试。",
+  "Consequential action records": "重大操作记录",
+  "Review a pending action and record a decision. The originating executor must re-evaluate its original action; recording a decision does not execute it.": "审查待处理操作并记录决定。原执行方必须重新评估原操作；记录决定并不执行操作。",
+  "No pending consequential actions were returned.": "未返回待审批的重大操作。",
+  "Record the reason for your decision": "记录您的决定理由",
+  "Approve action": "批准操作",
+  "Reject action": "拒绝操作",
+  "A decision note is required.": "必须填写决定理由。",
+  "Action records loaded. No action was executed.": "操作记录已加载；未执行任何操作。",
+  "Preparing a bounded plan from available agent capabilities…": "正在根据可用智能体能力准备范围明确的计划…",
+  "Use as objective": "用作任务目标",
+  "Offline. Private observations were cleared. Reconnect to refresh.": "当前离线，私有观察记录已清除。重新连接后刷新。",
+  "Your session has expired. Restore your connection.": "会话已过期，请恢复连接。",
+  "This view requires the bound owner account.": "此界面仅限已绑定的所有者账号。",
+  "Request limit reached. Wait a moment before retrying.": "已达到请求限制，请稍后重试。",
+  "The service returned an unsupported contract.": "服务返回了不受支持的协议。",
+  "task state": "任务状态",
+  "session continuity": "会话连续性",
+  "semantic retrieval": "语义检索",
+  "Query the existing owner-scoped knowledge service; task persistence is not semantic memory.": "查询现有所有者专属知识服务；任务持久化并不等同于语义记忆。"
+});
+function copyText(node,english){
+  if(typeof english==='string'&&Object.hasOwn(COPY,english)){node.dataset.oqCopy=english;node.textContent=modelChinese?COPY[english]:english;}
+  else{delete node.dataset.oqCopy;node.textContent=english;}
+}
+function copyPlaceholder(node,english){node.dataset.oqPlaceholder=english;node.placeholder=modelChinese?COPY[english]:english;}
+function refreshLanguage(){
+  for(const id of ['osip-view','approval-view'])$(id).lang=modelChinese?'zh-CN':'en';
+  document.querySelectorAll('[data-oq-copy]').forEach(node=>{node.textContent=modelChinese?COPY[node.dataset.oqCopy]:node.dataset.oqCopy;});
+  document.querySelectorAll('[data-oq-placeholder]').forEach(node=>{node.placeholder=modelChinese?COPY[node.dataset.oqPlaceholder]:node.dataset.oqPlaceholder;});
+  document.querySelectorAll('[data-osip-language]').forEach(node=>{node.textContent=modelChinese?'English':'简体中文';node.lang=modelChinese?'en':'zh-CN';node.setAttribute('aria-pressed',String(modelChinese));});
+}
+for(const selector of ['#osip-view .oq-eyebrow','#osip-title','#osip-view .oq-page-heading p','#osip-refresh','#osip-state','#osip-view .oq-stack > section > h2','#osip-view .oq-stack > section > p:not([id])','#osip-plan-form label','#osip-plan-submit','#approval-view .oq-eyebrow','#approval-title','#approval-view .oq-page-heading p','#approval-refresh','#approval-state']){
+  const node=document.querySelector(selector);if(node)copyText(node,node.textContent);
+}
+copyPlaceholder($('osip-objective'),'Describe a bounded objective');
+for(const id of ['osip-language','approval-language'])$(id)?.addEventListener('click',()=>{
+  const model=$('osip-content')?.querySelector('[data-model-language]');
+  if(model)model.click();else{modelChinese=!modelChinese;refreshLanguage();}
+});
+refreshLanguage();
 function invalidate(){epoch++;pending?.abort();pending=null;for(const id of ['osip-content','approval-content'])$(id)?.replaceChildren();}
-function state(id,text,error=false){const node=$(id);if(node){node.textContent=text;node.dataset.state=error?'error':'ready';}}
+function state(id,text,error=false){const node=$(id);if(node){copyText(node,text);node.dataset.state=error?'error':'ready';}}
 async function api(path,{body,signal}={}){
   const response=await fetch('/interface/v1/osip/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal,
     headers:{'Content-Type':'application/json','X-ORQEVIA-PWA':'1'},body:body===undefined?undefined:JSON.stringify(body)});
@@ -13,11 +79,11 @@ async function api(path,{body,signal}={}){
   const value=await response.json();if(value?.protocol!=='orqevia.osip.v1')throw new Error('The service returned an unsupported contract.');return value;
 }
 function module(title){const node=make('section',undefined,'oq-module');node.append(make('h2',title));return node;}
-function detail(parent,title,value,description){const row=make('div',undefined,'oq-detail'),name=make('strong',title);if(description)name.append(make('small',description));row.append(name,make('span',value,'oq-tag'));parent.append(row);}
+function detail(parent,title,value,description){const row=make('div',undefined,'oq-detail'),name=make('strong',title);if(description){const label=make('span',title);name.replaceChildren(label);delete name.dataset.oqCopy;}if(description)name.append(make('small',description));row.append(name,make('span',value,'oq-tag'));parent.append(row);}
 function drawPlane(value){
   const root=$('osip-content');root.replaceChildren();const grid=make('div',undefined,'oq-grid');
   const models=module('Model intelligence');
-  const language=make('button',modelChinese?'English':'简体中文');language.type='button';language.setAttribute('aria-pressed',String(modelChinese));language.lang=modelChinese?'en':'zh-CN';
+  const language=make('button',modelChinese?'English':'简体中文');language.type='button';language.dataset.modelLanguage='1';language.setAttribute('aria-pressed',String(modelChinese));language.lang=modelChinese?'en':'zh-CN';
   const body=make('div');models.append(language,body);
   function drawModels(){
     const zh=modelChinese,t=(en,cn)=>zh?cn:en;
@@ -35,7 +101,7 @@ function drawPlane(value){
     const runtime=value.models?.runtime;detail(body,t('Local runtime','本地运行环境'),runtime?.status||'UNAVAILABLE',runtime?.ready?t('Required configured models are present.','已观察到必需的配置模型。'):t('One or more required model roles are unavailable.','一个或多个必需模型角色不可用。'));
     language.textContent=zh?'English':'简体中文';language.lang=zh?'en':'zh-CN';language.setAttribute('aria-pressed',String(zh));
   }
-  language.addEventListener('click',()=>{modelChinese=!modelChinese;drawModels();});
+  language.addEventListener('click',()=>{modelChinese=!modelChinese;refreshLanguage();drawModels();});
   drawModels();
   const memory=module('Memory & continuity');for(const [key,record] of Object.entries(value.memory||{}))detail(memory,key.replaceAll('_',' '),record.status||'UNAVAILABLE',record.disclosure||'Read-only observation of the existing server store.');
   const memoryLink=make('button','Open knowledge');memoryLink.type='button';memoryLink.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('orqevia-open-view',{detail:{name:'knowledge'}})));memory.append(memoryLink);
@@ -64,7 +130,7 @@ function drawApprovals(value,generation){
     const row=make('article',undefined,'oq-approval');row.append(make('h3',record.action_type),make('small',`Status: ${record.status}`),make('small',`Correlation: ${record.correlation_id}`),make('small',`Reference: ${record.idempotency_key}`));
     if(record.review){const details=make('pre',JSON.stringify(record.review,null,2));row.append(details,make('small',`Original action SHA-256: ${record.envelope_sha256}`));}
     if(record.status==='PENDING'&&record.reviewable){
-      const note=make('textarea');note.maxLength=1000;note.placeholder='Record the reason for your decision';note.setAttribute('aria-label',`Decision note for ${record.idempotency_key}`);row.append(note);const actions=make('div',undefined,'oq-approval-actions');
+      const note=make('textarea');note.maxLength=1000;copyPlaceholder(note,'Record the reason for your decision');note.setAttribute('aria-label',`Decision note for ${record.idempotency_key}`);row.append(note);const actions=make('div',undefined,'oq-approval-actions');
       for(const [decision,label] of [['approve','Approve action'],['reject','Reject action']]){const button=make('button',label);button.type='button';button.addEventListener('click',async()=>{
         if(!note.value.trim()){note.focus();state('approval-state','A decision note is required.',true);return;}
         actions.querySelectorAll('button').forEach(b=>b.disabled=true);

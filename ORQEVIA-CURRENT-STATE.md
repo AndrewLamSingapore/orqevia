@@ -23,3 +23,7 @@ shutdown instructions. Current runtime revisions must be observed at the host.
 Preserve user data, models, secrets, HTTPS, trusted sessions and rollback
 evidence. Wallet investigation remains read-only. REA and MiroFish remain
 excluded. Use one consolidated branch/PR and one verified cutover per batch.
+
+## Owner identity retirement — 5 December 2026
+
+ORQEVIA is the sole active system identity. The obsolete ChatGPT read-only connector was uninstalled; physical host cleanup remains unverified. See [legacy identity retirement](docs/LEGACY-IDENTITY-RETIREMENT-20261205.md). Preserve historical evidence and compatibility identifiers until independently reviewed.

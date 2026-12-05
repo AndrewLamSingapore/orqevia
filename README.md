@@ -199,3 +199,7 @@ Active orchestration and accountable intelligence; retired JARVIS PRIME is histo
 
 Sky Tablet's Project Genesis and Authority Engine's updated cinematic journey have been merged in source; deployment and independent acceptance remain separate. Each product retains ownership of its source, data, runtime and release gates. No new private integration, commercial availability or verified outcome is implied by this narrative alignment.
 <!-- /portfolio-cinematic-alignment-20261202 -->
+
+## Independent portable evidence laboratory
+
+[Build and verify the standalone Python evidence laboratory](docs/PORTABLE-EXECUTION-LAB.md). The original SDK and disposable calculation can be packaged together without the private runtime. Qualification and machine installation are separate.

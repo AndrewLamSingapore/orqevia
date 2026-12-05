@@ -1,4 +1,4 @@
-"""Offline survival primitives for JARVIS PRIME.
+"""Offline survival primitives for ORQEVIA.
 
 Three guarantees, as code rather than documentation:
 
