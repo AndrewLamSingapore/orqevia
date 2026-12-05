@@ -37,6 +37,10 @@ Access, TLS and server-side session authorization.
 
 Existing source components are inspectable; cross-repository interoperability, current runtime signing and blockchain anchoring remain unverified or proposed. No wallet authority is granted. JARVIS PRIME is retired.
 
+## Independent AI candidate · 自主人工智能
+
+The opt-in independent AI profile (`ORQEVIA_INDEPENDENT_AI=1`) forces the existing local-only policy even if a legacy configuration attempts to enable cloud inference. Configure every model role explicitly with reviewed local weights and an exact JSON allowlist. Cloud adapters reject requests before resolving credentials. No American or other hosted AI service is required for the scoped offline execution laboratory. Model name checks do not establish weight provenance; actual isolation, digest, license, quality and capacity qualification remain required. See [independent AI profile](docs/INDEPENDENT-AI-PROFILE.md). No live configuration is changed. An explicit China cloud candidate permits the existing qualified direct DeepSeek route with disclosure and cost authorization, while offline mode takes precedence. Other Chinese cloud adapters require separate qualification.
+
 ## Local-only inference migration profile
 
 Set `ORQEVIA_LOCAL_ONLY=1` in an isolated candidate installation to block cloud provider selection, cloud queue execution, direct external inference and HF QA. Existing local Ollama inference remains governed by capacity and authorization checks. Use only the loopback or Compose Ollama endpoint at port 11434 and reviewed locally installed model weights. This is a migration profile, not removal of legacy code from every installation. Configure Ollama cloud features off and enforce OS/container egress restrictions; a hostname check alone is not network isolation. Do not change live hardware settings or replace models before measuring memory, thermal and quality limits. Existing integrations outside inference require separate review. Test with `python -m unittest discover -s tests -p test_local_inference_policy.py -v`.

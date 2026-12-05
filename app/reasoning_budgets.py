@@ -55,8 +55,8 @@ def select_budget(entry,job,model):
     return ReasoningBudget(replace(model,output_tokens=output,context_tokens=context),output,duration,True,extension)
 
 
-def verify_reserved_cost(budget,job,messages):
-    if not budget.configured:return
+def verify_reserved_cost(budget,job,messages,*,mandatory=False):
+    if not budget.configured and not mandatory:return
     model=budget.model
     upper=sum(len(m['content'].encode())+16 for m in messages)
     if upper+budget.output_tokens>model.context_tokens:

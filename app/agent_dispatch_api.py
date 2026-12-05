@@ -751,7 +751,10 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
     selection_started=time.perf_counter()
     from .compute_catalog import load_catalog,task_tier,choose
     from .compute_queue_api import providers
+    from .local_inference_policy import china_cloud
     configured=load_catalog();available={p.name for p in providers()}
+    if china_cloud():
+        configured=[x for x in configured if x['location']=='local' or (x['id']==body.preferred_provider and body.data_classification=='CLOUD_PERMITTED' and body.max_cost_usd>0)]
     selected=next((x for x in configured if x['id']==body.preferred_provider),None) if body.preferred_provider else None
     if body.preferred_provider and (selected is None or not selected.get('enabled') or selected['id'] not in available):
         raise HTTPException(422,'Selected provider is unavailable')
