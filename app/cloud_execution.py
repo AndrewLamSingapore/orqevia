@@ -108,9 +108,16 @@ def execute_cloud(job,provider,data,cancelled, *, include_identity=False, expect
         nonlocal selected
         messages=[{'role':'user','content':job['prompt']}]
         budget=select_budget(entry,job,spec)
-        verify_reserved_cost(budget,job,messages)
+        verify_reserved_cost(budget,job,messages,mandatory=china_cloud())
         action.parameters_summary['reasoning_budget']=budget.receipt()
         action.parameters_summary['requested_output_tokens']=budget.output_tokens
+        if china_cloud():
+            action.parameters_summary['selected_provider']=entry['id']
+            action.parameters_summary['selected_model']=entry['model']
+            action.parameters_summary['inference_profile']='china_cloud'
+            action.parameters_summary['authorized_max_cost_usd']=str(job['max_cost_usd'])
+            action.parameters_summary['reserved_cost_usd']=str(job['estimated_cost_usd'])
+            action.parameters_summary['automatic_provider_fallback']=False
         fallback_ids=entry.get('fallback_ids',[])
         if fallback_ids:
             if not isinstance(fallback_ids,list) or len(fallback_ids)>3 or any(not isinstance(x,str) for x in fallback_ids) or len(set(fallback_ids))!=len(fallback_ids) or entry['id'] in fallback_ids:

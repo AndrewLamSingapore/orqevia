@@ -108,3 +108,16 @@ class ChinaCloudProfileTests(unittest.TestCase):
                 self.assertFalse(cloud_stream_allowed("https://api.openai.com/v1/responses","env:OPENAI_API_KEY",model))
                 self.assertFalse(cloud_stream_allowed(entry["endpoint"],entry["secret_ref"],SimpleNamespace(name="other")))
             self.assertFalse(cloud_stream_allowed(entry["endpoint"],entry["secret_ref"],model))
+
+
+    def test_mandatory_cost_check_even_without_optional_budget_config(self):
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from app.reasoning_budgets import ReasoningBudget, verify_reserved_cost
+        from app.provider_runtime import ProviderFailure
+        model = SimpleNamespace(context_tokens=2000, input_usd_million=Decimal("10"), cached_usd_million=None, output_usd_million=Decimal("20"))
+        budget = ReasoningBudget(model, 100, 10, False)
+        messages = [{"role": "user", "content": "中文测试"}]
+        with self.assertRaisesRegex(ProviderFailure, "REASONING_BUDGET_COST_EXCEEDED"):
+            verify_reserved_cost(budget, {"estimated_cost_usd": "0.0001", "max_cost_usd": "0.0001"}, messages, mandatory=True)
+        verify_reserved_cost(budget, {"estimated_cost_usd": "0.01", "max_cost_usd": "0.01"}, messages, mandatory=True)
