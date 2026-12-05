@@ -35,7 +35,8 @@ def china_entry_allowed(entry: dict) -> bool:
     """Admit only explicitly qualified, pinned mainland text routes."""
     from .openai_deepseek_providers import DeepSeekChatProvider
     from .qwen_china_provider import QwenChinaChatProvider
-    adapters={"deepseek_chat":DeepSeekChatProvider,"qwen_china_chat":QwenChinaChatProvider}
+    from .kimi_china_provider import KimiChinaChatProvider
+    adapters={"deepseek_chat":DeepSeekChatProvider,"qwen_china_chat":QwenChinaChatProvider,"kimi_china_chat":KimiChinaChatProvider}
     adapter=adapters.get(entry.get("provider_kind"))
     return (adapter is not None
             and entry.get("enabled") is True

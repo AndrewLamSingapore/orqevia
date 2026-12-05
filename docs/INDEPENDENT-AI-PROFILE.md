@@ -24,3 +24,7 @@ Qwen's direct Beijing shared pay-as-you-go endpoint is supported by the official
 ### Chinese model-policy workspace
 
 The owner-scoped model observation panel has a Chinese/English switch. Policy status distinguishes configured local roles, disabled or prohibited cloud providers and routes needing explicit authorization. Missing policy metadata remains unknown. No credential identifiers or endpoint fields are projected. The view is read-only, not a provider-selection or execution control. China-cloud dispatch also rechecks the catalog binding immediately before transport; blocked health inventory entries do not resolve credentials. Full workspace localization and real provider qualification remain outstanding.
+
+### Kimi mainland candidate
+
+The [official China Chat API](https://platform.kimi.com/docs/api/chat) specifies the pinned mainland endpoint, max_completion_tokens (replacing deprecated max_tokens), streaming usage and cached_tokens. The adapter implements only single-request text inference. It does not claim multi-turn preserved thinking, tool use or coding-plan compatibility. Actual selected model and official price/capability evidence are required before activation. Mock tests validate the request and accounting contract, not real inference or prices. GLM remains pending direct official chat contract verification. No credential or live provider has been activated.
