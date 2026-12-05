@@ -81,11 +81,14 @@ def configured_provider_health():
     Endpoint and credential reference/value are deliberately absent from reports.
     External activation and selection remain explicit configuration decisions.
     """
+    from .local_inference_policy import local_only, china_cloud, china_entry_allowed
     result=[]
     for entry in load_catalog():
         if entry.get('location')!='cloud':continue
         status={'readiness':'DISABLED','provider_health':'UNMEASURED','network_probe_performed':False}
-        if entry.get('enabled'):
+        if entry.get('enabled') and (local_only() or (china_cloud() and not china_entry_allowed(entry))):
+            status={'readiness':'POLICY_BLOCKED','provider_health':'UNMEASURED','network_probe_performed':False}
+        elif entry.get('enabled'):
             try:
                 status=adapter_for(entry).health()
             except Exception:
@@ -185,6 +188,10 @@ def execute_cloud(job,provider,data,cancelled, *, include_identity=False, expect
                 output_tokens=budget.output_tokens,timeout=min(x.timeout_seconds for x in budgets.values()),cancelled=cancelled,max_retries=min(1,int(entry.get('max_retries',1)),job.get('max_retries',1)),circuits=PROVIDER_CIRCUITS))
             action.parameters_summary['fallback_failures']=result['fallback_failures']
             return result
+        if china_cloud():
+            fresh = [x for x in load_catalog() if x['id'] == provider.name]
+            if len(fresh)!=1 or _dispatch_binding(fresh[0])!=_dispatch_binding(entry) or not china_job_allowed(fresh[0],job):
+                raise ProviderFailure('CHINA_CLOUD_CATALOG_CHANGED',pre_execution=True)
         if expected_entry is not None:
             fresh = [x for x in load_catalog() if x['id'] == provider.name]
             if len(fresh) != 1 or fresh[0] != expected_entry:

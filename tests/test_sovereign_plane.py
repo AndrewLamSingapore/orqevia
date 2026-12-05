@@ -294,3 +294,38 @@ def test_owner_removed_shared_https_request_rate_limit():
     # Cross the former per-minute ceiling repeatedly without a fresh identity.
     for _ in range(600):
         assert bridge._admit("same-owner-fixture") is None
+
+
+def test_china_cloud_projection_distinguishes_configuration_from_policy(environment, monkeypatch):
+    _, client = environment
+    from app.qwen_china_provider import QwenChinaChatProvider
+
+    monkeypatch.setenv("ORQEVIA_CHINA_CLOUD", "1")
+    monkeypatch.setenv("ORQEVIA_LOCAL_ONLY", "0")
+    monkeypatch.setenv("ORQEVIA_INDEPENDENT_AI", "1")
+    monkeypatch.setenv("ORQEVIA_INDEPENDENT_MODEL_ALLOWLIST", '["fixture"]')
+    from types import SimpleNamespace
+    fixture_settings = SimpleNamespace(fast_model="fixture", deep_model="fixture", evaluator_model="fixture", embedding_model="fixture")
+    admitted = {
+        "id": "fixture-qwen", "model": "fixture", "tier": "MINI", "location": "cloud",
+        "enabled": True, "qualification_status": "QUALIFIED", "provider_kind": "qwen_china_chat",
+        "endpoint": QwenChinaChatProvider.ENDPOINT, "secret_ref": QwenChinaChatProvider.SECRET_REF,
+        "capabilities": ["text_generation"],
+    }
+    blocked = {**admitted, "id": "foreign", "provider_kind": "chat_completions", "secret_ref": "env:PRIVATE"}
+    with (
+        patch.object(plane, "load_catalog", return_value=[admitted, blocked]),
+        patch.object(plane, "model_runtime_readiness", return_value={}),
+        patch.object(plane, "agent_activity", return_value={}),
+        patch.object(plane.PrimeSettings, "from_env", return_value=fixture_settings),
+    ):
+        response = client.get("/api/osip/v1/status", headers=headers())
+        assert response.status_code == 200
+        value = response.json()["models"]
+        assert value["inference_policy"]["profile"] == "CHINA_CLOUD"
+        assert value["inference_policy"]["grants_execution_authority"] is False
+        assert value["entries"][0]["policy_status"] == "EXPLICIT_AUTHORIZATION_REQUIRED"
+        assert value["entries"][1]["policy_status"] == "POLICY_BLOCKED"
+        assert "DASHSCOPE_API_KEY" not in response.text
+        monkeypatch.setenv("ORQEVIA_LOCAL_ONLY", "1")
+        assert client.get("/api/osip/v1/status", headers=headers()).json()["models"]["entries"][0]["policy_status"] == "POLICY_BLOCKED"
