@@ -9,7 +9,9 @@
       "secret_ref": "env:OPENAI_API_KEY",
       "enabled": false,
       "qualification_status": "UNVERIFIED",
-      "capabilities": ["text_generation"],
+      "capabilities": [
+        "text_generation"
+      ],
       "model": null,
       "context_tokens": null,
       "output_tokens": null,
@@ -25,7 +27,63 @@
       "secret_ref": "env:DEEPSEEK_API_KEY",
       "enabled": false,
       "qualification_status": "UNVERIFIED",
-      "capabilities": ["text_generation"],
+      "capabilities": [
+        "text_generation"
+      ],
+      "model": null,
+      "context_tokens": null,
+      "output_tokens": null,
+      "input_usd_million": null,
+      "output_usd_million": null,
+      "cached_usd_million": null,
+      "rate_evidence": null,
+      "capability_evidence": null
+    },
+    "qwen_china_chat": {
+      "provider_kind": "qwen_china_chat",
+      "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "secret_ref": "env:DASHSCOPE_API_KEY",
+      "enabled": false,
+      "qualification_status": "UNVERIFIED",
+      "capabilities": [
+        "text_generation"
+      ],
+      "model": null,
+      "context_tokens": null,
+      "output_tokens": null,
+      "input_usd_million": null,
+      "output_usd_million": null,
+      "cached_usd_million": null,
+      "rate_evidence": null,
+      "capability_evidence": null
+    },
+    "kimi_china_chat": {
+      "provider_kind": "kimi_china_chat",
+      "endpoint": "https://api.moonshot.cn/v1/chat/completions",
+      "secret_ref": "env:MOONSHOT_API_KEY",
+      "enabled": false,
+      "qualification_status": "UNVERIFIED",
+      "capabilities": [
+        "text_generation"
+      ],
+      "model": null,
+      "context_tokens": null,
+      "output_tokens": null,
+      "input_usd_million": null,
+      "output_usd_million": null,
+      "cached_usd_million": null,
+      "rate_evidence": null,
+      "capability_evidence": null
+    },
+    "glm_china_chat": {
+      "provider_kind": "glm_china_chat",
+      "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+      "secret_ref": "env:ZHIPUAI_API_KEY",
+      "enabled": false,
+      "qualification_status": "UNVERIFIED",
+      "capabilities": [
+        "text_generation"
+      ],
       "model": null,
       "context_tokens": null,
       "output_tokens": null,

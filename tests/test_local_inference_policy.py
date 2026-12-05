@@ -121,3 +121,29 @@ class ChinaCloudProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderFailure, "REASONING_BUDGET_COST_EXCEEDED"):
             verify_reserved_cost(budget, {"estimated_cost_usd": "0.0001", "max_cost_usd": "0.0001"}, messages, mandatory=True)
         verify_reserved_cost(budget, {"estimated_cost_usd": "0.01", "max_cost_usd": "0.01"}, messages, mandatory=True)
+
+class ChinaActivationTemplateTests(unittest.TestCase):
+    def test_four_exact_bindings_remain_unqualified_and_disabled(self):
+        import json
+        from pathlib import Path
+        from app.openai_deepseek_providers import DeepSeekChatProvider
+        from app.qwen_china_provider import QwenChinaChatProvider
+        from app.kimi_china_provider import KimiChinaChatProvider
+        from app.glm_china_provider import GLMChinaChatProvider
+        template = json.loads((Path(__file__).resolve().parents[1] / "config/provider-gateway.activation-template.json").read_text(encoding="utf-8"))
+        self.assertEqual(template["status"], "PREPARATION_ONLY_NOT_ACTIVATED")
+        self.assertEqual(template["models"], [])
+        routes = {"deepseek_chat": DeepSeekChatProvider, "qwen_china_chat": QwenChinaChatProvider,
+                  "kimi_china_chat": KimiChinaChatProvider, "glm_china_chat": GLMChinaChatProvider}
+        for kind, adapter in routes.items():
+            with self.subTest(kind=kind):
+                entry = template["activation_templates"][kind]
+                self.assertEqual(entry["provider_kind"], kind)
+                self.assertEqual(entry["endpoint"], adapter.ENDPOINT)
+                self.assertEqual(entry["secret_ref"], adapter.SECRET_REF)
+                self.assertIs(entry["enabled"], False)
+                self.assertEqual(entry["qualification_status"], "UNVERIFIED")
+                self.assertEqual(entry["capabilities"], ["text_generation"])
+                for field in ("model", "context_tokens", "output_tokens", "input_usd_million", "output_usd_million", "cached_usd_million", "rate_evidence", "capability_evidence"):
+                    self.assertIsNone(entry[field], field)
+                self.assertFalse(china_entry_allowed({**entry, "location": "cloud"}))
