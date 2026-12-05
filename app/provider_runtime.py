@@ -157,9 +157,9 @@ class ChatCompletionProvider:
         return False
 
     async def stream(self, model, messages, output_tokens):
-        from .local_inference_policy import local_only
-        if local_only():
-            raise ProviderFailure('LOCAL_ONLY_POLICY', pre_execution=True)
+        from .local_inference_policy import local_only, cloud_stream_allowed
+        if not cloud_stream_allowed(self.endpoint, self.secret_ref, model):
+            raise ProviderFailure('LOCAL_ONLY_POLICY' if local_only() else 'CHINA_CLOUD_ADMISSION_DENIED', pre_execution=True)
         try:key=self.resolve(self.secret_ref)
         except Exception:raise ProviderFailure('CREDENTIAL_UNAVAILABLE',pre_execution=True) from None
         if not isinstance(key,str) or not key or '\r' in key or '\n' in key:

@@ -71,17 +71,18 @@ def providers() -> list[Provider]:
         if model and not any(p.model==model for p in result):
             result.append(Provider(f"ollama-{role}","local",model,local_ram,local_vram,
                                    _int("OLLAMA_NUM_PARALLEL",2) or 1))
-    from .local_inference_policy import local_only
+    from .local_inference_policy import local_only, china_cloud, china_entry_allowed
     if local_only():
         return result
     from .compute_catalog import load_catalog,model_spec
     for entry in load_catalog():
         if not entry.get('enabled') or entry['location']!='cloud':continue
+        if china_cloud() and not china_entry_allowed(entry):continue
         spec=model_spec(entry)
         # Unpriced external calls cannot enter automatic budgeted execution.
         if spec.input_usd_million is None or spec.output_usd_million is None:continue
         result.append(Provider(entry['id'],'cloud',entry['model'],0,0,int(entry.get('concurrency',1)),float(spec.input_usd_million),float(spec.output_usd_million),spec.output_tokens,
-                               explicit_selection_required=entry.get('provider_kind')=='huggingface'))
+                               explicit_selection_required=china_cloud() or entry.get('provider_kind')=='huggingface'))
     return result
 
 
@@ -381,9 +382,9 @@ class SubmitHFQA(BaseModel):
 @router.post('/hf/qa')
 def submit_hf_qa(body: SubmitHFQA, authorization: str | None = Header(None)):
     authorize(authorization)
-    from .local_inference_policy import local_only
-    if local_only():
-        raise HTTPException(410, 'External inference retired in local-only profile')
+    from .local_inference_policy import local_only, china_cloud
+    if local_only() or china_cloud():
+        raise HTTPException(410, 'Hugging Face inference disabled in independent profiles')
     from .hf_qa_server import execute_governed_qa, execute_governed_router_qa
     from .provider_runtime import ProviderFailure
     try:
@@ -398,9 +399,11 @@ def submit_hf_qa(body: SubmitHFQA, authorization: str | None = Header(None)):
 @router.post("/jobs",status_code=202)
 def submit_job(body: SubmitJob,authorization: str|None=Header(None)):
     authorize(authorization)
-    from .local_inference_policy import local_only
+    from .local_inference_policy import local_only, china_cloud
     if local_only() and (body.allow_cloud or body.external_execution):
         raise HTTPException(422, 'Local-only inference excludes external execution')
+    if china_cloud() and (body.external_execution or (body.allow_cloud and (not body.preferred_provider or body.data_classification!='CLOUD_PERMITTED' or not body.max_cost_usd>0))):
+        raise HTTPException(422, 'China cloud requires explicit provider, disclosure and positive cost authorization')
     if open_access.enabled():
         try:
             row = queue.submit(**body.model_dump())

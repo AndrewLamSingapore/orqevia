@@ -88,7 +88,7 @@ def configured_provider_health():
 
 
 def execute_cloud(job,provider,data,cancelled, *, include_identity=False, expected_entry=None):
-    from .local_inference_policy import local_only
+    from .local_inference_policy import local_only, china_cloud, china_job_allowed, china_admission
     if local_only():
         raise ProviderFailure('LOCAL_ONLY_POLICY', pre_execution=True)
     if not classify_for_cloud(job.get('data_classification','LOCAL_ONLY'),job['prompt']):raise ProviderFailure('DATA_LOCALITY')
@@ -96,6 +96,8 @@ def execute_cloud(job,provider,data,cancelled, *, include_identity=False, expect
     entries=[x for x in catalog if x['id']==provider.name and x.get('enabled')]
     if not entries:raise ProviderFailure('PROVIDER_UNAVAILABLE')
     entry=entries[0]
+    if china_cloud() and not china_job_allowed(entry,job):
+        raise ProviderFailure('CHINA_CLOUD_ADMISSION_DENIED', pre_execution=True)
     require_text_admission(entry,job)
     if expected_entry is not None and entry != expected_entry:
         raise ProviderFailure('QA_CATALOG_CHANGED', pre_execution=True)
@@ -177,7 +179,8 @@ def execute_cloud(job,provider,data,cancelled, *, include_identity=False, expect
         return asyncio.run(complete(adapter,budget.model,messages,output_tokens=budget.output_tokens,timeout=budget.timeout_seconds,cancelled=cancelled,max_retries=min(1,int(entry.get('max_retries',1)),job.get('max_retries',1)),circuits=PROVIDER_CIRCUITS))
     try:
         action=ActionRecord(job['id'],job['agent'],'inference.run',provider.name,classification=job.get('classification','R0'),model_backend=spec.name,execution_location='cloud')
-        answer=DirectExecutor(action_ledger()).execute(action,operation)
+        with china_admission(entry, job):
+            answer=DirectExecutor(action_ledger()).execute(action,operation)
         usage=answer['usage']
         # Preserve the JobQueue.finish wire contract. Attribution is recorded in
         # the task/agent-bound ledger below, rather than extra queue kwargs.

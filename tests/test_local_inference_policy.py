@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from app.local_inference_policy import independent_ai, local_only, validate_local_runtime
+from app.local_inference_policy import independent_ai, local_only, validate_local_runtime, china_cloud, china_entry_allowed, china_job_allowed, china_admission, cloud_stream_allowed
 
 
 class LocalInferencePolicyTests(unittest.TestCase):
@@ -75,3 +75,36 @@ class IndependentAIProfileTests(unittest.IsolatedAsyncioTestCase):
             for adapter in adapters:
                 with self.subTest(adapter=type(adapter).__name__), self.assertRaisesRegex(ProviderFailure, "LOCAL_ONLY_POLICY"):
                     await anext(adapter.stream(None, [], 1))
+
+
+class ChinaCloudProfileTests(unittest.TestCase):
+    def test_explicit_modes_and_offline_precedence(self):
+        with patch.dict("os.environ", {"ORQEVIA_INDEPENDENT_AI": "1", "ORQEVIA_CHINA_CLOUD": "1", "ORQEVIA_LOCAL_ONLY": "0"}):
+            self.assertTrue(independent_ai())
+            self.assertTrue(china_cloud())
+            self.assertFalse(local_only())
+        with patch.dict("os.environ", {"ORQEVIA_CHINA_CLOUD": "1", "ORQEVIA_LOCAL_ONLY": "1"}):
+            self.assertFalse(china_cloud())
+            self.assertTrue(local_only())
+        with patch.dict("os.environ", {"ORQEVIA_CHINA_CLOUD": "invalid", "ORQEVIA_LOCAL_ONLY": "0"}):
+            self.assertFalse(china_cloud())
+            self.assertTrue(local_only())
+
+    def test_qualified_direct_route_and_explicit_budget(self):
+        from types import SimpleNamespace
+        entry = {"id": "direct-cn", "enabled": True, "qualification_status": "QUALIFIED", "location": "cloud", "provider_kind": "deepseek_chat", "endpoint": "https://api.deepseek.com/chat/completions", "secret_ref": "env:DEEPSEEK_API_KEY", "capabilities": ["text_generation"], "model": "fixture-model"}
+        job = {"allow_cloud": True, "data_classification": "CLOUD_PERMITTED", "preferred_provider": "direct-cn", "estimated_cost_usd": 0.01, "max_cost_usd": 0.02}
+        self.assertTrue(china_entry_allowed(entry))
+        self.assertTrue(china_job_allowed(entry, job))
+        for override in ({"provider_kind":"huggingface"}, {"endpoint":"https://api.openai.com/v1/responses"}, {"qualification_status":"UNQUALIFIED"}, {"fallback_ids":["foreign"]}):
+            self.assertFalse(china_entry_allowed({**entry, **override}))
+        for override in ({"allow_cloud":False}, {"data_classification":"SENSITIVE"}, {"preferred_provider":None}, {"max_cost_usd":0}, {"estimated_cost_usd":float("nan")}):
+            self.assertFalse(china_job_allowed(entry, {**job, **override}))
+        with patch.dict("os.environ", {"ORQEVIA_INDEPENDENT_AI":"1", "ORQEVIA_CHINA_CLOUD":"1", "ORQEVIA_LOCAL_ONLY":"0"}):
+            model = SimpleNamespace(name="fixture-model")
+            self.assertFalse(cloud_stream_allowed(entry["endpoint"],entry["secret_ref"],model))
+            with china_admission(entry,job):
+                self.assertTrue(cloud_stream_allowed(entry["endpoint"],entry["secret_ref"],model))
+                self.assertFalse(cloud_stream_allowed("https://api.openai.com/v1/responses","env:OPENAI_API_KEY",model))
+                self.assertFalse(cloud_stream_allowed(entry["endpoint"],entry["secret_ref"],SimpleNamespace(name="other")))
+            self.assertFalse(cloud_stream_allowed(entry["endpoint"],entry["secret_ref"],model))
