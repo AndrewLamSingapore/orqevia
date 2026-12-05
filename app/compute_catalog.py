@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from .provider_runtime import ModelSpec,HuggingFaceProvider
 from .openai_deepseek_providers import OpenAIResponsesProvider,DeepSeekChatProvider
+from .qwen_china_provider import QwenChinaChatProvider
 from .tier_router import Tier, classify_for_cloud, CLASSIFICATIONS
 
 
@@ -63,9 +64,11 @@ def load_catalog(path=None):
         if item.get('enabled') and (not item.get('model') or not item.get('endpoint')):raise ValueError('Enabled model lacks endpoint/model')
         if item['location']=='cloud' and item.get('enabled') and not (item.get('secret_ref','').startswith('env:') or item.get('secret_ref')=='file:HF_TOKEN'):raise ValueError('Cloud secret reference unavailable')
         kind=item.get('provider_kind','chat_completions')
-        if kind not in ('chat_completions','huggingface','openai_responses','deepseek_chat'):raise ValueError('Unknown provider kind')
-        if kind in ('openai_responses','deepseek_chat'):
-            adapter=OpenAIResponsesProvider if kind=='openai_responses' else DeepSeekChatProvider
+        if kind not in ('chat_completions','huggingface','openai_responses','deepseek_chat','qwen_china_chat'):raise ValueError('Unknown provider kind')
+        if item.get('secret_ref')==QwenChinaChatProvider.SECRET_REF and kind!='qwen_china_chat':
+            raise ValueError('Qwen credential cannot be routed to another provider')
+        if kind in ('openai_responses','deepseek_chat','qwen_china_chat'):
+            adapter={'openai_responses':OpenAIResponsesProvider,'deepseek_chat':DeepSeekChatProvider,'qwen_china_chat':QwenChinaChatProvider}[kind]
             if item['location']!='cloud' or item.get('endpoint')!=adapter.ENDPOINT or item.get('secret_ref')!=adapter.SECRET_REF:
                 raise ValueError('Provider endpoint and isolated credential reference must be pinned')
             if item.get('capabilities')!=['text_generation']:
@@ -75,7 +78,7 @@ def load_catalog(path=None):
                 if any(item.get(field) is None for field in ('input_usd_million','output_usd_million')):
                     raise ValueError('Enabled provider requires explicit verified price limits')
                 model_spec(item)
-                domains={'developers.openai.com','platform.openai.com'} if kind=='openai_responses' else {'api-docs.deepseek.com'}
+                domains={'openai_responses':{'developers.openai.com','platform.openai.com'},'deepseek_chat':{'api-docs.deepseek.com'},'qwen_china_chat':{'help.aliyun.com'}}[kind]
                 for field in ('rate_evidence','capability_evidence'):
                     evidence=item.get(field)
                     if not isinstance(evidence,dict) or set(evidence)!={'source_url','verified_at'}:

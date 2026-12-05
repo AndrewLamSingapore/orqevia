@@ -190,3 +190,45 @@ def test_usage_route_requires_existing_auth_and_never_probes_providers(tmp_path,
     assert response.status_code==200 and len(response.json()['agents'])==21
     assert not (tmp_path/'compute-ledger.db').exists()
     assert 'fixture-owner' not in response.text and response.json()['provider_probe_performed'] is False
+
+
+def test_qwen_china_mock_wire_and_explicit_admission(tmp_path,monkeypatch):
+    from app.qwen_china_provider import QwenChinaChatProvider
+    from app.local_inference_policy import china_admission, china_job_allowed
+    entry={**configured_entry(DeepSeekChatProvider),'provider_kind':'qwen_china_chat',
+           'endpoint':QwenChinaChatProvider.ENDPOINT,'secret_ref':QwenChinaChatProvider.SECRET_REF}
+    for field in ('rate_evidence','capability_evidence'):
+        entry[field]={'source_url':'https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions','verified_at':'2026-12-05T00:00:00Z'}
+    path=tmp_path/'catalog.json'
+    path.write_text(json.dumps({'models':[entry]}));assert load_catalog(path)==[entry]
+    assert isinstance(adapter_for(entry),QwenChinaChatProvider)
+    for altered in ({'endpoint':'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions'},{'secret_ref':'env:OPENAI_API_KEY'},{'provider_kind':'chat_completions'},{'qualification_status':'UNVERIFIED'}):
+        path.write_text(json.dumps({'models':[{**entry,**altered}]}))
+        with pytest.raises(ValueError):load_catalog(path)
+    job={'allow_cloud':True,'data_classification':'CLOUD_PERMITTED','preferred_provider':entry['id'],'estimated_cost_usd':'0.01','max_cost_usd':'0.02'}
+    monkeypatch.setenv('ORQEVIA_CHINA_CLOUD','1')
+    monkeypatch.setenv('ORQEVIA_LOCAL_ONLY','0')
+    monkeypatch.setenv('ORQEVIA_INDEPENDENT_AI','1')
+    assert china_job_allowed(entry,job)
+    assert not china_job_allowed(entry,{**job,'preferred_provider':'other'})
+    assert not china_job_allowed({**entry,'fallback_ids':['other']},job)
+    calls=[];secrets=[]
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(200,text=sse({'choices':[{'index':0,'delta':{'content':'中文测试'},'finish_reason':None}]},{'choices':[{'index':0,'delta':{},'finish_reason':'stop'}]},{'choices':[],'usage':{'prompt_tokens':10,'completion_tokens':2}},done=True))
+    p=QwenChinaChatProvider(secret_resolver=lambda ref:secrets.append(ref) or 'fixture-only',transport=httpx.MockTransport(handler))
+    with pytest.raises(ProviderFailure,match='CHINA_CLOUD_ADMISSION_DENIED'):
+        asyncio.run(complete(p,MODEL,[],output_tokens=16,max_retries=0))
+    assert not calls and not secrets
+    with china_admission(entry,job):
+        result=asyncio.run(complete(p,MODEL,[{'role':'user','content':'公开测试'}],output_tokens=16,max_retries=0))
+    assert result['text']=='中文测试'
+    assert result['usage']==Usage(10,2,0)
+    assert secrets==[QwenChinaChatProvider.SECRET_REF]
+    assert len(calls)==1 and str(calls[0].url)==QwenChinaChatProvider.ENDPOINT
+    body=json.loads(calls[0].content);assert body['max_tokens']==16 and body['stream_options']=={'include_usage':True}
+    assert 'store' not in body and 'max_completion_tokens' not in body
+    monkeypatch.setenv('ORQEVIA_LOCAL_ONLY','1')
+    with pytest.raises(ProviderFailure,match='LOCAL_ONLY_POLICY'):
+        asyncio.run(complete(p,MODEL,[],output_tokens=16,max_retries=0))
+    assert len(calls)==1 and len(secrets)==1

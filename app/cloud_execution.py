@@ -15,6 +15,7 @@ from .reasoning_budgets import select_budget,verify_reserved_cost
 from .hf_admission import require_hf_admission,require_hf_fallback_policy
 from .provider_circuit import ProviderCircuits
 from .openai_deepseek_providers import OpenAIResponsesProvider,DeepSeekChatProvider
+from .qwen_china_provider import QwenChinaChatProvider
 
 PROVIDER_CIRCUITS=ProviderCircuits()
 
@@ -35,6 +36,12 @@ def adapter_for(entry):
         return OpenAIResponsesProvider(entry['secret_ref'],secret_resolver=resolve_secret)
     if entry.get('provider_kind')=='deepseek_chat':
         return DeepSeekChatProvider(entry['secret_ref'],secret_resolver=resolve_secret)
+    if entry.get('provider_kind')=='qwen_china_chat':
+        if entry.get('endpoint')!=QwenChinaChatProvider.ENDPOINT:
+            raise ProviderFailure('QWEN_ENDPOINT_SCOPE_DENIED',pre_execution=True)
+        return QwenChinaChatProvider(entry['secret_ref'],secret_resolver=resolve_secret)
+    if entry.get('secret_ref')==QwenChinaChatProvider.SECRET_REF:
+        raise ProviderFailure('QWEN_CREDENTIAL_SCOPE_DENIED',pre_execution=True)
     if entry.get('provider_kind')=='huggingface':
         return HuggingFaceProvider(entry['secret_ref'],secret_resolver=resolve_secret)
     # A HF credential must never reach an unrelated host, even if a malformed
@@ -45,7 +52,7 @@ def adapter_for(entry):
 
 
 def require_text_admission(entry,job):
-    if entry.get('provider_kind') in {'openai_responses','deepseek_chat'} and (
+    if entry.get('provider_kind') in {'openai_responses','deepseek_chat','qwen_china_chat'} and (
         job.get('response_format','text')!='text' or job.get('model_role')=='embedding'
     ):
         raise ProviderFailure('UNSUPPORTED_CAPABILITY',pre_execution=True)
