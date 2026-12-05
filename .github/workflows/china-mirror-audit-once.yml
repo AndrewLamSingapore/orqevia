@@ -1,0 +1,56 @@
+name: One-time public China mirror parity audit
+on:
+  push:
+    branches: [audit/china-mirror-parity-20261205]
+permissions:
+  contents: read
+jobs:
+  public-refs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare anonymous Git refs without credentials
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures, json, subprocess
+          owner = "AndrewLamSingapore"
+          repos = ("orqevia", "AndrewLamSingapore", "authority-engine", "velyqua", "velyqua-website", "maxwell-operations-toolkit", "the-portal", "living-worlds", "sky-tablet", "lam-flask-portfolio")
+          hosts = ("github.com", "gitee.com", "atomgit.com")
+          def read_refs(host, repo):
+              url = f"https://{host}/{owner}/{repo}.git"
+              try:
+                  result = subprocess.run(["git", "-c", "credential.helper=", "-c", "http.followRedirects=false", "ls-remote", "--refs", "--heads", "--tags", url], capture_output=True, text=True, timeout=25)
+                  if result.returncode:
+                      return None, "GIT_READ_FAILED"
+                  refs = {}
+                  for line in result.stdout.splitlines():
+                      sha, ref = line.split("\t")
+                      refs[ref] = sha
+                  if "refs/heads/main" not in refs:
+                      return None, "MAIN_NOT_FOUND"
+                  return refs, "READ_OK"
+              except (subprocess.TimeoutExpired, OSError, ValueError):
+                  return None, "READ_UNAVAILABLE"
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+              futures = {(h,r): pool.submit(read_refs,h,r) for r in repos for h in hosts}
+              results = {k:f.result() for k,f in futures.items()}
+          passed = 0
+          for repo in repos:
+              source, status = results[("github.com",repo)]
+              for host in hosts[1:]:
+                  mirror, state = results[(host,repo)]
+                  row = {"repository":repo,"forge":host,"github_status":status,"mirror_status":state}
+                  if source is not None and mirror is not None:
+                      main = source["refs/heads/main"] == mirror["refs/heads/main"]
+                      tags = {k:v for k,v in source.items() if k.startswith("refs/tags/")} == {k:v for k,v in mirror.items() if k.startswith("refs/tags/")}
+                      row.update(github_main=source["refs/heads/main"],mirror_main=mirror["refs/heads/main"],main_matches=main,tags_match=tags,all_refs_match=source==mirror,source_ref_count=len(source),mirror_ref_count=len(mirror))
+                      passed += int(main and tags)
+                  print("MIRROR_AUDIT "+json.dumps(row,sort_keys=True))
+          print(f"Main and tag parity: {passed}/20")
+          if passed != 20:
+              raise SystemExit(1)
+          PY
