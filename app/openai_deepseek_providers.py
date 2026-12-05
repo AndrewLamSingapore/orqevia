@@ -81,8 +81,10 @@ class DeepSeekChatProvider(ChatCompletionProvider):
 
     def request_body(self, model, messages, output_tokens):
         # The provider documents max_tokens; OpenAI-only store/max_completion_tokens
-        # are deliberately absent. No tools or unsupported response modes are sent.
+        # are deliberately absent. Explicit non-thinking mode prevents reasoning
+        # from consuming bounded standard text output. No tools are enabled.
         return {'model': model.name, 'messages': messages, 'stream': True,
+                'thinking': {'type': 'disabled'},
                 'stream_options': {'include_usage': True}, 'max_tokens': output_tokens}
 
     def normalize_stream_item(self, item):

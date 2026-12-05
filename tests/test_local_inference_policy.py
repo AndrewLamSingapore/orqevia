@@ -147,3 +147,20 @@ class ChinaActivationTemplateTests(unittest.TestCase):
                 for field in ("model", "context_tokens", "output_tokens", "input_usd_million", "output_usd_million", "cached_usd_million", "rate_evidence", "capability_evidence"):
                     self.assertIsNone(entry[field], field)
                 self.assertFalse(china_entry_allowed({**entry, "location": "cloud"}))
+
+
+class DeepSeekBoundedTextRequestTests(unittest.TestCase):
+    def test_explicit_non_thinking_and_exact_output_cap(self):
+        from types import SimpleNamespace
+        from app.openai_deepseek_providers import DeepSeekChatProvider
+        def forbidden_secret(_):
+            raise AssertionError('request construction must not resolve credentials')
+        adapter = DeepSeekChatProvider(secret_resolver=forbidden_secret)
+        messages = [{'role': 'user', 'content': '中文 synthetic test'}]
+        for limit in (1, 16, 128):
+            with self.subTest(limit=limit):
+                self.assertEqual(adapter.request_body(SimpleNamespace(name='deepseek-flash'), messages, limit), {
+                    'model': 'deepseek-flash', 'messages': messages, 'stream': True,
+                    'thinking': {'type': 'disabled'},
+                    'stream_options': {'include_usage': True}, 'max_tokens': limit,
+                })
