@@ -11,15 +11,15 @@ Verify model publisher, base lineage, license, digest and offline availability; 
 ## Acceptance
 Run python -m unittest discover -s tests -p test_local_inference_policy.py -v. Verify the independent profile rejects missing/unapproved local names, forces local-only, blocks direct cloud streams before secret lookup, and runs the existing offline execution lab with no model/account. Audit all other network paths and actual deployed configuration before claiming full independence. Preserve historical provider code and receipts for compatibility and recovery until dependency review justifies retirement. Vercel/GitHub, cloud hosting, silicon and software supply-chain independence are separate goals. No production change or 10/10 claim.
 
-## China cloud opt-in (source candidate)
+## China cloud opt-in (implemented source; live qualification pending)
 
-Set ORQEVIA_CHINA_CLOUD=1 with ORQEVIA_LOCAL_ONLY=0. The independent model allowlist and local endpoint validation still apply. Set ORQEVIA_LOCAL_ONLY=1 to force offline operation. Invalid switches fail closed. The first permitted cloud route is the existing pinned DeepSeek text adapter, only with a qualified enabled catalog entry, explicit provider selection, CLOUD_PERMITTED classification, and positive reserved cost within the authorized ceiling. Queue and dispatch selection exclude other cloud routes; the generic frontier and HF QA paths are disabled in this profile. Shared cloud streams require a scoped governed admission. No implicit provider fallback; an unavailable cloud request fails transparently, and deterministic/local tasks remain available separately. Qwen cloud, Kimi and GLM require their own reviewed adapters, official endpoints, price and capability evidence. No provider activated, credential obtained, paid call or mainland deployment verified. Existing catalog and data locality checks remain in force; network-wide egress and full bypass testing remain release gates.
+Set ORQEVIA_CHINA_CLOUD=1 with ORQEVIA_LOCAL_ONLY=0. The independent model allowlist and local endpoint validation still apply. Set ORQEVIA_LOCAL_ONLY=1 to force offline operation. Invalid switches fail closed. The four implemented pinned mainland text adapters are DeepSeek, Qwen, Kimi and GLM, each requiring a qualified enabled catalog entry, explicit provider selection, CLOUD_PERMITTED classification, and positive reserved cost within the authorized ceiling. Queue and dispatch selection exclude cloud routes outside this explicit four-adapter allowlist; the generic frontier and HF QA paths are disabled in this profile. Shared cloud streams require a scoped governed admission. No implicit provider fallback; an unavailable cloud request fails transparently, and deterministic/local tasks remain available separately. Each route requires separate official endpoint, price and capability evidence and live qualification. No provider activated, credential obtained, paid call or mainland deployment verified. Existing catalog and data locality checks remain in force; network-wide egress and full bypass testing remain release gates.
 
 China cloud applies the conservative context and cost check even without optional task-budget configuration. The action receipt records selected provider/model, authorized ceiling and reservation. No automatic provider fallback. Estimates are not actual charges; actual provider usage must be reconciled separately.
 
 ## Qwen China mainland adapter — source candidate
 
-Qwen's direct Beijing shared pay-as-you-go endpoint is supported by the official [endpoint overview](https://help.aliyun.com/zh/model-studio/base-url) and [Chat API contract](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions/). The fixed adapter uses the documented chat format, no OpenAI SDK or American endpoint. Workspace-specific Beijing endpoints are recommended by the provider but require a separate reviewed binding. An explicitly enabled QUALIFIED catalog entry must supply actual selected model, dated official capability and price evidence, context/output bounds, and isolated DASHSCOPE_API_KEY. No automatic fallback or implicit paid usage. Mock wire tests do not certify real provider availability, current price, model quality or credentials. Kimi and GLM remain unimplemented candidates.
+Qwen's direct Beijing shared pay-as-you-go endpoint is supported by the official [endpoint overview](https://help.aliyun.com/zh/model-studio/base-url) and [Chat API contract](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions/). The fixed adapter uses the documented chat format, no OpenAI SDK or American endpoint. Workspace-specific Beijing endpoints are recommended by the provider but require a separate reviewed binding. An explicitly enabled QUALIFIED catalog entry must supply actual selected model, dated official capability and price evidence, context/output bounds, and isolated DASHSCOPE_API_KEY. No automatic fallback or implicit paid usage. Mock wire tests do not certify real provider availability, current price, model quality or credentials. Kimi and GLM also have separate implemented source adapters; see below.
 
 ### Chinese model-policy workspace
 
@@ -32,3 +32,19 @@ The [official China Chat API](https://platform.kimi.com/docs/api/chat) specifies
 ### GLM mainland candidate
 
 The [official chat-completions contract](https://docs.bigmodel.cn/api-reference/模型-api/对话补全) documents the mainland BigModel endpoint, SSE termination, max_tokens and final usage. Use only an explicitly qualified text model with operator-reviewed current price and capability evidence and a separate ZHIPUAI_API_KEY reference. No automatic provider fallback. Mock tests exercise the pinned endpoint and token usage; they are not proof of live inference, real charges, model quality or mainland carrier reachability.
+
+
+## Live qualification boundary — 5 December 2026
+
+Source policy and adapter files were inspected at main revision `d155565e9efee6f636e84439e30b392d23bccab4`. All four direct text endpoints are represented in the exact admission allowlist. Official endpoint documentation was rechecked; this is a documentation observation, not authenticated connectivity or a provider SLA.
+
+| Route | Pinned chat endpoint | Official reference |
+| --- | --- | --- |
+| DeepSeek | `https://api.deepseek.com/chat/completions` | [API docs and pricing](https://api-docs.deepseek.com/quick_start/pricing/) |
+| Qwen | `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions` | [Beijing regional access](https://www.alibabacloud.com/help/en/model-studio/regions/) |
+| Kimi | `https://api.moonshot.cn/v1/chat/completions` | [China chat API](https://platform.kimi.com/docs/api/chat) |
+| GLM | `https://open.bigmodel.cn/api/paas/v4/chat/completions` | [Chat API](https://docs.bigmodel.cn/api-reference/模型-api/对话补全) |
+
+Alibaba recommends a workspace-specific Beijing domain for production; the existing shared mainland domain remains documented. Do not substitute arbitrary endpoint strings or relax the exact admission binding. A workspace endpoint needs a separately reviewed binding. No model IDs, price assumptions or credentials are added by this documentation.
+
+Before any live qualification: verify account eligibility, model and region, data handling and current pricing; obtain an explicit positive spending ceiling; run only synthetic non-sensitive prompts through the existing governed route; compare actual token charges, failure and retry behavior, Chinese/English accuracy and latency. Keep strict offline precedence, no fallback and no live configuration changes until acceptance. Host/carrier acceptance and provider accounts remain separate release gates.
