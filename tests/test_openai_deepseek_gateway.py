@@ -276,3 +276,44 @@ def test_kimi_mainland_mock_contract_and_cached_usage(tmp_path,monkeypatch):
     assert len(calls)==1 and len(secrets)==1
     with pytest.raises(ProviderFailure,match='INVALID_USAGE'):
         p.normalize_stream_item({'usage':{'cached_tokens':4,'prompt_tokens_details':{'cached_tokens':3}}})
+
+
+def test_glm_mainland_mock_contract_and_cached_usage(tmp_path,monkeypatch):
+    from app.glm_china_provider import GLMChinaChatProvider
+    from app.local_inference_policy import china_admission,china_job_allowed
+    entry={**configured_entry(DeepSeekChatProvider),'provider_kind':'glm_china_chat',
+           'endpoint':GLMChinaChatProvider.ENDPOINT,'secret_ref':GLMChinaChatProvider.SECRET_REF}
+    for field in ('rate_evidence','capability_evidence'):
+        entry[field]={'source_url':'https://docs.bigmodel.cn/api-reference/model-api/chat','verified_at':'2026-12-05T00:00:00Z'}
+    path=tmp_path/'catalog.json'
+    path.write_text(json.dumps({'models':[entry]}));assert load_catalog(path)==[entry]
+    assert isinstance(adapter_for(entry),GLMChinaChatProvider)
+    for altered in ({'endpoint':'https://api.z.ai/api/paas/v4/chat/completions'},{'secret_ref':'env:OPENAI_API_KEY'},{'provider_kind':'chat_completions'},{'qualification_status':'UNVERIFIED'}):
+        path.write_text(json.dumps({'models':[{**entry,**altered}]}))
+        with pytest.raises(ValueError):load_catalog(path)
+    monkeypatch.setenv('ORQEVIA_CHINA_CLOUD','1')
+    monkeypatch.setenv('ORQEVIA_LOCAL_ONLY','0')
+    monkeypatch.setenv('ORQEVIA_INDEPENDENT_AI','1')
+    job={'allow_cloud':True,'data_classification':'CLOUD_PERMITTED','preferred_provider':entry['id'],'estimated_cost_usd':'0.01','max_cost_usd':'0.02'}
+    assert china_job_allowed(entry,job)
+    assert not china_job_allowed(entry,{**job,'preferred_provider':'other'})
+    assert not china_job_allowed({**entry,'fallback_ids':['other']},job)
+    calls=[];secrets=[]
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(200,text=sse({'choices':[{'index':0,'delta':{'content':'中文回答'},'finish_reason':None}]},{'choices':[{'index':0,'delta':{},'finish_reason':'stop'}],'usage':{'prompt_tokens':10,'completion_tokens':2,'prompt_tokens_details':{'cached_tokens':4}}},done=True))
+    p=GLMChinaChatProvider(secret_resolver=lambda ref:secrets.append(ref) or 'fixture-only',transport=httpx.MockTransport(handler))
+    with pytest.raises(ProviderFailure,match='CHINA_CLOUD_ADMISSION_DENIED'):
+        asyncio.run(complete(p,MODEL,[],output_tokens=16,max_retries=0))
+    assert not calls and not secrets
+    with china_admission(entry,job):
+        result=asyncio.run(complete(p,MODEL,[{'role':'user','content':'公开测试'}],output_tokens=16,max_retries=0))
+    assert result['text']=='中文回答' and result['usage']==Usage(10,2,4)
+    assert secrets==[GLMChinaChatProvider.SECRET_REF]
+    assert len(calls)==1 and str(calls[0].url)==GLMChinaChatProvider.ENDPOINT
+    body=json.loads(calls[0].content)
+    assert body=={'model':MODEL.name,'messages':[{'role':'user','content':'公开测试'}],'stream':True,'max_tokens':16}
+    monkeypatch.setenv('ORQEVIA_LOCAL_ONLY','1')
+    with pytest.raises(ProviderFailure,match='LOCAL_ONLY_POLICY'):
+        asyncio.run(complete(p,MODEL,[],output_tokens=16,max_retries=0))
+    assert len(calls)==1 and len(secrets)==1

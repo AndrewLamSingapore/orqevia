@@ -36,7 +36,8 @@ def china_entry_allowed(entry: dict) -> bool:
     from .openai_deepseek_providers import DeepSeekChatProvider
     from .qwen_china_provider import QwenChinaChatProvider
     from .kimi_china_provider import KimiChinaChatProvider
-    adapters={"deepseek_chat":DeepSeekChatProvider,"qwen_china_chat":QwenChinaChatProvider,"kimi_china_chat":KimiChinaChatProvider}
+    from .glm_china_provider import GLMChinaChatProvider
+    adapters={"deepseek_chat":DeepSeekChatProvider,"qwen_china_chat":QwenChinaChatProvider,"kimi_china_chat":KimiChinaChatProvider,"glm_china_chat":GLMChinaChatProvider}
     adapter=adapters.get(entry.get("provider_kind"))
     return (adapter is not None
             and entry.get("enabled") is True

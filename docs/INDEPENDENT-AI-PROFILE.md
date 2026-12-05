@@ -27,4 +27,8 @@ The owner-scoped model observation panel has a Chinese/English switch. Policy st
 
 ### Kimi mainland candidate
 
-The [official China Chat API](https://platform.kimi.com/docs/api/chat) specifies the pinned mainland endpoint, max_completion_tokens (replacing deprecated max_tokens), streaming usage and cached_tokens. The adapter implements only single-request text inference. It does not claim multi-turn preserved thinking, tool use or coding-plan compatibility. Actual selected model and official price/capability evidence are required before activation. Mock tests validate the request and accounting contract, not real inference or prices. GLM remains pending direct official chat contract verification. No credential or live provider has been activated.
+The [official China Chat API](https://platform.kimi.com/docs/api/chat) specifies the pinned mainland endpoint, max_completion_tokens (replacing deprecated max_tokens), streaming usage and cached_tokens. The adapter implements only single-request text inference. It does not claim multi-turn preserved thinking, tool use or coding-plan compatibility. Actual selected model and official price/capability evidence are required before activation. Mock tests validate the request and accounting contract, not real inference or prices. The GLM chat reference was subsequently verified; see the separate candidate below. No credential or live provider has been activated.
+
+### GLM mainland candidate
+
+The [official chat-completions contract](https://docs.bigmodel.cn/api-reference/模型-api/对话补全) documents the mainland BigModel endpoint, SSE termination, max_tokens and final usage. Use only an explicitly qualified text model with operator-reviewed current price and capability evidence and a separate ZHIPUAI_API_KEY reference. No automatic provider fallback. Mock tests exercise the pinned endpoint and token usage; they are not proof of live inference, real charges, model quality or mainland carrier reachability.
