@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id);
 const make=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;};
 let session=null,epoch=0,pending=null,active=new URL(location.href).searchParams.get('view')||'home';
 const ownViews=new Set(['intelligence','settings']);
+let modelChinese=false;
 function invalidate(){epoch++;pending?.abort();pending=null;for(const id of ['osip-content','approval-content'])$(id)?.replaceChildren();}
 function state(id,text,error=false){const node=$(id);if(node){node.textContent=text;node.dataset.state=error?'error':'ready';}}
 async function api(path,{body,signal}={}){
@@ -15,10 +16,27 @@ function module(title){const node=make('section',undefined,'oq-module');node.app
 function detail(parent,title,value,description){const row=make('div',undefined,'oq-detail'),name=make('strong',title);if(description)name.append(make('small',description));row.append(name,make('span',value,'oq-tag'));parent.append(row);}
 function drawPlane(value){
   const root=$('osip-content');root.replaceChildren();const grid=make('div',undefined,'oq-grid');
-  const models=module('Model intelligence');models.append(make('p','Configuration and model availability are observations. They do not establish inference quality or certification.'));
-  for(const entry of value.models?.entries||[])detail(models,entry.model||entry.id,entry.enabled?'CONFIGURED':'DISABLED',`${entry.location||'unknown locality'} · ${entry.tier||'unclassified tier'} · ${entry.qualification_status||'qualification not supplied'}`);
-  if(!value.models?.entries?.length)models.append(make('p','The configured provider catalog is unavailable.'));
-  const runtime=value.models?.runtime;detail(models,'Local runtime',runtime?.status||'UNAVAILABLE',runtime?.ready?'Required configured models are present.':'One or more required model roles are unavailable.');
+  const models=module('Model intelligence');
+  const language=make('button',modelChinese?'English':'简体中文');language.type='button';language.setAttribute('aria-pressed',String(modelChinese));language.lang=modelChinese?'en':'zh-CN';
+  const body=make('div');models.append(language,body);
+  function drawModels(){
+    const zh=modelChinese,t=(en,cn)=>zh?cn:en;
+    models.lang=zh?'zh-CN':'en';models.querySelector('h2').textContent=t('Model intelligence','模型智能与推理政策');
+    body.replaceChildren();
+    body.append(make('p',t('Configuration and model availability are observations. They do not establish inference quality or certification.','配置与可用性仅为观察记录，并不证明推理质量或认证结果。')));
+    const policy=value.models?.inference_policy;
+    const mode={STRICT_OFFLINE:t('Strict offline','严格离线'),CHINA_CLOUD:t('Explicit China cloud','中国云端显式授权'),LEGACY_CONFIGURED:t('Legacy configuration','既有配置')};
+    const labels={DISABLED:t('Disabled','已禁用'),LOCAL_CONFIGURATION:t('Local configuration','本地配置'),POLICY_BLOCKED:t('Blocked by policy','政策禁止'),EXPLICIT_AUTHORIZATION_REQUIRED:t('Authorization required','须明确授权'),LEGACY_POLICY_NOT_EVALUATED:t('Policy not evaluated','政策未评估')};
+    detail(body,t('Current inference profile','当前推理模式'),mode[policy?.profile]||t('Unknown','未知'),t('Read-only observation; no inference or provider probe is performed here.','只读观察；此处不调用模型或探测供应商。'));
+    if(policy?.profile==='CHINA_CLOUD')body.append(make('p',t('Each cloud request requires a chosen provider, authorized positive cost ceiling and permission to disclose the data. No automatic provider fallback.','每次云端请求必须明确选择供应商、授权正数费用上限并允许数据披露。不会自动切换供应商。')));
+    if(policy?.profile==='STRICT_OFFLINE')body.append(make('p',t('Cloud inference is blocked. This is not proof of machine-wide network isolation.','云端推理已被政策禁止；这不证明整台设备已隔绝网络。')));
+    for(const entry of value.models?.entries||[])detail(body,entry.model||entry.id,labels[entry.policy_status]||(entry.enabled?t('Configured; policy unknown','已配置；政策未知'):t('Disabled','已禁用')),`${entry.location||t('unknown locality','位置未知')} · ${entry.tier||t('unclassified tier','级别未知')} · ${entry.qualification_status||t('qualification not supplied','未提供资格记录')}`);
+    if(!value.models?.entries?.length)body.append(make('p',t('The configured provider catalog is unavailable.','无法取得已配置的供应商目录。')));
+    const runtime=value.models?.runtime;detail(body,t('Local runtime','本地运行环境'),runtime?.status||'UNAVAILABLE',runtime?.ready?t('Required configured models are present.','已观察到必需的配置模型。'):t('One or more required model roles are unavailable.','一个或多个必需模型角色不可用。'));
+    language.textContent=zh?'English':'简体中文';language.lang=zh?'en':'zh-CN';language.setAttribute('aria-pressed',String(zh));
+  }
+  language.addEventListener('click',()=>{modelChinese=!modelChinese;drawModels();});
+  drawModels();
   const memory=module('Memory & continuity');for(const [key,record] of Object.entries(value.memory||{}))detail(memory,key.replaceAll('_',' '),record.status||'UNAVAILABLE',record.disclosure||'Read-only observation of the existing server store.');
   const memoryLink=make('button','Open knowledge');memoryLink.type='button';memoryLink.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('orqevia-open-view',{detail:{name:'knowledge'}})));memory.append(memoryLink);
   const agents=module('Agent capabilities');agents.append(make('p','Registration is distinct from activity. Queue observations show recorded execution state and its timestamp, rather than an invented heartbeat.'));

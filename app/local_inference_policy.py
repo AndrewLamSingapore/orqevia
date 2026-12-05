@@ -32,13 +32,19 @@ _CHINA_ADMISSION = ContextVar("china_cloud_admission", default=None)
 
 
 def china_entry_allowed(entry: dict) -> bool:
-    """First qualified route is the pinned direct DeepSeek adapter, not a relay."""
-    return (entry.get("enabled") is True
+    """Admit only explicitly qualified, pinned mainland text routes."""
+    from .openai_deepseek_providers import DeepSeekChatProvider
+    from .qwen_china_provider import QwenChinaChatProvider
+    from .kimi_china_provider import KimiChinaChatProvider
+    from .glm_china_provider import GLMChinaChatProvider
+    adapters={"deepseek_chat":DeepSeekChatProvider,"qwen_china_chat":QwenChinaChatProvider,"kimi_china_chat":KimiChinaChatProvider,"glm_china_chat":GLMChinaChatProvider}
+    adapter=adapters.get(entry.get("provider_kind"))
+    return (adapter is not None
+            and entry.get("enabled") is True
             and entry.get("qualification_status") == "QUALIFIED"
             and entry.get("location") == "cloud"
-            and entry.get("provider_kind") == "deepseek_chat"
-            and entry.get("endpoint") == "https://api.deepseek.com/chat/completions"
-            and entry.get("secret_ref") == "env:DEEPSEEK_API_KEY"
+            and entry.get("endpoint") == adapter.ENDPOINT
+            and entry.get("secret_ref") == adapter.SECRET_REF
             and entry.get("capabilities") == ["text_generation"]
             and isinstance(entry.get("model"), str) and bool(entry["model"])
             and not entry.get("fallback_ids"))

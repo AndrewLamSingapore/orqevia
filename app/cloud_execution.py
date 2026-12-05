@@ -15,6 +15,9 @@ from .reasoning_budgets import select_budget,verify_reserved_cost
 from .hf_admission import require_hf_admission,require_hf_fallback_policy
 from .provider_circuit import ProviderCircuits
 from .openai_deepseek_providers import OpenAIResponsesProvider,DeepSeekChatProvider
+from .qwen_china_provider import QwenChinaChatProvider
+from .kimi_china_provider import KimiChinaChatProvider
+from .glm_china_provider import GLMChinaChatProvider
 
 PROVIDER_CIRCUITS=ProviderCircuits()
 
@@ -35,6 +38,24 @@ def adapter_for(entry):
         return OpenAIResponsesProvider(entry['secret_ref'],secret_resolver=resolve_secret)
     if entry.get('provider_kind')=='deepseek_chat':
         return DeepSeekChatProvider(entry['secret_ref'],secret_resolver=resolve_secret)
+    if entry.get('provider_kind')=='glm_china_chat':
+        if entry.get('endpoint')!=GLMChinaChatProvider.ENDPOINT:
+            raise ProviderFailure('GLM_ENDPOINT_SCOPE_DENIED',pre_execution=True)
+        return GLMChinaChatProvider(entry['secret_ref'],secret_resolver=resolve_secret)
+    if entry.get('secret_ref')==GLMChinaChatProvider.SECRET_REF:
+        raise ProviderFailure('GLM_CREDENTIAL_SCOPE_DENIED',pre_execution=True)
+    if entry.get('provider_kind')=='kimi_china_chat':
+        if entry.get('endpoint')!=KimiChinaChatProvider.ENDPOINT:
+            raise ProviderFailure('KIMI_ENDPOINT_SCOPE_DENIED',pre_execution=True)
+        return KimiChinaChatProvider(entry['secret_ref'],secret_resolver=resolve_secret)
+    if entry.get('secret_ref')==KimiChinaChatProvider.SECRET_REF:
+        raise ProviderFailure('KIMI_CREDENTIAL_SCOPE_DENIED',pre_execution=True)
+    if entry.get('provider_kind')=='qwen_china_chat':
+        if entry.get('endpoint')!=QwenChinaChatProvider.ENDPOINT:
+            raise ProviderFailure('QWEN_ENDPOINT_SCOPE_DENIED',pre_execution=True)
+        return QwenChinaChatProvider(entry['secret_ref'],secret_resolver=resolve_secret)
+    if entry.get('secret_ref')==QwenChinaChatProvider.SECRET_REF:
+        raise ProviderFailure('QWEN_CREDENTIAL_SCOPE_DENIED',pre_execution=True)
     if entry.get('provider_kind')=='huggingface':
         return HuggingFaceProvider(entry['secret_ref'],secret_resolver=resolve_secret)
     # A HF credential must never reach an unrelated host, even if a malformed
@@ -45,7 +66,7 @@ def adapter_for(entry):
 
 
 def require_text_admission(entry,job):
-    if entry.get('provider_kind') in {'openai_responses','deepseek_chat'} and (
+    if entry.get('provider_kind') in {'openai_responses','deepseek_chat','qwen_china_chat','kimi_china_chat','glm_china_chat'} and (
         job.get('response_format','text')!='text' or job.get('model_role')=='embedding'
     ):
         raise ProviderFailure('UNSUPPORTED_CAPABILITY',pre_execution=True)
@@ -74,11 +95,14 @@ def configured_provider_health():
     Endpoint and credential reference/value are deliberately absent from reports.
     External activation and selection remain explicit configuration decisions.
     """
+    from .local_inference_policy import local_only, china_cloud, china_entry_allowed
     result=[]
     for entry in load_catalog():
         if entry.get('location')!='cloud':continue
         status={'readiness':'DISABLED','provider_health':'UNMEASURED','network_probe_performed':False}
-        if entry.get('enabled'):
+        if entry.get('enabled') and (local_only() or (china_cloud() and not china_entry_allowed(entry))):
+            status={'readiness':'POLICY_BLOCKED','provider_health':'UNMEASURED','network_probe_performed':False}
+        elif entry.get('enabled'):
             try:
                 status=adapter_for(entry).health()
             except Exception:
@@ -178,6 +202,10 @@ def execute_cloud(job,provider,data,cancelled, *, include_identity=False, expect
                 output_tokens=budget.output_tokens,timeout=min(x.timeout_seconds for x in budgets.values()),cancelled=cancelled,max_retries=min(1,int(entry.get('max_retries',1)),job.get('max_retries',1)),circuits=PROVIDER_CIRCUITS))
             action.parameters_summary['fallback_failures']=result['fallback_failures']
             return result
+        if china_cloud():
+            fresh = [x for x in load_catalog() if x['id'] == provider.name]
+            if len(fresh)!=1 or _dispatch_binding(fresh[0])!=_dispatch_binding(entry) or not china_job_allowed(fresh[0],job):
+                raise ProviderFailure('CHINA_CLOUD_CATALOG_CHANGED',pre_execution=True)
         if expected_entry is not None:
             fresh = [x for x in load_catalog() if x['id'] == provider.name]
             if len(fresh) != 1 or fresh[0] != expected_entry:

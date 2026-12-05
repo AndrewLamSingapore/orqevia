@@ -26,6 +26,7 @@ from .agent_registry import load_agent_registry
 from .client_auth import authenticate_owner
 from .compute_catalog import load_catalog, task_tier
 from .interface_telemetry import agent_activity, model_runtime_readiness
+from .local_inference_policy import china_cloud, china_entry_allowed, independent_ai, local_only
 from .objective_api import select_capabilities
 from .settings import PrimeSettings
 from . import observation_integrations
@@ -126,6 +127,7 @@ def snapshot() -> dict:
     activity = agent_activity()
     readiness = model_runtime_readiness(timeout=2)
     model_probe = {key: value for key, value in readiness.items() if key != "endpoint"}
+    catalog = []
     try:
         catalog = load_catalog()
         models = [
@@ -157,6 +159,23 @@ def snapshot() -> dict:
             }
         )
     catalog_status = "OBSERVED" if models else catalog_status
+    profile = "STRICT_OFFLINE" if local_only() else "CHINA_CLOUD" if china_cloud() else "LEGACY_CONFIGURED"
+    catalog_by_id = {entry["id"]: entry for entry in catalog}
+    for model in models:
+        if not model.get("enabled"):
+            model["policy_status"] = "DISABLED"
+        elif model.get("location") == "local":
+            model["policy_status"] = "LOCAL_CONFIGURATION"
+        elif profile == "STRICT_OFFLINE":
+            model["policy_status"] = "POLICY_BLOCKED"
+        elif profile == "CHINA_CLOUD":
+            model["policy_status"] = (
+                "EXPLICIT_AUTHORIZATION_REQUIRED"
+                if china_entry_allowed(catalog_by_id.get(model["id"], {}))
+                else "POLICY_BLOCKED"
+            )
+        else:
+            model["policy_status"] = "LEGACY_POLICY_NOT_EVALUATED"
     agents = []
     for agent in registry["agents"]:
         record = activity.get(agent["id"]) if activity is not None else None
@@ -185,7 +204,20 @@ def snapshot() -> dict:
         "protocol": PROTOCOL,
         "observed_at": datetime.now(timezone.utc).isoformat(),
         "read_only": True,
-        "models": {"status": catalog_status, "entries": models, "runtime": model_probe},
+        "models": {
+            "status": catalog_status,
+            "entries": models,
+            "runtime": model_probe,
+            "inference_policy": {
+                "profile": profile,
+                "independent_ai": independent_ai(),
+                "explicit_cloud_selection_required": profile == "CHINA_CLOUD",
+                "positive_cost_authorization_required": profile == "CHINA_CLOUD",
+                "automatic_provider_fallback": False if profile != "LEGACY_CONFIGURED" else None,
+                "provider_probe_performed": False,
+                "grants_execution_authority": False,
+            },
+        },
         "agents": agents,
         "memory": memory,
         "governance": {
