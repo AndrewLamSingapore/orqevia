@@ -48,6 +48,9 @@ jobs:
                       main = source["refs/heads/main"] == mirror["refs/heads/main"]
                       tags = {k:v for k,v in source.items() if k.startswith("refs/tags/")} == {k:v for k,v in mirror.items() if k.startswith("refs/tags/")}
                       row.update(github_main=source["refs/heads/main"],mirror_main=mirror["refs/heads/main"],main_matches=main,tags_match=tags,all_refs_match=source==mirror,source_ref_count=len(source),mirror_ref_count=len(mirror))
+                      row["missing_refs"] = sorted(source.keys() - mirror.keys())
+                      row["extra_refs"] = sorted(mirror.keys() - source.keys())
+                      row["changed_refs"] = sorted(k for k in source.keys() & mirror.keys() if source[k] != mirror[k])
                       passed += int(main and tags)
                   print("MIRROR_AUDIT "+json.dumps(row,sort_keys=True))
           print(f"Main and tag parity: {passed}/20")
