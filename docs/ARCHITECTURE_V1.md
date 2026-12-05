@@ -1,6 +1,6 @@
 > Portfolio status is recorded in [STATUS.md](../STATUS.md). This document describes this repository only; current runtime and deployment claims require evidence from their owning domains.
 
-# JARVIS PRIME Architecture v1
+# ORQEVIA Architecture v1 — historical decisions and current boundaries
 
 ## Permanent Owner decision - multi-service deployment - 28 October 2026
 
