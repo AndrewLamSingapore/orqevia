@@ -1,0 +1,138 @@
+name: MVE-001 synthetic cross-repository qualification
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/mve-001-synthetic.yml'
+      - 'app/event_fabric.py'
+      - 'app/portfolio_relay.py'
+      - 'app/generated/portfolio_contracts.py'
+      - 'contracts/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'genesis/mve-001-contract-v3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/velyqua
+          ref: 7aed148e8687f6059f069bfa7712f41543fd553a
+          path: mve_sources/velyqua
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: 71186fcfd066e3de8b90e891f78b72a7a2785045
+          path: mve_sources/portal
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/authority-engine
+          ref: 6181d908796d1ea99a048e5df1f4813cc9e69948
+          path: mve_sources/authority
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Run actual synthetic decision rules and portfolio evidence gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MVE_TMP="$(mktemp -d)"
+          trap 'rm -rf "$MVE_TMP"' EXIT
+          export ORQEVIA_DATA_DIR="$MVE_TMP"
+          export MVE_ROOT="$GITHUB_WORKSPACE"
+          npm exec --yes --package=typescript@5.9.2 -- tsc --target ES2022 --module commonjs --strict --skipLibCheck --outDir "$MVE_TMP/compiled" mve_sources/velyqua/src/product/syntheticAquarium.ts
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createRequire } from 'node:module';
+          import { writeFileSync } from 'node:fs';
+          import { pathToFileURL } from 'node:url';
+          const root = process.env.MVE_ROOT, temp = process.env.MVE_TMP;
+          const require = createRequire(import.meta.url);
+          const { syntheticAquarium } = require(temp + '/compiled/product/syntheticAquarium.js');
+          const { portalEvent } = await import(pathToFileURL(root + '/mve_sources/portal/src/lib/portfolio-events.js'));
+          const { assessPortfolioEvent, decideCandidate } = await import(pathToFileURL(root + '/mve_sources/authority/api/_authority-policy.js'));
+          globalThis.fetch = () => { throw new Error('Network forbidden during synthetic qualification'); };
+          const cases = { baseline: 'all_clear', missing: 'more_information_needed', stale: 'more_information_needed', nitrite: 'needs_attention', nitrate: 'needs_attention' };
+          const events = [];
+          for (const [scenario, expected] of Object.entries(cases)) {
+            const result = syntheticAquarium(scenario, 25, 5);
+            assert.equal(result.recommendation.state, expected);
+            const correlation = 'MVE-001-synthetic-' + scenario;
+            const common = { schema_version: '1.0.0', occurred_at: new Date().toISOString(), correlation_id: correlation, subject_id: null, evidence_level: 'E1', provenance: ['synthetic-fixture:velyqua-teaching-lab'] };
+            // Test-only bridge: the product lab is not itself a live event producer.
+            const velyqua = { ...common, event_id: correlation + '-velyqua', event_type: 'velyqua.observation.recorded', source: 'velyqua', payload: { synthetic: true, observation_available: false, scenario, readings: result.readings, recommendation_state: result.recommendation.state } };
+            const portal = portalEvent('portal.experiment.completed', { synthetic: true, observation_available: false, scenario, upstream_event_id: velyqua.event_id, review_scope: 'synthetic transport fixture; not scientific research' }, { eventId: correlation + '-portal', correlationId: correlation, evidenceLevel: 'E1', provenance: ['synthetic-fixture:portal-event-constructor'] });
+            for (const event of [velyqua, portal]) {
+              const assessment = assessPortfolioEvent(event);
+              assert.equal(assessment.accepted, true);
+              assert.equal(assessment.status, 'quarantined');
+              assert.equal(assessment.reviewable, false);
+              assert.throws(() => decideCandidate({_type:'portfolioEvidenceCandidate',reviewable:false}, 'approve'), /below E2/);
+              events.push(event);
+            }
+            console.log('SYNTHETIC scenario=' + scenario + ' state=' + expected + ' authority=quarantined');
+          }
+          const unsafe = structuredClone(events[0]);
+          unsafe.payload.api_key = 'synthetic-test-marker';
+          assert.equal(assessPortfolioEvent(unsafe).accepted, false);
+          assert.equal(assessPortfolioEvent({...events[0], source:'prime'}).accepted, false);
+          writeFileSync(temp + '/events.json', JSON.stringify(events));
+          console.log('Decision states 5/5; Authority quarantine 10/10; unsafe and legacy cases rejected.');
+          JS
+          python -B - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from app.event_fabric import EventFabric
+          from app.portfolio_relay import PortfolioRelayPoller
+
+          root = Path(os.environ["MVE_TMP"])
+          events = json.loads((root / "events.json").read_text())
+          fabric = EventFabric(str(root / "events.db"))
+          collision = json.loads(json.dumps(events[0]))
+          collision["payload"]["synthetic"] = False
+          invalid = dict(events[0], event_id="MVE-001-invalid-legacy", source="prime")
+          queue = events + [collision, invalid]
+          acks = []
+          class Response:
+              def __init__(self, payload): self.payload = payload
+              def __enter__(self): return self
+              def __exit__(self, *args): return False
+              def read(self): return json.dumps(self.payload).encode()
+
+          def opener(request, timeout):
+              assert request.get_header("Authorization") == "Bearer synthetic-test-only"
+              if request.method == "GET":
+                  return Response({"events": queue})
+              body = json.loads(request.data)
+              assert body["action"] == "ack"
+              acks.append(body["event_ids"])
+              return Response({"ok": True, "acknowledged": len(body["event_ids"])})
+
+          poller = PortfolioRelayPoller(fabric, url="https://portal.example.invalid/api/portfolio-relay", token="synthetic-test-only", opener=opener)
+          expected = {"claimed": 12, "ingested": 10, "acknowledged": 10}
+          assert poller.pull_once() == expected
+          assert poller.pull_once() == expected
+          assert acks == [[e["event_id"] for e in events]] * 2
+          assert len(fabric.recent()) == 10
+          assert all(e["payload"]["synthetic"] is True and e["evidence_level"] == "E1" for e in fabric.recent())
+          with fabric.connect() as db:
+              assert db.execute("SELECT count(*) FROM event_projections WHERE status='projected'").fetchone()[0] == 40
+              assert db.execute("SELECT count(*) FROM cognitive_review_queue WHERE status='pending'").fetchone()[0] == 0
+          with fabric.memory.connect() as db:
+              assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 10
+          print("SYNTHETIC qualification: 10 unique events, 40 projections, 2 replay cycles, 0 pending reviews, invalid and conflicting events rejected.")
+          print("BOUNDARY: local simulated transport, no authenticated live services, no physical observations, no publication.")
+          PY
