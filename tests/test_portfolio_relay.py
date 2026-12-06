@@ -30,3 +30,21 @@ def test_relay_claim_ingest_and_ack():
 
 def test_disabled_relay_is_noop():
     assert PortfolioRelayPoller(Fabric(), url="", token="").pull_once() == {"claimed": 0, "ingested": 0, "acknowledged": 0}
+
+
+import pytest
+
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_acknowledgement_reports_confirmed_count(count):
+    def opener(request, timeout):
+        return Response({"events": [{"event_id": "event-0001"}, {"event_id": "event-0002"}]} if request.method == "GET" else {"ok": True, "acknowledged": count})
+    poller = PortfolioRelayPoller(Fabric(), url="https://portal.example/api/portfolio-relay", token="secret", opener=opener)
+    assert poller.pull_once() == {"claimed": 2, "ingested": 2, "acknowledged": count}
+
+@pytest.mark.parametrize("receipt", [{"ok": False, "acknowledged": 1}, {"ok": True}, {"ok": True, "acknowledged": True}, {"ok": True, "acknowledged": -1}, {"ok": True, "acknowledged": 2}, []])
+def test_invalid_acknowledgement_fails_closed(receipt):
+    def opener(request, timeout):
+        return Response({"events": [{"event_id": "event-0001"}]} if request.method == "GET" else receipt)
+    poller = PortfolioRelayPoller(Fabric(), url="https://portal.example/api/portfolio-relay", token="secret", opener=opener)
+    with pytest.raises(ValueError, match="Invalid portfolio acknowledgement receipt"):
+        poller.pull_once()

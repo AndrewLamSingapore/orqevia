@@ -52,9 +52,14 @@ class PortfolioRelayPoller:
             except Exception as exc:
                 event_id = event.get("event_id", "") if isinstance(event, dict) else ""
                 LOGGER.warning("portfolio_relay_ingest_failed event_id=%s error=%s", str(event_id)[:100], type(exc).__name__)
+        confirmed = 0
         if acknowledged:
-            self._request("POST", body={"action": "ack", "event_ids": acknowledged})
-        return {"claimed": len(events), "ingested": len(acknowledged), "acknowledged": len(acknowledged)}
+            receipt = self._request("POST", body={"action": "ack", "event_ids": acknowledged})
+            count = receipt.get("acknowledged") if isinstance(receipt, dict) else None
+            if not isinstance(receipt, dict) or receipt.get("ok") is not True or type(count) is not int or not 0 <= count <= len(acknowledged):
+                raise ValueError("Invalid portfolio acknowledgement receipt")
+            confirmed = count
+        return {"claimed": len(events), "ingested": len(acknowledged), "acknowledged": confirmed}
 
     def _run(self) -> None:
         while not self._stop.is_set():
