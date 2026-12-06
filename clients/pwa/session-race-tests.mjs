@@ -28,11 +28,13 @@ async function fixture(){
   globalThis.__sessionFixtureStore=store;
   const storeModule='data:text/javascript,'+encodeURIComponent('export class TaskStore {constructor(){return globalThis.__sessionFixtureStore;}}');
   const voiceModule='data:text/javascript,'+encodeURIComponent('export class Voice {stop(){} testOutput(){} speak(){} }');
+  const i18nModule='data:text/javascript,'+encodeURIComponent('export function t(k){return {offline:"Offline",connected:"Connected to ORQEVIA",notConnected:"Not connected",newObjective:"New objective",followUp:"Follow up on this task",sendObjective:"Send objective ↗",sendFollowUp:"Send follow-up ↗"}[k]??k;}');
   let source=readFileSync(process.env.PWA_APP_SOURCE||new URL('./app.mjs',import.meta.url),'utf8')
     .replace("'./core.mjs'",JSON.stringify(new URL('./core.mjs',import.meta.url).href))
     .replace("'./i18n.mjs'",JSON.stringify(new URL('./i18n.mjs',import.meta.url).href+'?fixture='+(serial+1)))
     .replace("'./storage.mjs'",JSON.stringify(storeModule))
-    .replace("'./voice.mjs'",JSON.stringify(voiceModule));
+    .replace("'./voice.mjs'",JSON.stringify(voiceModule))
+    .replace("'./i18n.mjs'",JSON.stringify(i18nModule));
   await import('data:text/javascript;base64,'+Buffer.from(source+'\n// fixture '+(++serial)).toString('base64'));
   function response(index,value,status=200,mode='json'){
     const headers={'content-type':mode==='sse'?'text/event-stream':'application/json','X-ORQEVIA-Protocol':'orqevia.interface.v1'};
