@@ -38,11 +38,18 @@ const cards = {
   },
 };
 const skip = { en:'Skip to workspace', zh:'跳至工作区' };
-function readLang() {
+const ui = {
+  en: { offline:'Offline', connected:'Connected to ORQEVIA', notConnected:'Not connected', newObjective:'New objective', followUp:'Follow up on this task', sendObjective:'Send objective ↗', sendFollowUp:'Send follow-up ↗' },
+  zh: { offline:'离线', connected:'已连接到 ORQEVIA', notConnected:'未连接', newObjective:'新目标', followUp:'跟进此任务', sendObjective:'发送目标 ↗', sendFollowUp:'发送跟进 ↗' },
+};
+export function readLang() {
   try { return localStorage.getItem(LANG_KEY) === 'zh' ? 'zh' : 'en'; } catch { return 'en'; }
 }
-function writeLang(lang) {
+export function writeLang(lang) {
   try { localStorage.setItem(LANG_KEY, lang); } catch {}
+}
+export function t(key) {
+  return (ui[readLang()] || ui.en)[key] ?? key;
 }
 function applyNav(selector, dict) {
   for (const btn of document.querySelectorAll(selector)) {
@@ -93,6 +100,6 @@ function init() {
   applyLang(readLang());
   syncToggle();
   const toggle = document.getElementById('lang-toggle');
-  if (toggle) toggle.addEventListener('click', () => { const next = readLang() === 'zh' ? 'en' : 'zh'; writeLang(next); applyLang(next); syncToggle(); });
+  if (toggle) toggle.addEventListener('click', () => { const next = readLang() === 'zh' ? 'en' : 'zh'; writeLang(next); applyLang(next); syncToggle(); window.dispatchEvent(new CustomEvent('orqevia-lang-change', { detail: { lang: next } })); });
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
