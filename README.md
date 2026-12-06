@@ -6,6 +6,8 @@
 
 # ORQEVIA · 奥启维亚
 
+> 简体中文：[README.zh-CN.md](README.zh-CN.md)
+
 ### Local intelligence, useful tools and recoverable missions
 
 [Public walkthrough](https://authority-engine-app.vercel.app/orqevia) ·
