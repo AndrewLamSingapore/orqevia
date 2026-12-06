@@ -32,7 +32,7 @@ COPY skills ./skills
 # Current architecture facts are in config; historical Golden records are not runtime authority.
 # Only the verifier's public key metadata is needed in the runtime image.
 COPY governance/agent-cert-verifier-azure-pins.json ./governance/agent-cert-verifier-azure-pins.json
-COPY clients/pwa/index.html clients/pwa/recovery.js clients/pwa/release.mjs clients/pwa/app.mjs clients/pwa/core.mjs clients/pwa/storage.mjs clients/pwa/style.css clients/pwa/sw.js clients/pwa/voice.mjs clients/pwa/manifest.webmanifest ./app/pwa_static/
+COPY clients/pwa/index.html clients/pwa/recovery.js clients/pwa/release.mjs clients/pwa/app.mjs clients/pwa/core.mjs clients/pwa/storage.mjs clients/pwa/style.css clients/pwa/sw.js clients/pwa/voice.mjs clients/pwa/manifest.webmanifest clients/pwa/i18n.mjs ./app/pwa_static/
 COPY clients/pwa/reset.html clients/pwa/reset.mjs ./app/pwa_static/
 COPY clients/pwa/dashboard.mjs clients/pwa/dashboard.css ./app/pwa_static/
 COPY clients/pwa/academy.mjs ./app/pwa_static/
