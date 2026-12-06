@@ -51,6 +51,42 @@ def test_event_projects_replays_reads_back_and_recovers_failure(local, monkeypat
         fa.publish_event(forged)
 
 
+def test_v3_source_and_exact_historical_replay(local, monkeypatch):
+    events, queue = local
+    job = complete(queue)
+    captured = []
+    with monkeypatch.context() as patch:
+        patch.setattr(events, "ingest", lambda event: captured.append(event))
+        fa.publish_event(job)
+    event = captured[0]
+    assert event["source"] == "orqevia"
+    historical = {**event, "source": "prime"}
+    # Seed a declared v2 database fixture, not an admitted v3 legacy event.
+    with events.connect() as db:
+        db.execute(
+            "INSERT INTO portfolio_events (event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (historical["event_id"], historical["schema_version"], historical["event_type"],
+             historical["source"], historical["occurred_at"], historical["evidence_level"],
+             historical["correlation_id"], historical["subject_id"],
+             json.dumps(historical["provenance"], sort_keys=True),
+             json.dumps(historical["payload"], sort_keys=True), historical["occurred_at"]),
+        )
+    with pytest.raises(ValueError):
+        events.ingest(historical)
+    assert fa.publish_event(job)["projected"]
+    assert not fa.publish_event(job)["inserted"]
+    assert fa.event_observation()["projectors_verified"] == 4
+    with events.connect() as db:
+        assert db.execute("SELECT source FROM portfolio_events").fetchone()[0] == "prime"
+        assert db.execute("SELECT count(*) FROM portfolio_events").fetchone()[0] == 1
+    with pytest.raises(ValueError):
+        fa.publish_event({**job, "result": "different"})
+    fresh = complete(queue)
+    assert fa.publish_event(fresh)["inserted"]
+    with events.connect() as db:
+        assert db.execute("SELECT source FROM portfolio_events WHERE correlation_id=?", (fresh["id"],)).fetchone()[0] == "orqevia"
+
+
 def test_event_rejects_forged_persisted_binding(local):
     events, queue = local
     fa.publish_event(complete(queue))

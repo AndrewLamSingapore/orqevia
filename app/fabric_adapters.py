@@ -106,8 +106,7 @@ def publish_event(job):
         "schema_version": "1.0.0",
         "event_id": "queue-execution:" + job["id"],
         "event_type": "compute.execution.completed",
-        # Frozen contract's compatibility identifier; not another product.
-        "source": "prime",
+        "source": "orqevia",
         "occurred_at": job["completed_at"],
         "evidence_level": "E1",
         "correlation_id": job["id"],
@@ -121,6 +120,27 @@ def publish_event(job):
         },
     }
     with _EVENT_LOCK:
+        # Preserve already persisted v2 events; never admit a new legacy identity.
+        # Only replay the exact locally derived execution, not caller-supplied events.
+        with events.connect() as db:
+            existing = db.execute(
+                "SELECT * FROM portfolio_events WHERE event_id=?", (event["event_id"],)
+            ).fetchone()
+        if existing is not None and existing["source"] == "prime":
+            from .generated.portfolio_contracts import assert_contract
+
+            assert_contract("portfolio-event-v1", event)
+            legacy = dict(existing)
+            for key in ("provenance", "payload"):
+                legacy[key] = json.loads(legacy.pop(key + "_json"))
+            legacy.pop("received_at")
+            expected = {**event, "source": "prime"}
+            if legacy != expected:
+                raise ValueError("legacy event_id already exists with a different execution")
+            projections = events.project(legacy)
+            return {"accepted": True, "inserted": False, "event_id": event["event_id"],
+                    "projections": projections,
+                    "projected": all(p["status"] == "projected" for p in projections)}
         return events.ingest(event)
 
 
@@ -131,7 +151,7 @@ def event_observation():
 
     with events.connect() as db:
         row = db.execute(
-            "SELECT * FROM portfolio_events WHERE event_type='compute.execution.completed' AND source='prime' ORDER BY received_at DESC LIMIT 1"
+            "SELECT * FROM portfolio_events WHERE event_type='compute.execution.completed' AND source IN ('orqevia','prime') ORDER BY received_at DESC LIMIT 1"
         ).fetchone()
         if row is None:
             raise ValueError("no completed queue event has been integrated")
