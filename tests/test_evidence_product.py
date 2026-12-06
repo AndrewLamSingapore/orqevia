@@ -165,3 +165,14 @@ def test_supersession_appends_and_keeps_original(tmp_path):
     correction.relate('CORRECTS',first.action_id,reason='first used wrong health endpoint',idempotency_key='relate:corrected')
     assert ledger.get(first.action_id,namespace='demo')['verification']['state']=='FAILED'
     assert correction.envelope['relations'][0]['record_id']==first.action_id
+
+
+@pytest.mark.parametrize('field', ['action_id', 'objective', 'started_at'])
+def test_missing_required_field_with_extra_key_is_rejected(tmp_path, field):
+    _, item, _ = build(tmp_path)
+    broken = json.loads(json.dumps(item.envelope))
+    del broken[field]
+    broken['unexpected_extension'] = True
+    result = validate_envelope(broken)
+    assert result['verdict'] == 'INVALID'
+    assert 'INVALID_SCHEMA:missing_fields' in result['errors']
