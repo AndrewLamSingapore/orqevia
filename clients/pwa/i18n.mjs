@@ -42,6 +42,42 @@ const ui = {
   en: { offline:'Offline', connected:'Connected to ORQEVIA', notConnected:'Not connected', newObjective:'New objective', followUp:'Follow up on this task', sendObjective:'Send objective ↗', sendFollowUp:'Send follow-up ↗' },
   zh: { offline:'离线', connected:'已连接到 ORQEVIA', notConnected:'未连接', newObjective:'新目标', followUp:'跟进此任务', sendObjective:'发送目标 ↗', sendFollowUp:'发送跟进 ↗' },
 };
+const dialogs = {
+  en: {
+    accountHeading:'Your ORQEVIA connection',
+    accountHelper:'This browser stores only task references and retry identifiers. Your session is managed securely by the server.',
+    restoreOwner:'Restore owner access',
+    signOut:'Sign out this device',
+    voiceHeading:'Use browser dictation?',
+    voiceText:'Your browser may send audio to its speech provider. ORQEVIA does not choose or control that provider. You can always type instead.',
+    keepTyping:'Keep typing',
+    startDictation:'Start dictation',
+    resumeHeading:'Open an existing task',
+    taskId:'Task ID',
+    back:'Back',
+    openTask:'Open task',
+    explore:'Explore ORQEVIA',
+    close:'Close',
+    publicWebsite:'Public website',
+  },
+  zh: {
+    accountHeading:'你的 ORQEVIA 连接',
+    accountHelper:'此浏览器仅存储任务引用与重试标识。你的会话由服务器安全管理。',
+    restoreOwner:'恢复所有者访问',
+    signOut:'在此设备退出登录',
+    voiceHeading:'使用浏览器听写？',
+    voiceText:'你的浏览器可能将音频发送给其语音提供商。ORQEVIA 不选择也不控制该提供商。你始终可以选择手动输入。',
+    keepTyping:'继续输入',
+    startDictation:'开始听写',
+    resumeHeading:'打开现有任务',
+    taskId:'任务 ID',
+    back:'返回',
+    openTask:'打开任务',
+    explore:'探索 ORQEVIA',
+    close:'关闭',
+    publicWebsite:'公开网站',
+  },
+};
 export function readLang() {
   try { return localStorage.getItem(LANG_KEY) === 'zh' ? 'zh' : 'en'; } catch { return 'en'; }
 }
@@ -73,6 +109,28 @@ function applyCards(dict) {
     const p = projects.querySelector('p'); if (p) p.textContent = dict.projects[1];
   }
 }
+function setText(selector, text) {
+  if (!text) return;
+  const el = document.querySelector(selector);
+  if (el) el.textContent = text;
+}
+function applyDialogs(dict) {
+  setText('#account-dialog h2', dict.accountHeading);
+  setText('#account-dialog .helper', dict.accountHelper);
+  setText('#verify-owner-button', dict.restoreOwner);
+  setText('#logout-button', dict.signOut);
+  setText('#voice-dialog h2', dict.voiceHeading);
+  setText('#voice-dialog p', dict.voiceText);
+  setText('#voice-decline', dict.keepTyping);
+  setText('#voice-accept', dict.startDictation);
+  setText('#resume-dialog h2', dict.resumeHeading);
+  setText('#resume-dialog label', dict.taskId);
+  setText('#resume-close', dict.back);
+  setText('#resume-form button.primary', dict.openTask);
+  setText('#mobile-more-title', dict.explore);
+  setText('#mobile-more-close', dict.close);
+  setText('#mobile-more-dialog a[href="/"]', dict.publicWebsite);
+}
 function applyLang(lang) {
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   document.documentElement.dataset.lang = lang;
@@ -86,6 +144,7 @@ function applyLang(lang) {
   const more = document.getElementById('mobile-more-open');
   if (more) { const span = more.querySelector('span'); if (span) span.textContent = mobile[lang].more; }
   applyCards(cards[lang]);
+  applyDialogs(dialogs[lang]);
 }
 function syncToggle() {
   const toggle = document.getElementById('lang-toggle');
