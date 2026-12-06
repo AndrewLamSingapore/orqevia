@@ -392,7 +392,7 @@ def event_records(request: Request):
         records = [
             item
             for item in events.recent(200)
-            if item["event_type"] == "compute.execution.completed" and item["source"] == "prime"
+            if item["event_type"] == "compute.execution.completed" and item["source"] in {"orqevia", "prime"}
         ]
         return _response(request, {"events": records[:100], "scope": "EXECUTION_METADATA_ONLY_NO_AUTHORITY_GRANT"})
     except (OSError, sqlite3.Error, RuntimeError) as error:
