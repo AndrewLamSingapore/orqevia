@@ -30,6 +30,7 @@ async function fixture(){
   const voiceModule='data:text/javascript,'+encodeURIComponent('export class Voice {stop(){} testOutput(){} speak(){} }');
   let source=readFileSync(process.env.PWA_APP_SOURCE||new URL('./app.mjs',import.meta.url),'utf8')
     .replace("'./core.mjs'",JSON.stringify(new URL('./core.mjs',import.meta.url).href))
+    .replace("'./i18n.mjs'",JSON.stringify(new URL('./i18n.mjs',import.meta.url).href+'?fixture='+(serial+1)))
     .replace("'./storage.mjs'",JSON.stringify(storeModule))
     .replace("'./voice.mjs'",JSON.stringify(voiceModule));
   await import('data:text/javascript;base64,'+Buffer.from(source+'\n// fixture '+(++serial)).toString('base64'));
