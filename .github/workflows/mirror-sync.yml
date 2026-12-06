@@ -1,0 +1,38 @@
+name: Mirror sync (Gitee + AtomGit)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Sync Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          if [ -n "$GITEE_TOKEN" ]; then
+            git remote add gitee "https://AndrewLamSingapore:${GITEE_TOKEN}@gitee.com/AndrewLamSingapore/orqevia.git"
+            git push gitee HEAD:refs/heads/main
+          else
+            echo "GITEE_TOKEN not set; skipping Gitee sync"
+          fi
+      - name: Sync AtomGit
+        env:
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+        run: |
+          if [ -n "$ATOMGIT_TOKEN" ]; then
+            git remote add atomgit "https://oauth2:${ATOMGIT_TOKEN}@atomgit.com/AndrewLamSingapore/orqevia.git"
+            git push atomgit HEAD:refs/heads/main
+          else
+            echo "ATOMGIT_TOKEN not set; skipping AtomGit sync"
+          fi
