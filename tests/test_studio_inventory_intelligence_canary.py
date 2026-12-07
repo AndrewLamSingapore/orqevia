@@ -3,7 +3,7 @@
 import copy
 import json
 
-import pytest
+import unittest
 
 from scripts.studio_inventory_intelligence_canary import AGENT, CAPABILITY, observe, request_body, validate_spec
 
@@ -56,50 +56,46 @@ def mock_transport(overrides=None, result=None):
     return call, calls
 
 
-def test_validated_spec_is_not_a_live_execution_claim():
-    call, calls = mock_transport()
-    receipt = observe(call)
-    assert receipt["state"] == "SPEC_VALIDATED"
-    assert receipt["classification"] == "OWNER_SYNTHETIC_REQUIREMENTS_CANARY_NOT_CERTIFICATION"
-    assert receipt["task_id"] == TASK
-    assert len(receipt["spec_sha256"]) == 64
-    assert "result" not in receipt
-    assert [method for method, _ in calls] == ["POST", "GET"]
+class InventoryCanaryTests(unittest.TestCase):
+    def test_validated_spec_is_not_a_live_execution_claim(self):
+        call, calls = mock_transport()
+        receipt = observe(call)
+        self.assertEqual(receipt["state"], "SPEC_VALIDATED")
+        self.assertEqual(receipt["classification"], "OWNER_SYNTHETIC_REQUIREMENTS_CANARY_NOT_CERTIFICATION")
+        self.assertEqual(receipt["task_id"], TASK)
+        self.assertEqual(len(receipt["spec_sha256"]), 64)
+        self.assertNotIn("result", receipt)
+        self.assertEqual([method for method, _ in calls], ["POST", "GET"])
 
+    def test_rejects_invalid_job_policy_or_execution_evidence(self):
+        for override in (
+            {"agent": "a17"},
+            {"allow_cloud": 1},
+            {"max_cost_usd": 1},
+            {"external_execution": 1},
+            {"response_format": "text"},
+            {"provider": "unverified-cloud"},
+            {"attempts": 2},
+            {"completed_at": None},
+        ):
+            with self.subTest(override=override):
+                call, _ = mock_transport(override)
+                with self.assertRaises(ValueError):
+                    observe(call)
 
-@pytest.mark.parametrize(
-    "override",
-    [
-        {"agent": "a17"},
-        {"allow_cloud": 1},
-        {"max_cost_usd": 1},
-        {"external_execution": 1},
-        {"response_format": "text"},
-        {"provider": "unverified-cloud"},
-        {"attempts": 2},
-        {"completed_at": None},
-    ],
-)
-def test_rejects_invalid_job_policy_or_execution_evidence(override):
-    call, _ = mock_transport(override)
-    with pytest.raises(ValueError):
-        observe(call)
+    def test_invalid_specs_and_duplicate_keys_are_rejected(self):
+        for extra in ({"commands": ["run"]}, {"version": True}, {"title": "Wrong project"}):
+            with self.assertRaises(ValueError):
+                validate_spec({**SPEC, **extra})
+        invalid = copy.deepcopy(SPEC)
+        invalid["fields"][0]["command"] = "run"
+        with self.assertRaises(ValueError):
+            validate_spec(invalid)
+        call, _ = mock_transport(result='{"version":1,"version":1}')
+        with self.assertRaises(ValueError):
+            observe(call)
 
-
-def test_invalid_specs_and_duplicate_keys_are_rejected():
-    for extra in ({"commands": ["run"]}, {"version": True}, {"title": "Wrong project"}):
-        with pytest.raises(ValueError):
-            validate_spec({**SPEC, **extra})
-    invalid = copy.deepcopy(SPEC)
-    invalid["fields"][0]["command"] = "run"
-    with pytest.raises(ValueError):
-        validate_spec(invalid)
-    call, _ = mock_transport(result='{"version":1,"version":1}')
-    with pytest.raises(ValueError):
-        observe(call)
-
-
-def test_terminal_failure_does_not_resubmit():
-    call, calls = mock_transport({"status": "failed"})
-    assert observe(call)["state"] == "INCOMPLETE"
-    assert [method for method, _ in calls] == ["POST", "GET"]
+    def test_terminal_failure_does_not_resubmit(self):
+        call, calls = mock_transport({"status": "failed"})
+        self.assertEqual(observe(call)["state"], "INCOMPLETE")
+        self.assertEqual([method for method, _ in calls], ["POST", "GET"])
