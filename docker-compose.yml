@@ -312,7 +312,7 @@ services:
         # Missing pre-staged models fail startup rather than trigger remote pulls.
         if [ "$${ORQEVIA_LOCAL_ONLY}" != "0" ] || [ "$${ORQEVIA_INDEPENDENT_AI}" != "0" ] || [ "$${ORQEVIA_CHINA_CLOUD}" != "0" ]; then
           for model in "$${ORQEVIA_FAST_MODEL}" "$${ORQEVIA_DEEP_MODEL}" "$${ORQEVIA_EVALUATOR_MODEL}" "$${ORQEVIA_EMBED_MODEL}"; do
-            timeout -k 2 15 ollama show "$model" >/dev/null || exit 1
+            timeout -k 2 15 ollama show "$$model" >/dev/null || exit 1
           done
           exit 0
         fi
