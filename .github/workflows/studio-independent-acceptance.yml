@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'studio/**'
+      - 'scripts/studio_inventory_intelligence_canary.py'
+      - 'tests/test_studio_inventory_intelligence_canary.py'
       - '.github/workflows/studio-independent-acceptance.yml'
   workflow_dispatch:
 permissions:
@@ -15,6 +17,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+      - name: Verify owner canary contract offline without credentials
+        run: python3 -m unittest discover -s tests -p test_studio_inventory_intelligence_canary.py -v
       - name: Checkout pinned canonical compiler
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
