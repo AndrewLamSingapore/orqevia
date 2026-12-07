@@ -1,0 +1,136 @@
+# ORQEVIA — Strategic Mission / North Star
+
+Owner direction, 8 December 2026. This is the governing strategic objective
+for future engineering development, not a declaration of current readiness.
+
+> An autonomous, intelligent, self-improving software engineering and
+> production ecosystem capable of creating, verifying, deploying and
+> maintaining independent digital systems.
+
+ORQEVIA should not simply be a system that uses AI. It should be an
+intelligent system capable of engineering other systems.
+
+## One unified ecosystem
+
+| Component | Strategic role |
+| --- | --- |
+| ORQEVIA Core | Central intelligence and orchestration |
+| 21 Agents | Specialised workforce |
+| 36 Fabrics | Engineering capabilities |
+| Academy | Continuous learning |
+| Library | Institutional knowledge |
+| CLIs and MCPs | Execution and connectivity |
+| God's Eye | Operational awareness |
+| Authority Engine | Independent verification |
+| DOT | Supervisory intelligence |
+| ORQEVIA Studio | Intelligent production factory |
+
+ORQEVIA Core is the central intelligence function and uses the existing
+single logical coordinator. JARVIS PRIME is retired and is not a strategic
+name for an active component. Do not revive the standalone PRIME coordinator,
+historical management hierarchy, SSOT or a second execution authority. Preserve established naming boundaries and
+historical evidence. Reconcile actual registered identities, Fabric
+contracts and integrations against their owning source before asserting
+coverage. The stated inventory is the target ecosystem, not live certification.
+DOT supervises within actual authorized access; it does not acquire independent
+administrative sovereignty or become another runtime scheduler.
+
+## Continuous production cycle
+
+Requirement → validated specification → architecture and implementation →
+independent functional and security verification → bounded diagnosis and
+repair where needed → retest → standalone packaging → authorized deployment →
+operational monitoring and maintenance → validated learning → next project.
+
+Every completed project contributes validated knowledge to subsequent
+production cycles. Use the existing Academy and Library to preserve
+versioned, provenance-bound reusable knowledge. Treat model outputs,
+customer material and retrieved knowledge as untrusted until independently
+validated; separate customer-private material from reusable approved lessons.
+Record failures as well as successes, and qualify learned changes against
+unchanged oracles before promotion. Preserve rollback and the Owner's
+ability to inspect, override, stop or reverse operations.
+
+## Non-negotiable engineering principles
+
+- **One unified ecosystem:** no unnecessary duplication of intelligence,
+  registries, schedulers, evidence stores or capabilities.
+- **Autonomous execution:** minimize human intervention within authorized
+  boundaries; continue independent reversible work when one dependency is
+  unavailable.
+- **Independent products:** delivered applications must operate and recover
+  independently of ORQEVIA; disclose their own runtime dependencies.
+- **Evidence before claims:** qualify every capability through appropriate
+  observable execution and independently inspectable results.
+- **Controlled self-improvement:** improve reliability through evidence,
+  versioned learning, regression tests and rollback, not unreviewed
+  privilege expansion, uncontrolled production mutation or blind replay.
+- **Production-grade engineering:** security, resilience, scalability,
+  recoverability, data protection and measured resource efficiency by design.
+- **Human sovereignty:** ultimate authority remains with the Owner.
+
+Apply existing [architecture](ARCHITECTURE_V1.md),
+[integration](TOTAL-INTEGRATION-ARCHITECTURE.md),
+[efficiency](INTELLIGENT_EFFICIENCY_DOCTRINE.md) and
+[interface](INTERFACE-ACCESS-STANDARD.md) contracts. Preserve the current
+authorization, HTTPS, secrets, data integrity, rollback and operating
+boundaries, including the REA/MiroFish exclusion. This strategic direction
+does not itself change host configuration, authorize spending, public
+enrollment, data disclosure or consequential production operations.
+
+## Definitive milestone — independent product delivery
+
+ORQEVIA receives an authorized customer requirement, autonomously constructs
+a complete application, independently verifies it and delivers it as a
+standalone operational product. This milestone must be proven, not merely
+declared.
+
+The first reference case is the existing bounded inventory journey
+([engineering mission #548](https://github.com/AndrewLamSingapore/orqevia/issues/548)).
+Use synthetic data until real customer processing is separately authorized.
+Do not treat a generated offline CLI, model response, mock transport,
+CI container, screenshot or structural artifact validation as proof of
+a deployed customer product.
+
+| Gate | Required acceptance evidence |
+| --- | --- |
+| G0: Authority and requirement | Authorized scope, acceptance criteria, data classification, budget and ownership; immutable requirement reference |
+| G1: Intelligence and design | Actual selected agent/capability invocations, runtime identity and request/result receipts; validated specification and architecture |
+| G2: Construction | Exact source provenance, dependency inventory, executable artifact and deterministic build or documented reproducibility bounds |
+| G3: Verification and repair | Independent functional/security/tenant checks appropriate to scope; defect, bounded repair, unchanged oracle and retest receipts; no model self-certification |
+| G4: Independence and delivery | Clean-host installation, operation without ORQEVIA or owner credentials, data portability, recoverable backup, documented dependencies and operator handoff |
+| G5: Authorized operation | Actual deployment identity, trusted TLS and identity where applicable, monitored service behavior, rollback and recovery; resource/security limits measured |
+| G6: Learning and maintenance | Redacted operational evidence joined to existing God's Eye and Authority Engine paths; reviewed Academy/Library lesson, regression evidence and next-cycle retrieval |
+
+Gates are acceptance questions, not a new approval ceremony or runtime
+subsystem. Scope checks to the product and actual authorization; explain any
+not-applicable criterion. Failed or unobserved gates remain explicit.
+Track human interventions, functional correctness, repair success,
+time/cost/resource usage and recovery against the defined acceptance
+criteria. Do not choose arbitrary commercial-readiness percentages.
+
+## Engineering priority — ecosystem convergence and live production qualification
+
+Stop expanding isolated components. Prioritize the existing inventory mission
+and reuse canonical interfaces. No additional intelligence engine, orchestration
+system, agent or Fabric is required by this phase. No premature commercial
+launch or unsupported autonomy claims. Runtime access, hardware and data
+integrity, deployed identity and authenticated connectivity precede live inference.
+
+1. Reconcile current ownership, source and runtime evidence. Close the
+   first reference mission without duplicating existing systems.
+2. Qualify the actual authorized host and live requirements-to-product
+   workflow, including negative and recovery cases.
+3. Join evidence to the existing observation and independent verification
+   domains. Qualify agent, Fabric, Academy, Library, CLI and MCP capabilities
+   individually as required; a single mission does not qualify every member.
+4. Deliver the independently operating reference product and validate
+   production controls appropriate to its scope.
+5. Demonstrate a second production cycle using a reviewed lesson from the
+   first, with measurable benefit and no regression of governance or security.
+
+Keep source implementation, synthetic test, merge, deployment, live runtime
+and independent verification states distinct. The canonical current-state and
+status records retain their existing authority; only the Owner may promote
+owner-reserved verified claims. This document is the strategic objective,
+not a second status register, registry, runtime or proof authority.
