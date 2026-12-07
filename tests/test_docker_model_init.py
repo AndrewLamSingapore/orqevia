@@ -21,6 +21,17 @@ ollama() {
     *) return 99 ;;
   esac
 }
+timeout() {
+  case "$4 $5" in
+    'ollama list') [ "$1 $2 $3" = '-k 2 5' ] || return 98 ;;
+    'ollama show') [ "$1 $2 $3" = '-k 2 15' ] || return 98 ;;
+    'ollama pull') [ "$1 $2 $3" = '-k 5 1800' ] || return 98 ;;
+    *) return 98 ;;
+  esac
+  shift 3
+  if [ "$1 $2" = "$TIMEOUT_CALL" ]; then return 124; fi
+  "$@"
+}
 sleep() { :; }
 """
 
@@ -40,6 +51,7 @@ def run(**overrides):
         "ORQEVIA_EMBED_MODEL": "embed",
         "FAIL_LISTS": "0",
         "MISSING": "",
+        "TIMEOUT_CALL": "",
     }
     env.update(overrides)
     return subprocess.run([SHELL, "-c", STUB + script], env=env, capture_output=True, text=True, timeout=5)
@@ -88,3 +100,21 @@ def test_recovers_readiness():
     p = run(FAIL_LISTS="29")
     assert p.returncode == 0
     assert p.stderr.splitlines() == ["pull fast", "pull deep", "pull embed"]
+
+
+def test_timeout_list():
+    p = run(TIMEOUT_CALL="ollama list")
+    assert p.returncode != 0
+    assert p.stderr.strip() == "Ollama readiness retry limit reached"
+
+
+def test_timeout_show():
+    p = run(ORQEVIA_LOCAL_ONLY="1", TIMEOUT_CALL="ollama show")
+    assert p.returncode != 0
+    assert not p.stderr
+
+
+def test_timeout_pull():
+    p = run(TIMEOUT_CALL="ollama pull")
+    assert p.returncode == 124
+    assert not p.stderr
