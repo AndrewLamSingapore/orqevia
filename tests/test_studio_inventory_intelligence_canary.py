@@ -20,6 +20,7 @@ from scripts.studio_inventory_intelligence_canary import (
 )
 from scripts.studio_inventory_mission import mission
 from scripts.studio_inventory_operator_guard import guarded_mission
+from app.artifact_factory import ArtifactFactory
 
 
 TASK = "00000000-0000-4000-8000-000000000001"
@@ -236,7 +237,7 @@ class InventoryMissionTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "posix", "durable POSIX journal required")
 class OperatorGuardTests(unittest.TestCase):
-    def exercise(self, revision_after=None):
+    def exercise(self, revision_after=None, bad_artifact=False):
         expected = "a" * 40
         calls = []
 
@@ -245,14 +246,27 @@ class OperatorGuardTests(unittest.TestCase):
             self.assertEqual(method, "POST")
             self.assertEqual(path, "/api/agents/dispatch")
             self.assertEqual(body["deterministic_operation"], "sha256")
+            revision = expected if len(calls) == 1 else revision_after or expected
+            task_id = str(uuid.uuid4())
+            artifact = factory.create(
+                kind="json",
+                content=json.dumps(sha(body["context"].encode("utf-8"))),
+                task_id=task_id,
+                creator="a19",
+                provenance="Synthetic test; zero model calls",
+                runtime_revision=revision,
+            )
+            if bad_artifact and len(calls) > 1:
+                artifact["sha256"] = "0" * 64
             return {
                 "state": "COMPLETED",
                 "model_calls": 0,
                 "execution_model": "DETERMINISTIC",
                 "agent_id": "a19",
                 "capability": "responsibility.a19",
-                "runtime_source_revision": expected if len(calls) == 1 else revision_after or expected,
-                "task_id": str(uuid.uuid4()),
+                "runtime_source_revision": revision,
+                "task_id": task_id,
+                "artifact": artifact,
             }
 
         def run(call, checkout):
@@ -261,6 +275,7 @@ class OperatorGuardTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            factory = ArtifactFactory(root / "artifacts")
             mission_id = str(uuid.uuid4())
             receipt = guarded_mission(call, root, mission_id, expected, root, run)
             self.assertTrue((root / mission_id / "reservation.json").exists())
@@ -276,3 +291,6 @@ class OperatorGuardTests(unittest.TestCase):
 
     def test_changed_runtime_revision_prevents_success(self):
         self.assertEqual(self.exercise("b" * 40)["state"], "INCOMPLETE")
+
+    def test_mismatched_runtime_artifact_prevents_success(self):
+        self.assertEqual(self.exercise(bad_artifact=True)["state"], "INCOMPLETE")

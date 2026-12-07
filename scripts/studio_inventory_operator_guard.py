@@ -6,6 +6,7 @@ never be retried automatically, including after a crash or transport failure.
 
 import os
 import re
+import secrets
 from pathlib import Path
 
 from scripts.studio_inventory_intelligence_canary import canonical, sha, valid_id
@@ -14,13 +15,16 @@ from scripts.studio_inventory_intelligence_canary import canonical, sha, valid_i
 def observe_revision(call, expected):
     if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{40}", expected):
         raise ValueError("exact deployed revision required")
+    challenge = secrets.token_hex(16)
+    context = "studio-inventory-qualification:" + challenge
+    expected_content = canonical(sha(context.encode("utf-8")))
     reply = call(
         "POST",
         "/api/agents/dispatch",
         {
             "capability": "responsibility.a19",
             "objective": "Compute a synthetic revision preflight digest.",
-            "context": "studio-inventory-qualification",
+            "context": context,
             "deterministic_operation": "sha256",
             "classification": "R0",
             "data_classification": "LOCAL_ONLY",
@@ -38,7 +42,30 @@ def observe_revision(call, expected):
         or not valid_id(reply.get("task_id"))
     ):
         raise ValueError("runtime revision unavailable or mismatched")
-    return {"source_revision": expected, "task_id": reply["task_id"], "model_calls": 0}
+    # The existing ArtifactFactory hashes JSON bytes, not the unencoded digest.
+    artifact = reply.get("artifact")
+    if (
+        not isinstance(artifact, dict)
+        or not isinstance(artifact.get("artifact_id"), str)
+        or not re.fullmatch(r"[0-9a-f]{32}", artifact["artifact_id"])
+        or artifact.get("task_id") != reply["task_id"]
+        or artifact.get("creator_agents") != ["a19"]
+        or artifact.get("runtime_revision") != expected
+        or artifact.get("type") != "json"
+        or artifact.get("validation_state") != "STRUCTURE_VALIDATED"
+        or artifact.get("delivery_state") != "AVAILABLE"
+        or artifact.get("sha256") != sha(expected_content)
+        or artifact.get("bytes") != len(expected_content)
+    ):
+        raise ValueError("runtime artifact does not bind the fresh observation")
+    return {
+        "source_revision": expected,
+        "task_id": reply["task_id"],
+        "model_calls": 0,
+        "artifact_id": artifact["artifact_id"],
+        "artifact_sha256": artifact["sha256"],
+        "challenge_sha256": sha(context.encode("utf-8")),
+    }
 
 
 def sync_directory(path):
@@ -85,6 +112,11 @@ def guarded_mission(call, checkout, mission_id, expected_revision, journal_root,
         result = run(call, checkout)
         receipt["mission"] = result
         receipt["postflight"] = observe_revision(call, expected_revision)
+        if any(
+            receipt["preflight"][key] == receipt["postflight"][key]
+            for key in ("task_id", "artifact_id", "challenge_sha256")
+        ):
+            raise ValueError("runtime observation replay")
         if result.get("state") == "BOUNDED_MISSION_OBSERVED":
             receipt["state"] = "BOUNDED_MISSION_OBSERVED"
     except Exception:
