@@ -6,6 +6,10 @@ on:
       - '.github/workflows/mve-001-synthetic.yml'
       - 'app/event_fabric.py'
       - 'app/portfolio_relay.py'
+      - 'app/fabric_adapters.py'
+      - 'app/collective_api.py'
+      - 'tests/test_fabric_adapters.py'
+      - 'tests/test_portfolio_relay.py'
       - 'app/generated/portfolio_contracts.py'
       - 'contracts/**'
   workflow_dispatch:
@@ -29,7 +33,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/the-portal
-          ref: 71186fcfd066e3de8b90e891f78b72a7a2785045
+          ref: 31d9918200986c170ee94348493aa60e5ae722e8
           path: mve_sources/portal
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
