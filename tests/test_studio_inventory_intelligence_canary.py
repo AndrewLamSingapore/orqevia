@@ -108,6 +108,12 @@ class InventoryCanaryTests(unittest.TestCase):
         self.assertEqual(receipt["task_id"], TASK)
         self.assertEqual(len(receipt["spec_sha256"]), 64)
         self.assertNotIn("result", receipt)
+        self.assertNotIn("prompt", receipt)
+        self.assertEqual(receipt["model"], "synthetic-model")
+        self.assertEqual(receipt["provider"], "ollama-fast")
+        self.assertEqual(receipt["actual_cost_usd"], 0)
+        self.assertEqual(receipt["attempts"], 1)
+        self.assertEqual(receipt["created_at"], "2026-12-08T00:00:00+00:00")
         self.assertEqual([method for method, _ in calls], ["POST", "GET"])
 
     def test_rejects_invalid_job_policy_or_execution_evidence(self):
@@ -221,6 +227,11 @@ class InventoryMissionTests(unittest.TestCase):
         self.assertEqual(result["construction"]["baseline_sha256"], result["repair"]["repaired_sha256"])
         self.assertEqual(result["repair"]["retest_metrics"]["low_stock"], 2)
         self.assertTrue(result["repair"]["data_unchanged"])
+        for stage in result["stages"]:
+            self.assertEqual(stage["model"], "synthetic-model")
+            self.assertEqual(stage["actual_cost_usd"], 0)
+            self.assertEqual(stage["attempts"], 1)
+            self.assertNotIn("result", stage)
 
     def test_rejected_repair_stops_before_mutation_or_review(self):
         result, calls = self.run_mission({"a17": {"comparison": ">", "reason": "Invalid."}})
