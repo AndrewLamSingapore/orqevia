@@ -1,6 +1,8 @@
 import json
+import os
 import subprocess
 import sys
+import uuid
 
 import pytest
 
@@ -306,3 +308,95 @@ def test_verification_placeholders_cannot_report_success():
     suites = [content for name, content in result.files.items() if name.endswith(".py")]
     assert len(suites) == 7
     assert all("pytest.fail('UNQUALIFIED:" in content for content in suites)
+
+
+
+@pytest.mark.skipif(
+    os.environ.get("ORQEVIA_SCAFFOLD_CONTAINER_TEST") != "1",
+    reason="Explicit disposable-container qualification only",
+)
+def test_generated_candidate_in_disposable_container(tmp_path):
+    """Qualify a synthetic candidate without production data or authority."""
+    candidate = tmp_path / "candidate"
+    result = generate_project({"name": "独立 Qualification", "port": 8099})
+    materialize(result, str(candidate))
+    # The synthetic artifact root is initially private (mkdtemp).
+    candidate.chmod(0o755)
+    image = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", "python:3.12-slim"],
+        check=True, capture_output=True, text=True, timeout=15,
+    ).stdout.strip()
+    assert image.startswith("sha256:") and len(image) == 71
+    print("Scaffold qualification image:", image)
+    verifier = """
+import json
+import os
+import runpy
+import sqlite3
+import sys
+from pathlib import Path
+from http.client import HTTPConnection
+from http.server import HTTPServer
+from threading import Thread
+
+root = Path('/candidate')
+assert os.getuid() == 65534
+assert not any(line.split()[1] == '00000000'
+               for line in Path('/proc/net/route').read_text().splitlines()[1:])
+try:
+    (root / 'unexpected-write').write_text('denied')
+except OSError:
+    pass
+else:
+    raise AssertionError('candidate mount is writable')
+assert not Path('/var/run/docker.sock').exists()
+sys.path.insert(0, str(root))
+from backend.app import Handler, PORT
+assert PORT == 8099
+server = HTTPServer(('127.0.0.1', 0), Handler)
+worker = Thread(target=server.serve_forever, daemon=True)
+worker.start()
+connection = HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+try:
+    connection.request('GET', '/health')
+    response = connection.getresponse()
+    assert response.status == 200
+    assert json.loads(response.read()) == {'status': 'ok'}
+    connection.request('GET', '/not-found')
+    response = connection.getresponse()
+    assert response.status == 404
+    response.read()
+finally:
+    connection.close()
+    server.shutdown()
+    server.server_close()
+    worker.join(timeout=3)
+    assert not worker.is_alive()
+with sqlite3.connect(':memory:') as db:
+    db.executescript((root / 'backend/db/migrations/0001_init.sql').read_text())
+    db.execute("INSERT INTO item VALUES ('fixture', '2026-01-01')")
+    assert db.execute('SELECT id FROM item').fetchone() == ('fixture',)
+assert json.loads((root / 'config/app.json').read_text())['name'] == '独立 Qualification'
+assert '独立 Qualification' in (root / 'frontend/index.html').read_text()
+runpy.run_path(str(root / 'tests/test_app.py'))['test_health_endpoint_contract']()
+print('PASS: HTTP, SQLite, Unicode, generated test, read-only mount, UID and IPv4 route')
+"""
+    name = "orqevia-scaffold-test-" + uuid.uuid4().hex
+    args = [
+        "docker", "run", "--rm", "--name", name, "--pull=never",
+        "--network=none", "--read-only", "--user=65534:65534",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--memory=128m", "--cpus=1", "--pids-limit=32",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m",
+        "--mount", f"type=bind,source={candidate},target=/candidate,readonly",
+        image, "python", "-I", "-B", "-c", verifier,
+    ]
+    try:
+        run = subprocess.run(args, capture_output=True, text=True, timeout=45)
+        assert run.returncode == 0, run.stdout + "\n" + run.stderr
+        print(run.stdout)
+    finally:
+        subprocess.run(
+            ["docker", "rm", "-f", name],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
