@@ -22,11 +22,15 @@ from __future__ import annotations
 import hashlib
 from html import escape
 import json
+import os
 import re
+import shutil
+import sys
+import tempfile
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 
@@ -168,28 +172,92 @@ def _assert_no_secrets(files: Mapping[str, str]) -> None:
 # Materialization (writes only, with traversal + overwrite guards)
 # ---------------------------------------------------------------------------
 
-def materialize(result: ScaffoldResult, target_dir: str, overwrite: bool = False) -> List[Path]:
-    """Write a ScaffoldResult to disk and return the written paths.
+def _publish_new_directory(stage: Path, target: Path) -> None:
+    """Publish a complete directory without replacing any existing target.
 
-    Fails closed: refuses to overwrite existing files by default and refuses
-    any path that escapes *target_dir*.
+    Require an atomic no-replace primitive; never fall back to a racy
+    existence check followed by a replacing POSIX rename.
     """
-    target = Path(target_dir).resolve()
-    target.mkdir(parents=True, exist_ok=True)
-    written: List[Path] = []
-    for rel_name, content in result.files.items():
-        rel = Path(rel_name)
-        if rel.is_absolute() or ".." in rel.parts:
-            raise ScaffoldError(f"unsafe artifact path: {rel_name!r}")
-        dest = (target / rel).resolve()
-        if not dest.is_relative_to(target):
-            raise ScaffoldError(f"artifact path escapes target directory: {rel_name!r}")
-        if dest.exists() and not overwrite:
-            raise ScaffoldError(f"refusing to overwrite existing file: {dest}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(content, encoding="utf-8", newline="\n")
-        written.append(dest)
-    return written
+    if os.name == "nt":
+        os.rename(stage, target)  # Windows rename fails if target exists.
+        return
+    if sys.platform.startswith("linux"):
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        rename = getattr(libc, "renameat2", None)
+        if rename is None:
+            raise ScaffoldError("atomic no-replace directory publish unavailable")
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        if rename(-100, os.fsencode(stage), -100, os.fsencode(target), 1) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), str(target))
+        return
+    raise ScaffoldError("atomic no-replace directory publish unsupported on this platform")
+
+
+def materialize(result: ScaffoldResult, target_dir: str, overwrite: bool = False) -> List[Path]:
+    """Stage all files, then atomically publish to a new directory.
+
+    The parent must be a trusted, existing directory. Existing destinations
+    (including empty directories and symlinks) are never replaced. This is
+    publication atomicity, not power-loss durability or execution isolation.
+    """
+    if overwrite:
+        raise ScaffoldError("overwrite is unsupported; publish to a new directory")
+    requested = Path(target_dir)
+    if not requested.name or requested.name == "..":
+        raise ScaffoldError("a new artifact directory is required")
+    parent = requested.parent.resolve()
+    if not parent.is_dir():
+        raise ScaffoldError("artifact parent must already exist")
+    target = parent / requested.name
+    if os.path.lexists(target):
+        raise ScaffoldError(f"refusing to overwrite existing destination: {target}")
+
+    files = dict(result.files)
+    if not files:
+        raise ScaffoldError("artifact set must not be empty")
+    paths = []
+    canonical = set()
+    for name, content in files.items():
+        if not isinstance(name, str) or not isinstance(content, str):
+            raise ScaffoldError("artifact paths and contents must be strings")
+        parts = name.split("/")
+        if any(
+            not part or part in {".", ".."} or part.endswith((".", " "))
+            or any(ord(char) < 32 or char in '\\:<>\"|?*' for char in part)
+            or PureWindowsPath(part).is_reserved()
+            for part in parts
+        ):
+            raise ScaffoldError(f"unsafe artifact path: {name!r}")
+        rel = Path(*parts)
+        if rel.is_absolute():
+            raise ScaffoldError(f"unsafe artifact path: {name!r}")
+        key = tuple(part.casefold() for part in parts)
+        if key in canonical:
+            raise ScaffoldError(f"duplicate artifact path: {name!r}")
+        canonical.add(key)
+        paths.append((rel, content))
+    if any(key[:i] in canonical for key in canonical for i in range(1, len(key))):
+        raise ScaffoldError("artifact file/directory collision")
+    _assert_no_secrets(files)
+
+    stage = Path(tempfile.mkdtemp(prefix=".orqevia-stage-", dir=parent))
+    try:
+        for rel, content in paths:
+            dest = stage / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with dest.open("x", encoding="utf-8", newline="\n") as stream:
+                stream.write(content)
+        _publish_new_directory(stage, target)
+    except FileExistsError as exc:
+        raise ScaffoldError(f"refusing to overwrite existing destination: {target}") from exc
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
+    return [target / rel for rel, _ in paths]
 
 
 def _files(*pairs: Tuple[str, str]) -> Dict[str, str]:
