@@ -18,6 +18,31 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+      - name: Produce exact Ruff formatting review payload (read-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check ruff==0.17.4
+          python3 - <<'PY'
+          import base64, hashlib, json, pathlib, subprocess
+          paths = sorted(pathlib.Path("studio").rglob("*.py")) + [
+              pathlib.Path("scripts/studio_inventory_intelligence_canary.py"),
+              pathlib.Path("scripts/studio_inventory_mission.py"),
+              pathlib.Path("tests/test_studio_inventory_intelligence_canary.py"),
+          ]
+          for path in paths:
+              old = path.read_bytes()
+              result = subprocess.run(
+                  ["ruff", "format", "--config", "pyproject.toml", "--stdin-filename", str(path), "-"],
+                  input=old, capture_output=True, check=True,
+              ).stdout
+              if result != old:
+                  print("FORMAT_REVIEW " + json.dumps({
+                      "path": str(path), "old_sha256": hashlib.sha256(old).hexdigest(),
+                      "new_sha256": hashlib.sha256(result).hexdigest(),
+                      "base64": base64.b64encode(result).decode("ascii"),
+                  }, separators=(",", ":")))
+          PY
       - name: Checkout pinned canonical compiler
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
