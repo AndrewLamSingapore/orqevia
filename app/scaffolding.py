@@ -421,6 +421,201 @@ def generate_project(spec: Mapping[str, Any]) -> ScaffoldResult:
     return ScaffoldResult(kind="project", artifact_id=slug, files=files)
 
 
+_INVENTORY_RUNTIME = r'''"""Offline single-user inventory application. No network or external dependencies."""
+import argparse
+import json
+import os
+from pathlib import Path
+import tempfile
+import uuid
+
+SPEC = json.loads((Path(__file__).resolve().parent / "config" / "app.json").read_text(encoding="utf-8"))
+TRIM = '\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+LIMIT = 512 * 1024
+
+
+def text(value, limit):
+    if not isinstance(value, str) or not value.strip(TRIM) or '\x00' in value or len(value.encode("utf-16-le")) // 2 > limit:
+        raise ValueError("invalid text")
+    return value.strip(TRIM)
+
+
+def number(value):
+    if type(value) is not int or not 0 <= value <= 1000000000:
+        raise ValueError("quantity and minimum must be integers from 0 to 1 billion")
+    return value
+
+
+def record(value):
+    if not isinstance(value, dict) or set(value) != {"id", "name", "quantity", "minimum"}:
+        raise ValueError("invalid record")
+    text(value["id"], 80)
+    return {"id": value["id"], "name": text(value["name"], 200),
+            "quantity": number(value["quantity"]), "minimum": number(value["minimum"])}
+
+
+def envelope(rows):
+    return {"schema": "orqevia.application.v1", "spec": SPEC, "records": rows}
+
+
+def load(path):
+    if path.is_symlink():
+        raise ValueError("symbolic data path refused")
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(LIMIT + 1)
+    except FileNotFoundError:
+        return []
+    if len(raw) > LIMIT:
+        raise ValueError("data file too large")
+    value = json.loads(raw.decode("utf-8"))
+    if not isinstance(value, dict) or set(value) != {"schema", "spec", "records"} or value["schema"] != "orqevia.application.v1" or value["spec"] != SPEC:
+        raise ValueError("data file belongs to another application or format")
+    rows = value["records"]
+    if not isinstance(rows, list) or len(rows) > 100:
+        raise ValueError("invalid record count")
+    rows = [record(row) for row in rows]
+    if len({row["id"] for row in rows}) != len(rows):
+        raise ValueError("duplicate record identifier")
+    return rows
+
+
+def save(path, rows):
+    raw = (json.dumps(envelope(rows), ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    if len(raw) > LIMIT:
+        raise ValueError("data file too large")
+    fd, tmp = tempfile.mkstemp(prefix=".inventory-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=SPEC["title"])
+    parser.add_argument("--data", type=Path, default=Path("inventory.json"))
+    sub = parser.add_subparsers(dest="action", required=True)
+    for action in ("list", "metrics", "export"):
+        sub.add_parser(action)
+    for action in ("add", "update"):
+        cmd = sub.add_parser(action)
+        if action == "update":
+            cmd.add_argument("id")
+        cmd.add_argument("name")
+        cmd.add_argument("quantity", type=int)
+        cmd.add_argument("minimum", type=int)
+    remove = sub.add_parser("remove")
+    remove.add_argument("id")
+    remove.add_argument("--confirm", action="store_true", required=True)
+    args = parser.parse_args(argv)
+    path = args.data
+    try:
+        if args.action in ("list", "metrics", "export"):
+            rows = load(path)
+            output = rows if args.action == "list" else envelope(rows)
+            if args.action == "metrics":
+                output = {"items": len(rows), "units_on_hand": sum(r["quantity"] for r in rows),
+                          "low_stock": sum(r["quantity"] <= r["minimum"] for r in rows)}
+        else:
+            lock = path.with_name(path.name + ".lock")
+            # Cooperative local writers must acquire the same exclusive lock.
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.close(fd)
+                rows = load(path)
+                if args.action == "add":
+                    if len(rows) >= 100:
+                        raise ValueError("100-record limit reached")
+                    output = record({"id": uuid.uuid4().hex, "name": args.name,
+                                     "quantity": args.quantity, "minimum": args.minimum})
+                    rows.append(output)
+                else:
+                    index = next((i for i, r in enumerate(rows) if r["id"] == args.id), None)
+                    if index is None:
+                        raise ValueError("unknown record")
+                    if args.action == "update":
+                        output = record({"id": args.id, "name": args.name,
+                                         "quantity": args.quantity, "minimum": args.minimum})
+                        rows[index] = output
+                    else:
+                        output = rows.pop(index)
+                save(path, rows)
+            finally:
+                lock.unlink()
+        print(json.dumps(output, ensure_ascii=True))
+        return 0
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        parser.exit(2, "Inventory operation rejected; inspect the data file or writer lock.\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
+
+# Fixed inventory contract from the existing Studio Creation Engine.
+_INVENTORY_FIELDS = (("name", "text"), ("quantity", "integer"), ("minimum", "integer"))
+_INVENTORY_TRIM = '\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+
+
+def _inventory_text(value: Any, limit: int) -> str:
+    try:
+        if isinstance(value, str) and value.strip(_INVENTORY_TRIM) and '\x00' not in value and len(value.encode("utf-16-le")) // 2 <= limit:
+            return value.strip(_INVENTORY_TRIM)
+    except UnicodeError:
+        pass
+    raise ScaffoldError("invalid inventory specification text")
+
+
+def generate_inventory_project(spec: Mapping[str, Any]) -> ScaffoldResult:
+    """Compile the fixed inventory specification into an offline Python application.
+
+    Only declarative configuration is accepted; records, paths, commands and
+    user-supplied executable code are not part of this construction contract.
+    """
+    if not isinstance(spec, Mapping) or set(spec) != {"version", "template", "title", "record", "fields"}:
+        raise ScaffoldError("invalid inventory specification")
+    if type(spec["version"]) is not int or spec["version"] != 1 or spec["template"] != "inventory":
+        raise ScaffoldError("unsupported inventory version or template")
+    fields = spec["fields"]
+    if not isinstance(fields, list) or len(fields) != len(_INVENTORY_FIELDS):
+        raise ScaffoldError("invalid inventory fields")
+    clean_fields = []
+    for item, (key, kind) in zip(fields, _INVENTORY_FIELDS):
+        if not isinstance(item, dict) or set(item) != {"id", "type", "label"} or item["id"] != key or item["type"] != kind:
+            raise ScaffoldError("unsupported inventory field")
+        clean_fields.append({"id": key, "type": kind, "label": _inventory_text(item["label"], 40)})
+    clean = {"version": 1, "template": "inventory", "title": _inventory_text(spec["title"], 80),
+             "record": _inventory_text(spec["record"], 40), "fields": clean_fields}
+    files = {
+        "config/app.json": _json_pretty(clean),
+        "inventory.py": _INVENTORY_RUNTIME,
+        "README.md": (
+            "# Portable ORQEVIA inventory application\n\n"
+            "Offline, single-user Python 3.12 candidate. No network or additional database service.\n"
+            "Run from an operator-owned directory: \n\n"
+            "    python inventory.py add Widget 4 5\n"
+            "    python inventory.py list\n"
+            "    python inventory.py metrics\n"
+            "    python inventory.py export\n\n"
+            "Use the returned record ID with update or remove (requires --confirm). "
+            "Use --data before the operation to select a private local data file. "
+            "The data file uses the portable Studio JSON format; source contains no records. "
+            "Do not redirect export onto the active data file. Use a trusted local directory, "
+            "not a shared or adversarial filesystem. An interrupted writer may leave a lock; "
+            "inspect the data and confirm no writer is active before removing that lock. "
+            "This is not an authenticated multi-user or deployed web application.\n"
+        ),
+    }
+    _assert_no_secrets(files)
+    return ScaffoldResult(kind="inventory_project", artifact_id=_slugify(clean["title"]), files=files,
+                          warnings=("Offline CLI candidate; independent execution evidence required.",))
+
+
 # ---------------------------------------------------------------------------
 # Factory 2: Agent Factory
 # ---------------------------------------------------------------------------
@@ -787,6 +982,9 @@ class ScaffoldingEngine:
 
     def project(self, spec: Mapping[str, Any]) -> ScaffoldResult:
         return generate_project(spec)
+
+    def inventory_project(self, spec: Mapping[str, Any]) -> ScaffoldResult:
+        return generate_inventory_project(spec)
 
     def agent(self, spec: Mapping[str, Any]) -> ScaffoldResult:
         return generate_agent(spec)
