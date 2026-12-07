@@ -1,7 +1,7 @@
 {
   "schema": "orqevia.studio.source-origin.v1",
   "repository": "AndrewLamSingapore/authority-engine",
-  "revision": "e94b23c4446b29e4018f1d026f8168604d2a91ac",
+  "revision": "d5b4de6173ce4969b19b0c46ba7e8ad5fa920336",
   "source_git_blobs": {
     "orqevia_backend/.dockerignore": "e95315adc3b16978180078a7424997f6eb02882c",
     "orqevia_backend/Dockerfile": "a0fad5be25b2ed5fec3ece2790d92f8d9641429e",
@@ -24,7 +24,7 @@
     "orqevia_backend/workspace/migrations/0002_applicationversion.py": "b92570d1a578ba16fe6d72150948a14fbb2fcd52",
     "orqevia_backend/workspace/migrations/__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
     "orqevia_backend/workspace/models.py": "67e84b166ad499dabb5464c23896b75a04df4872",
-    "orqevia_backend/workspace/preview.py": "a64e0ba4ded2fac8a11a81086a35b19d2cde6f6a",
+    "orqevia_backend/workspace/preview.py": "ccd8353058c93c8577896d06c8deb0049284a604",
     "orqevia_backend/workspace/records.py": "a41c6dff00d5fc689fe9ad53c441110bf2a1dc62",
     "orqevia_backend/workspace/templates/workspace/preview.html": "7bb315578b393f4c4ad2d36483197f4e930d63ee",
     "orqevia_backend/workspace/test_history.py": "3804fb35bced73171c981c54ebc02773595e0aa8",
@@ -39,5 +39,6 @@
     "orqevia_backend/workspace/views.py": "ea932e9e70bc0299a0e42f41b40e0311f513efde",
     "tests/fixtures/orqevia-portable-inventory-v1.json": "ae16e0cfaac40791ad21b119e1a6e8d2a3265b8d"
   },
-  "classification": "STAGED_SOURCE_TRANSFER_NOT_DEPLOYED"
+  "classification": "STAGED_SOURCE_TRANSFER_NOT_DEPLOYED",
+  "previous_revision": "e94b23c4446b29e4018f1d026f8168604d2a91ac"
 }

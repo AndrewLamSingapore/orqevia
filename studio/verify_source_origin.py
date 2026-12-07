@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent
 
 def main():
     receipt = json.loads((ROOT / "SOURCE-ORIGIN.json").read_text(encoding="utf-8"))
-    if receipt["revision"] != "e94b23c4446b29e4018f1d026f8168604d2a91ac":
+    if receipt["revision"] != "d5b4de6173ce4969b19b0c46ba7e8ad5fa920336":
         raise SystemExit("Unexpected source revision")
     blobs = receipt["source_git_blobs"]
     if len(blobs) != 35:
