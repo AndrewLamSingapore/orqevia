@@ -158,7 +158,9 @@ class InventoryCanaryTests(unittest.TestCase):
     def test_timeout_does_not_resubmit(self):
         call, calls = mock_transport({"status": "running"})
         ticks = iter([0, 0, 0, 10])
-        self.assertEqual(observe(call, timeout=1, clock=lambda: next(ticks), sleep=lambda _: None)["state"], "INCOMPLETE")
+        self.assertEqual(
+            observe(call, timeout=1, clock=lambda: next(ticks), sleep=lambda _: None)["state"], "INCOMPLETE"
+        )
         self.assertEqual([method for method, _ in calls], ["POST", "GET"])
 
     def test_terminal_failure_does_not_resubmit(self):
