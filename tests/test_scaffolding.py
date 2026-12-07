@@ -318,8 +318,23 @@ def test_verification_placeholders_cannot_report_success():
 def test_generated_candidate_in_disposable_container(tmp_path):
     """Qualify a synthetic candidate without production data or authority."""
     candidate = tmp_path / "candidate"
-    result = generate_project({"name": "独立 Qualification", "port": 8099})
-    materialize(result, str(candidate))
+    # Exercise the same construction adapter used by the owner workspace,
+    # without starting an owner service or granting execution authority.
+    from app.workspace_capabilities import scaffold
+
+    response = scaffold({"kind": "project", "name": "独立 Qualification",
+                         "description": "Isolated workspace construction fixture"})
+    assert response["execution_performed"] is False
+    assert response["kind"] == "project"
+    result = ScaffoldResult(kind=response["kind"], artifact_id=response["artifact_id"],
+                            files=response["files"], warnings=tuple(response["warnings"]))
+    assert result.fingerprint() == response["fingerprint"]
+    written = materialize(result, str(candidate))
+    assert len(written) == len(response["files"])
+    # Verify the delivered UTF-8 bytes, not merely the in-memory response.
+    for path in written:
+        relative = path.relative_to(candidate).as_posix()
+        assert path.read_bytes() == response["files"][relative].encode("utf-8")
     # The synthetic artifact root is initially private (mkdtemp).
     candidate.chmod(0o755)
     image = subprocess.run(
@@ -352,7 +367,7 @@ else:
 assert not Path('/var/run/docker.sock').exists()
 sys.path.insert(0, str(root))
 from backend.app import Handler, PORT
-assert PORT == 8099
+assert PORT == 8000
 server = HTTPServer(('127.0.0.1', 0), Handler)
 worker = Thread(target=server.serve_forever, daemon=True)
 worker.start()
