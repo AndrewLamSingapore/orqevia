@@ -220,3 +220,27 @@ def test_scaffolded_acceptance_application_end_to_end(tmp_path):
         for name, content in result.files.items():
             assert scan_secrets(content) == [], f"secret-like content in {name}"
 
+
+
+@pytest.mark.parametrize("port", [True, False, 0, -1, 65536, "8080"])
+def test_project_and_infrastructure_reject_invalid_ports(port):
+    with pytest.raises(ScaffoldError):
+        generate_project({"name": "Demo", "port": port})
+    with pytest.raises(ScaffoldError):
+        generate_infrastructure({"service_name": "demo", "port": port})
+
+
+def test_project_encodes_markup_as_text():
+    result = generate_project({"name": "A <tag> & B", "description": "Text <em> example"})
+    html = result.files["frontend/index.html"]
+    assert "<title>A &lt;tag&gt; &amp; B</title>" in html
+    assert "<h1>A &lt;tag&gt; &amp; B</h1>" in html
+    assert "<p>Text &lt;em&gt; example</p>" in html
+    assert json.loads(result.files["config/app.json"])["name"] == "A <tag> & B"
+
+
+def test_scaffold_spec_rejects_unknown_fields():
+    with pytest.raises(ScaffoldError, match="unknown specification field"):
+        generate_project({"name": "Demo", "unexpected": "value"})
+    with pytest.raises(ScaffoldError, match="unknown specification field"):
+        generate_verification({"target_name": "Demo", "extra": True})
