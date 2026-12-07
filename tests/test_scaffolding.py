@@ -415,3 +415,84 @@ print('PASS: HTTP, SQLite, Unicode, generated test, read-only mount, UID and IPv
             ["docker", "rm", "-f", name],
             capture_output=True, text=True, timeout=15, check=False,
         )
+
+
+def _inventory_spec():
+    return {
+        "version": 1, "template": "inventory", "title": "Inventory 库存",
+        "record": "Item", "fields": [
+            {"id": "name", "type": "text", "label": "Item name"},
+            {"id": "quantity", "type": "integer", "label": "Quantity"},
+            {"id": "minimum", "type": "integer", "label": "Low-stock threshold"},
+        ],
+    }
+
+
+def test_inventory_compiler_accepts_only_fixed_declarative_contract():
+    from app.scaffolding import generate_inventory_project
+
+    spec = _inventory_spec()
+    candidate = generate_inventory_project(spec)
+    assert candidate.kind == "inventory_project"
+    assert set(candidate.files) == {"inventory.py", "config/app.json", "README.md"}
+    assert json.loads(candidate.files["config/app.json"]) == spec
+    assert candidate.fingerprint() == generate_inventory_project(spec).fingerprint()
+    assert ScaffoldingEngine().inventory_project(spec).fingerprint() == candidate.fingerprint()
+    for invalid in (
+        {**spec, "version": True}, {**spec, "template": "tasks"},
+        {**spec, "records": []}, {**spec, "title": "\ud800"},
+        {**spec, "fields": [{"id": "command", "type": "text", "label": "Command"}]},
+    ):
+        with pytest.raises(ScaffoldError):
+            generate_inventory_project(invalid)
+
+
+def test_generated_inventory_runs_across_processes_and_preserves_portable_records(tmp_path):
+    from app.scaffolding import generate_inventory_project
+
+    spec = _inventory_spec()
+    candidate = tmp_path / "candidate"
+    materialize(generate_inventory_project(spec), str(candidate))
+    data = tmp_path / "inventory.json"
+
+    def invoke(*args, ok=True):
+        run = subprocess.run(
+            [sys.executable, "-I", "-B", str(candidate / "inventory.py"),
+             "--data", str(data), *args],
+            cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=10,
+        )
+        assert run.returncode == (0 if ok else 2), run.stderr
+        return json.loads(run.stdout) if ok else None
+
+    assert invoke("list") == []
+    assert not data.exists()
+    first = invoke("add", "Widget 库存", "4", "5")
+    second = invoke("add", "Spare", "9", "2")
+    assert first["id"] != second["id"]
+    assert invoke("metrics") == {"items": 2, "units_on_hand": 13, "low_stock": 1}
+    original = data.read_bytes()
+    invoke("add", "Invalid", "-1", "0", ok=False)
+    invoke("update", "missing", "Invalid", "1", "1", ok=False)
+    invoke("remove", first["id"], ok=False)
+    assert data.read_bytes() == original
+    invoke("update", first["id"], "Widget 库存", "12", "5")
+    assert invoke("metrics") == {"items": 2, "units_on_hand": 21, "low_stock": 0}
+    exported = invoke("export")
+    assert exported == json.loads(data.read_text(encoding="utf-8"))
+    assert exported["schema"] == "orqevia.application.v1"
+    assert exported["spec"] == spec
+    assert exported["records"][0]["quantity"] == 12
+    lock = data.with_name(data.name + ".lock")
+    lock.touch()
+    original = data.read_bytes()
+    invoke("add", "Contending writer", "1", "1", ok=False)
+    assert lock.exists() and data.read_bytes() == original
+    lock.unlink()
+    invoke("remove", second["id"], "--confirm")
+    assert invoke("list") == [exported["records"][0]]
+    malformed = {**exported, "records": [dict(first, quantity=True)]}
+    data.write_text(json.dumps(malformed), encoding="utf-8")
+    original = data.read_bytes()
+    invoke("add", "Refuse corrupt state", "1", "1", ok=False)
+    assert data.read_bytes() == original
+    assert not lock.exists()
