@@ -2,10 +2,14 @@
 
 import copy
 import json
+import os
+import uuid
+from pathlib import Path
 
 import unittest
 
 from scripts.studio_inventory_intelligence_canary import AGENT, CAPABILITY, observe, request_body, validate_spec
+from scripts.studio_inventory_mission import mission
 
 
 TASK = "00000000-0000-4000-8000-000000000001"
@@ -99,3 +103,76 @@ class InventoryCanaryTests(unittest.TestCase):
         call, calls = mock_transport({"status": "failed"})
         self.assertEqual(observe(call)["state"], "INCOMPLETE")
         self.assertEqual([method for method, _ in calls], ["POST", "GET"])
+
+
+@unittest.skipUnless(os.getenv("ORQEVIA_TEST_COMPILER_CHECKOUT"), "pinned compiler checkout not configured")
+class InventoryMissionTests(unittest.TestCase):
+    def run_mission(self, overrides=None):
+        calls = []
+        rows = {}
+        answers = {
+            "a02": SPEC,
+            "a18": {"items": 3, "units_on_hand": 15, "low_stock": 2},
+            "a17": {"comparison": "<=", "reason": "Equal quantities must count as low stock."},
+            "a26": {"accept": True, "reason": "Metrics and before/after hashes agree."},
+        }
+        answers.update(overrides or {})
+
+        def call(method, path, body):
+            if method == "POST":
+                self.assertEqual(path, "/api/agents/dispatch")
+                agent = body["capability"].split(".")[1]
+                calls.append(agent)
+                self.assertEqual(body["data_classification"], "LOCAL_ONLY")
+                self.assertEqual(body["max_cost_usd"], 0)
+                self.assertEqual(body["response_format"], "strict_json")
+                job_id = str(uuid.uuid4())
+                row = {
+                    "id": job_id,
+                    "agent": agent,
+                    "data_classification": "LOCAL_ONLY",
+                    "allow_cloud": 0,
+                    "external_execution": 0,
+                    "max_cost_usd": 0,
+                    "response_format": "strict_json",
+                    "status": "completed",
+                    "result": json.dumps(answers[agent]),
+                    "provider": "ollama-fast",
+                    "attempts": 1,
+                    "started_at": "2026-12-08T00:00:00+00:00",
+                    "completed_at": "2026-12-08T00:00:01+00:00",
+                    "error": None,
+                }
+                rows[job_id] = row
+                return {
+                    "capability": body["capability"],
+                    "agent_path": [agent],
+                    "correlation_id": str(uuid.uuid4()),
+                    "job": row,
+                }
+            self.assertEqual(method, "GET")
+            self.assertIsNone(body)
+            return rows[path.rsplit("/", 1)[1]]
+
+        result = mission(call, Path(os.environ["ORQEVIA_TEST_COMPILER_CHECKOUT"]))
+        return result, calls
+
+    def test_full_mock_dispatch_with_real_pinned_compiler(self):
+        result, calls = self.run_mission()
+        self.assertEqual(result["state"], "BOUNDED_MISSION_OBSERVED", result)
+        self.assertEqual(calls, ["a02", "a18", "a17", "a26"])
+        self.assertEqual(result["construction"]["baseline_sha256"], result["repair"]["repaired_sha256"])
+        self.assertEqual(result["repair"]["retest_metrics"]["low_stock"], 2)
+        self.assertTrue(result["repair"]["data_unchanged"])
+
+    def test_rejected_repair_stops_before_mutation_or_review(self):
+        result, calls = self.run_mission({"a17": {"comparison": ">", "reason": "Invalid."}})
+        self.assertEqual(result["state"], "INCOMPLETE")
+        self.assertEqual(calls, ["a02", "a18", "a17"])
+        self.assertNotIn("repair", result)
+
+    def test_failed_review_does_not_promote(self):
+        result, calls = self.run_mission({"a26": {"accept": False, "reason": "Not accepted."}})
+        self.assertEqual(result["state"], "INCOMPLETE")
+        self.assertEqual(calls, ["a02", "a18", "a17", "a26"])
+        self.assertEqual(result["reason"], "independent_review_incomplete_or_rejected")
