@@ -9,6 +9,7 @@ from .preview import scope
 from .validation import validate
 from django.db import transaction
 
+
 @override_settings(ORQEVIA_WORKSPACE_PREVIEW=True, EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 class PortableApplicationTests(TestCase):
     def test_shared_javascript_fixture_matches_django_export(self):
@@ -26,9 +27,10 @@ class PortableApplicationTests(TestCase):
         self.assertEqual(response.json(), fixture)
         self.assertNotIn("owner_id", response.json())
 
-
     def test_browser_import_is_a_new_owner_scoped_copy(self):
-        raw = (Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "orqevia-portable-inventory-v1.json").read_bytes()
+        raw = (
+            Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "orqevia-portable-inventory-v1.json"
+        ).read_bytes()
         fixture = json.loads(raw)
         fixture["owner_id"] = "forged-owner"
         fixture["execution"] = "authorized"
@@ -39,12 +41,21 @@ class PortableApplicationTests(TestCase):
         home = reverse("oq-preview-home")
         client.force_login(user)
         self.assertContains(client.get(home, secure=True), "Import as new application")
+
         def upload(data):
             return {"operation": "import", "application_file": SimpleUploadedFile("application.json", data)}
+
         self.assertEqual(client.post(home, upload(raw), secure=True).status_code, 403)
+
         def post(data):
-            return client.post(home, upload(data), secure=True, HTTP_ORIGIN="https://testserver",
-                               HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value)
+            return client.post(
+                home,
+                upload(data),
+                secure=True,
+                HTTP_ORIGIN="https://testserver",
+                HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value,
+            )
+
         first = post(raw)
         self.assertEqual(first.status_code, 302)
         second = post(raw)
@@ -65,7 +76,10 @@ class PortableApplicationTests(TestCase):
 
     def test_validation_scalar_parity_and_legacy_import(self):
         from .validation import import_application
-        raw = (Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "orqevia-portable-inventory-v1.json").read_bytes()
+
+        raw = (
+            Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "orqevia-portable-inventory-v1.json"
+        ).read_bytes()
         fixture = json.loads(raw)
         fixture["spec"]["title"] = "\ufeff库存\u00a0"
         fixture["records"][0]["quantity"] = 12.0
@@ -73,7 +87,10 @@ class PortableApplicationTests(TestCase):
         payload = import_application(json.dumps(fixture).encode())
         self.assertEqual(payload["spec"]["title"], "库存")
         self.assertIs(type(payload["records"][0]["quantity"]), int)
-        self.assertEqual(import_application(json.dumps({"format": "orqevia-application-v1", "application": payload}).encode()), payload)
+        self.assertEqual(
+            import_application(json.dumps({"format": "orqevia-application-v1", "application": payload}).encode()),
+            payload,
+        )
         for invalid in (True, 1.5, -1, 1000000001):
             fixture["records"][0]["quantity"] = invalid
             with self.assertRaises(ValueError):
@@ -84,11 +101,14 @@ class PortableApplicationTests(TestCase):
             with self.assertRaises((ValueError, UnicodeError)):
                 import_application(json.dumps(fixture).encode())
 
-
     def test_scaffold_disabled_and_owner_boundary(self):
         user = get_user_model().objects.create_user(username="scaffold-owner")
         other = get_user_model().objects.create_user(username="scaffold-other")
-        fixture = json.loads((Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "orqevia-portable-inventory-v1.json").read_bytes())
+        fixture = json.loads(
+            (
+                Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "orqevia-portable-inventory-v1.json"
+            ).read_bytes()
+        )
         with transaction.atomic():
             scope(user)
             Application.objects.create(owner_id=user.pk, application_id="scaffold-fixture", payload=validate(fixture))
@@ -107,12 +127,17 @@ class PortableApplicationTests(TestCase):
         import os
         import zipfile
         from .lifecycle import scaffold_module, SCAFFOLD_REVISION
+
         generator = scaffold_module()
         if generator is None and os.environ.get("ORQEVIA_REQUIRE_CANONICAL_SCAFFOLD") != "1":
             self.skipTest("Canonical source package is not installed")
         self.assertIsNotNone(generator, "Required canonical source package missing or mismatched")
         user = get_user_model().objects.create_user(username="source-candidate-owner")
-        fixture = json.loads((Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "orqevia-portable-inventory-v1.json").read_bytes())
+        fixture = json.loads(
+            (
+                Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "orqevia-portable-inventory-v1.json"
+            ).read_bytes()
+        )
         with transaction.atomic():
             scope(user)
             Application.objects.create(owner_id=user.pk, application_id="source-candidate", payload=validate(fixture))
@@ -136,11 +161,11 @@ class PortableApplicationTests(TestCase):
             scope(user)
             self.assertEqual(Application.objects.get(owner_id=user.pk, application_id="source-candidate").revision, 1)
 
-
     def test_intelligence_source_catalog_never_claims_live_availability(self):
         import os
         from unittest.mock import patch
         from .preview import intelligence_catalog
+
         user = get_user_model().objects.create_user(username="catalog-owner")
         self.client.force_login(user)
         home = reverse("oq-preview-home")
@@ -149,10 +174,15 @@ class PortableApplicationTests(TestCase):
             self.assertContains(response, "Canonical source catalog unavailable.")
             self.assertContains(response, "Live intelligence services: unverified.")
         if os.environ.get("ORQEVIA_REQUIRE_CANONICAL_SCAFFOLD") == "1":
-            self.assertEqual(intelligence_catalog(), {
-                "agent_identities": 21, "owned_responsibilities": 29,
-                "fabric_contracts": 36, "academy_rooms": 10,
-            })
+            self.assertEqual(
+                intelligence_catalog(),
+                {
+                    "agent_identities": 21,
+                    "owned_responsibilities": 29,
+                    "fabric_contracts": 36,
+                    "academy_rooms": 10,
+                },
+            )
             response = self.client.get(home, secure=True)
             self.assertContains(response, "21 agent identities")
             self.assertContains(response, "36 Fabric contracts")

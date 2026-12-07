@@ -1,20 +1,34 @@
 from django.db import migrations, models
 import django.db.models.deletion
 
+
 class Migration(migrations.Migration):
-    dependencies = [("workspace","0001_initial")]
+    dependencies = [("workspace", "0001_initial")]
     operations = [
         migrations.CreateModel(
             name="ApplicationVersion",
             fields=[
-                ("id",models.BigAutoField(auto_created=True,primary_key=True,serialize=False,verbose_name="ID")),
-                ("generation",models.UUIDField(editable=False)),
-                ("revision",models.PositiveBigIntegerField()),
-                ("payload",models.JSONField()),
-                ("archived_at",models.DateTimeField()),
-                ("application",models.ForeignKey(on_delete=django.db.models.deletion.CASCADE,related_name="versions",to="workspace.application")),
+                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ("generation", models.UUIDField(editable=False)),
+                ("revision", models.PositiveBigIntegerField()),
+                ("payload", models.JSONField()),
+                ("archived_at", models.DateTimeField()),
+                (
+                    "application",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE, related_name="versions", to="workspace.application"
+                    ),
+                ),
             ],
-            options={"constraints":[models.UniqueConstraint(fields=("application","generation","revision"),name="oq_version_unique"),models.CheckConstraint(condition=models.Q(revision__gte=1,revision__lte=9007199254740991),name="oq_version_revision_bound")]},
+            options={
+                "constraints": [
+                    models.UniqueConstraint(fields=("application", "generation", "revision"), name="oq_version_unique"),
+                    models.CheckConstraint(
+                        condition=models.Q(revision__gte=1, revision__lte=9007199254740991),
+                        name="oq_version_revision_bound",
+                    ),
+                ]
+            },
         ),
         migrations.RunSQL(
             """
@@ -54,6 +68,6 @@ class Migration(migrations.Migration):
             DROP POLICY oq_version_owner ON workspace_applicationversion;
             ALTER TABLE workspace_applicationversion NO FORCE ROW LEVEL SECURITY;
             ALTER TABLE workspace_applicationversion DISABLE ROW LEVEL SECURITY;
-            """
+            """,
         ),
     ]

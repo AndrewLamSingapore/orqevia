@@ -3,6 +3,7 @@
 This is deterministic synthetic qualification, not model invocation, customer
 execution authority, or an independent live-agent receipt.
 """
+
 import hashlib
 import json
 import subprocess
@@ -19,8 +20,11 @@ from .validation import validate
 GOOD = 'r["quantity"] <= r["minimum"]'
 FAULT = 'r["quantity"] < r["minimum"]'
 SPEC = {
-    "version": 1, "template": "inventory", "title": "Synthetic repair benchmark",
-    "record": "Item", "fields": [
+    "version": 1,
+    "template": "inventory",
+    "title": "Synthetic repair benchmark",
+    "record": "Item",
+    "fields": [
         {"id": "name", "type": "text", "label": "Name"},
         {"id": "quantity", "type": "integer", "label": "Quantity"},
         {"id": "minimum", "type": "integer", "label": "Minimum"},
@@ -47,6 +51,7 @@ def bounded_repair(source, observed, expected):
 class InventoryRepairQualificationTests(SimpleTestCase):
     def test_detect_repair_and_retest_threshold_boundary(self):
         import os
+
         compiler = scaffold_module()
         if compiler is None:
             if os.environ.get("ORQEVIA_REQUIRE_CANONICAL_SCAFFOLD") == "1":
@@ -71,7 +76,11 @@ class InventoryRepairQualificationTests(SimpleTestCase):
             def invoke(*args, expected_code=0):
                 run = subprocess.run(
                     [sys.executable, "-I", "-B", str(source), "--data", str(data), *args],
-                    cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=10,
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=10,
                 )
                 self.assertEqual(run.returncode, expected_code, run.stderr)
                 return json.loads(run.stdout) if expected_code == 0 else None
@@ -90,9 +99,7 @@ class InventoryRepairQualificationTests(SimpleTestCase):
             observed = invoke("metrics")
             self.assertNotEqual(observed, EXPECTED)
             self.assertEqual(observed, BOUNDARY_FAILURE)
-            source.write_bytes(bounded_repair(
-                source.read_text(encoding="utf-8"), observed, EXPECTED
-            ).encode("utf-8"))
+            source.write_bytes(bounded_repair(source.read_text(encoding="utf-8"), observed, EXPECTED).encode("utf-8"))
             repaired_hash = digest(source)
 
             # Re-run the unchanged oracle and verify data and config were not touched.
@@ -103,18 +110,23 @@ class InventoryRepairQualificationTests(SimpleTestCase):
             invoke("add", "Invalid", "-1", "5", expected_code=2)
             self.assertEqual(digest(data), data_hash)
             self.assertEqual(invoke("metrics"), EXPECTED)
-            print(json.dumps({
-                "classification": "SYNTHETIC_FIXED_REPAIR_REHEARSAL",
-                "compiler_revision": SCAFFOLD_REVISION,
-                "baseline_sha256": original_hash,
-                "fault_sha256": broken_hash,
-                "repaired_sha256": repaired_hash,
-                "baseline_metrics": EXPECTED,
-                "fault_metrics": observed,
-                "retest_metrics": EXPECTED,
-                "repair_attempts": 1,
-                "live_intelligence_invoked": False,
-            }, sort_keys=True))
+            print(
+                json.dumps(
+                    {
+                        "classification": "SYNTHETIC_FIXED_REPAIR_REHEARSAL",
+                        "compiler_revision": SCAFFOLD_REVISION,
+                        "baseline_sha256": original_hash,
+                        "fault_sha256": broken_hash,
+                        "repaired_sha256": repaired_hash,
+                        "baseline_metrics": EXPECTED,
+                        "fault_metrics": observed,
+                        "retest_metrics": EXPECTED,
+                        "repair_attempts": 1,
+                        "live_intelligence_invoked": False,
+                    },
+                    sort_keys=True,
+                )
+            )
 
     def test_repair_rejects_unrecognized_or_ambiguous_failure(self):
         for source, observed in (

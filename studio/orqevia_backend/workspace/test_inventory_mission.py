@@ -3,6 +3,7 @@
 This qualifies declarative application lifecycle and source delivery boundaries,
 including a fixed offline inventory executable; not AI reasoning or arbitrary code execution.
 """
+
 import hashlib
 import io
 import json
@@ -29,12 +30,8 @@ from .lifecycle import SCAFFOLD_BLOB, SCAFFOLD_REVISION, scaffold_module
 class InventoryMissionAcceptanceTests(TestCase):
     def test_inventory_journey_edit_recover_portable_delivery(self):
         password = "Synthetic-Inventory-Qz39-passphrase!"
-        owner = get_user_model().objects.create_user(
-            username="mission-owner", password=password
-        )
-        other = get_user_model().objects.create_user(
-            username="mission-other", password=password
-        )
+        owner = get_user_model().objects.create_user(username="mission-owner", password=password)
+        other = get_user_model().objects.create_user(username="mission-other", password=password)
         a = Client(enforce_csrf_checks=True)
         b = Client(enforce_csrf_checks=True)
         home = reverse("oq-preview-home")
@@ -45,21 +42,40 @@ class InventoryMissionAcceptanceTests(TestCase):
 
         def post(client, url, data):
             return client.post(
-                url, data, secure=True, HTTP_ORIGIN="https://testserver",
+                url,
+                data,
+                secure=True,
+                HTTP_ORIGIN="https://testserver",
                 HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value,
             )
 
         for client, user in ((a, owner), (b, other)):
             self.assertEqual(get(client, login_url).status_code, 200)
-            self.assertEqual(post(client, login_url, {
-                "username": user.username, "password": password,
-            }).status_code, 302)
+            self.assertEqual(
+                post(
+                    client,
+                    login_url,
+                    {
+                        "username": user.username,
+                        "password": password,
+                    },
+                ).status_code,
+                302,
+            )
             self.assertEqual(get(client, home).status_code, 200)
 
         title = "Inventory mission 库存"
-        self.assertEqual(post(a, home, {
-            "title": title, "template": "inventory",
-        }).status_code, 302)
+        self.assertEqual(
+            post(
+                a,
+                home,
+                {
+                    "title": title,
+                    "template": "inventory",
+                },
+            ).status_code,
+            302,
+        )
         app_id = get(a, home).context["cards"][0]["id"]
         detail = reverse("oq-preview-detail", args=[app_id])
         create = reverse("oq-preview-record-new", args=[app_id])
@@ -72,9 +88,12 @@ class InventoryMissionAcceptanceTests(TestCase):
         self.assertEqual(post(b, source, {}).status_code, 404)
         row = get(a, detail).context["application"]
         data = {
-            "generation": str(row.generation), "revision": 1,
+            "generation": str(row.generation),
+            "revision": 1,
             "name": "Synthetic private inventory part 92371",
-            "quantity": 4, "minimum": 5, "operation": "save",
+            "quantity": 4,
+            "minimum": 5,
+            "operation": "save",
         }
         self.assertEqual(a.post(create, data, secure=True).status_code, 403)
         self.assertEqual(post(a, create, {**data, "quantity": -1}).status_code, 400)
@@ -87,8 +106,10 @@ class InventoryMissionAcceptanceTests(TestCase):
         self.assertEqual(post(a, edit, {**data, "revision": 2, "quantity": 12}).status_code, 302)
         self.assertEqual(get(a, export).json()["records"][0]["quantity"], 12)
         restore = {
-            "generation": data["generation"], "revision": 3,
-            "target": 2, "confirm": "on",
+            "generation": data["generation"],
+            "revision": 3,
+            "target": 2,
+            "confirm": "on",
         }
         self.assertEqual(post(b, history, restore).status_code, 404)
         self.assertEqual(post(a, history, {**restore, "revision": 2}).status_code, 409)
@@ -99,10 +120,14 @@ class InventoryMissionAcceptanceTests(TestCase):
 
         # Intentional portable transfer creates a new owner-scoped copy, never
         # grants access to the original or shares its generation.
-        imported = post(b, home, {
-            "operation": "import",
-            "application_file": SimpleUploadedFile("inventory.json", delivered.content),
-        })
+        imported = post(
+            b,
+            home,
+            {
+                "operation": "import",
+                "application_file": SimpleUploadedFile("inventory.json", delivered.content),
+            },
+        )
         self.assertEqual(imported.status_code, 302)
         imported_id = imported.url.rstrip("/").split("/")[-1]
         self.assertNotEqual(imported_id, app_id)
@@ -145,23 +170,34 @@ class InventoryMissionAcceptanceTests(TestCase):
                     local_data = root / "inventory.json"
                     # Separate, intentional transfer of synthetic data into the delivered app.
                     local_data.write_bytes(delivered.content)
+
                     def invoke(*args):
                         run = subprocess.run(
-                            [sys.executable, "-I", "-B", str(root / "inventory.py"),
-                             "--data", str(local_data), *args],
-                            cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=10,
+                            [sys.executable, "-I", "-B", str(root / "inventory.py"), "--data", str(local_data), *args],
+                            cwd=root,
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            timeout=10,
                         )
                         self.assertEqual(run.returncode, 0, run.stderr)
                         return json.loads(run.stdout)
+
                     self.assertEqual(invoke("metrics"), {"items": 1, "units_on_hand": 4, "low_stock": 1})
                     invoke("update", record["id"], record["name"], "12", "5")
                     self.assertEqual(invoke("metrics"), {"items": 1, "units_on_hand": 12, "low_stock": 0})
                     exported = invoke("export")
                     self.assertEqual(exported["records"][0]["quantity"], 12)
-                    returned = post(a, home, {
-                        "operation": "import",
-                        "application_file": SimpleUploadedFile("updated.json", json.dumps(exported).encode("utf-8")),
-                    })
+                    returned = post(
+                        a,
+                        home,
+                        {
+                            "operation": "import",
+                            "application_file": SimpleUploadedFile(
+                                "updated.json", json.dumps(exported).encode("utf-8")
+                            ),
+                        },
+                    )
                     self.assertEqual(returned.status_code, 302)
                     returned_id = returned.url.rstrip("/").split("/")[-1]
                     self.assertNotEqual(returned_id, app_id)

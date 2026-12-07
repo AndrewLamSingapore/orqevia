@@ -196,7 +196,15 @@ def observe(call, timeout=90, clock=time.monotonic, sleep=time.sleep):
 
 def transport(origin, token):
     url = urlsplit(origin)
-    if url.scheme != "https" or not url.hostname or url.username or url.password or url.path or url.query or url.fragment:
+    if (
+        url.scheme != "https"
+        or not url.hostname
+        or url.username
+        or url.password
+        or url.path
+        or url.query
+        or url.fragment
+    ):
         raise ValueError("provide an authorized HTTPS origin without path or credentials")
     if not token or any(char.isspace() for char in token):
         raise ValueError("invalid credential")

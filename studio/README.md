@@ -1,6 +1,6 @@
 # ORQEVIA Studio — independent application candidate
 
-This staged source transfer preserves the Django/PostgreSQL Studio implementation from Authority Engine PR #235 at `e94b23c4446b29e4018f1d026f8168604d2a91ac`. SOURCE-ORIGIN.json records the 35 original Git blobs. This is not a second permanent implementation: proposed canonical ownership moves here only after parity, review and coordinated cutover. The existing draft and public portfolio are untouched.
+This staged source transfer preserves the Django/PostgreSQL Studio implementation from Authority Engine PR #235 at `73e7cabf2aa6006a50776f6f90edf3ce23052059`, following the original `e94b23c4446b29e4018f1d026f8168604d2a91ac` transfer and coordinated lint/format corrections. SOURCE-ORIGIN.json records the 35 exact upstream Git blobs and source lineage. This is not a second permanent implementation: proposed canonical ownership moves here only after parity, review and coordinated cutover. The existing draft and public portfolio are untouched.
 
 ## Build and qualify independently
 

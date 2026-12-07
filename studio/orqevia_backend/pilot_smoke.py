@@ -1,4 +1,5 @@
 """Exercise actual separate-role staging using disposable synthetic identities."""
+
 import json
 import os
 import sys
@@ -38,21 +39,34 @@ def check():
         c.execute("""SELECT count(*) FROM pg_auth_members
             WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user)""")
         assert c.fetchone() == (0,)
+
     def login(name):
         client = Client(enforce_csrf_checks=True, HTTP_HOST="localhost")
         assert client.get("/preview/sign-in/", secure=True).status_code == 200
-        response = client.post("/preview/sign-in/",
-            {"username": name, "password": PASSWORD}, secure=True,
-            HTTP_ORIGIN="https://localhost", HTTP_X_CSRFTOKEN=client.cookies["oq_studio_pilot_csrf"].value)
+        response = client.post(
+            "/preview/sign-in/",
+            {"username": name, "password": PASSWORD},
+            secure=True,
+            HTTP_ORIGIN="https://localhost",
+            HTTP_X_CSRFTOKEN=client.cookies["oq_studio_pilot_csrf"].value,
+        )
         assert response.status_code == 302, response.status_code
         assert client.get("/preview/", secure=True).status_code == 200
         return client
 
     a, b = login("pilot-a"), login("pilot-b")
+
     def call(client, method, payload=None):
-        return client.generic(method, URL, json.dumps(payload or {}),
-            content_type="application/json", secure=True, HTTP_ORIGIN="https://localhost",
-            HTTP_X_CSRFTOKEN=client.cookies["oq_studio_pilot_csrf"].value)
+        return client.generic(
+            method,
+            URL,
+            json.dumps(payload or {}),
+            content_type="application/json",
+            secure=True,
+            HTTP_ORIGIN="https://localhost",
+            HTTP_X_CSRFTOKEN=client.cookies["oq_studio_pilot_csrf"].value,
+        )
+
     for url in ("/preview/register/", "/preview/recover/", "/preview/verify/a/b/", "/preview/reset/a/b/"):
         assert a.get(url, secure=True).status_code == 404, url
     created = call(a, "POST", {"application": PAYLOAD})
