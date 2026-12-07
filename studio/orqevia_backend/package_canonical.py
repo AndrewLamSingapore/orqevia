@@ -20,12 +20,8 @@ SOURCES = {
 
 
 def read_source(checkout, name):
-    raw = subprocess.check_output(
-        ["git", "-C", str(checkout), "show", f"{REVISION}:{name}"], timeout=15
-    )
-    blob = hashlib.sha1(
-        b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw, usedforsecurity=False
-    ).hexdigest()
+    raw = subprocess.check_output(["git", "-C", str(checkout), "show", f"{REVISION}:{name}"], timeout=15)
+    blob = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw, usedforsecurity=False).hexdigest()
     if blob != SOURCES[name]:
         raise ValueError(f"Canonical blob mismatch: {name}")
     return raw

@@ -1,4 +1,5 @@
 """Verify the imported Studio source against its reviewed Git blob receipt."""
+
 import hashlib
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ ROOT = Path(__file__).resolve().parent
 
 def main():
     receipt = json.loads((ROOT / "SOURCE-ORIGIN.json").read_text(encoding="utf-8"))
-    if receipt["revision"] != "d5b4de6173ce4969b19b0c46ba7e8ad5fa920336":
+    if receipt["revision"] != "73e7cabf2aa6006a50776f6f90edf3ce23052059":
         raise SystemExit("Unexpected source revision")
     blobs = receipt["source_git_blobs"]
     if len(blobs) != 35:
