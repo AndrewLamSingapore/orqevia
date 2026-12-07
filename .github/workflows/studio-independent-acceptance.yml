@@ -4,6 +4,7 @@ on:
     paths:
       - 'studio/**'
       - 'scripts/studio_inventory_intelligence_canary.py'
+      - 'scripts/studio_inventory_mission.py'
       - 'tests/test_studio_inventory_intelligence_canary.py'
       - '.github/workflows/studio-independent-acceptance.yml'
   workflow_dispatch:
@@ -17,8 +18,6 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Verify owner canary contract offline without credentials
-        run: python3 -m unittest discover -s tests -p test_studio_inventory_intelligence_canary.py -v
       - name: Checkout pinned canonical compiler
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -26,6 +25,10 @@ jobs:
           ref: 99868d6718ba6ba0f97f24c42e20c400bf7818c6
           path: canonical-scaffold
           persist-credentials: false
+      - name: Verify owner canary and full synthetic mission without credentials
+        env:
+          ORQEVIA_TEST_COMPILER_CHECKOUT: canonical-scaffold
+        run: python3 -m unittest discover -s tests -p test_studio_inventory_intelligence_canary.py -v
       - name: Verify transferred source and package compiler
         run: |
           python3 studio/verify_source_origin.py
