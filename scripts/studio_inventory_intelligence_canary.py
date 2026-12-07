@@ -13,7 +13,7 @@ import ssl
 import time
 import uuid
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 from studio.orqevia_backend.workspace.validation import validate
 
@@ -125,35 +125,35 @@ def request_body():
     }
 
 
-def observe(call, timeout=90, clock=time.monotonic, sleep=time.sleep):
+def observe_stage(call, body, agent, validator, timeout=90, clock=time.monotonic, sleep=time.sleep):
     if not 0 < timeout <= 120:
         raise ValueError("timeout outside canary bound")
-    body = request_body()
+    capability = body["capability"]
     started = clock()
     reply = call("POST", "/api/agents/dispatch", body)
     if (
-        reply.get("capability") != CAPABILITY
-        or reply.get("agent_path") != [AGENT]
+        reply.get("capability") != capability
+        or reply.get("agent_path") != [agent]
         or not valid_id(reply.get("correlation_id"))
     ):
         raise ValueError("dispatch identity mismatch")
     queued = reply.get("job", {})
     job_id = queued.get("id")
-    if not valid_id(job_id) or queued.get("agent") != AGENT:
+    if not valid_id(job_id) or queued.get("agent") != agent:
         raise ValueError("job identity mismatch")
     receipt = {
         "classification": "OWNER_SYNTHETIC_REQUIREMENTS_CANARY_NOT_CERTIFICATION",
         "task_id": reply["correlation_id"],
         "job_id": job_id,
-        "agent_id": AGENT,
-        "capability_id": CAPABILITY,
+        "agent_id": agent,
+        "capability_id": capability,
         "request_sha256": sha(canonical(body)),
     }
     while clock() - started < timeout:
         row = call("GET", "/api/compute-queue/jobs/" + job_id, None)
         if (
             row.get("id") != job_id
-            or row.get("agent") != AGENT
+            or row.get("agent") != agent
             or row.get("data_classification") != "LOCAL_ONLY"
             or row.get("allow_cloud") != 0
             or row.get("external_execution") != 0
@@ -175,18 +175,23 @@ def observe(call, timeout=90, clock=time.monotonic, sleep=time.sleep):
                 or row.get("error")
             ):
                 raise ValueError("worker evidence missing")
-            spec = validate_spec(parse(result))
+            spec = validator(parse(result))
             return {
                 **receipt,
                 "state": "SPEC_VALIDATED",
                 "result_sha256": sha(result.encode("utf-8")),
                 "spec_sha256": sha(canonical(spec)),
                 "provider": row["provider"],
-            }
+            }, spec
         if row.get("status") not in {"queued", "running"}:
-            return {**receipt, "state": "INCOMPLETE", "reason": "terminal_or_unexpected_state"}
+            return {**receipt, "state": "INCOMPLETE", "reason": "terminal_or_unexpected_state"}, None
         sleep(min(1, max(0, timeout - (clock() - started))))
-    return {**receipt, "state": "INCOMPLETE", "reason": "observation_timeout_no_resubmit"}
+    return {**receipt, "state": "INCOMPLETE", "reason": "observation_timeout_no_resubmit"}, None
+
+
+def observe(call, timeout=90, clock=time.monotonic, sleep=time.sleep):
+    receipt, _ = observe_stage(call, request_body(), AGENT, validate_spec, timeout, clock, sleep)
+    return receipt
 
 
 def transport(origin, token):
@@ -195,7 +200,7 @@ def transport(origin, token):
         raise ValueError("provide an authorized HTTPS origin without path or credentials")
     if not token or any(char.isspace() for char in token):
         raise ValueError("invalid credential")
-    opener = build_opener(NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
+    opener = build_opener(ProxyHandler({}), NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
 
     def call(method, path, body):
         request = Request(
