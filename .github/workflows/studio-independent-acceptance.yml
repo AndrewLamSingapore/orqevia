@@ -1,0 +1,57 @@
+name: ORQEVIA Studio independent container acceptance
+on:
+  pull_request:
+    paths:
+      - 'studio/**'
+      - '.github/workflows/studio-independent-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  studio-container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Checkout pinned canonical compiler
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: AndrewLamSingapore/orqevia
+          ref: 99868d6718ba6ba0f97f24c42e20c400bf7818c6
+          path: canonical-scaffold
+          persist-credentials: false
+      - name: Verify transferred source and package compiler
+        run: |
+          python3 studio/verify_source_origin.py
+          test "$(git -C canonical-scaffold rev-parse HEAD)" = "99868d6718ba6ba0f97f24c42e20c400bf7818c6"
+          python3 studio/orqevia_backend/package_canonical.py canonical-scaffold
+      - name: Build standalone Studio qualification image
+        run: docker build -t studio-ci:local studio
+      - name: Execute PostgreSQL acceptance in isolated containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          net=oq-studio-ci
+          db=oq-studio-db
+          cleanup() {
+            docker rm -f "$db" >/dev/null 2>&1 || true
+            docker network rm "$net" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker pull postgres:17
+          docker network create --internal "$net"
+          docker run -d --name "$db" --network "$net" -e POSTGRES_DB=orqevia -e POSTGRES_PASSWORD=synthetic-admin-ci-only postgres:17
+          for i in $(seq 1 60); do
+            if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d orqevia; then break; fi
+            sleep 1
+          done
+          docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d orqevia
+          docker exec "$db" psql -U postgres -d orqevia -v ON_ERROR_STOP=1 -c "CREATE ROLE oq_ci LOGIN CREATEDB NOSUPERUSER NOBYPASSRLS PASSWORD 'synthetic-app-ci-only';"
+          docker exec "$db" psql -U postgres -d orqevia -v ON_ERROR_STOP=1 -c "ALTER DATABASE orqevia OWNER TO oq_ci;"
+          docker run --rm --network "$net" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m --cap-drop ALL --security-opt no-new-privileges --memory 768m --cpus 2 \
+            -e POSTGRES_DB=orqevia -e POSTGRES_USER=oq_ci -e POSTGRES_PASSWORD=synthetic-app-ci-only -e POSTGRES_HOST="$db" \
+            -e ORQEVIA_SECRET_KEY=synthetic-ci-only-not-production-123456789012345678901234567890 \
+            -e ORQEVIA_REQUIRE_CANONICAL_SCAFFOLD=1 studio-ci:local \
+            sh -ec 'test "$(id -u)" = 10001; python manage.py check; python manage.py makemigrations --check --dry-run; python manage.py migrate --noinput; python manage.py test --noinput --verbosity 2'
