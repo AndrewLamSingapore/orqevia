@@ -360,13 +360,39 @@ def generate_project(spec: Mapping[str, Any]) -> ScaffoldResult:
             ");\n"
         )
     files["tests/test_app.py"] = (
+        "import json\n"
         "import sys\n"
-        "from pathlib import Path\n\n"
-        "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n\n"
-        "from backend.app import PORT, Handler\n\n\n"
+        "from pathlib import Path\n"
+        "from http.client import HTTPConnection\n"
+        "from http.server import HTTPServer\n"
+        "from threading import Thread\n"
+        "\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
+        "from backend.app import PORT, Handler\n"
+        "\n"
         "def test_health_endpoint_contract():\n"
-        "    assert PORT > 0\n"
+        "    assert 1 <= PORT <= 65535\n"
         "    assert callable(Handler)\n"
+        "    server = HTTPServer((\"127.0.0.1\", 0), Handler)\n"
+        "    worker = Thread(target=server.serve_forever, kwargs={\"poll_interval\": 0.05}, daemon=True)\n"
+        "    worker.start()\n"
+        "    connection = HTTPConnection(\"127.0.0.1\", server.server_port, timeout=3)\n"
+        "    try:\n"
+        "        connection.request(\"GET\", \"/health\")\n"
+        "        response = connection.getresponse()\n"
+        "        assert response.status == 200\n"
+        "        assert response.getheader(\"Content-Type\") == \"application/json\"\n"
+        "        assert json.loads(response.read()) == {\"status\": \"ok\"}\n"
+        "        connection.request(\"GET\", \"/unknown\")\n"
+        "        response = connection.getresponse()\n"
+        "        assert response.status == 404\n"
+        "        response.read()\n"
+        "    finally:\n"
+        "        connection.close()\n"
+        "        server.shutdown()\n"
+        "        server.server_close()\n"
+        "        worker.join(timeout=3)\n"
+        "        assert not worker.is_alive()\n"
     )
     files["deploy/Dockerfile"] = (
         "FROM python:3.12-slim\n"
@@ -691,13 +717,13 @@ def generate_verification(spec: Mapping[str, Any]) -> ScaffoldResult:
     s = validate_spec(spec, _VERIFY_TARGET_SCHEMA)
     name = _slugify(s["target_name"])
     suites = {
-        "test_unit.py": "def test_unit_placeholder():\n    assert True\n",
-        "test_integration.py": "def test_integration_placeholder():\n    assert True\n",
-        "test_contract.py": "def test_contract_placeholder():\n    assert True\n",
-        "test_regression.py": "def test_regression_placeholder():\n    assert True\n",
-        "test_e2e.py": "def test_e2e_placeholder():\n    assert True\n",
-        "test_security.py": "def test_security_placeholder():\n    assert True\n",
-        "test_recovery.py": "def test_recovery_placeholder():\n    assert True\n",
+        "test_unit.py": "import pytest\n\ndef test_unit_placeholder():\n    pytest.fail('UNQUALIFIED: implement unit acceptance criteria')\n",
+        "test_integration.py": "import pytest\n\ndef test_integration_placeholder():\n    pytest.fail('UNQUALIFIED: implement integration acceptance criteria')\n",
+        "test_contract.py": "import pytest\n\ndef test_contract_placeholder():\n    pytest.fail('UNQUALIFIED: implement contract acceptance criteria')\n",
+        "test_regression.py": "import pytest\n\ndef test_regression_placeholder():\n    pytest.fail('UNQUALIFIED: implement regression acceptance criteria')\n",
+        "test_e2e.py": "import pytest\n\ndef test_e2e_placeholder():\n    pytest.fail('UNQUALIFIED: implement e2e acceptance criteria')\n",
+        "test_security.py": "import pytest\n\ndef test_security_placeholder():\n    pytest.fail('UNQUALIFIED: implement security acceptance criteria')\n",
+        "test_recovery.py": "import pytest\n\ndef test_recovery_placeholder():\n    pytest.fail('UNQUALIFIED: implement recovery acceptance criteria')\n",
     }
     files = {f"{name}/tests/{filename}": content for filename, content in suites.items()}
     files[f"{name}/build_verify.sh"] = "#!/bin/sh\nset -e\npython -m pytest -q\n"
