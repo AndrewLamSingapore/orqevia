@@ -166,8 +166,9 @@ def test_generated_project_self_test_imports_handler():
     result = generate_project({"name": "Self Test"})
     test_module = result.files["tests/test_app.py"]
     assert "from backend.app import PORT, Handler" in test_module
-    assert "callable(Handler)" in test_module
-    assert "import urllib.request" not in test_module
+    assert "HTTPConnection" in test_module
+    assert 'connection.request("GET", "/health")' in test_module
+    assert "response.status == 404" in test_module
 
 
 def test_scaffolded_acceptance_application_end_to_end(tmp_path):
@@ -244,3 +245,64 @@ def test_scaffold_spec_rejects_unknown_fields():
         generate_project({"name": "Demo", "unexpected": "value"})
     with pytest.raises(ScaffoldError, match="unknown specification field"):
         generate_verification({"target_name": "Demo", "extra": True})
+
+
+@pytest.mark.parametrize("bad_path", ["../escape", "/absolute", "a/../../escape", "a\\b", "C:bad", "NUL.txt", "a/./b", "a//b", "trailing."])
+def test_atomic_publish_rejects_unsafe_path_without_partial_output(tmp_path, bad_path):
+    target = tmp_path / "new"
+    result = ScaffoldResult(kind="probe", artifact_id="probe", files={"first.txt": "ok", bad_path: "bad"})
+    with pytest.raises(ScaffoldError):
+        materialize(result, str(target))
+    assert not target.exists()
+    assert not list(tmp_path.glob(".orqevia-stage-*"))
+
+
+@pytest.mark.parametrize("files", [{"a": "x", "A": "y"}, {"a": "x", "a/b": "y"}])
+def test_atomic_publish_rejects_collisions(tmp_path, files):
+    result = ScaffoldResult(kind="probe", artifact_id="probe", files=files)
+    with pytest.raises(ScaffoldError):
+        materialize(result, str(tmp_path / "new"))
+    assert not (tmp_path / "new").exists()
+
+
+def test_atomic_publish_cleans_staging_after_write_failure(tmp_path):
+    result = ScaffoldResult(kind="probe", artifact_id="probe", files={"first": "ok", "invalid": "\ud800"})
+    target = tmp_path / "new"
+    with pytest.raises(UnicodeEncodeError):
+        materialize(result, str(target))
+    assert not target.exists()
+    assert not list(tmp_path.glob(".orqevia-stage-*"))
+
+
+def test_atomic_publish_preserves_destination_created_during_staging(tmp_path, monkeypatch):
+    import app.scaffolding as scaffolding
+
+    publish = scaffolding._publish_new_directory
+    target = tmp_path / "new"
+    def competing_publish(stage, destination):
+        destination.mkdir()
+        publish(stage, destination)
+    monkeypatch.setattr(scaffolding, "_publish_new_directory", competing_publish)
+    with pytest.raises(ScaffoldError):
+        materialize(generate_project({"name": "Race"}), str(target))
+    assert target.is_dir()
+    assert list(target.iterdir()) == []
+    assert not list(tmp_path.glob(".orqevia-stage-*"))
+
+
+def test_atomic_publish_refuses_overwrite_even_if_requested(tmp_path):
+    target = tmp_path / "new"
+    target.mkdir()
+    existing = target / "existing"
+    existing.write_text("preserve", encoding="utf-8")
+    with pytest.raises(ScaffoldError):
+        materialize(generate_project({"name": "Race"}), str(target), overwrite=True)
+    assert existing.read_text(encoding="utf-8") == "preserve"
+    assert list(target.iterdir()) == [existing]
+
+
+def test_verification_placeholders_cannot_report_success():
+    result = generate_verification({"target_name": "candidate"})
+    suites = [content for name, content in result.files.items() if name.endswith(".py")]
+    assert len(suites) == 7
+    assert all("pytest.fail('UNQUALIFIED:" in content for content in suites)
