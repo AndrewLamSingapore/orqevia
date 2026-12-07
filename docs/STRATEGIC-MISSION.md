@@ -14,7 +14,7 @@ intelligent system capable of engineering other systems.
 
 | Component | Strategic role |
 | --- | --- |
-| JARVIS PRIME | Central intelligence |
+| ORQEVIA Core | Central intelligence and orchestration |
 | 21 Agents | Specialised workforce |
 | 36 Fabrics | Engineering capabilities |
 | Academy | Continuous learning |
@@ -25,11 +25,10 @@ intelligent system capable of engineering other systems.
 | DOT | Supervisory intelligence |
 | ORQEVIA Studio | Intelligent production factory |
 
-The strategic name JARVIS PRIME describes the central intelligence function
-in this Owner direction. Implement that function through the existing
-ORQEVIA Core and its one logical coordinator; do not revive the retired
-standalone PRIME coordinator, historical management hierarchy, SSOT or a
-second execution authority. Preserve established naming boundaries and
+ORQEVIA Core is the central intelligence function and uses the existing
+single logical coordinator. JARVIS PRIME is retired and is not a strategic
+name for an active component. Do not revive the standalone PRIME coordinator,
+historical management hierarchy, SSOT or a second execution authority. Preserve established naming boundaries and
 historical evidence. Reconcile actual registered identities, Fabric
 contracts and integrations against their owning source before asserting
 coverage. The stated inventory is the target ecosystem, not live certification.
@@ -110,7 +109,13 @@ Track human interventions, functional correctness, repair success,
 time/cost/resource usage and recovery against the defined acceptance
 criteria. Do not choose arbitrary commercial-readiness percentages.
 
-## Engineering priority
+## Engineering priority — ecosystem convergence and live production qualification
+
+Stop expanding isolated components. Prioritize the existing inventory mission
+and reuse canonical interfaces. No additional intelligence engine, orchestration
+system, agent or Fabric is required by this phase. No premature commercial
+launch or unsupported autonomy claims. Runtime access, hardware and data
+integrity, deployed identity and authenticated connectivity precede live inference.
 
 1. Reconcile current ownership, source and runtime evidence. Close the
    first reference mission without duplicating existing systems.
