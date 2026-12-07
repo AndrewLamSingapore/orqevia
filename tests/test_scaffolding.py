@@ -496,3 +496,82 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
     invoke("add", "Refuse corrupt state", "1", "1", ok=False)
     assert data.read_bytes() == original
     assert not lock.exists()
+
+
+@pytest.mark.skipif(
+    os.environ.get("ORQEVIA_SCAFFOLD_CONTAINER_TEST") != "1",
+    reason="Explicit disposable-container qualification only",
+)
+def test_functional_inventory_in_disposable_container(tmp_path):
+    """Run the exact generated application with synthetic data and no network."""
+    candidate = tmp_path / "inventory-candidate"
+    materialize(ScaffoldingEngine().inventory_project(_inventory_spec()), str(candidate))
+    candidate.chmod(0o755)
+    image = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", "python:3.12-slim"],
+        check=True, capture_output=True, text=True, timeout=15,
+    ).stdout.strip()
+    assert image.startswith("sha256:") and len(image) == 71
+    verifier = """
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path('/candidate')
+assert os.getuid() == 65534
+assert not Path('/var/run/docker.sock').exists()
+assert not any(line.split()[1] == '00000000'
+               for line in Path('/proc/net/route').read_text().splitlines()[1:])
+try:
+    (root / 'unexpected-write').write_text('denied')
+except OSError:
+    pass
+else:
+    raise AssertionError('candidate mount writable')
+data = Path('/tmp/inventory.json')
+def run(*args, ok=True):
+    result = subprocess.run(
+        [sys.executable, '-I', '-B', str(root / 'inventory.py'),
+         '--data', str(data), *args],
+        capture_output=True, text=True, timeout=5, cwd='/tmp',
+    )
+    assert result.returncode == (0 if ok else 2), result.stderr
+    return json.loads(result.stdout) if ok else None
+assert run('list') == []
+item = run('add', 'Synthetic part', '4', '5')
+assert run('metrics') == {'items': 1, 'units_on_hand': 4, 'low_stock': 1}
+before = data.read_bytes()
+run('add', 'Invalid', '-1', '0', ok=False)
+assert data.read_bytes() == before
+run('update', item['id'], 'Synthetic part', '12', '5')
+assert run('metrics') == {'items': 1, 'units_on_hand': 12, 'low_stock': 0}
+export = run('export')
+assert export == json.loads(data.read_text())
+assert export['schema'] == 'orqevia.application.v1'
+assert export['spec'] == json.loads((root / 'config/app.json').read_text())
+run('remove', item['id'], '--confirm')
+assert run('list') == []
+print('PASS: offline inventory CRUD, metrics, persistence, invalid-input rejection, portable export, read-only source and non-root execution')
+"""
+    name = "orqevia-inventory-test-" + uuid.uuid4().hex
+    args = [
+        "docker", "run", "--rm", "--name", name, "--pull=never",
+        "--network=none", "--read-only", "--user=65534:65534",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--memory=128m", "--cpus=1", "--pids-limit=32",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777",
+        "--mount", f"type=bind,source={candidate},target=/candidate,readonly",
+        image, "python", "-I", "-B", "-c", verifier,
+    ]
+    try:
+        run = subprocess.run(args, capture_output=True, text=True, timeout=60)
+        assert run.returncode == 0, run.stdout + "\n" + run.stderr
+        print(run.stdout)
+        print("Inventory qualification image:", image)
+    finally:
+        subprocess.run(
+            ["docker", "rm", "-f", name],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
