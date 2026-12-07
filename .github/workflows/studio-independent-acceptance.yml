@@ -5,6 +5,7 @@ on:
       - 'studio/**'
       - 'scripts/studio_inventory_intelligence_canary.py'
       - 'scripts/studio_inventory_mission.py'
+      - 'scripts/studio_inventory_operator_guard.py'
       - 'tests/test_studio_inventory_intelligence_canary.py'
       - '.github/workflows/studio-independent-acceptance.yml'
   workflow_dispatch:
