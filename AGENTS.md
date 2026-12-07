@@ -4,9 +4,9 @@ Apply [the ORQEVIA strategic mission](docs/STRATEGIC-MISSION.md) as the
 governing objective for future engineering: converge existing capabilities
 into an autonomous, evidence-qualified production ecosystem that builds,
 verifies, delivers and maintains independently operating digital products.
-Use the existing ORQEVIA Core as the central intelligence function; the
-Owner's strategic JARVIS PRIME naming does not create a second coordinator
-or revive retired dependencies. Preserve the existing authority boundaries,
+Use the existing ORQEVIA Core as the central intelligence function and sole
+logical coordinator. JARVIS PRIME is retired; do not revive retired
+dependencies or introduce a competing coordinator. Preserve the existing authority boundaries,
 security, resource doctrine, exclusions and provenance. The definitive
 milestone is actual authorized end-to-end independent product delivery;
 source, synthetic tests, runtime and independent verification remain distinct.
