@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from scripts.studio_inventory_intelligence_canary import (
     validate_spec,
 )
 from scripts.studio_inventory_mission import mission
+from scripts.studio_inventory_operator_guard import guarded_mission
 
 
 TASK = "00000000-0000-4000-8000-000000000001"
@@ -230,3 +232,47 @@ class InventoryMissionTests(unittest.TestCase):
         self.assertEqual(result["state"], "INCOMPLETE")
         self.assertEqual(calls, ["a02", "a18", "a17", "a26"])
         self.assertEqual(result["reason"], "independent_review_incomplete_or_rejected")
+
+
+@unittest.skipUnless(os.name == "posix", "durable POSIX journal required")
+class OperatorGuardTests(unittest.TestCase):
+    def exercise(self, revision_after=None):
+        expected = "a" * 40
+        calls = []
+
+        def call(method, path, body):
+            calls.append("revision")
+            self.assertEqual(method, "POST")
+            self.assertEqual(path, "/api/agents/dispatch")
+            self.assertEqual(body["deterministic_operation"], "sha256")
+            return {
+                "state": "COMPLETED",
+                "model_calls": 0,
+                "execution_model": "DETERMINISTIC",
+                "agent_id": "a19",
+                "capability": "responsibility.a19",
+                "runtime_source_revision": expected if len(calls) == 1 else revision_after or expected,
+                "task_id": str(uuid.uuid4()),
+            }
+
+        def run(call, checkout):
+            calls.append("mission")
+            return {"state": "BOUNDED_MISSION_OBSERVED"}
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mission_id = str(uuid.uuid4())
+            receipt = guarded_mission(call, root, mission_id, expected, root, run)
+            self.assertTrue((root / mission_id / "reservation.json").exists())
+            self.assertTrue((root / mission_id / "receipt.json").exists())
+            self.assertEqual(json.loads((root / mission_id / "receipt.json").read_text()), receipt)
+            with self.assertRaises(FileExistsError):
+                guarded_mission(call, root, mission_id, expected, root, run)
+            self.assertEqual(calls, ["revision", "mission", "revision"])
+            return receipt
+
+    def test_duplicate_reservation_denies_second_dispatch(self):
+        self.assertEqual(self.exercise()["state"], "BOUNDED_MISSION_OBSERVED")
+
+    def test_changed_runtime_revision_prevents_success(self):
+        self.assertEqual(self.exercise("b" * 40)["state"], "INCOMPLETE")

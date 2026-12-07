@@ -24,6 +24,7 @@ from scripts.studio_inventory_intelligence_canary import (
     transport,
     validate_spec,
 )
+from scripts.studio_inventory_operator_guard import guarded_mission
 from studio.orqevia_backend.package_canonical import REVISION, read_source
 
 
@@ -229,10 +230,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", required=True)
     parser.add_argument("--compiler-checkout", type=Path, default=Path("."))
+    parser.add_argument("--mission-id", required=True, help="unique operator-assigned UUID; never reuse")
+    parser.add_argument("--expected-runtime-revision", required=True)
+    parser.add_argument("--journal-dir", type=Path, required=True, help="existing owner-only POSIX directory")
     args = parser.parse_args()
     try:
         token = getpass.getpass("Owner bearer credential: ")
-        receipt = mission(transport(args.origin.rstrip("/"), token), args.compiler_checkout)
+        receipt = guarded_mission(
+            transport(args.origin.rstrip("/"), token),
+            args.compiler_checkout,
+            args.mission_id,
+            args.expected_runtime_revision,
+            args.journal_dir,
+            mission,
+        )
     except Exception:
         receipt = {"state": "INCOMPLETE", "reason": "transport_unavailable"}
     print(json.dumps(receipt, sort_keys=True))
