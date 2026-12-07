@@ -9,12 +9,16 @@ import argparse
 import getpass
 import hashlib
 import json
+import re
+import secrets
 import ssl
 import time
 import uuid
+from datetime import datetime
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
+from app.response_schema import canonicalize_schema, validate_response_value
 from studio.orqevia_backend.workspace.validation import validate
 
 
@@ -79,8 +83,12 @@ def unique_object(pairs):
     return result
 
 
+def reject_constant(value):
+    raise ValueError("non-finite JSON constant")
+
+
 def parse(raw):
-    return json.loads(raw, object_pairs_hook=unique_object)
+    return json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
 
 
 def valid_id(value):
@@ -125,9 +133,37 @@ def request_body():
     }
 
 
+def timestamp(value):
+    if not isinstance(value, str) or len(value) > 40:
+        raise ValueError("invalid worker timestamp")
+    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if result.tzinfo is None:
+        raise ValueError("worker timestamp missing timezone")
+    return result
+
+
+def schema_digest(schema):
+    return sha(
+        json.dumps(canonicalize_schema(schema), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+            "utf-8"
+        )
+    )
+
+
 def observe_stage(call, body, agent, validator, timeout=90, clock=time.monotonic, sleep=time.sleep):
     if not 0 < timeout <= 120:
         raise ValueError("timeout outside canary bound")
+    if (
+        body.get("classification") != "R0"
+        or body.get("data_classification") != "LOCAL_ONLY"
+        or body.get("max_cost_usd") != 0
+        or body.get("response_format") != "strict_json"
+        or set(body) != set(request_body())
+    ):
+        raise ValueError("unsupported request policy")
+    schema_hash = schema_digest(body["response_schema"])
+    challenge = secrets.token_hex(16)
+    body = {**body, "objective": body["objective"] + "\nRequest marker (not an output field): " + challenge}
     capability = body["capability"]
     started = clock()
     reply = call("POST", "/api/agents/dispatch", body)
@@ -141,6 +177,10 @@ def observe_stage(call, body, agent, validator, timeout=90, clock=time.monotonic
     job_id = queued.get("id")
     if not valid_id(job_id) or queued.get("agent") != agent:
         raise ValueError("job identity mismatch")
+    prompt = queued.get("prompt")
+    if not isinstance(prompt, str) or challenge not in prompt:
+        raise ValueError("dispatch prompt not bound to current request")
+    prompt_hash = sha(prompt.encode("utf-8"))
     receipt = {
         "classification": "OWNER_SYNTHETIC_REQUIREMENTS_CANARY_NOT_CERTIFICATION",
         "task_id": reply["correlation_id"],
@@ -148,6 +188,9 @@ def observe_stage(call, body, agent, validator, timeout=90, clock=time.monotonic
         "agent_id": agent,
         "capability_id": capability,
         "request_sha256": sha(canonical(body)),
+        "prompt_sha256": prompt_hash,
+        "response_schema_sha256": schema_hash,
+        "challenge_sha256": sha(challenge.encode("ascii")),
     }
     while clock() - started < timeout:
         row = call("GET", "/api/compute-queue/jobs/" + job_id, None)
@@ -159,6 +202,12 @@ def observe_stage(call, body, agent, validator, timeout=90, clock=time.monotonic
             or row.get("external_execution") != 0
             or row.get("max_cost_usd") != 0
             or row.get("response_format") != "strict_json"
+            or row.get("prompt") != prompt
+            or row.get("classification") != "R0"
+            or row.get("max_retries") != 0
+            or row.get("response_schema_order") != "canonical"
+            or not isinstance(row.get("response_schema"), str)
+            or schema_digest(parse(row["response_schema"])) != schema_hash
         ):
             raise ValueError("job policy mismatch")
         if row.get("status") == "completed":
@@ -169,19 +218,51 @@ def observe_stage(call, body, agent, validator, timeout=90, clock=time.monotonic
                 or not row.get("started_at")
                 or not row.get("completed_at")
                 or not isinstance(row.get("provider"), str)
-                or not row["provider"].startswith("ollama-")
+                or row["provider"] not in {"ollama-fast", "ollama-deep"}
+                or row.get("actual_cost_usd") != 0
+                or row.get("preferred_provider") != row["provider"]
                 or type(row.get("attempts")) is not int
                 or row["attempts"] != 1
                 or row.get("error")
             ):
                 raise ValueError("worker evidence missing")
-            spec = validator(parse(result))
+            created_at = timestamp(row.get("created_at"))
+            started_at = timestamp(row["started_at"])
+            completed_at = timestamp(row["completed_at"])
+            if not created_at <= started_at <= completed_at:
+                raise ValueError("worker timestamps out of order")
+            raw_evidence = row.get("inference_receipt")
+            if not isinstance(raw_evidence, str) or len(raw_evidence.encode("utf-8")) > 16384:
+                raise ValueError("inference receipt missing")
+            evidence = parse(raw_evidence)
+            if (
+                not isinstance(evidence, dict)
+                or evidence.get("schema") != "orqevia.local-inference-request.v1"
+                or evidence.get("prompt_sha256") != prompt_hash
+                or evidence.get("response_schema_sha256") != schema_hash
+                or evidence.get("response_format") != "strict_json"
+                or evidence.get("message_roles") != ["system", "user"]
+                or not isinstance(evidence.get("model"), str)
+                or not evidence["model"]
+                or evidence["model"] != row.get("model")
+                or not isinstance(evidence.get("request_payload_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", evidence["request_payload_sha256"])
+            ):
+                raise ValueError("inference receipt not bound to request")
+            value = parse(result)
+            if validate_response_value(value, body["response_schema"]):
+                raise ValueError("structured result violates schema")
+            spec = validator(value)
             return {
                 **receipt,
                 "state": "SPEC_VALIDATED",
                 "result_sha256": sha(result.encode("utf-8")),
                 "spec_sha256": sha(canonical(spec)),
                 "provider": row["provider"],
+                "inference_receipt_sha256": sha(raw_evidence.encode("utf-8")),
+                "request_payload_sha256": evidence["request_payload_sha256"],
+                "started_at": started_at.isoformat(),
+                "completed_at": completed_at.isoformat(),
             }, spec
         if row.get("status") not in {"queued", "running"}:
             return {**receipt, "state": "INCOMPLETE", "reason": "terminal_or_unexpected_state"}, None

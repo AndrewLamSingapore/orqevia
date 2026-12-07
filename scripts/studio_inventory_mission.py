@@ -97,6 +97,10 @@ def mission(call, checkout):
 
     def stage(agent, body, validator):
         event, value = observe_stage(call, body, agent, validator)
+        if any(
+            event["job_id"] == prior["job_id"] or event["task_id"] == prior["task_id"] for prior in receipt["stages"]
+        ):
+            raise ValueError("duplicate stage identity")
         receipt["stages"].append(event)
         if value is None:
             raise ValueError("stage incomplete")

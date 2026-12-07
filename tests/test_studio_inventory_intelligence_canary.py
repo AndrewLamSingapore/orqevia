@@ -8,7 +8,15 @@ from pathlib import Path
 
 import unittest
 
-from scripts.studio_inventory_intelligence_canary import AGENT, CAPABILITY, observe, request_body, validate_spec
+from scripts.studio_inventory_intelligence_canary import (
+    AGENT,
+    CAPABILITY,
+    observe,
+    request_body,
+    schema_digest,
+    sha,
+    validate_spec,
+)
 from scripts.studio_inventory_mission import mission
 
 
@@ -27,7 +35,33 @@ SPEC = {
 }
 
 
-def mock_transport(overrides=None, result=None):
+def bind_request(row, body):
+    prompt = body["objective"]
+    row.update(
+        prompt=prompt,
+        classification="R0",
+        max_retries=0,
+        actual_cost_usd=0,
+        preferred_provider="ollama-fast",
+        model="synthetic-model",
+        created_at="2026-12-08T00:00:00+00:00",
+        response_schema_order="canonical",
+        response_schema=json.dumps(body["response_schema"]),
+        inference_receipt=json.dumps(
+            {
+                "schema": "orqevia.local-inference-request.v1",
+                "model": "synthetic-model",
+                "prompt_sha256": sha(prompt.encode()),
+                "response_schema_sha256": schema_digest(body["response_schema"]),
+                "response_format": "strict_json",
+                "message_roles": ["system", "user"],
+                "request_payload_sha256": "a" * 64,
+            }
+        ),
+    )
+
+
+def mock_transport(overrides=None, result=None, read_overrides=None):
     calls = []
     row = {
         "id": JOB,
@@ -51,11 +85,13 @@ def mock_transport(overrides=None, result=None):
         calls.append((method, path))
         if method == "POST":
             assert path == "/api/agents/dispatch"
-            assert body == request_body()
-            return {"capability": CAPABILITY, "agent_path": [AGENT], "correlation_id": TASK, "job": row}
+            assert body["capability"] == request_body()["capability"]
+            bind_request(row, body)
+            row.update(overrides or {})
+            return {"capability": CAPABILITY, "agent_path": [AGENT], "correlation_id": TASK, "job": dict(row)}
         assert path == "/api/compute-queue/jobs/" + JOB
         assert body is None
-        return row
+        return {**row, **(read_overrides or {})}
 
     return call, calls
 
@@ -81,6 +117,11 @@ class InventoryCanaryTests(unittest.TestCase):
             {"provider": "unverified-cloud"},
             {"attempts": 2},
             {"completed_at": None},
+            {"completed_at": "2025-12-08T00:00:00+00:00"},
+            {"inference_receipt": None},
+            {"response_schema": "{}"},
+            {"actual_cost_usd": 1},
+            {"max_retries": 1},
         ):
             with self.subTest(override=override):
                 call, _ = mock_transport(override)
@@ -98,6 +139,18 @@ class InventoryCanaryTests(unittest.TestCase):
         call, _ = mock_transport(result='{"version":1,"version":1}')
         with self.assertRaises(ValueError):
             observe(call)
+
+    def test_replayed_or_changed_prompt_is_rejected(self):
+        for override in ({"prompt": "stale prompt"}, {"inference_receipt": "{}"}):
+            call, _ = mock_transport(read_overrides=override)
+            with self.assertRaises(ValueError):
+                observe(call)
+
+    def test_timeout_does_not_resubmit(self):
+        call, calls = mock_transport({"status": "running"})
+        ticks = iter([0, 0, 0, 10])
+        self.assertEqual(observe(call, timeout=1, clock=lambda: next(ticks), sleep=lambda _: None)["state"], "INCOMPLETE")
+        self.assertEqual([method for method, _ in calls], ["POST", "GET"])
 
     def test_terminal_failure_does_not_resubmit(self):
         call, calls = mock_transport({"status": "failed"})
@@ -143,6 +196,7 @@ class InventoryMissionTests(unittest.TestCase):
                     "completed_at": "2026-12-08T00:00:01+00:00",
                     "error": None,
                 }
+                bind_request(row, body)
                 rows[job_id] = row
                 return {
                     "capability": body["capability"],
