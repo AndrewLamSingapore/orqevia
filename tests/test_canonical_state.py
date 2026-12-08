@@ -81,3 +81,41 @@ def test_component_hash_rejects_content_change(tmp_path):
     component.write_bytes(b'{\r\n  "ok": false\r\n}\r\n')
     canonical = b'{\n  "ok": true\n}\n'
     assert not component_hash_matches(component, hashlib.sha256(canonical).hexdigest())
+
+
+def test_gateway_evolution_preserves_exact_capability_ownership():
+    # Baseline: 80ee67263d342bb5c0f339233e2283194e2d4a06.
+    # Counts alone cannot detect a substituted identity or reassigned responsibility.
+    # A deliberate ownership migration must update this contract after review.
+    _, registry = records()
+    expected = {
+        "a01": {"responsibility.a01"},
+        "a02": {"responsibility.a02", "responsibility.a03"},
+        "a04": {"responsibility.a04", "responsibility.a08"},
+        "a05": {"responsibility.a05", "responsibility.a23"},
+        "a06": {"responsibility.a06"},
+        "a07": {"responsibility.a07"},
+        "a09": {"responsibility.a09"},
+        "a10": {"responsibility.a10"},
+        "a12": {"responsibility.a11", "responsibility.a12"},
+        "a13": {"responsibility.a13"},
+        "a14": {"responsibility.a14"},
+        "a15": {"responsibility.a15"},
+        "a16": {"responsibility.a16"},
+        "a17": {"responsibility.a17"},
+        "a18": {"responsibility.a18", "responsibility.a27"},
+        "a19": {"responsibility.a19"},
+        "a20": {"responsibility.a20", "responsibility.a24"},
+        "a21": {"responsibility.a21", "responsibility.a22"},
+        "a26": {"responsibility.a25", "responsibility.a26"},
+        "a28": {"responsibility.a28"},
+        "a29": {"responsibility.a29"},
+    }
+    agents = registry["agents"]
+    assert len(agents) == len(expected) == 21
+    assert sum(len(agent["capability_requirements"]) for agent in agents) == 29
+    actual = {
+        agent["agent_id"]: set(agent["capability_requirements"])
+        for agent in agents
+    }
+    assert actual == expected
