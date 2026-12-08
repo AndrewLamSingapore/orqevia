@@ -5,12 +5,20 @@ on:
     paths:
       - 'scripts/demo_maxwell_receipt.py'
       - 'scripts/verify_maxwell_receipt.mjs'
+      - 'scripts/demo_velyqua_receipt.mjs'
+      - 'scripts/verify_velyqua_receipt.py'
+      - 'scripts/verify_cross_product_ledger.py'
+      - 'app/evidence_product.py'
       - '.github/workflows/maxwell-synthetic-interop.yml'
   push:
     branches: [main]
     paths:
       - 'scripts/demo_maxwell_receipt.py'
       - 'scripts/verify_maxwell_receipt.mjs'
+      - 'scripts/demo_velyqua_receipt.mjs'
+      - 'scripts/verify_velyqua_receipt.py'
+      - 'scripts/verify_cross_product_ledger.py'
+      - 'app/evidence_product.py'
       - '.github/workflows/maxwell-synthetic-interop.yml'
   workflow_dispatch:
 permissions:
@@ -30,6 +38,12 @@ jobs:
           ref: 50a07f7d538092b3af882f88ac42c870de801756
           persist-credentials: false
           path: maxwell
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/velyqua
+          ref: b676a77e46fb28f6af559175d2edd741ef6d9a08
+          persist-credentials: false
+          path: velyqua
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
@@ -42,6 +56,12 @@ jobs:
         run: |
           python -I -B orqevia/scripts/demo_maxwell_receipt.py maxwell "$RUNNER_TEMP/maxwell-demo-evidence"
           node orqevia/scripts/verify_maxwell_receipt.mjs "$RUNNER_TEMP/maxwell-demo-evidence"
+      - name: Verify VELYQUA fixture and shared evidence ledger
+        run: |
+          node orqevia/scripts/demo_velyqua_receipt.mjs velyqua "$RUNNER_TEMP/velyqua-demo-evidence"
+          python -I -B orqevia/scripts/verify_velyqua_receipt.py "$RUNNER_TEMP/velyqua-demo-evidence"
+          cd orqevia
+          python -B -m scripts.verify_cross_product_ledger "$RUNNER_TEMP/maxwell-demo-evidence" "$RUNNER_TEMP/velyqua-demo-evidence"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
