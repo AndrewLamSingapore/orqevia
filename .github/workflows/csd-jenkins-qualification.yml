@@ -36,6 +36,11 @@ jobs:
           test "$(id -u)" -ne 0
           sha="$(git rev-parse HEAD)"
           test "$sha" = "$GITHUB_SHA"
+          refspec="+refs/heads/*:refs/remotes/origin/*"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            [[ "$GITHUB_REF" =~ ^refs/pull/([0-9]+)/merge$ ]]
+            refspec="$refspec +$GITHUB_REF:refs/remotes/origin/oq-pr-merge"
+          fi
           java="$JAVA_HOME_21_X64/bin/java"
           "$java" -version
           python3.12 --version
@@ -101,7 +106,9 @@ jobs:
           j.setQuietPeriod(0)
           def sha = System.getenv('OQ_LAB_SHA')
           assert sha ==~ /[0-9a-f]{40}/
-          def remote = new UserRemoteConfig('https://github.com/AndrewLamSingapore/orqevia.git', null, null, null)
+          def refspec = System.getenv('OQ_LAB_REFSPEC')
+          assert refspec
+          def remote = new UserRemoteConfig('https://github.com/AndrewLamSingapore/orqevia.git', null, refspec, null)
           def scm = new GitSCM([remote], [new BranchSpec(sha)], false, [], null, null, [])
           def job = j.createProject(WorkflowJob.class, 'orqevia-csd')
           def definition = new CpsScmFlowDefinition(scm, 'labs/csd/jenkins/Jenkinsfile')
@@ -112,7 +119,7 @@ jobs:
           GROOVY
           # Loopback-only controller, stripped environment, no remote agents or production secrets.
           env -i PATH="$PATH" HOME="$lab/home" JAVA_HOME="$JAVA_HOME_21_X64" \
-            JENKINS_HOME="$lab/jenkins" OQ_LAB_PASSWORD_FILE="$lab/password" OQ_LAB_SHA="$sha" \
+            JENKINS_HOME="$lab/jenkins" OQ_LAB_PASSWORD_FILE="$lab/password" OQ_LAB_SHA="$sha" OQ_LAB_REFSPEC="$refspec" \
             "$java" -Djenkins.install.runSetupWizard=false -jar "$lab/jenkins.war" \
             --httpListenAddress=127.0.0.1 --httpPort=18090 --webroot="$lab/webroot" \
             > "$lab/controller.log" 2>&1 &
