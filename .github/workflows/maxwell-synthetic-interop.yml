@@ -7,6 +7,12 @@ on:
       - 'scripts/verify_maxwell_receipt.mjs'
       - 'scripts/demo_velyqua_receipt.mjs'
       - 'scripts/verify_velyqua_receipt.py'
+      - 'scripts/demo_portal_receipt.mjs'
+      - 'scripts/verify_portal_receipt.py'
+      - 'scripts/demo_living_worlds_receipt.mjs'
+      - 'scripts/verify_living_worlds_receipt.py'
+      - 'scripts/demo_genesis_receipt.py'
+      - 'scripts/verify_genesis_receipt.mjs'
       - 'scripts/verify_cross_product_ledger.py'
       - 'app/evidence_product.py'
       - '.github/workflows/maxwell-synthetic-interop.yml'
@@ -17,6 +23,12 @@ on:
       - 'scripts/verify_maxwell_receipt.mjs'
       - 'scripts/demo_velyqua_receipt.mjs'
       - 'scripts/verify_velyqua_receipt.py'
+      - 'scripts/demo_portal_receipt.mjs'
+      - 'scripts/verify_portal_receipt.py'
+      - 'scripts/demo_living_worlds_receipt.mjs'
+      - 'scripts/verify_living_worlds_receipt.py'
+      - 'scripts/demo_genesis_receipt.py'
+      - 'scripts/verify_genesis_receipt.mjs'
       - 'scripts/verify_cross_product_ledger.py'
       - 'app/evidence_product.py'
       - '.github/workflows/maxwell-synthetic-interop.yml'
@@ -44,6 +56,24 @@ jobs:
           ref: b676a77e46fb28f6af559175d2edd741ef6d9a08
           persist-credentials: false
           path: velyqua
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: 192be83268dc72d6f686e3570e3d400fc2df0ec8
+          persist-credentials: false
+          path: portal
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/living-worlds
+          ref: aaf25c87c81ae0b135aa0afdf089f037e53bef7b
+          persist-credentials: false
+          path: living-worlds
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/sky-tablet
+          ref: 0282dd1166621aef59b505a3a533113fdebd0758
+          persist-credentials: false
+          path: genesis
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
@@ -56,12 +86,25 @@ jobs:
         run: |
           python -I -B orqevia/scripts/demo_maxwell_receipt.py maxwell "$RUNNER_TEMP/maxwell-demo-evidence"
           node orqevia/scripts/verify_maxwell_receipt.mjs "$RUNNER_TEMP/maxwell-demo-evidence"
-      - name: Verify VELYQUA fixture and shared evidence ledger
+      - name: Verify VELYQUA fixture
         run: |
           node orqevia/scripts/demo_velyqua_receipt.mjs velyqua "$RUNNER_TEMP/velyqua-demo-evidence"
           python -I -B orqevia/scripts/verify_velyqua_receipt.py "$RUNNER_TEMP/velyqua-demo-evidence"
-          cd orqevia
-          python -B -m scripts.verify_cross_product_ledger "$RUNNER_TEMP/maxwell-demo-evidence" "$RUNNER_TEMP/velyqua-demo-evidence"
+      - name: Verify remaining three pinned product fixtures
+        run: |
+          node orqevia/scripts/demo_portal_receipt.mjs portal "$RUNNER_TEMP/portal-demo-evidence"
+          python -I -B orqevia/scripts/verify_portal_receipt.py "$RUNNER_TEMP/portal-demo-evidence"
+          node orqevia/scripts/demo_living_worlds_receipt.mjs living-worlds "$RUNNER_TEMP/living-worlds-demo-evidence"
+          python -I -B orqevia/scripts/verify_living_worlds_receipt.py "$RUNNER_TEMP/living-worlds-demo-evidence"
+          python -I -B orqevia/scripts/demo_genesis_receipt.py genesis "$RUNNER_TEMP/genesis-demo-evidence"
+          node orqevia/scripts/verify_genesis_receipt.mjs "$RUNNER_TEMP/genesis-demo-evidence"
+      - name: Qualify all five product artifacts in one disposable ledger
+        working-directory: orqevia
+        run: |
+          python -B -m scripts.verify_cross_product_ledger \
+            "$RUNNER_TEMP/maxwell-demo-evidence" "$RUNNER_TEMP/velyqua-demo-evidence" \
+            "$RUNNER_TEMP/portal-demo-evidence" "$RUNNER_TEMP/living-worlds-demo-evidence" \
+            "$RUNNER_TEMP/genesis-demo-evidence"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
