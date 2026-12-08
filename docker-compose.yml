@@ -28,6 +28,10 @@ services:
       ORQEVIA_RUNTIME_IMAGE_DIGEST: ${ORQEVIA_RUNTIME_IMAGE_DIGEST:-}
       ORQEVIA_OWNER_TRUSTED_PEERS: ${ORQEVIA_OWNER_TRUSTED_PEERS:-}
       ORQEVIA_COMPUTE_PROFILE: ${ORQEVIA_COMPUTE_PROFILE:-balanced}
+      ORQEVIA_LOCAL_ONLY: ${ORQEVIA_LOCAL_ONLY:-0}
+      ORQEVIA_INDEPENDENT_AI: ${ORQEVIA_INDEPENDENT_AI:-0}
+      ORQEVIA_CHINA_CLOUD: ${ORQEVIA_CHINA_CLOUD:-0}
+      ORQEVIA_INDEPENDENT_MODEL_ALLOWLIST: ${ORQEVIA_INDEPENDENT_MODEL_ALLOWLIST:-}
       ORQEVIA_FAST_MODEL: ${ORQEVIA_FAST_MODEL:-gemma3:1b}
       ORQEVIA_DEEP_MODEL: ${ORQEVIA_DEEP_MODEL:-gemma3:4b}
       ORQEVIA_EVALUATOR_MODEL: ${ORQEVIA_EVALUATOR_MODEL:-gemma3:4b}
@@ -189,6 +193,10 @@ services:
       ORQEVIA_PWA_DATA_CLASSIFICATION: ${ORQEVIA_PWA_DATA_CLASSIFICATION:-LOCAL_ONLY}
       ORQEVIA_PWA_MAX_COST_USD: ${ORQEVIA_PWA_MAX_COST_USD:-0}
       ORQEVIA_COMPUTE_PROFILE: ${ORQEVIA_COMPUTE_PROFILE:-balanced}
+      ORQEVIA_LOCAL_ONLY: ${ORQEVIA_LOCAL_ONLY:-0}
+      ORQEVIA_INDEPENDENT_AI: ${ORQEVIA_INDEPENDENT_AI:-0}
+      ORQEVIA_CHINA_CLOUD: ${ORQEVIA_CHINA_CLOUD:-0}
+      ORQEVIA_INDEPENDENT_MODEL_ALLOWLIST: ${ORQEVIA_INDEPENDENT_MODEL_ALLOWLIST:-}
       ORQEVIA_FAST_MODEL: ${ORQEVIA_FAST_MODEL:-gemma3:1b}
       ORQEVIA_DEEP_MODEL: ${ORQEVIA_DEEP_MODEL:-gemma3:4b}
       ORQEVIA_EVALUATOR_MODEL: ${ORQEVIA_EVALUATOR_MODEL:-gemma3:4b}
@@ -277,6 +285,10 @@ services:
       com.orqevia.node: "${ORQEVIA_NODE_ID:-orqevia-node-01}"
     environment:
       OLLAMA_HOST: http://ollama:11434
+      ORQEVIA_LOCAL_ONLY: ${ORQEVIA_LOCAL_ONLY:-0}
+      ORQEVIA_INDEPENDENT_AI: ${ORQEVIA_INDEPENDENT_AI:-0}
+      ORQEVIA_CHINA_CLOUD: ${ORQEVIA_CHINA_CLOUD:-0}
+      ORQEVIA_INDEPENDENT_MODEL_ALLOWLIST: ${ORQEVIA_INDEPENDENT_MODEL_ALLOWLIST:-}
       ORQEVIA_FAST_MODEL: ${ORQEVIA_FAST_MODEL:-gemma3:1b}
       ORQEVIA_DEEP_MODEL: ${ORQEVIA_DEEP_MODEL:-gemma3:4b}
       ORQEVIA_EVALUATOR_MODEL: ${ORQEVIA_EVALUATOR_MODEL:-gemma3:4b}
@@ -284,12 +296,30 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        until ollama list >/dev/null 2>&1; do sleep 2; done
+        set -e
+        command -v timeout >/dev/null 2>&1 || { echo 'Ollama initializer requires timeout' >&2; exit 1; }
+        attempts=0
+        until timeout -k 2 5 ollama list >/dev/null 2>&1; do
+          attempts=$$((attempts + 1))
+          if [ "$$attempts" -ge 30 ]; then
+            echo 'Ollama readiness retry limit reached' >&2
+            exit 1
+          fi
+          sleep 2
+        done
         ORQEVIA_EVALUATOR_MODEL="$${ORQEVIA_EVALUATOR_MODEL:-$${ORQEVIA_DEEP_MODEL}}"
-        ollama pull "$${ORQEVIA_FAST_MODEL}"
-        if [ "$${ORQEVIA_DEEP_MODEL}" != "$${ORQEVIA_FAST_MODEL}" ]; then ollama pull "$${ORQEVIA_DEEP_MODEL}"; fi
-        if [ "$${ORQEVIA_EVALUATOR_MODEL}" != "$${ORQEVIA_FAST_MODEL}" ] && [ "$${ORQEVIA_EVALUATOR_MODEL}" != "$${ORQEVIA_DEEP_MODEL}" ]; then ollama pull "$${ORQEVIA_EVALUATOR_MODEL}"; fi
-        ollama pull "$${ORQEVIA_EMBED_MODEL}"
+        # Independent profiles must never download weights during startup.
+        # Missing pre-staged models fail startup rather than trigger remote pulls.
+        if [ "$${ORQEVIA_LOCAL_ONLY}" != "0" ] || [ "$${ORQEVIA_INDEPENDENT_AI}" != "0" ] || [ "$${ORQEVIA_CHINA_CLOUD}" != "0" ]; then
+          for model in "$${ORQEVIA_FAST_MODEL}" "$${ORQEVIA_DEEP_MODEL}" "$${ORQEVIA_EVALUATOR_MODEL}" "$${ORQEVIA_EMBED_MODEL}"; do
+            timeout -k 2 15 ollama show "$$model" >/dev/null || exit 1
+          done
+          exit 0
+        fi
+        timeout -k 5 1800 ollama pull "$${ORQEVIA_FAST_MODEL}"
+        if [ "$${ORQEVIA_DEEP_MODEL}" != "$${ORQEVIA_FAST_MODEL}" ]; then timeout -k 5 1800 ollama pull "$${ORQEVIA_DEEP_MODEL}"; fi
+        if [ "$${ORQEVIA_EVALUATOR_MODEL}" != "$${ORQEVIA_FAST_MODEL}" ] && [ "$${ORQEVIA_EVALUATOR_MODEL}" != "$${ORQEVIA_DEEP_MODEL}" ]; then timeout -k 5 1800 ollama pull "$${ORQEVIA_EVALUATOR_MODEL}"; fi
+        timeout -k 5 1800 ollama pull "$${ORQEVIA_EMBED_MODEL}"
     depends_on:
       ollama:
         condition: service_healthy
