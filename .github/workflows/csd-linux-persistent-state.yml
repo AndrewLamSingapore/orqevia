@@ -12,6 +12,7 @@ on:
       - 'scripts/public_execution_lab.py'
       - 'labs/csd/infrastructure/cloud_qualification.py'
       - 'labs/csd/infrastructure/receipt_service.py'
+      - 'labs/csd/infrastructure/orqevia-qualification.service'
       - 'tests/test_cloud_qualification.py'
   workflow_dispatch:
 permissions:
@@ -74,35 +75,12 @@ jobs:
           done
           git show "$sha:labs/csd/infrastructure/receipt_service.py" > "$lab/receipt_service.py"
           sudo install -o root -g root -m 0444 "$lab/receipt_service.py" "$install_dir/receipt_service.py"
-          cat > "$lab/$unit" <<UNIT
-          [Unit]
-          Description=ORQEVIA disposable persistent receipt qualification
-          [Service]
-          Type=oneshot
-          RemainAfterExit=yes
-          User=$(id -un)
-          Group=$(id -gn)
-          WorkingDirectory=$install_dir
-          StateDirectory=$stem
-          StateDirectoryMode=0700
-          UMask=0077
-          Environment=PYTHONDONTWRITEBYTECODE=1
-          Environment=PYTHONUNBUFFERED=1
-          ExecStart=$python $install_dir/receipt_service.py
-          NoNewPrivileges=yes
-          PrivateTmp=yes
-          PrivateNetwork=yes
-          ProtectSystem=strict
-          ProtectHome=yes
-          ProtectKernelTunables=yes
-          ProtectKernelModules=yes
-          ProtectControlGroups=yes
-          CapabilityBoundingSet=
-          RestrictAddressFamilies=AF_UNIX
-          TimeoutStartSec=30
-          [Install]
-          WantedBy=multi-user.target
-          UNIT
+          git show "$sha:labs/csd/infrastructure/orqevia-qualification.service" | sed \
+            -e "s|^User=orqevia-qualification$|User=$(id -un)|" \
+            -e "s|^Group=orqevia-qualification$|Group=$(id -gn)|" \
+            -e "s|^WorkingDirectory=/opt/orqevia-qualification$|WorkingDirectory=$install_dir|" \
+            -e "s|^StateDirectory=orqevia-qualification$|StateDirectory=$stem|" \
+            -e "s|^ExecStart=.*$|ExecStart=$python $install_dir/receipt_service.py|" > "$lab/$unit"
           sudo install -o root -g root -m 0644 "$lab/$unit" "$unit_path"
           sudo systemctl daemon-reload
           sudo systemctl enable "$unit"
