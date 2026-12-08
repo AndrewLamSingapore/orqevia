@@ -62,3 +62,36 @@ def test_profile_loader_rejects_cloud_overlap_and_unmeasured_latency(tmp_path):
     path.write_text(json.dumps(base), encoding="utf-8")
     with pytest.raises(ValueError):
         load_capability_profiles(path)
+
+
+@pytest.mark.parametrize("latency", [float("nan"), float("inf"), float("-inf"), True, False, 0, -1, "0.1", None, 10**400])
+def test_profile_loader_rejects_invalid_latency_evidence(tmp_path, latency):
+    profile = {
+        "schema_version": "1.0",
+        "privacy": "LOCAL_ONLY",
+        "profiles": [{
+            "name": "local",
+            "model": "candidate",
+            "location": "local",
+            "median_latency_seconds": latency,
+            "verified_capabilities": ["reasoning"],
+        }],
+    }
+    path = tmp_path / "profiles.json"
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    with pytest.raises(ValueError, match="finite measured positive latency"):
+        load_capability_profiles(path)
+
+
+@pytest.mark.parametrize("latency", [float("nan"), float("inf"), float("-inf"), True, 0, -1, "0.1", None, 10**400])
+def test_router_excludes_invalid_latency_without_cloud_fallback(latency):
+    good = CapabilityBackend("good", "verified", "local", 2.0, frozenset({"reasoning"}))
+    bad = CapabilityBackend("bad", "unmeasured", "local", latency, frozenset({"reasoning"}))
+    cloud = CapabilityBackend("cloud", "remote", "cloud", 0.1, frozenset({"reasoning"}))
+    route = select_capability_route((bad, good, cloud), capability="reasoning", classification="LOCAL_ONLY")
+    assert route.state == "READY"
+    assert route.backend == good
+    assert route.grants_execution_authority is False
+    missing = select_capability_route((bad, cloud), capability="reasoning", classification="CLOUD_PERMITTED")
+    assert missing.state == "UNAVAILABLE"
+    assert missing.backend is None
