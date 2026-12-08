@@ -185,13 +185,18 @@ class EvidenceLedger:
             create index if not exists evidence_action_events on evidence_events(action_id,sequence);
             """)
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         target = Path(self.path).resolve().as_uri() + "?mode=ro" if self.read_only else self.path
         db = sqlite3.connect(target, timeout=10, uri=self.read_only)
-        db.row_factory = sqlite3.Row
-        db.execute("pragma foreign_keys=on")
-        db.execute("pragma busy_timeout=10000")
-        return db
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("pragma foreign_keys=on")
+            db.execute("pragma busy_timeout=10000")
+            yield db
+            db.commit()
+        finally:
+            db.close()
 
     def create(self, *, namespace: str, objective: str, actor: dict[str, str], authority: dict[str, str],
                inputs: list[Any] | None = None, action_id: str | None = None,

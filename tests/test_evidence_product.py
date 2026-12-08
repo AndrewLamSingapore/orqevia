@@ -176,3 +176,14 @@ def test_missing_required_field_with_extra_key_is_rejected(tmp_path, field):
     result = validate_envelope(broken)
     assert result['verdict'] == 'INVALID'
     assert 'INVALID_SCHEMA:missing_fields' in result['errors']
+
+
+def test_ledger_connections_are_closed_so_the_file_can_be_deleted(tmp_path):
+    db_path = tmp_path / 'evidence.db'
+    ledger = EvidenceLedger(db_path)
+    ledger.create(namespace='demo', objective='x', actor={'type': 'SERVICE', 'id': 'x'},
+                  authority={'scope': 'x', 'source': 'iam'}, idempotency_key='create:x')
+    # Each operation must close its SQLite connection eagerly. Windows locks an
+    # open SQLite file and raises PermissionError here if a connection leaks.
+    db_path.unlink()
+    assert not db_path.exists()
