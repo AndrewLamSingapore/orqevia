@@ -1,6 +1,6 @@
 # ORQEVIA — CSD production engineering qualification
 
-Date: 2026-12-08. Status: proposed acceptance programme; no production promotion.
+Date: 2026-12-08. Qualification programme and course mapping; no production promotion. For observed outcomes and outstanding work, consult the [consolidated CSD acceptance register](../labs/csd/infrastructure/CONSOLIDATED-ACCEPTANCE.md). The original baseline and targets below are retained for traceability.
 Baseline observed: 80ee67263d342bb5c0f339233e2283194e2d4a06.
 ORQEVIA is the professional API gateway; SilverCare SG is an independent academic capstone. No shared runtime, secrets, customer records, deployment or dependency.
 
@@ -37,7 +37,7 @@ ORQEVIA is the professional API gateway; SilverCare SG is an independent academi
 
 Use synthetic data only until appropriate permissions and controls are established. No new paid resources without an approved cost boundary. Jenkins, Kubernetes, AD DS and AWS are labs first, not mandatory production dependencies.
 
-## Gates (all remain open unless separately evidenced)
+## Qualification gates (see current acceptance register for evidence)
 
 1. P0: Pin baseline, inventory runtime and hosting scope; preserve backups, owner access, hardware and existing deployment. No public ingress to ABEX/DELL.
 2. P1: Run offline configuration preflight, Python unit tests and isolated Linux/container checks. Verify candidate settings without printing secrets.
