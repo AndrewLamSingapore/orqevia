@@ -33,9 +33,14 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install pinned PostgreSQL client
-        run: python -m pip install 'psycopg[binary]==3.3.9'
+        run: python -m pip install 'psycopg[binary]==3.3.9' fastapi==0.162.0 httpx==0.28.1
       - name: Exercise disposable database quota contention
         env:
           ORQEVIA_QUOTA_LAB: '1'
           ORQEVIA_QUOTA_LAB_PASSWORD: synthetic-quota-ci-only
         run: python -m labs.csd.infrastructure.quota.qualify
+      - name: Qualify authenticated HTTP admission and fail-closed database outage
+        env:
+          ORQEVIA_QUOTA_LAB: '1'
+          ORQEVIA_QUOTA_LAB_PASSWORD: synthetic-quota-ci-only
+        run: python -m labs.csd.infrastructure.quota.http_qualify
