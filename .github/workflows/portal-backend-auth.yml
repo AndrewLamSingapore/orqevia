@@ -16,6 +16,7 @@ on:
       - 'tests/test_integration_tenant_records.py'
       - 'deploy/staging/integration-quota.sql'
       - 'deploy/staging/Caddyfile.integration'
+      - 'deploy/staging/Caddyfile.gateway'
       - 'deploy/staging/Dockerfile.integration-ingress'
       - 'tests/test_integration_quota.py'
       - 'app/velyqua_api.py'
@@ -167,3 +168,63 @@ jobs:
           ORQEVIA_INTEGRATION_QUOTA_CI_ADMIN_PASSWORD: synthetic-quota-admin-ci-only
           ORQEVIA_GATEWAY_BUDGET_PASSWORD: synthetic-gateway-budget-ci-only
         run: python -m unittest discover -s tests -p test_gateway_budget.py -v
+  gateway-network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: orqevia_integration_quota
+          POSTGRES_USER: oq_quota_ci_admin
+          POSTGRES_PASSWORD: synthetic-quota-admin-ci-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U oq_quota_ci_admin -d orqevia_integration_quota"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt 'psycopg[binary]==3.3.9'
+      - name: Prepare isolated TLS reverse proxy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/oq-staging-tls"
+          chmod 755 "$RUNNER_TEMP/oq-staging-tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" -keyout "$RUNNER_TEMP/oq-staging-tls/server.key" -out "$RUNNER_TEMP/oq-staging-tls/server.crt" >/dev/null 2>&1
+          # Disposable certificate only. Grant the unprivileged proxy access to the key.
+          sudo chown 10001:10001 "$RUNNER_TEMP/oq-staging-tls/server.key"
+          sudo chmod 600 "$RUNNER_TEMP/oq-staging-tls/server.key"
+          # Build from the upstream digest observed in the previous qualification.
+          docker build --pull -f deploy/staging/Dockerfile.integration-ingress -t oq-staging-caddy:qualification deploy/staging
+          image="$(docker image inspect --format '{{.Id}}' oq-staging-caddy:qualification)"
+          [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "Staging proxy image ID: $image"
+          docker run --rm --network host --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /data:uid=10001,gid=10001 --tmpfs /config:uid=10001,gid=10001 -v "$PWD/deploy/staging/Caddyfile.gateway:/etc/caddy/Caddyfile:ro" -v "$RUNNER_TEMP/oq-staging-tls:/run/staging-tls:ro" "$image" validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run -d --name oq-staging-ingress --network host --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /data:uid=10001,gid=10001 --tmpfs /config:uid=10001,gid=10001 -v "$PWD/deploy/staging/Caddyfile.gateway:/etc/caddy/Caddyfile:ro" -v "$RUNNER_TEMP/oq-staging-tls:/run/staging-tls:ro" "$image" run --config /etc/caddy/Caddyfile --adapter caddyfile
+          for attempt in $(seq 1 30); do
+            if test "$(curl --silent --max-time 2 --cacert "$RUNNER_TEMP/oq-staging-tls/server.crt" -o /dev/null -w '%{http_code}' https://127.0.0.1:18443/fixture/not-exposed)" = 404; then exit 0; fi
+            sleep 1
+          done
+          docker logs oq-staging-ingress || true
+          exit 1
+      - name: Qualify independent gateway over TLS with real quota and budget
+        env:
+          ORQEVIA_GATEWAY_NETWORK_CI: '1'
+          ORQEVIA_GATEWAY_BUDGET_PASSWORD: synthetic-gateway-budget-ci-only
+          ORQEVIA_INTEGRATION_QUOTA_TLS_CI: '1'
+          ORQEVIA_INTEGRATION_TLS_CA: ${{ runner.temp }}/oq-staging-tls/server.crt
+          ORQEVIA_INTEGRATION_QUOTA_CI_ADMIN_PASSWORD: synthetic-quota-admin-ci-only
+          ORQEVIA_INTEGRATION_QUOTA_PASSWORD: synthetic-quota-runtime-ci-only
+        run: python -m unittest discover -s tests -p test_integration_quota.py -v
+      - name: Remove disposable ingress
+        if: always()
+        run: docker rm -f oq-staging-ingress || true

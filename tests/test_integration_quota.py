@@ -9,6 +9,8 @@ from pathlib import Path
 import secrets
 import ssl
 import threading
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -174,3 +176,205 @@ class IntegrationQuotaTests(unittest.IsolatedAsyncioTestCase):
             print(
                 "TLS_INGRESS: verified TLS, two real HTTP listeners, route isolation and duplicate credential denial PASS"
             )
+
+
+@unittest.skipUnless(os.environ.get("ORQEVIA_GATEWAY_NETWORK_CI") == "1", "disposable gateway network only")
+class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
+    async def test_gateway_tls_identity_quota_and_budget_chain(self):
+        import psycopg
+        from psycopg import sql
+
+        from app import gateway_qualification, integration_auth, integration_records
+        from app.openai_deepseek_providers import DeepSeekChatProvider
+
+        def admin():
+            return psycopg.connect(
+                host="127.0.0.1",
+                port=55432,
+                dbname="orqevia_integration_quota",
+                user="oq_quota_ci_admin",
+                password=os.environ["ORQEVIA_INTEGRATION_QUOTA_CI_ADMIN_PASSWORD"],
+            )
+
+        with admin() as connection:
+            for schema, role, script, signature, password_key in (
+                (
+                    "orqevia_integration_quota",
+                    "oq_integration_quota_runtime",
+                    "integration-quota.sql",
+                    "admit(uuid)",
+                    "ORQEVIA_INTEGRATION_QUOTA_PASSWORD",
+                ),
+                (
+                    "orqevia_gateway_budget",
+                    "oq_gateway_budget_runtime",
+                    "gateway-budget.sql",
+                    "reserve(uuid, uuid, text)",
+                    "ORQEVIA_GATEWAY_BUDGET_PASSWORD",
+                ),
+            ):
+                connection.execute(Path("deploy/staging", script).read_text())
+                connection.execute(
+                    sql.SQL(
+                        "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER "
+                        "NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
+                    ).format(sql.Identifier(role), sql.Literal(os.environ[password_key]))
+                )
+                connection.execute(
+                    sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(schema), sql.Identifier(role))
+                )
+                # Signature is chosen from the two fixed test tuples above, never from a request.
+                connection.execute(
+                    sql.SQL("GRANT EXECUTE ON FUNCTION {}.{} TO {}").format(
+                        sql.Identifier(schema), sql.SQL(signature), sql.Identifier(role)
+                    )
+                )
+
+        identities = [uuid4() for _ in range(4)]
+        tenants = [uuid4(), uuid4()]
+        tokens = [secrets.token_urlsafe(32) for _ in identities]
+        now = int(time.time())
+        records = [
+            {
+                "client_id": str(identity),
+                "scopes": ["gateway"] if index < 3 else ["portal"],
+                "credentials": [
+                    {
+                        "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+                        "not_before": now - 60,
+                        "expires_at": now + 3600,
+                        "revoked": False,
+                    }
+                ],
+            }
+            for index, (identity, token) in enumerate(zip(identities, tokens))
+        ]
+        evidence = {"source_url": "https://api-docs.deepseek.com/", "verified_at": "2026-01-01T00:00:00Z"}
+        # Synthetic prices and model name; the real catalog validator runs, but no live dispatch exists.
+        entry = {
+            "id": "fixture",
+            "provider_kind": "deepseek_chat",
+            "endpoint": DeepSeekChatProvider.ENDPOINT,
+            "secret_ref": DeepSeekChatProvider.SECRET_REF,
+            "enabled": True,
+            "qualification_status": "QUALIFIED",
+            "location": "cloud",
+            "capabilities": ["text_generation"],
+            "model": "synthetic-model",
+            "tier": "MINI",
+            "context_tokens": 8192,
+            "output_tokens": 128,
+            "input_usd_million": "1",
+            "output_usd_million": "1",
+            "rate_evidence": evidence,
+            "capability_evidence": evidence,
+        }
+
+        def application():
+            app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+            app.exception_handlers.update(gateway_qualification.app.exception_handlers)
+            app.include_router(gateway_qualification.app.router)
+            return app
+
+        def headers(index):
+            return {"Authorization": "Bearer " + tokens[index], "X-Tenant-ID": str(tenants[0])}
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tenant_root = root / "tenants"
+            tenant_root.mkdir(mode=0o700)
+            for tenant in tenants:
+                (tenant_root / f"{tenant}.sqlite3").touch(mode=0o600)
+            keyfile = root / "clients.json"
+            keyfile.touch(mode=0o600)
+            keyfile.write_text(json.dumps(records))
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps({"models": [entry, {**entry, "id": "other-fixture"}]}))
+            bindings = {str(identities[i]): str(tenants[0 if i < 2 else 1]) for i in range(3)}
+            with (
+                patch.object(integration_auth, "_CLIENT_FILE", str(keyfile)),
+                patch.object(integration_records, "_TENANT_ROOT", tenant_root),
+                patch.dict(
+                    os.environ,
+                    {
+                        "ORQEVIA_GATEWAY_MODE": "qualification",
+                        "ORQEVIA_GATEWAY_BUDGET_MODE": "local-staging",
+                        "ORQEVIA_INTEGRATION_AUTH_MODE": "scoped-file",
+                        "ORQEVIA_INTEGRATION_TOKEN": "",
+                        "ORQEVIA_INTEGRATION_CLIENTS_JSON": "",
+                        "ORQEVIA_INTEGRATION_QUOTA_MODE": "local-staging",
+                        "ORQEVIA_INTEGRATION_RECORD_MODE": "tenant-staging",
+                        "ORQEVIA_INTEGRATION_TENANT_BINDINGS_JSON": json.dumps(bindings),
+                        "ORQEVIA_PROVIDER_CATALOG": str(catalog),
+                        "ORQEVIA_LOCAL_ONLY": "0",
+                        "ORQEVIA_CHINA_CLOUD": "1",
+                        "ORQEVIA_INDEPENDENT_AI": "1",
+                    },
+                ),
+            ):
+                async with clients_for(application) as (one, two):
+                    path = "/v1/qualification/provider-reserve"
+                    request = str(uuid4())
+                    body = {
+                        "provider_id": "fixture",
+                        "allow_cloud": True,
+                        "data_classification": "CLOUD_PERMITTED",
+                        "request_id": request,
+                    }
+                    self.assertEqual((await one.post(path, json=body)).status_code, 401)
+                    self.assertEqual((await one.post(path, json=body, headers=headers(3))).status_code, 403)
+                    duplicate = [("Authorization", "Bearer " + tokens[0]), ("Authorization", "Bearer " + tokens[1])]
+                    self.assertEqual((await one.post(path, json=body, headers=duplicate)).status_code, 401)
+                    initial = await one.post(path, json=body, headers=headers(0))
+                    self.assertEqual(initial.status_code, 200, initial.text)
+                    replay = await two.post(path, json=body, headers=headers(1))
+                    self.assertEqual(replay.status_code, 200, replay.text)
+                    self.assertEqual(initial.json()["state"], "QUALIFICATION_RESERVED")
+                    self.assertEqual(replay.json()["state"], "QUALIFICATION_REPLAY")
+                    self.assertEqual(
+                        {initial.headers.get("X-Fixture-Instance"), replay.headers.get("X-Fixture-Instance")},
+                        {"18081", "18082"},
+                    )
+                    conflict = await one.post(path, json={**body, "provider_id": "other-fixture"}, headers=headers(1))
+                    self.assertEqual(conflict.status_code, 409)
+                    isolated = await two.post(path, json=body, headers=headers(2))
+                    self.assertEqual(isolated.status_code, 200, isolated.text)
+                    self.assertEqual(isolated.json()["state"], "QUALIFICATION_RESERVED")
+                    for response in (initial, replay, isolated):
+                        for key in ("billable", "provider_called", "execution_authorized"):
+                            self.assertIs(response.json()[key], False)
+                    for _ in range(2):
+                        admitted = await one.post(path, json={**body, "request_id": str(uuid4())}, headers=headers(1))
+                        self.assertEqual(admitted.status_code, 200, admitted.text)
+                    exhausted = await two.post(path, json={**body, "request_id": str(uuid4())}, headers=headers(0))
+                    self.assertEqual(exhausted.status_code, 429)
+                    with patch.dict(os.environ, {"ORQEVIA_GATEWAY_BUDGET_PASSWORD": "incorrect-synthetic-password"}):
+                        failure = await one.post(path, json={**body, "request_id": str(uuid4())}, headers=headers(2))
+                        self.assertEqual(failure.status_code, 503)
+                        self.assertEqual(failure.json(), {"detail": "gateway budget unavailable"})
+                    with patch.dict(os.environ, {"ORQEVIA_INTEGRATION_QUOTA_PASSWORD": "incorrect-synthetic-password"}):
+                        failure = await two.post(path, json={**body, "request_id": str(uuid4())}, headers=headers(2))
+                        self.assertEqual(failure.status_code, 503)
+                        self.assertEqual(failure.json(), {"detail": "integration quota unavailable"})
+                    for route in ("/docs", "/api/integrations/portal/experiments", "/pwa/", "/health"):
+                        response = await one.get(route, headers=headers(0))
+                        self.assertEqual(response.status_code, 404)
+                        self.assertNotIn("X-Fixture-Instance", response.headers)
+                    calculated = await one.post(
+                        "/v1/qualification/calculate",
+                        json={"quantity": 800, "units_per_batch": 70},
+                        headers=headers(0),
+                    )
+                    self.assertEqual(calculated.status_code, 200, calculated.text)
+                    self.assertEqual(calculated.json()["receipt_check"]["verdict"], "VALID")
+                    self.assertEqual(calculated.json()["tampered_receipt_check"]["verdict"], "INVALID")
+        with admin() as connection:
+            counts = dict(
+                connection.execute(
+                    "SELECT tenant_id, count(*) FROM orqevia_gateway_budget.reservation GROUP BY tenant_id"
+                ).fetchall()
+            )
+            self.assertEqual(counts, {tenants[0]: 3, tenants[1]: 1})
+            quota_count = connection.execute("SELECT sum(admitted) FROM orqevia_integration_quota.counter").fetchone()[0]
+            self.assertEqual(quota_count, 9)
+        print("GATEWAY_NETWORK: TLS, scoped identity, shared tenant budget, quota, evidence and isolation PASS")
