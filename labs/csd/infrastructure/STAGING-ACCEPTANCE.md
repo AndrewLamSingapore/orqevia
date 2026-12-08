@@ -1,4 +1,4 @@
-# ORQEVIA independent staging — hosting decision and CSD acceptance
+# Historical Studio staging acceptance (retired)
 
 Date: 2026-12-08. Scope: independent Studio candidate only, not the protected owner runtime or an external model-routing API. No SilverCare SG integration.
 
@@ -22,3 +22,5 @@ The existing workflow now explicitly checks the configuration validator using Py
 4. Qualify model routing and provider integrations separately from Studio. No automatic fallback or paid calls without the required authorization and evidence. Passing Studio tests do not establish the production API gateway's provider reliability.
 
 CSD mapping: Linux and Python diagnostics; Docker container execution; Git/CI versioned evidence; AZ-104 networking, identities, compute, monitoring and recovery; Ansible/Terraform repeatability. Record independent learner evidence, not just AI-assisted source edits.
+
+Owner-directed retirement, 8 December 2026: this record is historical evidence only. Django Studio source and dedicated CI are removed from the active candidate. Do not deploy it or provision its credentials. FastAPI gateway qualification and PostgreSQL quota controls remain active; no historical data is deleted.

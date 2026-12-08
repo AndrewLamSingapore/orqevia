@@ -7,9 +7,9 @@ ORQEVIA is the professional API gateway; SilverCare SG is an independent academi
 ## Scope and evidence
 
 - Existing main CI and product source integrity passed at the baseline; this does not establish live readiness.
-- The independent Django/PostgreSQL Studio candidate is not the protected owner runtime. See [candidate scope](../studio/orqevia_backend/README.md) and [integration boundary](../studio/orqevia_backend/INTELLIGENCE-INTEGRATION-BOUNDARY.md).
+- The independent Django Studio candidate is retired from active source at owner direction on 8 December 2026. Its prior source and evidence remain in Git history. The independent FastAPI qualification entrypoint is the current gateway candidate.
 - A Vercel Django build failure occurred at required settings initialization. Do not bypass required secrets, turn on DEBUG, use wildcard hosts, or expose the owner workspace to resolve it. Verify hosting suitability first; no deployment, billing or credential activation is authorized by this plan.
-- Reuse [gateway charter](CHINA-GATEWAY-READINESS-20261207.md), existing Docker and [isolated acceptance workflow](../.github/workflows/studio-independent-acceptance.yml); do not create a second gateway or replace existing pipelines.
+- Reuse [gateway charter](CHINA-GATEWAY-READINESS-20261207.md), existing Docker and [integration security acceptance workflow](../.github/workflows/portal-backend-auth.yml); do not expose the owner runtime.
 
 ## CSD traceability and engineering evidence
 

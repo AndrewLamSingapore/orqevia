@@ -1,9 +1,0 @@
-# Independent Studio private pilot — synthetic qualification only
-
-The existing Studio container now includes a pinned Gunicorn WSGI candidate, a direct TLS entry point and a separate database runtime role. The normal default remains closed. No external identity, real accounts, real email or remote access is enabled. The pilot uses the existing preview interface, with public registration and password recovery denied server-side; legacy preview navigation may still show those unavailable links.
-
-Use only a disposable Studio PostgreSQL database named `orqevia`. The migration role owns the schema; provision ordinary synthetic test users using the migration role. The separate `oq_runtime` role must have no elevated attributes, role memberships or database/schema/table ownership. Apply `pilot_runtime_grants.sql` after migrations. Never grant runtime DDL, database creation or access to migration credentials. PostgreSQL RLS mitigates accidental unscoped access; it is not a boundary against compromised application SQL.
-
-The qualification workflow tests the restricted role, then starts Gunicorn with an ephemeral trusted-for-test-only certificate on container loopback. No listening port is published. The default image command remains a system check. On a dedicated private staging host, bind only to loopback, use appropriately trusted TLS, and select the explicit pilot profile with `ORQEVIA_PRIVATE_PILOT=1`. Do not tunnel or expose the synthetic profile.
-
-Production gates remain: actual verified identity onboarding and recovery, rate limits, deployment secret management, trusted production TLS, audited dependency lock, backup/restore, account lifecycle and retention, browser/accessibility review, host qualification, operational telemetry and separately authorized customer cutover. Do not use real records in this profile.

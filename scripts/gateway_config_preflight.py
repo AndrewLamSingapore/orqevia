@@ -1,4 +1,4 @@
-"""Offline configuration preflight for the independent Django gateway candidate.
+"""Offline configuration preflight exercise for isolated CSD secret and database configuration.
 
 No network calls, secret values, environment changes, or deployment authority.
 This verifies required configuration presence only, not operational readiness.
