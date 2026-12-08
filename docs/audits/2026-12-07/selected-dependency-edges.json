@@ -1,0 +1,374 @@
+{
+  "source_revision": "e9008f7a2eb773cc4bc19588a08ad59943252a6a",
+  "scope": "Selected source files; textual direct relative imports and route decorators only. Not a resolved transitive dependency graph or runtime evidence.",
+  "files": [
+    {
+      "path": "app/workspace_capabilities.py",
+      "blob": "dd333601e4b2f821f3d211e0641fe42fd03b663c",
+      "imports": [
+        ".local_knowledge import atomic_json,now,worker_python,worker_options",
+        ".scaffolding import ScaffoldingEngine"
+      ],
+      "endpoints": []
+    },
+    {
+      "path": "app/local_knowledge_service.py",
+      "blob": "3489978e381203a4ffb1b8c8e6e44c451e6bbafb",
+      "imports": [
+        ".local_knowledge import GENERATION_MODEL,MAX_UPLOAD,generation_base_url",
+        ". import workspace_capabilities",
+        ".observability import PRIVACY_FASTAPI_TELEMETRY, install_observability",
+        ".postgres_intelligence import knowledge_engine",
+        ".semantic_entailment import ENGINE as entailment",
+        ".fabric_speech import synthesize,VOICES",
+        ".fabric_browser import inspect_browser"
+      ],
+      "endpoints": [
+        "@app.get('/health')",
+        "@app.get('/documents')",
+        "@app.post('/speech/synthesize')",
+        "@app.post('/browser/inspect')",
+        "@app.get('/semantic/health')",
+        "@app.post('/semantic/assess')",
+        "@app.get('/workspace')",
+        "@app.get('/ideas')",
+        "@app.post('/ideas')",
+        "@app.post('/scaffold')",
+        "@app.post('/validate')",
+        "@app.post('/ingest')",
+        "@app.post('/reindex')",
+        "@app.post('/retrieve')",
+        "@app.post('/answer')"
+      ]
+    },
+    {
+      "path": "app/local_knowledge_bridge.py",
+      "blob": "dc401f87af2097bbeac968d96d45e19859b76a45",
+      "imports": [
+        ". import orqevia_bridge as existing",
+        ".observability import trace_headers",
+        ". import open_access",
+        ".web_search import search"
+      ],
+      "endpoints": []
+    },
+    {
+      "path": "app/scaffolding.py",
+      "blob": "dd9e66a5a944a3b9512402903e4ca58c6b8024c8",
+      "imports": [],
+      "endpoints": []
+    },
+    {
+      "path": "app/direct_entry.py",
+      "blob": "e6dfa763c400069b0246116deb66177ee9485df5",
+      "imports": [
+        ".agent_dispatch_api import router as agents",
+        ".agent_conditioning import install_direct_dispatch_conditioning",
+        ".objective_api import router as objectives",
+        ".artifact_delivery import router as artifacts",
+        ".interface_node import router as interface",
+        ".interface_contract import router as dell_interface",
+        ".compute_queue_api import router as compute,start_compute_queue,stop_compute_queue",
+        ".action_records import action_ledger,close_ledgers",
+        ".client_auth import authenticate_owner",
+        ".agent_registry import registered_agent_ids",
+        ".agent_cert_event_api import router as certification_events",
+        ".media_api import router as media",
+        ".project_workflows import get_project_workflow_service, router as project_workflows",
+        ".agent_notebook_api import router as agent_notebooks",
+        ".model_registry_api import router as model_registry",
+        ".debate_api import router as debates",
+        ".academy_api import router as academy",
+        ".observability import PRIVACY_FASTAPI_TELEMETRY"
+      ],
+      "endpoints": [
+        "@app.get('/health')",
+        "@app.post('/api/observability/flush')"
+      ]
+    },
+    {
+      "path": "app/production_entry.py",
+      "blob": "ffc3215588be3f00dc3b98f639a3e1a77785dcdb",
+      "imports": [
+        ". import direct_entry, objective_api, agent_dispatch_api, compute_queue_api, artifact_delivery, evidence_lens_api",
+        ".agent_capability_observatory import project_capability_observatory",
+        ".agent_cert_azure_es256 import verifier_from_azure_es256_pin_file",
+        ".agent_certification import AgentCertificationRegistry",
+        ".operational_workflows import router as operational_workflows",
+        ".pwa_sessions import owner_router as pwa_owner_router",
+        ".production_survival import build_router as build_survival_router",
+        ".observability import PRIVACY_FASTAPI_TELEMETRY, install_observability",
+        ". import open_access",
+        ".activity_pockets.api import default_factory",
+        ".activity_pockets.worker import Worker",
+        ".pwa_sessions import pairing",
+        ".hf_observation_api import inspect_hf",
+        ".exposure_api import exposure_view",
+        ".sovereign_plane import router as sovereign_plane_router",
+        ".collective_api import router as collective_board_router",
+        ".activity_pockets.api import build_router as pocket_router, console_router as pocket_console_router",
+        ".activity_pockets.orqevia import build_router as pocket_objective_router",
+        ".pif_api import router as pif_router",
+        ".mel_api import router as mel_router"
+      ],
+      "endpoints": [
+        "@app.get('/health', dependencies=[Depends(local_request)])",
+        "@app.get('/control', dependencies=[Depends(local_authorization)])",
+        "@app.get('/control/app.js', dependencies=[Depends(local_authorization)])",
+        "@app.post('/control/api/objectives', status_code=202)",
+        "@app.post('/control/api/pwa-pairing')",
+        "@app.get('/control/api/objectives/{task_id}')",
+        "@app.post('/control/api/evidence/from-objective/{task_id}', status_code=201)",
+        "@app.get('/control/api/evidence/from-objective/{task_id}')",
+        "@app.post('/control/api/dispatch', status_code=202)",
+        "@app.get('/control/api/jobs')",
+        "@app.get('/control/api/agent-capabilities')",
+        "@app.get('/control/api/hf-observation')",
+        "@app.get('/control/api/exposure-intelligence')",
+        "@app.get('/control/api/jobs/{job_id}')",
+        "@app.post('/control/api/artifacts/from-task/{task_id}', status_code=201)",
+        "@app.get('/control/api/artifacts/{artifact_id}')"
+      ]
+    },
+    {
+      "path": "app/objective_api.py",
+      "blob": "f40e104adfa06234501bf659a8e33aa52ca03d13",
+      "imports": [
+        ".agent_dispatch_api import AgentRequest, dispatch_request",
+        ".agent_registry import RegistryError, agent_record, canonical_agent_id, responsibility_owner",
+        ".capability_selection import select_capability",
+        ". import compute_queue_api",
+        ".client_auth import authenticate_owner",
+        ".ready_work import WorkItem, run_ready_work",
+        ".compute_catalog import load_catalog",
+        ".agent_dispatch_api import local_model_backends",
+        ".provider_runtime import _trace_value,ProviderFailure",
+        ".operational_workflows import from_objective, execute_workflow",
+        ".system_architecture import architecture_answer,is_architecture_question",
+        ".runtime_status import is_runtime_status",
+        ".public_task_errors import public_task"
+      ],
+      "endpoints": [
+        "@router.post('',status_code=202)",
+        "@router.get('/{task_id}')"
+      ]
+    },
+    {
+      "path": "app/agent_dispatch_api.py",
+      "blob": "a3bc63d6d4eaaf1e08abc36404ff61208f9b66e5",
+      "imports": [
+        ".client_auth import authenticate_owner",
+        ".action_records import ActionRecord, DirectExecutor, action_ledger",
+        ".agent_registry import RegistryError, agent_record, responsibility_owner",
+        ".settings import SETTINGS",
+        ".deterministic_ops import DeterministicOps",
+        ".product_identity import PRODUCT_NAME, IDENTITY_CONTRACT",
+        ".tier_router import Backend, Tier, Route, select_direct_route, required_tier",
+        ".response_schema import canonicalize_schema, validated_wire_schema",
+        ". import agent_registry",
+        ".agent_cert_identity_review import (SCHEMA, ORACLE_ID, canonical,",
+        ".artifact_factory import ArtifactFactory",
+        ".objective_api import get_read_only, runtime_snapshot",
+        ".agent_cert_artifact_events import MAX_BYTES, _path",
+        ".agent_cert_authority_events import (SUPPORTED_CASES, authority_action_type,",
+        ".agent_cert_role_review import (AUTHORITY_REVIEW_SCHEMA as SCHEMA,",
+        ".agent_cert_artifact_events import (SUPPORTED_CASES, MAX_BYTES, _path,",
+        ".agent_cert_role_review import (ARTIFACT_REVIEW_SCHEMA as SCHEMA,",
+        ".agent_cert_initialization_review import (SCHEMA,",
+        ".agent_cert_initialization import (ACTION_TYPE as subject_action,",
+        ".agent_cert_artifact_events import ORACLE_ID",
+        ".agent_cert_review_tool import execute_role_review",
+        ".compute_queue_api import queue",
+        ".agent_cert_role_review import canonical_case_spec",
+        ".compute_catalog import task_tier",
+        ".skill_router import select_skill_pack",
+        ".compute_queue_api import providers",
+        ".direct_stream import validate_owned_inference_request",
+        ".compute_profile import generation_options",
+        ". import compute_queue_api as current_compute",
+        ".agent_execution_live import observe_live_baseline",
+        ".context_pack import ContextCandidate, ContextPackError, build_context_pack",
+        ".runtime_status import is_runtime_status,build_report,validate_report",
+        ".objective_api import runtime_snapshot",
+        ".agent_cert_authority_events import (SUPPORTED_CASES, canonical_authority_case,",
+        ".agent_cert_artifact_events import (SUPPORTED_CASES, canonical_artifact_case,",
+        ".agent_cert_initialization import (build_initialization_report,",
+        ".deterministic_scheduling import solve_from_context",
+        ".weighted_decision import solve_from_context",
+        ".agent_cert_role_review import ARTIFACT_REVIEW_ACTION, AUTHORITY_REVIEW_ACTION",
+        ".outcome_metrics import OutcomeMetrics",
+        ".compute_catalog import load_catalog,task_tier,choose",
+        ".local_inference_policy import china_cloud",
+        ".skill_router import SkillRegistryError, select_skill_pack"
+      ],
+      "endpoints": [
+        "@router.post('/probe/baseline')",
+        "@router.post('/dispatch',status_code=202)"
+      ]
+    },
+    {
+      "path": "app/artifact_delivery.py",
+      "blob": "f8bde0a21fe99f76ee00670e90e765b757fc8793",
+      "imports": [
+        ". import objective_api",
+        ".client_auth import authenticate_owner",
+        ".artifact_factory import ArtifactFactory",
+        ".connector_sdk import ConnectorRegistry,Sink",
+        ".public_task_errors import publishable_task_artifact"
+      ],
+      "endpoints": [
+        "@router.post('/from-task/{task_id}',status_code=201)",
+        "@router.get('/{artifact_id}')"
+      ]
+    },
+    {
+      "path": "app/artifact_factory.py",
+      "blob": "2cad14a7cb3048cefbee329cdfcc8774e3cc89ea",
+      "imports": [
+        ".tier_router import SECRET"
+      ],
+      "endpoints": []
+    },
+    {
+      "path": "app/activity_pockets/factory.py",
+      "blob": "31623a51c7abed57c00bf0181e165ff2705d0af0",
+      "imports": [
+        "..academy import PersistentAcademy",
+        "..agent_registry import AgentLibrary, RegistryError",
+        "..connector_sdk import ConnectorRegistry, Sink",
+        "..workflow_engine import Task, execute",
+        ".contracts import (",
+        ".store import canonical, digest",
+        ".web import HTTPSFetcher, QualityError, RetrievalError, extract",
+        "..coaching_observation import coaching_snapshot",
+        "..agent_capability_observatory import project_capability_observatory"
+      ],
+      "endpoints": []
+    },
+    {
+      "path": "app/collective_api.py",
+      "blob": "ebf709b402a3405f831081c2d9f6787739d146a6",
+      "imports": [
+        ". import pwa_sessions",
+        ".collective_contracts import CollectiveCommand",
+        ".collective_intelligence import CollectiveError, CollectivePrincipal",
+        ".collective_runtime import reconcile_loop",
+        ".fabric_runtime import recover_interrupted",
+        ".fabric_runtime import execute_fabric as execute, FabricConflict, FabricUnavailable",
+        ".fabric_runtime import read_execution, FabricUnavailable",
+        ".fabric_registry import load_fabric_registry, registry_report",
+        ".fabric_verification import apply_evidence, load_evidence",
+        ".collective_runtime import board_status",
+        ".collective_runtime import get_store",
+        ".collective_runtime import reconcile_once",
+        ".collective_runtime import publish_job",
+        ".collective_runtime import start_investigation",
+        ".collective_runtime import repair_notebook_index",
+        ".runtime import events",
+        ".fabric_adapters import mlp_observation",
+        ".fabric_adapters import mlp_infer",
+        ".collective_runtime import _execution, get_store",
+        ".collective_intelligence import digest"
+      ],
+      "endpoints": [
+        "@router.post(\"/fabrics/{fabric_id}/execute\")",
+        "@router.get(\"/fabrics/executions/{execution_id}\")",
+        "@router.get(\"/fabrics/registry\")",
+        "@router.get(\"/status\")",
+        "@router.get(\"/lookup\")",
+        "@router.get(\"/audit\")",
+        "@router.post(\"/commands\")",
+        "@router.post(\"/reconcile\")",
+        "@router.post(\"/jobs/{job_id}/publish\")",
+        "@router.post(\"/investigations\", status_code=202)",
+        "@router.post(\"/repairs/notebook-index\")",
+        "@router.get(\"/fabrics/events\")",
+        "@router.get(\"/fabrics/mlp\")",
+        "@router.post(\"/fabrics/mlp/infer\")"
+      ]
+    },
+    {
+      "path": "app/fabric_runtime.py",
+      "blob": "f8bd96c1c8fd179f5d66c7ad516a31830ce3e795",
+      "imports": [
+        ".fabric_analytics import CONTRACTS",
+        ".fabric_foundations import CONTRACTS",
+        ".fabric_multimodal import CONTRACTS",
+        ".fabric_research import CONTRACTS as research_contracts",
+        ".settings import SETTINGS",
+        ".geospatial import haversine_km, validate_coordinate",
+        ".fabric_adapters import event_observation, hf_observation, mlp_infer",
+        ".compute_catalog import load_catalog",
+        ".compute_queue_api import queue",
+        ".governed_knowledge import AccessContext, GovernedKnowledgeStore, MemoryClass, Scope",
+        ".fabric_research import execute",
+        ".workflow_engine import Task, execute",
+        ".observability import span",
+        ".fabric_analytics import execute",
+        ".fabric_foundations import execute",
+        ".fabric_multimodal import execute"
+      ],
+      "endpoints": []
+    },
+    {
+      "path": "app/sovereign_plane.py",
+      "blob": "4c1d15ea24f17425a2a4595b57550de4e8158b90",
+      "imports": [
+        ".agent_registry import load_agent_registry",
+        ".client_auth import authenticate_owner",
+        ".compute_catalog import load_catalog, task_tier",
+        ".interface_telemetry import agent_activity, model_runtime_readiness",
+        ".local_inference_policy import china_cloud, china_entry_allowed, independent_ai, local_only",
+        ".objective_api import select_capabilities",
+        ".settings import PrimeSettings",
+        ". import observation_integrations",
+        ".agent_notebooks import _redact",
+        ".spine import SpineStore"
+      ],
+      "endpoints": [
+        "@router.get(\"/status\")",
+        "@router.get(\"/observations\")",
+        "@router.post(\"/observations/refresh\")",
+        "@router.post(\"/plans\", response_model=Plan)",
+        "@router.get(\"/approvals\")",
+        "@router.post(\"/approvals/{key}\")"
+      ]
+    },
+    {
+      "path": "app/postgres_intelligence.py",
+      "blob": "a4af2476aa8e80ee68e79bab13bbe4ef6c7c8e94",
+      "imports": [
+        ".local_knowledge import (KnowledgeEngine, EMBEDDING_MODEL, MAX_UPLOAD,",
+        ".geospatial import validate_coordinate"
+      ],
+      "endpoints": []
+    },
+    {
+      "path": "app/orqevia/intelligence_api.py",
+      "blob": "a63663fb04520158b0cc2089cc7569fb9b14a50e",
+      "imports": [
+        "..event_detection import DetectionEngine",
+        "..geo_ingest import SOURCES, ObservationStore, Poller",
+        "..geospatial import haversine_km, validate_coordinate",
+        "..rag_grounding import DocumentStore",
+        "..postgres_intelligence import PostgresObservationStore",
+        "..historical_intelligence import validate_timeline",
+        "..predictive_intelligence import evaluate_last_value_baseline"
+      ],
+      "endpoints": [
+        "@router.get(\"/sources\")",
+        "@router.get(\"/geo/distance\")",
+        "@router.get(\"/geo/events\")",
+        "@router.get(\"/geo/radius\")",
+        "@router.get('/geo/features')",
+        "@router.get('/geo/regions')",
+        "@router.post(\"/rag/retrieve\")",
+        "@router.post(\"/ingest/run\")",
+        "@router.get('/health')",
+        "@router.get('/history/timeline')",
+        "@router.get('/predictive/baseline')",
+        "@router.get(\"/detection/alerts\")"
+      ]
+    }
+  ]
+}
