@@ -216,8 +216,7 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
                 connection.execute(Path("deploy/staging", script).read_text())
                 connection.execute(
                     sql.SQL(
-                        "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER "
-                        "NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
+                        "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
                     ).format(sql.Identifier(role), sql.Literal(os.environ[password_key]))
                 )
                 connection.execute(
@@ -375,6 +374,8 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
                 ).fetchall()
             )
             self.assertEqual(counts, {tenants[0]: 3, tenants[1]: 1})
-            quota_count = connection.execute("SELECT sum(admitted) FROM orqevia_integration_quota.counter").fetchone()[0]
+            quota_count = connection.execute("SELECT sum(admitted) FROM orqevia_integration_quota.counter").fetchone()[
+                0
+            ]
             self.assertEqual(quota_count, 9)
         print("GATEWAY_NETWORK: TLS, scoped identity, shared tenant budget, quota, evidence and isolation PASS")
