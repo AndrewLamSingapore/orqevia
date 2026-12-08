@@ -1,0 +1,34 @@
+{
+  "schema": "orqevia.application.v1",
+  "spec": {
+    "version": 1,
+    "template": "inventory",
+    "title": "库存 · Stock",
+    "record": "Item",
+    "fields": [
+      {
+        "id": "name",
+        "label": "Item name",
+        "type": "text"
+      },
+      {
+        "id": "quantity",
+        "label": "Quantity",
+        "type": "integer"
+      },
+      {
+        "id": "minimum",
+        "label": "Low-stock threshold",
+        "type": "integer"
+      }
+    ]
+  },
+  "records": [
+    {
+      "id": "sample-1",
+      "name": "示例 📦",
+      "quantity": 12,
+      "minimum": 3
+    }
+  ]
+}
