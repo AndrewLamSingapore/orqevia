@@ -8,7 +8,7 @@ https://127.0.0.1:18443 {
 	tls /run/staging-tls/server.crt /run/staging-tls/server.key
 	header Cache-Control "no-store"
 	header X-Content-Type-Options "nosniff"
-	@integrations path /v1/qualification/calculate /v1/qualification/provider-plan /v1/qualification/provider-reserve
+	@integrations path_regexp qualification ^/v1/qualification/(calculate|provider-plan|provider-reserve|calculations|calculations/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$
 	handle @integrations {
 		reverse_proxy 127.0.0.1:18081 127.0.0.1:18082 {
 			lb_policy round_robin
