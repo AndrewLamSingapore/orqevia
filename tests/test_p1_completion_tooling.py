@@ -23,10 +23,10 @@ class P1CompletionToolingTests(unittest.TestCase):
 
     def test_model_benchmark_is_loopback_only_and_scores_required_dimensions(self):
         source = (ROOT / "scripts" / "benchmark_local_models.py").read_text(encoding="utf-8")
-        self.assertIn('host not in {"127.0.0.1", "localhost", "::1"}', source)
+        self.assertIn('parsed.hostname not in {"127.0.0.1", "::1"}', source)
         for dimension in ("reasoning", "coding", "retrieval", "latency_seconds", "privacy", "offline_resilience"):
             self.assertIn(dimension, source)
-        self.assertIn('host == "ollama"', source)
+        self.assertIn('parsed.hostname == "ollama"', source)
         self.assertIn('Path("/.dockerenv").exists()', source)
         runner = (ROOT / "BENCHMARK-ORQEVIA.cmd").read_text(encoding="utf-8")
         self.assertIn("docker cp", runner)
@@ -34,7 +34,7 @@ class P1CompletionToolingTests(unittest.TestCase):
         self.assertIn("local-model-benchmark.json", runner)
         self.assertIn('("ORQEVIA_FAST_MODEL", "ORQEVIA_DEEP_MODEL")', source)
         self.assertIn('"embed" not in model.lower()', source)
-        self.assertIn('except (urllib.error.URLError, TimeoutError)', source)
+        self.assertIn('except (urllib.error.URLError, TimeoutError, ValueError, OSError)', source)
 
     def test_portal_smoke_is_authenticated_nonphysical_and_reads_back(self):
         source = (ROOT / "scripts" / "smoke_portal_result.py").read_text(encoding="utf-8")
