@@ -147,3 +147,24 @@ class GatewayQualificationTests(unittest.TestCase):
             result = self.client.post(path, json={**body, "prompt": "synthetic-private-marker"}, headers=self.headers)
             self.assertEqual(result.status_code, 422)
             self.assertNotIn("synthetic-private-marker", result.text)
+            catalog.return_value = [entry]
+            reservation = {**body, "request_id": str(uuid4())}
+            path = "/v1/qualification/provider-reserve"
+            with patch.object(gateway_qualification, "reserve_budget", return_value="RESERVED") as reserve:
+                response = self.client.post(path, json=reservation, headers=self.headers)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["state"], "QUALIFICATION_RESERVED")
+                self.assertIs(response.json()["budget_reserved"], True)
+                self.assertIs(response.json()["execution_authorized"], False)
+                self.assertIs(response.json()["provider_called"], False)
+                self.assertIs(response.json()["billable"], False)
+                self.assertEqual(str(reserve.call_args.args[1]), reservation["request_id"])
+                reserve.return_value = "REPLAY"
+                self.assertEqual(
+                    self.client.post(path, json=reservation, headers=self.headers).json()["state"],
+                    "QUALIFICATION_REPLAY",
+                )
+                self.assertEqual(reserve.call_args_list[0].args[2], reserve.call_args_list[1].args[2])
+                catalog.return_value = [{**entry, "qualification_status": "UNVERIFIED"}]
+                self.assertEqual(self.client.post(path, json=reservation, headers=self.headers).status_code, 403)
+                self.assertEqual(reserve.call_count, 2)

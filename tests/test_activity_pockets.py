@@ -643,13 +643,13 @@ def test_source_request_spacing_and_origin_aliases(environment):
     assert https["requests"][-1][1] - https["requests"][-2][1] >= 0.045
     one = Source("one", source.urls, ("lam",), "fixture", True, 0.2)
     two = Source("two", source.urls, ("lam",), "fixture", True, 0.2)
-    # Real HTTPS spacing is checked above; freeze the scheduler admission clock.
-    now = time.time()
+    first = manifest().model_copy(update={"source_ids": ("one",)})
+    second = manifest().model_copy(update={"source_ids": ("two",)})
+    # Freeze after both manifests become due, independently of CI runner speed.
+    now = max(time.time(), first.not_before.timestamp(), second.not_before.timestamp())
     factory = Factory(
         environment["store"], environment["cert"], (one, two), fetcher=https["fetcher"], clock=lambda: now
     )
-    first = manifest().model_copy(update={"source_ids": ("one",)})
-    second = manifest().model_copy(update={"source_ids": ("two",)})
     factory.create(first, OWNER, "one")
     factory.create(second, OWNER, "two")
     assert factory.run_one(first.id, OWNER, "first")["status"] == "COMPLETED"

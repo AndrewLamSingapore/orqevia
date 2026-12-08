@@ -1,8 +1,11 @@
 """Private independent gateway qualification, never an owner-runtime entrypoint."""
 
 from decimal import Decimal
+import hashlib
+import json
 import os
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -10,6 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.compute_catalog import load_catalog, model_spec
+from app.gateway_budget import reserve_budget
 from app.integration_auth import IntegrationPrincipal, require_integration_token
 from app.integration_quota import enforce_quota
 from app.integration_records import TenantStore, record_store
@@ -68,9 +72,12 @@ def calculate(body: Calculation, _store: TenantStore = Depends(require_gateway_c
     return execute(str(body.quantity), str(body.units_per_batch))
 
 
-@app.post("/v1/qualification/provider-plan")
-def provider_plan(body: ProviderPlan, _store: TenantStore = Depends(require_gateway_client)):
-    # Planning only. No provider credential resolution, dispatch or reservation.
+class ProviderReservation(ProviderPlan):
+    request_id: Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+
+
+def build_provider_plan(body: ProviderPlan):
+    # Planning only. No provider credential resolution or dispatch.
     if local_only() or not china_cloud():
         raise HTTPException(403, "cloud qualification policy denied")
     try:
@@ -98,7 +105,7 @@ def provider_plan(body: ProviderPlan, _store: TenantStore = Depends(require_gate
         raise HTTPException(403, "provider qualification budget denied") from None
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
         raise HTTPException(503, "provider configuration unavailable") from None
-    return {
+    plan = {
         "state": "PLAN_ONLY",
         "provider_id": body.provider_id,
         "model": budget.model.name,
@@ -107,4 +114,34 @@ def provider_plan(body: ProviderPlan, _store: TenantStore = Depends(require_gate
         "budget_reserved": False,
         "provider_called": False,
         "execution_authorized": False,
+    }
+    # Bind the reservation to this exact catalog configuration and fixed plan.
+    try:
+        binding = hashlib.sha256(
+            json.dumps({"entry": entry, "plan": plan}, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+    except (ValueError, TypeError, RecursionError):
+        raise HTTPException(503, "provider configuration unavailable") from None
+    return plan, binding
+
+
+@app.post("/v1/qualification/provider-plan")
+def provider_plan(body: ProviderPlan, _store: TenantStore = Depends(require_gateway_client)):
+    return build_provider_plan(body)[0]
+
+
+@app.post("/v1/qualification/provider-reserve")
+def provider_reserve(body: ProviderReservation, store: TenantStore = Depends(require_gateway_client)):
+    request_id = UUID(body.request_id)
+    if request_id.int == 0:
+        raise HTTPException(422, "invalid reservation identifier")
+    plan, binding = build_provider_plan(body)
+    state = reserve_budget(store, request_id, binding)
+    return {
+        **plan,
+        "state": "QUALIFICATION_" + state,
+        "request_id": str(request_id),
+        "budget_reserved": True,
+        "reserved_micro_usd": 10000,
+        "billable": False,
     }
