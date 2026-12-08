@@ -48,3 +48,66 @@ def test_invalid_acknowledgement_fails_closed(receipt):
     poller = PortfolioRelayPoller(Fabric(), url="https://portal.example/api/portfolio-relay", token="secret", opener=opener)
     with pytest.raises(ValueError, match="Invalid portfolio acknowledgement receipt"):
         poller.pull_once()
+
+def test_mve001_real_fabric_relay(tmp_path):
+    """Synthetic, in-process qualification: real relay and SQLite fabric, no live network."""
+    from copy import deepcopy
+    from app.event_fabric import EventFabric
+
+    fabric = EventFabric(str(tmp_path / "mve001-events.db"))
+    base = {
+        "schema_version": "1.0.0",
+        "event_id": "mve001-velyqua-fixture",
+        "event_type": "velyqua.observation.recorded",
+        "source": "velyqua",
+        "occurred_at": "2026-12-06T00:00:00Z",
+        "correlation_id": "MVE-001-SYNTHETIC",
+        "subject_id": None,
+        "evidence_level": "E1",
+        "provenance": ["synthetic-fixture:no-physical-observation"],
+        "payload": {"synthetic": True, "observation_available": False},
+    }
+    portal = {**base, "event_id": "mve001-portal-fixture",
+              "source": "the-portal", "event_type": "portal.experiment.completed"}
+    current = {**base, "event_id": "mve001-orqevia-fixture",
+               "source": "orqevia", "event_type": "orqevia.review.completed"}
+    legacy = {**base, "event_id": "mve001-legacy-fixture", "source": "prime"}
+    missing = {**base, "event_id": "mve001-missing-provenance"}
+    del missing["provenance"]
+    collision = deepcopy(base)
+    collision["payload"]["observation_available"] = True
+    queue = [base, portal, current, legacy, missing, collision]
+    ack_batches = []
+
+    def opener(request, timeout):
+        assert request.get_header("Authorization") == "Bearer synthetic-test-only"
+        if request.method == "GET":
+            return Response({"events": queue})
+        body = json.loads(request.data)
+        assert body["action"] == "ack"
+        ack_batches.append(body["event_ids"])
+        return Response({"ok": True, "acknowledged": len(body["event_ids"])})
+
+    poller = PortfolioRelayPoller(
+        fabric, url="https://portal.example/api/portfolio-relay",
+        token="synthetic-test-only", opener=opener,
+    )
+    expected = [base["event_id"], portal["event_id"], current["event_id"]]
+    assert poller.pull_once() == {"claimed": 6, "ingested": 3, "acknowledged": 3}
+    assert poller.pull_once() == {"claimed": 6, "ingested": 3, "acknowledged": 3}
+    assert ack_batches == [expected, expected]
+    rows = fabric.recent()
+    assert {row["event_id"] for row in rows} == set(expected)
+    assert all(row["evidence_level"] == "E1" for row in rows)
+    assert all(row["payload"]["synthetic"] is True for row in rows)
+    assert all(row["payload"]["observation_available"] is False for row in rows)
+    with fabric.connect() as db:
+        assert db.execute("SELECT count(*) FROM event_projections").fetchone()[0] == 12
+        assert db.execute(
+            "SELECT count(*) FROM event_projections WHERE status='projected'"
+        ).fetchone()[0] == 12
+        assert db.execute(
+            "SELECT count(*) FROM cognitive_review_queue WHERE status='pending'"
+        ).fetchone()[0] == 0
+    with fabric.memory.connect() as db:
+        assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 3
