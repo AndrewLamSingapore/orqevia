@@ -10,6 +10,10 @@ on:
       - 'app/integration_records.py'
       - 'app/evidence_product.py'
       - 'scripts/public_execution_lab.py'
+      - 'labs/csd/infrastructure/cloud_qualification.py'
+      - 'labs/csd/infrastructure/receipt_service.py'
+      - 'labs/csd/infrastructure/orqevia-qualification.service'
+      - 'tests/test_cloud_qualification.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,6 +29,8 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
+      - name: Verify cloud identity boundaries and reboot evidence comparisons
+        run: python -m unittest discover -s tests -p test_cloud_qualification.py -v
       - name: Install and re-start boot-enabled Linux lab service with durable receipt state
         shell: bash
         run: |
@@ -67,61 +73,14 @@ jobs:
           for path in "${files[@]}"; do
             sudo install -o root -g root -m 0444 "$lab/$path" "$install_dir/$path"
           done
-          cat > "$lab/receipt_service.py" <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          from uuid import UUID
-
-          from app.gateway_receipts import read_calculation, record_calculation
-          from app.integration_records import TenantStore
-
-          assert os.geteuid() != 0
-          root = Path(os.environ["STATE_DIRECTORY"])
-          assert root.is_dir() and root.stat().st_uid == os.geteuid()
-          assert root.stat().st_mode & 0o777 == 0o700
-          tenant = UUID("50000000-0000-4000-8000-000000000001")
-          request = UUID("50000000-0000-4000-8000-000000000002")
-          store = TenantStore(tenant, root / "synthetic.sqlite3")
-          store.path.touch(mode=0o600, exist_ok=True)
-          assert store.path.stat().st_mode & 0o777 == 0o600
-          record, replay = record_calculation(store, request, 800, 70)
-          assert record == read_calculation(store, request)
-          assert record["result"]["batches"] == 12
-          digest = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
-          print(json.dumps({"record_sha256": digest, "replay": replay, "uid": os.geteuid()}, sort_keys=True), flush=True)
-          PY
+          git show "$sha:labs/csd/infrastructure/receipt_service.py" > "$lab/receipt_service.py"
           sudo install -o root -g root -m 0444 "$lab/receipt_service.py" "$install_dir/receipt_service.py"
-          cat > "$lab/$unit" <<UNIT
-          [Unit]
-          Description=ORQEVIA disposable persistent receipt qualification
-          [Service]
-          Type=oneshot
-          RemainAfterExit=yes
-          User=$(id -un)
-          Group=$(id -gn)
-          WorkingDirectory=$install_dir
-          StateDirectory=$stem
-          StateDirectoryMode=0700
-          UMask=0077
-          Environment=PYTHONDONTWRITEBYTECODE=1
-          Environment=PYTHONUNBUFFERED=1
-          ExecStart=$python $install_dir/receipt_service.py
-          NoNewPrivileges=yes
-          PrivateTmp=yes
-          PrivateNetwork=yes
-          ProtectSystem=strict
-          ProtectHome=yes
-          ProtectKernelTunables=yes
-          ProtectKernelModules=yes
-          ProtectControlGroups=yes
-          CapabilityBoundingSet=
-          RestrictAddressFamilies=AF_UNIX
-          TimeoutStartSec=30
-          [Install]
-          WantedBy=multi-user.target
-          UNIT
+          git show "$sha:labs/csd/infrastructure/orqevia-qualification.service" | sed \
+            -e "s|^User=orqevia-qualification$|User=$(id -un)|" \
+            -e "s|^Group=orqevia-qualification$|Group=$(id -gn)|" \
+            -e "s|^WorkingDirectory=/opt/orqevia-qualification$|WorkingDirectory=$install_dir|" \
+            -e "s|^StateDirectory=orqevia-qualification$|StateDirectory=$stem|" \
+            -e "s|^ExecStart=.*$|ExecStart=$python $install_dir/receipt_service.py|" > "$lab/$unit"
           sudo install -o root -g root -m 0644 "$lab/$unit" "$unit_path"
           sudo systemctl daemon-reload
           sudo systemctl enable "$unit"
