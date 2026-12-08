@@ -74,6 +74,7 @@ jobs:
           printf 'machine 127.0.0.1 login lab password %s\n' "$(cat "$lab/password")" > "$lab/netrc"
           cat > "$lab/jenkins/init.groovy.d/qualification.groovy" <<'GROOVY'
           import jenkins.model.Jenkins
+          import jenkins.model.JenkinsLocationConfiguration
           import hudson.model.Node
           import hudson.security.HudsonPrivateSecurityRealm
           import hudson.security.FullControlOnceLoggedInAuthorizationStrategy
@@ -84,6 +85,9 @@ jobs:
           import org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition
 
           def j = Jenkins.get()
+          def location = JenkinsLocationConfiguration.get()
+          location.setUrl('http://127.0.0.1:18090/')
+          location.save()
           def realm = new HudsonPrivateSecurityRealm(false)
           realm.createAccount('lab', new File(System.getenv('OQ_LAB_PASSWORD_FILE')).text.trim())
           j.setSecurityRealm(realm)
