@@ -13,7 +13,8 @@ from uuid import UUID
 from fastapi import Header, HTTPException
 
 
-_SCOPES = frozenset({"portal", "evidence"})
+_SCOPES = frozenset({"portal", "evidence", "synthetic.execute"})
+_LEGACY_SCOPES = frozenset({"portal", "evidence"})
 _MAX_CLIENTS = 32
 _MAX_CONFIG_BYTES = 16384
 _CLIENT_FILE = "/run/orqevia-integration/clients.json"
@@ -153,7 +154,7 @@ def require_integration_token(
         if not hmac.compare_digest(supplied, expected):
             raise _denied()
         # A shared credential cannot establish an individual client identity.
-        return IntegrationPrincipal(None, _SCOPES)
+        return IntegrationPrincipal(None, _LEGACY_SCOPES)
     if expected or mode not in {"scoped", "scoped-file"}:
         raise _unavailable()
     if mode == "scoped-file":

@@ -1,0 +1,51 @@
+name: ORQEVIA independent execution boundary qualification
+on:
+  push:
+    branches: [qualification/independent-execution-boundary-20261208]
+  pull_request:
+    paths:
+      - 'app/independent_execution_entry.py'
+      - 'app/integration_auth.py'
+      - 'app/integration_quota.py'
+      - 'app/integration_records.py'
+      - 'app/evidence_product.py'
+      - 'scripts/public_execution_lab.py'
+      - 'tests/test_independent_execution_entry.py'
+      - '.github/workflows/independent-execution-boundary.yml'
+permissions:
+  contents: read
+jobs:
+  independent-execution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: orqevia_integration_quota
+          POSTGRES_USER: oq_quota_ci_admin
+          POSTGRES_PASSWORD: synthetic-quota-admin-ci-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U oq_quota_ci_admin -d orqevia_integration_quota"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt 'psycopg[binary]==3.3.9'
+      - name: Verify independent execution against real restricted database
+        env:
+          ORQEVIA_EXECUTION_CI: '1'
+          ORQEVIA_INTEGRATION_QUOTA_CI_ADMIN_PASSWORD: synthetic-quota-admin-ci-only
+          ORQEVIA_INTEGRATION_QUOTA_PASSWORD: synthetic-quota-runtime-ci-only
+        run: |
+          python -m unittest discover -s tests -p test_independent_execution_entry.py -v
+          python -m unittest discover -s tests -p test_integration_identity.py -v
+          python -m unittest discover -s tests -p test_public_execution_lab.py -v
