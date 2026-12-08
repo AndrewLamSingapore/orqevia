@@ -1,0 +1,228 @@
+name: ORQEVIA CSD container lifecycle and receipt recovery
+on:
+  push:
+    branches: ['qualification/csd-kubernetes-execution-20261208']
+    paths: ['.github/workflows/csd-container-recovery.yml']
+  pull_request:
+    paths:
+      - '.github/workflows/csd-container-recovery.yml'
+      - 'app/gateway_receipts.py'
+      - 'app/integration_records.py'
+      - 'app/evidence_product.py'
+      - 'scripts/public_execution_lab.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  container-lifecycle:
+    if: github.repository == 'AndrewLamSingapore/orqevia' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Manage actual isolated SDK container with Ansible
+        shell: bash
+        env:
+          ANSIBLE_NOCOLOR: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          sha="$(git rev-parse HEAD)"
+          lab="$(mktemp -d "$RUNNER_TEMP/oq-container.XXXXXXXX")"
+          name="oq-csd-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          image="orqevia-csd-sdk:$sha"
+          cleanup() {
+            docker rm -f "$name" >/dev/null 2>&1 || true
+            docker image rm "$image" >/dev/null 2>&1 || true
+            rm -rf -- "$lab"
+          }
+          if docker container inspect "$name" >/dev/null 2>&1; then exit 1; fi
+          trap cleanup EXIT
+          python -m pip install ansible-core==2.19.4
+          docker pull python:3.12-slim
+          base="$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)"
+          [[ "$base" =~ ^(docker.io/library/)?python@sha256:[a-f0-9]{64}$ ]]
+          echo "Base image: $base"
+          git archive "$sha" app/__init__.py app/evidence_product.py scripts/public_execution_lab.py | tar -x -C "$lab"
+          cat > "$lab/Dockerfile" <<'DOCKER'
+          ARG BASE
+          FROM $BASE
+          WORKDIR /lab
+          ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+          COPY app app
+          COPY scripts scripts
+          USER 10001:10001
+          CMD ["python","-c","import time; time.sleep(600)"]
+          DOCKER
+          docker build --build-arg "BASE=$base" --label "org.opencontainers.image.revision=$sha" -t "$image" "$lab"
+          cat > "$lab/lifecycle.yml" <<'YAML'
+          ---
+          - name: Converge disposable SDK container
+            hosts: localhost
+            connection: local
+            gather_facts: false
+            become: false
+            tasks:
+              - name: Inspect named container
+                ansible.builtin.command:
+                  argv: [docker, container, inspect, "{{ lab_name }}"]
+                register: inspected
+                changed_when: false
+                failed_when: inspected.rc not in [0, 1]
+              - name: Create missing restricted container
+                ansible.builtin.command:
+                  argv:
+                    - docker
+                    - run
+                    - --detach
+                    - --name
+                    - "{{ lab_name }}"
+                    - --network=none
+                    - --read-only
+                    - --tmpfs
+                    - /tmp:rw,nosuid,nodev,noexec,mode=1777,size=32m
+                    - --cap-drop=ALL
+                    - --security-opt=no-new-privileges
+                    - --user=10001:10001
+                    - --memory=128m
+                    - --pids-limit=64
+                    - "{{ lab_image }}"
+                when: desired == 'present' and inspected.rc == 1
+              - name: Remove only the named disposable container
+                ansible.builtin.command:
+                  argv: [docker, rm, --force, "{{ lab_name }}"]
+                when: desired == 'absent' and inspected.rc == 0
+          YAML
+          apply_state() {
+            ansible-playbook -i localhost, "$lab/lifecycle.yml" -e "lab_name=$name" -e "lab_image=$image" -e "desired=$1" | tee "$lab/$2.log"
+            grep -E "localhost[[:space:]]*:.*changed=$3 .*unreachable=0.*failed=0" "$lab/$2.log"
+          }
+          apply_state present create 1
+          apply_state present repeat 0
+          docker inspect "$name" | python -c 'import json,sys; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; assert d["State"]["Running"] and d["Config"]["User"]=="10001:10001" and h["NetworkMode"]=="none" and h["ReadonlyRootfs"] and not h["Privileged"] and "ALL" in h["CapDrop"]; print("Container security: PASS")'
+          check_sdk() {
+            docker exec "$name" python -m scripts.public_execution_lab | python -c 'import json,sys; d=json.load(sys.stdin); assert d["result"]["batches"]==12 and d["receipt_check"]["verdict"]=="VALID"; print("SDK computation and receipt: PASS")'
+          }
+          check_sdk
+          apply_state absent remove 1
+          apply_state absent absent-repeat 0
+          if docker container inspect "$name" >/dev/null 2>&1; then exit 1; fi
+          apply_state present recreate 1
+          check_sdk
+          apply_state absent final-remove 1
+          if docker container inspect "$name" >/dev/null 2>&1; then exit 1; fi
+          echo "Ansible container lifecycle: PASS; $sha; network-disabled synthetic SDK only"
+  receipt-recovery:
+    if: github.repository == 'AndrewLamSingapore/orqevia' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Test actual tenant receipt backup and restoration
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m pip install --no-deps --require-hashes -r requirements.pip-security.txt
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p test_gateway_receipts.py -v
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import sqlite3
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          from contextlib import closing
+          from pathlib import Path
+          from uuid import uuid4
+          from fastapi import HTTPException
+          from app.gateway_receipts import record_calculation, read_calculation
+          from app.integration_records import TenantStore
+
+          def transfer(source, destination):
+              assert not destination.exists()
+              with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src:
+                  with closing(sqlite3.connect(destination)) as dst:
+                      src.backup(dst)
+                      assert dst.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+              destination.chmod(0o600)
+
+          with tempfile.TemporaryDirectory(prefix="oq-csd-recovery-") as tmp:
+              root = Path(tmp)
+              first = TenantStore(uuid4(), root / "tenant-a.sqlite3")
+              other = TenantStore(uuid4(), root / "tenant-b.sqlite3")
+              for store in (first, other):
+                  store.path.touch(mode=0o600)
+              request, later = uuid4(), uuid4()
+              original, replay = record_calculation(first, request, 800, 70)
+              assert not replay
+              other_record, replay = record_calculation(other, request, 900, 70)
+              assert not replay
+              backup = root / "tenant-a.backup.sqlite3"
+              transfer(first.path, backup)
+              digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+              record_calculation(first, later, 1000, 70)
+              assert read_calculation(first, later)["result"]["batches"] == 15
+              # Simulated loss affects only our newly created synthetic archive.
+              first.path.unlink()
+              start = time.monotonic()
+              assert hashlib.sha256(backup.read_bytes()).hexdigest() == digest
+              restored = TenantStore(first.tenant_id, root / "tenant-a.restored.sqlite3")
+              transfer(backup, restored.path)
+              child = """
+          import json, sys
+          from pathlib import Path
+          from uuid import UUID
+          from app.integration_records import TenantStore
+          from app.gateway_receipts import read_calculation, record_calculation
+          store = TenantStore(UUID(sys.argv[1]), Path(sys.argv[2]))
+          rid = UUID(sys.argv[3])
+          record = read_calculation(store, rid)
+          replayed, replay = record_calculation(store, rid, 800, 70)
+          assert replay and record == replayed
+          print(json.dumps(record, sort_keys=True))
+          """
+              recovered = json.loads(subprocess.check_output(
+                  [sys.executable, "-c", child, str(restored.tenant_id), str(restored.path), str(request)],
+                  text=True, timeout=30,
+              ))
+              assert recovered == original
+              elapsed = time.monotonic() - start
+              try:
+                  read_calculation(restored, later)
+              except HTTPException as exc:
+                  assert exc.status_code == 404
+              else:
+                  raise AssertionError("Post-backup record unexpectedly restored")
+              assert read_calculation(other, request) == other_record
+              with sqlite3.connect(restored.path) as db:
+                  db.execute("UPDATE gateway_calculation_receipts SET record_digest='invalid'")
+              try:
+                  read_calculation(restored, request)
+              except HTTPException as exc:
+                  assert exc.status_code == 503
+              else:
+                  raise AssertionError("Corrupt receipt accepted")
+              assert read_calculation(other, request) == other_record
+              assert hashlib.sha256(backup.read_bytes()).hexdigest() == digest
+              print(json.dumps({
+                  "status": "PASS", "scope": "synthetic tenant-local SQLite archive",
+                  "backup_sha256": digest, "recovered_record_equal": True,
+                  "fresh_process_replay": True, "post_snapshot_record_missing_as_expected": True,
+                  "other_tenant_unchanged": True, "tamper_rejected": True,
+                  "observed_restore_and_replay_seconds": round(elapsed, 4),
+              }, sort_keys=True))
+          PY
