@@ -44,3 +44,9 @@ jobs:
           ORQEVIA_QUOTA_LAB: '1'
           ORQEVIA_QUOTA_LAB_PASSWORD: synthetic-quota-ci-only
         run: python -m labs.csd.infrastructure.quota.http_qualify
+      - name: Qualify separate runtime login and restricted quota function
+        env:
+          ORQEVIA_QUOTA_LAB: '1'
+          ORQEVIA_QUOTA_LAB_PASSWORD: synthetic-quota-ci-only
+          ORQEVIA_QUOTA_RUNTIME_PASSWORD: synthetic-restricted-quota-ci-only
+        run: python -m labs.csd.infrastructure.quota.restricted_qualify
