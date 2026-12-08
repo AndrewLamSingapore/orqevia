@@ -119,6 +119,7 @@ jobs:
         run: >-
           uv run pytest -q
           tests/test_observability.py
+          tests/test_observability_privacy.py
           tests/test_media_generation.py
           tests/test_higgsfield_media.py
       - name: Verify loopback OTLP export and privacy

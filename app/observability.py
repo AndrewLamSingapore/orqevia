@@ -183,12 +183,18 @@ def span(name: str, attributes: Mapping[str, Any] | None = None):
     if current is None:
         yield _NoopSpan()
         return
-    with current.start_as_current_span(name[:120], attributes=_safe_attributes(attributes)) as value:
+    with current.start_as_current_span(
+        name[:120],
+        attributes=_safe_attributes(attributes),
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as value:
         try:
             yield value
-        except Exception as error:
+        except Exception:
+            # Raw exception messages and stack traces may contain private data.
             if Status is not None and StatusCode is not None:
-                value.record_exception(error)
+                value.set_attribute("error_code", "INTERNAL_ERROR")
                 value.set_status(Status(StatusCode.ERROR))
             raise
 
@@ -311,21 +317,24 @@ class ObservabilityMiddleware:
                 await send(message)
 
             await self.app(scope, receive, observe)
-        except Exception as error:
+        except Exception:
             failed = True
-            current.record_exception(error)
+            current.set_attribute("error_code", "INTERNAL_ERROR")
             current.set_status(Status(StatusCode.ERROR))
             raise
         finally:
             elapsed = max(0.0, (time.perf_counter() - started) * 1000)
             current.set_attribute("http.response.status_code", status_code)
             current.set_attribute("status", "ERROR" if failed or status_code >= 500 else "OK")
+            if status_code >= 500:
+                current.set_status(Status(StatusCode.ERROR))
             try:
                 self.requests.add(
                     1,
                     {
                         "http.method": attributes["http.method"],
                         "route_class": route_class,
+                        "http.response.status_code": status_code,
                         "status": "ERROR" if failed or status_code >= 500 else "OK",
                     },
                 )
@@ -334,6 +343,7 @@ class ObservabilityMiddleware:
                     {
                         "http.method": attributes["http.method"],
                         "route_class": route_class,
+                        "http.response.status_code": status_code,
                     },
                 )
             except Exception:
