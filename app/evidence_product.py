@@ -52,7 +52,7 @@ def validate_envelope(envelope: dict[str, Any], *, artifact_bytes: dict[str, byt
     required = {"schema_version", "action_id", "objective", "actor", "authority", "started_at",
                 "status", "inputs", "claims", "observations", "effects", "artifacts",
                 "verification", "provenance", "relations"}
-    if set(envelope) < required: errors.append("INVALID_SCHEMA:missing_fields")
+    if not required.issubset(envelope): errors.append("INVALID_SCHEMA:missing_fields")
     mapping_fields=("actor","authority","verification","provenance")
     list_fields=("inputs","claims","observations","effects","artifacts","relations")
     if any(not isinstance(envelope.get(field),dict) for field in mapping_fields):errors.append("INVALID_SCHEMA:mapping_field")
