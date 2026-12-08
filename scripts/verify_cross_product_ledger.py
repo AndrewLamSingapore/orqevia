@@ -16,6 +16,9 @@ from app.evidence_product import EvidenceLedger, action, validate_receipt
 PRODUCTS = (
     ("maxwell", "50a07f7d538092b3af882f88ac42c870de801756", "maxwell.synthetic-workload.v1"),
     ("velyqua", "b676a77e46fb28f6af559175d2edd741ef6d9a08", "velyqua.synthetic-acquisition.v1"),
+    ("portal", "192be83268dc72d6f686e3570e3d400fc2df0ec8", "portal-artifact-snapshot-v1"),
+    ("living-worlds", "aaf25c87c81ae0b135aa0afdf089f037e53bef7b", "living-worlds.synthetic-simulation.v1"),
+    ("genesis", "0282dd1166621aef59b505a3a533113fdebd0758", "genesis.synthetic-experiment.v1"),
 )
 
 
@@ -28,7 +31,17 @@ def record(ledger, product, revision, schema, root):
     raw = (root / "artifact.json").read_bytes()
     payload = json.loads(raw)
     fields = json.loads((root / "receipt.json").read_bytes())["fields"]
-    check(payload[0] == schema, "wrong product artifact")
+    if product == "portal":
+        check(isinstance(payload, dict) and payload.get("schema_version") == schema, "wrong Portal snapshot")
+        check(payload.get("qualification_status") == "CONCEPTUAL-INFERENCE", "promoted Portal qualification")
+        check(
+            payload.get("uncertainty_labels") == ["CONCEPTUAL-INFERENCE", "EXPLORING", "AI-GENERATED-HYPOTHESIS"],
+            "missing Portal uncertainty labels",
+        )
+    else:
+        check(isinstance(payload, list) and bool(payload) and payload[0] == schema, "wrong product artifact")
+    check(isinstance(fields, list) and len(fields) == 6, "wrong receipt fields")
+    check(fields[0] == f"orqevia.{product}.synthetic-receipt.v1", "wrong product receipt")
     check(fields[2] == "SYNTHETIC_ONLY" and fields[4] == revision, "scope or revision mismatch")
     check(fields[5] == hashlib.sha256(raw).hexdigest(), "artifact digest mismatch")
     namespace = f"synthetic.integration.{product}"
@@ -43,13 +56,18 @@ def record(ledger, product, revision, schema, root):
     with action(ledger, **kwargs) as item:
         item.invoke(tool_ref=schema, idempotency_key=key + ":invoke")
         ref = item.attach(root / "artifact.json", artifact_id=key + ":artifact", idempotency_key=key + ":attach")
+        provenance = item.observe(
+            "independent-synthetic-fixture",
+            {"product": product, "source_revision": revision, "scope": fields[3], "sha256": fields[5]},
+            idempotency_key=key + ":provenance",
+        )
         item.claim(
             "Synthetic source artifact recorded",
             state="SOURCE_SUPPORTED",
-            evidence_refs=[ref],
+            evidence_refs=[ref, provenance],
             idempotency_key=key + ":claim",
         )
-        item.verify("PARTIAL", [ref], idempotency_key=key + ":verify")
+        item.verify("PARTIAL", [ref, provenance], idempotency_key=key + ":verify")
         receipt = item.receipt()
         check(validate_receipt(receipt, artifact_bytes={ref: raw})["verdict"] == "VALID", "receipt invalid")
         check(
@@ -74,8 +92,8 @@ def record(ledger, product, revision, schema, root):
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("Usage: python -m scripts.verify_cross_product_ledger MAXWELL_DIR VELYQUA_DIR")
+    if len(sys.argv) != len(PRODUCTS) + 1:
+        raise SystemExit("Specify five independently verified artifact directories in PRODUCTS order")
     with tempfile.TemporaryDirectory(prefix="cross-product-ledger-") as root:
         ledger = EvidenceLedger(Path(root) / "evidence.sqlite3")
         records = [record(ledger, *spec, Path(folder)) for spec, folder in zip(PRODUCTS, sys.argv[1:], strict=True)]
@@ -91,7 +109,7 @@ def main():
                 else:
                     raise AssertionError("cross-namespace read accepted")
         print(
-            "PASS: two synthetic artifacts, digest and receipt tamper rejection, "
+            "PASS: five synthetic artifacts, digest and receipt tamper rejection, "
             "ledger integrity, creation idempotency, namespace isolation; "
             "no live dispatch, trusted signer, or production authority"
         )
