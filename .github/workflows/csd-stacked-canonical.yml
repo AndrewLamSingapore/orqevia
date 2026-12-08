@@ -1,0 +1,11 @@
+name: ORQEVIA stacked CSD canonical acceptance
+on:
+  pull_request:
+    branches:
+      - qualification/csd-infrastructure-labs-20261208
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  canonical:
+    uses: ./.github/workflows/ci.yml
