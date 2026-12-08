@@ -168,3 +168,21 @@ class GatewayQualificationTests(unittest.TestCase):
                 catalog.return_value = [{**entry, "qualification_status": "UNVERIFIED"}]
                 self.assertEqual(self.client.post(path, json=reservation, headers=self.headers).status_code, 403)
                 self.assertEqual(reserve.call_count, 2)
+
+    def test_recorded_calculation_and_retrieval(self):
+        request = str(uuid4())
+        path = "/v1/qualification/calculations"
+        body = {"quantity": 800, "units_per_batch": 70, "request_id": request}
+        response = self.client.post(path, json=body, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        first = response.json()
+        self.assertFalse(first["replay"])
+        self.assertEqual(first["record"]["result"]["batches"], 12)
+        self.assertFalse(first["record"]["billable"])
+        response = self.client.post(path, json=body, headers=self.headers)
+        self.assertEqual(response.json(), {"record": first["record"], "replay": True})
+        self.assertEqual(self.client.get(path + "/" + request, headers=self.headers).json(), {"record": first["record"]})
+        self.assertEqual(self.client.get(path + "/" + request).status_code, 401)
+        self.assertEqual(
+            self.client.post(path, json={**body, "quantity": 900}, headers=self.headers).status_code, 409
+        )

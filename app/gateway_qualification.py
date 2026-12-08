@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.compute_catalog import load_catalog, model_spec
 from app.gateway_budget import reserve_budget
+from app.gateway_receipts import read_calculation, record_calculation
 from app.integration_auth import IntegrationPrincipal, require_integration_token
 from app.integration_quota import enforce_quota
 from app.integration_records import TenantStore, record_store
@@ -145,3 +146,21 @@ def provider_reserve(body: ProviderReservation, store: TenantStore = Depends(req
         "reserved_micro_usd": 10000,
         "billable": False,
     }
+
+
+class RecordedCalculation(Calculation):
+    request_id: Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+
+
+@app.post("/v1/qualification/calculations")
+def calculate_recorded(body: RecordedCalculation, store: TenantStore = Depends(require_gateway_client)):
+    request_id = UUID(body.request_id)
+    if request_id.int == 0:
+        raise HTTPException(422, "invalid execution identifier")
+    record, replay = record_calculation(store, request_id, body.quantity, body.units_per_batch)
+    return {"record": record, "replay": replay}
+
+
+@app.get("/v1/qualification/calculations/{request_id}")
+def retrieve_calculation(request_id: UUID, store: TenantStore = Depends(require_gateway_client)):
+    return {"record": read_calculation(store, request_id)}
