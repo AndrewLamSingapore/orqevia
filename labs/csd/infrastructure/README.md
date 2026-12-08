@@ -1,10 +1,10 @@
 # ORQEVIA CSD infrastructure qualification — laboratory batch
 
-Status: source implementation only. No Kubernetes cluster, Ansible runner or AWS infrastructure has been provisioned or qualified by this commit. All exercises are separate from SilverCare SG, the live ORQEVIA owner workspace, ABEX/DELL production services and existing databases. Do not use live secrets, customer data, production inventories or contexts.
+Current results and remaining gaps: [Consolidated CSD acceptance](CONSOLIDATED-ACCEPTANCE.md). This page is a reproduction guide, not a status register. All exercises are separate from SilverCare SG, the live ORQEVIA owner workspace, ABEX/DELL production services and existing databases. Do not use live secrets, customer data, production inventories or contexts.
 
 ## DEVOPS-4: Kubernetes offline qualification Job
 
-This first exercise runs the actual gateway preflight and its tests in a constrained Kubernetes Job; it does NOT expose an API, establish a gateway Deployment or Service, or demonstrate scalability. Those require a later independent application canary.
+This first exercise runs the actual gateway preflight and its tests in a constrained Kubernetes Job; it does NOT expose an API, establish a gateway Deployment or Service, or demonstrate scalability. The separate orchestration and network-policy laboratory results are recorded in the acceptance register.
 
 From the repository root on a disposable Linux cluster:
 
@@ -35,9 +35,6 @@ Use a disposable lab checkout and an approved AWS account/region. Run `terraform
 
 ## Acceptance boundaries
 
-- Kubernetes deployment, service, scaling and recovery: separate future lab using an existing approved gateway canary, not a cloned gateway.
-- Ansible configuration and container lifecycle: separate future lab with disposable inventory and reversible changes.
-- AWS provisioning and teardown: not executed.
-- Azure AZ-104 and Applied Skills: remain separate coursework labs.
+- For laboratory outcomes and remaining AWS/Azure and persistent-host work, consult the [acceptance register](CONSOLIDATED-ACCEPTANCE.md). Do not infer production readiness from disposable lab execution.
 - Maintain GitHub Actions as release authority; Jenkins and these exercises are independent practical qualification evidence.
 - The learner should independently reproduce and explain each exercise. Do not include real credentials or private data in coursework evidence.
