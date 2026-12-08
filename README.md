@@ -39,6 +39,10 @@ Access, TLS and server-side session authorization.
 
 Existing source components are inspectable; cross-repository interoperability, current runtime signing and blockchain anchoring remain unverified or proposed. No wallet authority is granted. JARVIS PRIME is retired.
 
+## China-native gateway direction · 中国自主智能网关
+
+[Gateway charter and readiness register — 7 December 2026](docs/CHINA-GATEWAY-READINESS-20261207.md). Proposed evolution of the existing workspace into a separately isolated enterprise gateway for Chinese model integration, deterministic workflows and verifiable evidence. This is a qualification programme, not a public commercial API, mainland deployment or production-readiness claim. Existing owner access, offline precedence, domain ownership and release gates remain unchanged.
+
 ## Independent AI candidate · 自主人工智能
 
 The opt-in independent AI profile (`ORQEVIA_INDEPENDENT_AI=1`) forces the existing local-only policy even if a legacy configuration attempts to enable cloud inference. Configure every model role explicitly with reviewed local weights and an exact JSON allowlist. Cloud adapters reject requests before resolving credentials. No American or other hosted AI service is required for the scoped offline execution laboratory. Model name checks do not establish weight provenance; actual isolation, digest, license, quality and capacity qualification remain required. See [independent AI profile](docs/INDEPENDENT-AI-PROFILE.md). No live configuration is changed. An explicit China cloud candidate permits the existing qualified direct DeepSeek route with disclosure and cost authorization, while offline mode takes precedence. Other Chinese cloud adapters require separate qualification.
