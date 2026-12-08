@@ -36,6 +36,13 @@ jobs:
           ns="oq-csd-app"
           image="orqevia-csd-gateway:$sha"
           cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ -f "$KUBECONFIG" ]; then
+              kubectl -n "$ns" get pods,deployments,services -o wide || true
+              kubectl -n "$ns" describe pods || true
+              kubectl -n "$ns" logs -l app=gateway --all-containers=true --tail=60 || true
+              kubectl -n "$ns" get events --sort-by=.metadata.creationTimestamp || true
+            fi
             if [ -x "$lab/kind" ]; then "$lab/kind" delete cluster --name "$cluster" || true; fi
             docker image rm "$image" >/dev/null 2>&1 || true
             rm -rf -- "$lab"
@@ -51,7 +58,7 @@ jobs:
           mkdir "$lab/context"
           git archive "$sha" app scripts/public_execution_lab.py requirements.txt requirements.pip-security.txt | tar -x -C "$lab/context"
           cat > "$lab/context/Dockerfile" <<'DOCKER'
-          ARG BASE
+          ARG BASE=python:3.12-slim
           FROM $BASE
           WORKDIR /lab
           ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
@@ -59,11 +66,13 @@ jobs:
           RUN python -m pip install --no-cache-dir --no-deps --require-hashes --index-url https://pypi.org/simple -r requirements.pip-security.txt && python -m pip install --no-cache-dir -r requirements.txt
           COPY app app
           COPY scripts scripts
+          RUN chown -R root:10001 app scripts && chmod -R g=rX,o= app scripts
           USER 10001:10001
           CMD ["python","-m","uvicorn","app.gateway_qualification:app","--host","0.0.0.0","--port","8000","--no-proxy-headers","--no-access-log"]
           DOCKER
           docker build --build-arg "BASE=$base" --label "org.opencontainers.image.revision=$sha" -t "$image" "$lab/context"
           docker image inspect --format 'Built image ID: {{.Id}}' "$image"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777,size=32m "$image" python -c 'import os; from app.gateway_qualification import app; from scripts.public_execution_lab import execute; assert os.getuid()==10001; assert execute("800","70")["receipt_check"]["verdict"]=="VALID"; print("Restricted image import and SDK preflight: PASS")'
           "$lab/kind" create cluster --name "$cluster" --image kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a --wait 180s --kubeconfig "$KUBECONFIG"
           test "$(kubectl config current-context)" = "kind-$cluster"
           "$lab/kind" load docker-image "$image" --name "$cluster"
