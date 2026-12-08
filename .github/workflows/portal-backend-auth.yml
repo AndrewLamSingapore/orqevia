@@ -6,6 +6,8 @@ on:
     paths:
       - 'app/portal_api.py'
       - 'app/integration_auth.py'
+      - 'app/gateway_qualification.py'
+      - 'tests/test_gateway_qualification.py'
       - 'app/integration_quota.py'
       - 'app/integration_records.py'
       - 'tests/test_integration_tenant_records.py'
@@ -40,6 +42,7 @@ jobs:
           python -m unittest discover -s tests -p test_integration_identity.py -v
           python -m unittest discover -s tests -p test_integration_credential_lifecycle.py -v
           python -m unittest discover -s tests -p test_integration_tenant_records.py -v
+          python -m unittest discover -s tests -p test_gateway_qualification.py -v
   integration-quota:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
