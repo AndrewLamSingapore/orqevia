@@ -1,6 +1,8 @@
 import json
+import os
 import subprocess
 import sys
+import uuid
 
 import pytest
 
@@ -166,8 +168,9 @@ def test_generated_project_self_test_imports_handler():
     result = generate_project({"name": "Self Test"})
     test_module = result.files["tests/test_app.py"]
     assert "from backend.app import PORT, Handler" in test_module
-    assert "callable(Handler)" in test_module
-    assert "import urllib.request" not in test_module
+    assert "HTTPConnection" in test_module
+    assert 'connection.request("GET", "/health")' in test_module
+    assert "response.status == 404" in test_module
 
 
 def test_scaffolded_acceptance_application_end_to_end(tmp_path):
@@ -220,3 +223,355 @@ def test_scaffolded_acceptance_application_end_to_end(tmp_path):
         for name, content in result.files.items():
             assert scan_secrets(content) == [], f"secret-like content in {name}"
 
+
+
+@pytest.mark.parametrize("port", [True, False, 0, -1, 65536, "8080"])
+def test_project_and_infrastructure_reject_invalid_ports(port):
+    with pytest.raises(ScaffoldError):
+        generate_project({"name": "Demo", "port": port})
+    with pytest.raises(ScaffoldError):
+        generate_infrastructure({"service_name": "demo", "port": port})
+
+
+def test_project_encodes_markup_as_text():
+    result = generate_project({"name": "A <tag> & B", "description": "Text <em> example"})
+    html = result.files["frontend/index.html"]
+    assert "<title>A &lt;tag&gt; &amp; B</title>" in html
+    assert "<h1>A &lt;tag&gt; &amp; B</h1>" in html
+    assert "<p>Text &lt;em&gt; example</p>" in html
+    assert json.loads(result.files["config/app.json"])["name"] == "A <tag> & B"
+
+
+def test_scaffold_spec_rejects_unknown_fields():
+    with pytest.raises(ScaffoldError, match="unknown specification field"):
+        generate_project({"name": "Demo", "unexpected": "value"})
+    with pytest.raises(ScaffoldError, match="unknown specification field"):
+        generate_verification({"target_name": "Demo", "extra": True})
+
+
+@pytest.mark.parametrize("bad_path", ["../escape", "/absolute", "a/../../escape", "a\\b", "C:bad", "NUL.txt", "a/./b", "a//b", "trailing."])
+def test_atomic_publish_rejects_unsafe_path_without_partial_output(tmp_path, bad_path):
+    target = tmp_path / "new"
+    result = ScaffoldResult(kind="probe", artifact_id="probe", files={"first.txt": "ok", bad_path: "bad"})
+    with pytest.raises(ScaffoldError):
+        materialize(result, str(target))
+    assert not target.exists()
+    assert not list(tmp_path.glob(".orqevia-stage-*"))
+
+
+@pytest.mark.parametrize("files", [{"a": "x", "A": "y"}, {"a": "x", "a/b": "y"}])
+def test_atomic_publish_rejects_collisions(tmp_path, files):
+    result = ScaffoldResult(kind="probe", artifact_id="probe", files=files)
+    with pytest.raises(ScaffoldError):
+        materialize(result, str(tmp_path / "new"))
+    assert not (tmp_path / "new").exists()
+
+
+def test_atomic_publish_cleans_staging_after_write_failure(tmp_path):
+    result = ScaffoldResult(kind="probe", artifact_id="probe", files={"first": "ok", "invalid": "\ud800"})
+    target = tmp_path / "new"
+    with pytest.raises(UnicodeEncodeError):
+        materialize(result, str(target))
+    assert not target.exists()
+    assert not list(tmp_path.glob(".orqevia-stage-*"))
+
+
+def test_atomic_publish_preserves_destination_created_during_staging(tmp_path, monkeypatch):
+    import app.scaffolding as scaffolding
+
+    publish = scaffolding._publish_new_directory
+    target = tmp_path / "new"
+    def competing_publish(stage, destination):
+        destination.mkdir()
+        publish(stage, destination)
+    monkeypatch.setattr(scaffolding, "_publish_new_directory", competing_publish)
+    with pytest.raises(ScaffoldError):
+        materialize(generate_project({"name": "Race"}), str(target))
+    assert target.is_dir()
+    assert list(target.iterdir()) == []
+    assert not list(tmp_path.glob(".orqevia-stage-*"))
+
+
+def test_atomic_publish_refuses_overwrite_even_if_requested(tmp_path):
+    target = tmp_path / "new"
+    target.mkdir()
+    existing = target / "existing"
+    existing.write_text("preserve", encoding="utf-8")
+    with pytest.raises(ScaffoldError):
+        materialize(generate_project({"name": "Race"}), str(target), overwrite=True)
+    assert existing.read_text(encoding="utf-8") == "preserve"
+    assert list(target.iterdir()) == [existing]
+
+
+def test_verification_placeholders_cannot_report_success():
+    result = generate_verification({"target_name": "candidate"})
+    suites = [content for name, content in result.files.items() if name.endswith(".py")]
+    assert len(suites) == 7
+    assert all("pytest.fail('UNQUALIFIED:" in content for content in suites)
+
+
+
+@pytest.mark.skipif(
+    os.environ.get("ORQEVIA_SCAFFOLD_CONTAINER_TEST") != "1",
+    reason="Explicit disposable-container qualification only",
+)
+def test_generated_candidate_in_disposable_container(tmp_path):
+    """Qualify a synthetic candidate without production data or authority."""
+    candidate = tmp_path / "candidate"
+    # Exercise the same construction adapter used by the owner workspace,
+    # without starting an owner service or granting execution authority.
+    from app.workspace_capabilities import scaffold
+
+    response = scaffold({"kind": "project", "name": "独立 Qualification",
+                         "description": "Isolated workspace construction fixture"})
+    assert response["execution_performed"] is False
+    assert response["kind"] == "project"
+    result = ScaffoldResult(kind=response["kind"], artifact_id=response["artifact_id"],
+                            files=response["files"], warnings=tuple(response["warnings"]))
+    assert result.fingerprint() == response["fingerprint"]
+    written = materialize(result, str(candidate))
+    assert len(written) == len(response["files"])
+    # Verify the delivered UTF-8 bytes, not merely the in-memory response.
+    for path in written:
+        relative = path.relative_to(candidate).as_posix()
+        assert path.read_bytes() == response["files"][relative].encode("utf-8")
+    # The synthetic artifact root is initially private (mkdtemp).
+    candidate.chmod(0o755)
+    image = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", "python:3.12-slim"],
+        check=True, capture_output=True, text=True, timeout=15,
+    ).stdout.strip()
+    assert image.startswith("sha256:") and len(image) == 71
+    print("Scaffold qualification image:", image)
+    verifier = """
+import json
+import os
+import runpy
+import sqlite3
+import sys
+from pathlib import Path
+from http.client import HTTPConnection
+from http.server import HTTPServer
+from threading import Thread
+
+root = Path('/candidate')
+assert os.getuid() == 65534
+assert not any(line.split()[1] == '00000000'
+               for line in Path('/proc/net/route').read_text().splitlines()[1:])
+try:
+    (root / 'unexpected-write').write_text('denied')
+except OSError:
+    pass
+else:
+    raise AssertionError('candidate mount is writable')
+assert not Path('/var/run/docker.sock').exists()
+sys.path.insert(0, str(root))
+from backend.app import Handler, PORT
+assert PORT == 8000
+server = HTTPServer(('127.0.0.1', 0), Handler)
+worker = Thread(target=server.serve_forever, daemon=True)
+worker.start()
+connection = HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+try:
+    connection.request('GET', '/health')
+    response = connection.getresponse()
+    assert response.status == 200
+    assert json.loads(response.read()) == {'status': 'ok'}
+    connection.request('GET', '/not-found')
+    response = connection.getresponse()
+    assert response.status == 404
+    response.read()
+finally:
+    connection.close()
+    server.shutdown()
+    server.server_close()
+    worker.join(timeout=3)
+    assert not worker.is_alive()
+with sqlite3.connect(':memory:') as db:
+    db.executescript((root / 'backend/db/migrations/0001_init.sql').read_text())
+    db.execute("INSERT INTO item VALUES ('fixture', '2026-01-01')")
+    assert db.execute('SELECT id FROM item').fetchone() == ('fixture',)
+assert json.loads((root / 'config/app.json').read_text())['name'] == '独立 Qualification'
+assert '独立 Qualification' in (root / 'frontend/index.html').read_text()
+runpy.run_path(str(root / 'tests/test_app.py'))['test_health_endpoint_contract']()
+print('PASS: HTTP, SQLite, Unicode, generated test, read-only mount, UID and IPv4 route')
+"""
+    name = "orqevia-scaffold-test-" + uuid.uuid4().hex
+    args = [
+        "docker", "run", "--rm", "--name", name, "--pull=never",
+        "--network=none", "--read-only", "--user=65534:65534",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--memory=128m", "--cpus=1", "--pids-limit=32",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m",
+        "--mount", f"type=bind,source={candidate},target=/candidate,readonly",
+        image, "python", "-I", "-B", "-c", verifier,
+    ]
+    try:
+        run = subprocess.run(args, capture_output=True, text=True, timeout=45)
+        assert run.returncode == 0, run.stdout + "\n" + run.stderr
+        print(run.stdout)
+    finally:
+        subprocess.run(
+            ["docker", "rm", "-f", name],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+
+
+def _inventory_spec():
+    return {
+        "version": 1, "template": "inventory", "title": "Inventory 库存",
+        "record": "Item", "fields": [
+            {"id": "name", "type": "text", "label": "Item name"},
+            {"id": "quantity", "type": "integer", "label": "Quantity"},
+            {"id": "minimum", "type": "integer", "label": "Low-stock threshold"},
+        ],
+    }
+
+
+def test_inventory_compiler_accepts_only_fixed_declarative_contract():
+    from app.scaffolding import generate_inventory_project
+
+    spec = _inventory_spec()
+    candidate = generate_inventory_project(spec)
+    assert candidate.kind == "inventory_project"
+    assert set(candidate.files) == {"inventory.py", "config/app.json", "README.md"}
+    assert json.loads(candidate.files["config/app.json"]) == spec
+    assert candidate.fingerprint() == generate_inventory_project(spec).fingerprint()
+    assert ScaffoldingEngine().inventory_project(spec).fingerprint() == candidate.fingerprint()
+    for invalid in (
+        {**spec, "version": True}, {**spec, "template": "tasks"},
+        {**spec, "records": []}, {**spec, "title": "\ud800"},
+        {**spec, "fields": [{"id": "command", "type": "text", "label": "Command"}]},
+    ):
+        with pytest.raises(ScaffoldError):
+            generate_inventory_project(invalid)
+
+
+def test_generated_inventory_runs_across_processes_and_preserves_portable_records(tmp_path):
+    from app.scaffolding import generate_inventory_project
+
+    spec = _inventory_spec()
+    candidate = tmp_path / "candidate"
+    materialize(generate_inventory_project(spec), str(candidate))
+    data = tmp_path / "inventory.json"
+
+    def invoke(*args, ok=True):
+        run = subprocess.run(
+            [sys.executable, "-I", "-B", str(candidate / "inventory.py"),
+             "--data", str(data), *args],
+            cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=10,
+        )
+        assert run.returncode == (0 if ok else 2), run.stderr
+        return json.loads(run.stdout) if ok else None
+
+    assert invoke("list") == []
+    assert not data.exists()
+    first = invoke("add", "Widget 库存", "4", "5")
+    second = invoke("add", "Spare", "9", "2")
+    assert first["id"] != second["id"]
+    assert invoke("metrics") == {"items": 2, "units_on_hand": 13, "low_stock": 1}
+    original = data.read_bytes()
+    invoke("add", "Invalid", "-1", "0", ok=False)
+    invoke("update", "missing", "Invalid", "1", "1", ok=False)
+    invoke("remove", first["id"], ok=False)
+    assert data.read_bytes() == original
+    invoke("update", first["id"], "Widget 库存", "12", "5")
+    assert invoke("metrics") == {"items": 2, "units_on_hand": 21, "low_stock": 0}
+    exported = invoke("export")
+    assert exported == json.loads(data.read_text(encoding="utf-8"))
+    assert exported["schema"] == "orqevia.application.v1"
+    assert exported["spec"] == spec
+    assert exported["records"][0]["quantity"] == 12
+    lock = data.with_name(data.name + ".lock")
+    lock.touch()
+    original = data.read_bytes()
+    invoke("add", "Contending writer", "1", "1", ok=False)
+    assert lock.exists() and data.read_bytes() == original
+    lock.unlink()
+    invoke("remove", second["id"], "--confirm")
+    assert invoke("list") == [exported["records"][0]]
+    malformed = {**exported, "records": [dict(first, quantity=True)]}
+    data.write_text(json.dumps(malformed), encoding="utf-8")
+    original = data.read_bytes()
+    invoke("add", "Refuse corrupt state", "1", "1", ok=False)
+    assert data.read_bytes() == original
+    assert not lock.exists()
+
+
+@pytest.mark.skipif(
+    os.environ.get("ORQEVIA_SCAFFOLD_CONTAINER_TEST") != "1",
+    reason="Explicit disposable-container qualification only",
+)
+def test_functional_inventory_in_disposable_container(tmp_path):
+    """Run the exact generated application with synthetic data and no network."""
+    candidate = tmp_path / "inventory-candidate"
+    materialize(ScaffoldingEngine().inventory_project(_inventory_spec()), str(candidate))
+    candidate.chmod(0o755)
+    image = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", "python:3.12-slim"],
+        check=True, capture_output=True, text=True, timeout=15,
+    ).stdout.strip()
+    assert image.startswith("sha256:") and len(image) == 71
+    verifier = """
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path('/candidate')
+assert os.getuid() == 65534
+assert not Path('/var/run/docker.sock').exists()
+assert not any(line.split()[1] == '00000000'
+               for line in Path('/proc/net/route').read_text().splitlines()[1:])
+try:
+    (root / 'unexpected-write').write_text('denied')
+except OSError:
+    pass
+else:
+    raise AssertionError('candidate mount writable')
+data = Path('/tmp/inventory.json')
+def run(*args, ok=True):
+    result = subprocess.run(
+        [sys.executable, '-I', '-B', str(root / 'inventory.py'),
+         '--data', str(data), *args],
+        capture_output=True, text=True, timeout=5, cwd='/tmp',
+    )
+    assert result.returncode == (0 if ok else 2), result.stderr
+    return json.loads(result.stdout) if ok else None
+assert run('list') == []
+item = run('add', 'Synthetic part', '4', '5')
+assert run('metrics') == {'items': 1, 'units_on_hand': 4, 'low_stock': 1}
+before = data.read_bytes()
+run('add', 'Invalid', '-1', '0', ok=False)
+assert data.read_bytes() == before
+run('update', item['id'], 'Synthetic part', '12', '5')
+assert run('metrics') == {'items': 1, 'units_on_hand': 12, 'low_stock': 0}
+export = run('export')
+assert export == json.loads(data.read_text())
+assert export['schema'] == 'orqevia.application.v1'
+assert export['spec'] == json.loads((root / 'config/app.json').read_text())
+run('remove', item['id'], '--confirm')
+assert run('list') == []
+print('PASS: offline inventory CRUD, metrics, persistence, invalid-input rejection, portable export, read-only source and non-root execution')
+"""
+    name = "orqevia-inventory-test-" + uuid.uuid4().hex
+    args = [
+        "docker", "run", "--rm", "--name", name, "--pull=never",
+        "--network=none", "--read-only", "--user=65534:65534",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--memory=128m", "--cpus=1", "--pids-limit=32",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777",
+        "--mount", f"type=bind,source={candidate},target=/candidate,readonly",
+        image, "python", "-I", "-B", "-c", verifier,
+    ]
+    try:
+        run = subprocess.run(args, capture_output=True, text=True, timeout=60)
+        assert run.returncode == 0, run.stdout + "\n" + run.stderr
+        print(run.stdout)
+        print("Inventory qualification image:", image)
+    finally:
+        subprocess.run(
+            ["docker", "rm", "-f", name],
+            capture_output=True, text=True, timeout=15, check=False,
+        )

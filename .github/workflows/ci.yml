@@ -40,6 +40,13 @@ jobs:
           export ORQEVIA_COMPUTE_QUEUE_DB="$ORQEVIA_DATA_DIR/queue.db"
           python scripts/check_canonical_state.py
           python scripts/run_canonical_ci.py
+      - name: Explicit scaffolding regression and independent generated application qualification
+        env:
+          ORQEVIA_SCAFFOLD_CONTAINER_TEST: '1'
+        run: |
+          docker pull python:3.12-slim
+          docker image inspect python:3.12-slim --format '{{json .RepoDigests}}'
+          python -B -m pytest -q -s tests/test_scaffolding.py
       - name: Release provenance recovery and explicit access-mode regressions
         env:
           ORQEVIA_DATA_DIR: ${{ runner.temp }}/orqevia-release-fixtures
