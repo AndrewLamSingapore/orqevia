@@ -1,0 +1,45 @@
+// Lab only. Configure a disposable Linux agent with Python 3.12.
+// No credentials, publishing, deployment, provider calls or production access.
+pipeline {
+    agent { label 'orqevia-csd-lab' }
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timeout(time: 10, unit: 'MINUTES')
+    }
+    environment {
+        PYTHONDONTWRITEBYTECODE = '1'
+    }
+    stages {
+        stage('Checkout reviewed source') {
+            steps {
+                checkout scm
+                sh 'git rev-parse HEAD'
+            }
+        }
+        stage('Validate Linux and Python') {
+            steps {
+                sh '''
+                    set -eu
+                    test "$(uname -s)" = Linux
+                    python3.12 -c 'import sys; assert sys.version_info[:2] == (3, 12); print(sys.version.split()[0])'
+                '''
+            }
+        }
+        stage('Offline gateway tests') {
+            steps {
+                sh 'python3.12 -m unittest discover -s tests -p test_gateway_config_preflight.py -v'
+            }
+        }
+        stage('Fail-closed configuration') {
+            steps {
+                sh '''
+                    set -eu
+                    rc=0
+                    env -i PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 python3.12 -m scripts.gateway_config_preflight || rc=$?
+                    test "$rc" -eq 1
+                '''
+            }
+        }
+    }
+}
