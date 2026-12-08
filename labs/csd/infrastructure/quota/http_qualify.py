@@ -15,7 +15,17 @@ from fastapi.responses import JSONResponse
 from labs.csd.infrastructure.quota.qualify import ADMIT, connect
 
 
-def build_fixture(identities, connector=connect):
+def owner_admit(conn, identity):
+    now, window = conn.execute(
+        "SELECT statement_timestamp(), date_trunc('hour', statement_timestamp(), 'UTC')"
+    ).fetchone()
+    row = conn.execute(ADMIT, (identity, window)).fetchone()
+    return row is not None, 0 if row is not None else max(
+        1, int((window + timedelta(hours=1) - now).total_seconds()) + 1
+    )
+
+
+def build_fixture(identities, connector=connect, admit=owner_admit):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.post("/synthetic-admission")
@@ -31,25 +41,22 @@ def build_fixture(identities, connector=connect):
             return JSONResponse({"code": "AUTH_REQUIRED"}, status_code=401)
         try:
             with connector() as conn:
-                # Trusted database time; no caller-chosen window or identity.
-                now, window = conn.execute(
-                    "SELECT statement_timestamp(), date_trunc('hour', statement_timestamp(), 'UTC')"
-                ).fetchone()
-                row = conn.execute(ADMIT, (identity, window)).fetchone()
+                allowed, retry = admit(conn, identity)
         except psycopg.Error:
             return JSONResponse({"code": "QUOTA_UNAVAILABLE"}, status_code=503)
-        if row is None:
-            retry = max(1, int((window + timedelta(hours=1) - now).total_seconds()) + 1)
+        if not allowed:
             return JSONResponse({"code": "QUOTA_EXCEEDED"}, status_code=429, headers={"Retry-After": str(retry)})
         return JSONResponse({"code": "SYNTHETIC_ADMITTED"}, status_code=200)
 
     return app
 
 
-async def run():
+async def run(connector=connect, admit=owner_admit, counter_table="csd_quota_counter"):
+    if counter_table not in {"csd_quota_counter", "csd_quota_private.counter"}:
+        raise ValueError("Unknown fixture counter table")
     tokens = [secrets.token_urlsafe(32), secrets.token_urlsafe(32)]
     identities = {token.encode(): uuid.uuid4() for token in tokens}
-    instances = [build_fixture(identities), build_fixture(identities)]
+    instances = [build_fixture(identities, connector, admit) for _ in range(2)]
 
     def headers(index):
         return {"Authorization": f"Bearer {tokens[index]}"}
@@ -87,7 +94,7 @@ async def run():
             first, second = identities.values()
             for tenant, expected in ((first, 16), (second, 1)):
                 rows = conn.execute(
-                    "SELECT admitted FROM csd_quota_counter WHERE tenant_id = %s", (tenant,)
+                    f"SELECT admitted FROM {counter_table} WHERE tenant_id = %s", (tenant,)
                 ).fetchall()
                 if rows != [(expected,)]:
                     raise RuntimeError("Unexpected persisted identity counters")
@@ -96,7 +103,7 @@ async def run():
         raise psycopg.OperationalError("synthetic failure must not enter HTTP response")
 
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=build_fixture(identities, unavailable)), base_url="http://fixture"
+        transport=httpx.ASGITransport(app=build_fixture(identities, unavailable, admit)), base_url="http://fixture"
     ) as failed:
         response = await failed.post("/synthetic-admission", headers=headers(0))
         if response.status_code != 503 or response.json() != {"code": "QUOTA_UNAVAILABLE"}:
@@ -107,6 +114,7 @@ async def run():
             {
                 "status": "PASS",
                 "scope": "IN_PROCESS_ASGI_DISPOSABLE_POSTGRES_ONLY",
+                "restricted_runtime": counter_table == "csd_quota_private.counter",
                 "instances": 2,
                 "attempts": 100,
                 "http_200": counts[200],

@@ -50,3 +50,9 @@ jobs:
           ORQEVIA_QUOTA_LAB_PASSWORD: synthetic-quota-ci-only
           ORQEVIA_QUOTA_RUNTIME_PASSWORD: synthetic-restricted-quota-ci-only
         run: python -m labs.csd.infrastructure.quota.restricted_qualify
+      - name: Qualify HTTP admission through restricted runtime function
+        env:
+          ORQEVIA_QUOTA_LAB: '1'
+          ORQEVIA_QUOTA_LAB_PASSWORD: synthetic-quota-ci-only
+          ORQEVIA_QUOTA_RUNTIME_PASSWORD: synthetic-restricted-quota-ci-only
+        run: python -m labs.csd.infrastructure.quota.restricted_http_qualify
