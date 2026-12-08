@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +31,15 @@ class CapabilityRoute:
     grants_execution_authority: bool = False
 
 
+def _valid_latency(value: object) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value) and value > 0
+    except OverflowError:
+        return False
+
+
 def load_capability_profiles(path: Path = PROFILE_PATH) -> tuple[CapabilityBackend, ...]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema_version") != "1.0" or data.get("privacy") != "LOCAL_ONLY":
@@ -44,9 +54,10 @@ def load_capability_profiles(path: Path = PROFILE_PATH) -> tuple[CapabilityBacke
         failed = frozenset(str(item).strip() for item in raw.get("failed_capabilities", []) if str(item).strip())
         if not name or not model or not capabilities or capabilities & failed or (name, model) in seen:
             raise ValueError("invalid capability profile")
-        latency = float(raw.get("median_latency_seconds", 0))
-        if latency <= 0:
-            raise ValueError("capability profile requires measured positive latency")
+        latency = raw.get("median_latency_seconds")
+        if not _valid_latency(latency):
+            raise ValueError("capability profile requires finite measured positive latency")
+        latency = float(latency)
         seen.add((name, model))
         profiles.append(CapabilityBackend(name, model, "local", latency, capabilities))
     if not profiles:
@@ -67,7 +78,13 @@ def select_capability_route(
     if classification not in {"LOCAL_ONLY", "CLOUD_PERMITTED", "SENSITIVE", "RESTRICTED"}:
         return CapabilityRoute("DENIED", wanted, "Unknown data classification")
     eligible = sorted(
-        (backend for backend in backends if backend.available and wanted in backend.verified_capabilities),
+        (
+            backend
+            for backend in backends
+            if backend.available
+            and wanted in backend.verified_capabilities
+            and _valid_latency(backend.median_latency_seconds)
+        ),
         key=lambda backend: (backend.median_latency_seconds, backend.name),
     )
     local = [backend for backend in eligible if backend.location == "local"]
