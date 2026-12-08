@@ -50,12 +50,13 @@ jobs:
           echo "Base image: $base"
           git archive "$sha" app/__init__.py app/evidence_product.py scripts/public_execution_lab.py | tar -x -C "$lab"
           cat > "$lab/Dockerfile" <<'DOCKER'
-          ARG BASE
+          ARG BASE=python:3.12-slim
           FROM $BASE
           WORKDIR /lab
           ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
           COPY app app
           COPY scripts scripts
+          RUN chown -R root:10001 app scripts && chmod -R g=rX,o= app scripts
           USER 10001:10001
           CMD ["python","-c","import time; time.sleep(600)"]
           DOCKER
