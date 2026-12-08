@@ -1,5 +1,25 @@
 # Consolidated CSD acceptance — 2026-12-08
 
+## Current evidence checkpoint — 2026-12-08
+
+The following dated checkpoint supersedes earlier pending-status statements in this historical register. Earlier entries are retained as historical evidence, not current release authority. The consolidated candidate is draft PR [#564](https://github.com/AndrewLamSingapore/orqevia/pull/564); the last fully accepted consolidated revision was `c556d2418eb9b44c1b6ac9ec3f0a8e2de0d7409f` (23 successful workflow runs, including both canonical, Jenkins, Kubernetes and PostgreSQL recovery workflows). The network-policy revision `5c146cafde5229619882e34b55d0b196e6ed91ce` is consolidated but its fresh cumulative acceptance is still pending at this checkpoint. The installed Linux practical passed separately at `d55b0838c0c6e114727ac459bb1b60c5b462ad5d`.
+
+| Discipline | Verified laboratory evidence | Boundary |
+| --- | --- | --- |
+| Linux and Ansible system administration | [Systemd supervised service recovery](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48042500949/job/147395149596) | Disposable Linux runner, non-root process, recovery after termination |
+| Installed Linux service and durable state | [Persistent receipt state](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48049831306/job/147420376361) | Boot-enabled unit, distinct service invocation, identical receipt and replay, UID 1001, private network, strict filesystem; no actual reboot or continuous hosting |
+| Jenkins and CI/CD | [Three real Jenkins builds](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48044307848/job/147401371674), [consolidated Jenkins acceptance](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48047215142) | SUCCESS, expected FAILURE, SUCCESS; isolated controller; no publishing or deployment |
+| Docker and Ansible lifecycle | [Restricted container lifecycle](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48045616946/job/147405887704) | Create, unchanged repeat, remove, unchanged repeat, recreate, verify, remove |
+| Kubernetes | [Orchestration](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48045595902/job/147405811873), [network enforcement](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48048075021/job/147414317508) | Deployment, ClusterIP, 2 to 3 replicas, replacement, failed rollout and rollback; real ingress allow/deny/reallow and egress deny/allow/deny, three consecutive new TCP connections each; qualification API intentionally fails closed without configured admission |
+| Tenant SQLite recovery | [Independent restored receipt and replay](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48045616946/job/147405887181) | Synthetic backup, simulated loss, restored record equality, tenant separation and corruption rejection; snapshot excludes later writes |
+| PostgreSQL recovery | [Independent PostgreSQL instance restore](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48047123336/job/147411040233) | Actual quota and budget schemas, preserved counters and reservations, replay and conflicts, restricted roles recreated and ACLs restored; observed small-lab restore and verification 1.1823 seconds, not production RTO/RPO or PITR |
+| Terraform AWS | [Mock infrastructure practical](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48042500949) | Mock plan only, no AWS apply or destroy |
+| Azure ARM | [Existing network template](azure/network.json) | Authored static configuration; no Azure provider validation, what-if, actual resources or observed network enforcement |
+
+Outstanding: exact-head cumulative acceptance after the latest changes, a real persistent Linux host and controlled reboot, authenticated distributed gateway with shared admission, full production recovery/retention, Azure AZ-104 and Applied Skills practicals, AWS actual plan/apply/verify/destroy, current provider/hosting eligibility and live operational qualification. Do not provision cloud resources without an isolated authorized account, reviewed scope and spending boundary. Do not expose ABEX/DELL or owner routes, move private data, dispatch live providers, or equate these tests with learner mastery or an official academic grade. SilverCare SG remains independent.
+
+## Historical acceptance records (earlier snapshots)
+
 Qualification remains isolated in stacked PRs #561, #562 and #563. No promotion is authorized by this record.
 
 Verified evidence:
