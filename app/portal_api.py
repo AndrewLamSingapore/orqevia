@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-import sqlite3
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from .integration_auth import IntegrationPrincipal
 from .integration_quota import require_portal_admission
+from .integration_records import TenantStore, connect_records, record_store
 from .portal_integration import (
     build_experiment_spec,
     validate_experiment_candidate,
@@ -19,17 +19,6 @@ class CandidateEnvelope(BaseModel):
     candidate: dict
 
 
-def _db_path() -> Path:
-    from .integration_storage import database_path
-    return database_path()
-
-
-def _connect() -> sqlite3.Connection:
-    connection = sqlite3.connect(_db_path(), timeout=20)
-    connection.row_factory = sqlite3.Row
-    return connection
-
-
 router = APIRouter(
     prefix="/api/integrations/portal",
     tags=["portal-integration"],
@@ -37,8 +26,8 @@ router = APIRouter(
 )
 
 
-def ensure_portal_schema() -> None:
-    connection = _connect()
+def ensure_portal_schema(store: TenantStore | None = None) -> None:
+    connection = connect_records(store)
     try:
         connection.execute("""CREATE TABLE IF NOT EXISTS portal_experiments(
             candidate_id TEXT PRIMARY KEY,
@@ -56,7 +45,10 @@ def ensure_portal_schema() -> None:
 
 
 @router.post("/experiments")
-def ingest_portal_experiment(envelope: CandidateEnvelope):
+def ingest_portal_experiment(
+    envelope: CandidateEnvelope, principal: IntegrationPrincipal = Depends(require_portal_admission)
+):
+    store = record_store(principal)
     try:
         candidate = validate_experiment_candidate(envelope.candidate)
         if candidate["status"] not in {"proposed", "accepted"}:
@@ -65,8 +57,8 @@ def ingest_portal_experiment(envelope: CandidateEnvelope):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    ensure_portal_schema()
-    connection = _connect()
+    ensure_portal_schema(store)
+    connection = connect_records(store)
     try:
         existing = connection.execute(
             "SELECT spec_json FROM portal_experiments WHERE candidate_id=?",
@@ -102,11 +94,12 @@ def ingest_portal_experiment(envelope: CandidateEnvelope):
 
 
 @router.get("/experiments")
-def list_portal_experiments():
-    """Return persisted VELYQUA-targeted specs to the owner bridge."""
+def list_portal_experiments(principal: IntegrationPrincipal = Depends(require_portal_admission)):
+    """Return persisted specs within the authenticated record boundary."""
+    store = record_store(principal)
 
-    ensure_portal_schema()
-    connection = _connect()
+    ensure_portal_schema(store)
+    connection = connect_records(store)
     try:
         rows = connection.execute(
             """SELECT spec_json FROM portal_experiments
@@ -118,9 +111,10 @@ def list_portal_experiments():
 
 
 @router.get("/experiments/{candidate_id}")
-def get_portal_experiment(candidate_id: str):
-    ensure_portal_schema()
-    connection = _connect()
+def get_portal_experiment(candidate_id: str, principal: IntegrationPrincipal = Depends(require_portal_admission)):
+    store = record_store(principal)
+    ensure_portal_schema(store)
+    connection = connect_records(store)
     try:
         row = connection.execute(
             """SELECT candidate_json,spec_json FROM portal_experiments

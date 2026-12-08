@@ -7,6 +7,8 @@ on:
       - 'app/portal_api.py'
       - 'app/integration_auth.py'
       - 'app/integration_quota.py'
+      - 'app/integration_records.py'
+      - 'tests/test_integration_tenant_records.py'
       - 'deploy/staging/integration-quota.sql'
       - 'deploy/staging/Caddyfile.integration'
       - 'deploy/staging/Dockerfile.integration-ingress'
@@ -37,6 +39,7 @@ jobs:
           python -m unittest discover -s tests -p test_velyqua_api.py -v
           python -m unittest discover -s tests -p test_integration_identity.py -v
           python -m unittest discover -s tests -p test_integration_credential_lifecycle.py -v
+          python -m unittest discover -s tests -p test_integration_tenant_records.py -v
   integration-quota:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
