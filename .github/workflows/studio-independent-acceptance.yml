@@ -7,6 +7,8 @@ on:
       - 'scripts/studio_inventory_mission.py'
       - 'scripts/studio_inventory_operator_guard.py'
       - 'tests/test_studio_inventory_intelligence_canary.py'
+      - 'scripts/gateway_config_preflight.py'
+      - 'tests/test_gateway_config_preflight.py'
       - '.github/workflows/studio-independent-acceptance.yml'
   workflow_dispatch:
 permissions:
@@ -19,6 +21,18 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+      - name: Set up Python 3.12 for configuration qualification
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Validate gateway configuration contract without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -p test_gateway_config_preflight.py -v
+          rc=0
+          env -i PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 python -m scripts.gateway_config_preflight || rc=$?
+          test "$rc" -eq 1
       - name: Checkout pinned canonical compiler
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
