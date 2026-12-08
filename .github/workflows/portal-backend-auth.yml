@@ -14,6 +14,7 @@ on:
       - 'app/velyqua_api.py'
       - 'tests/test_portal_api.py'
       - 'tests/test_integration_identity.py'
+      - 'tests/test_integration_credential_lifecycle.py'
       - 'tests/test_velyqua_api.py'
       - '.github/workflows/portal-backend-auth.yml'
 permissions:
@@ -35,6 +36,7 @@ jobs:
           python -m unittest discover -s tests -p test_portal_api.py -v
           python -m unittest discover -s tests -p test_velyqua_api.py -v
           python -m unittest discover -s tests -p test_integration_identity.py -v
+          python -m unittest discover -s tests -p test_integration_credential_lifecycle.py -v
   integration-quota:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
