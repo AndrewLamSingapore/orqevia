@@ -1,3 +1,16 @@
+# Owner strategic North Star — 8 December 2026
+
+Apply [the ORQEVIA strategic mission](docs/STRATEGIC-MISSION.md) as the
+governing objective for future engineering: converge existing capabilities
+into an autonomous, evidence-qualified production ecosystem that builds,
+verifies, delivers and maintains independently operating digital products.
+Use the existing ORQEVIA Core as the central intelligence function and sole
+logical coordinator. JARVIS PRIME is retired; do not revive retired
+dependencies or introduce a competing coordinator. Preserve the existing authority boundaries,
+security, resource doctrine, exclusions and provenance. The definitive
+milestone is actual authorized end-to-end independent product delivery;
+source, synthetic tests, runtime and independent verification remain distinct.
+
 # Current Owner supersession - 6 November 2026
 
 The Owner resumed all authorized engineering and production after reboot and
