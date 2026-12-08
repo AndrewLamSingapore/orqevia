@@ -9,6 +9,7 @@ on:
       - 'app/integration_quota.py'
       - 'deploy/staging/integration-quota.sql'
       - 'deploy/staging/Caddyfile.integration'
+      - 'deploy/staging/Dockerfile.integration-ingress'
       - 'tests/test_integration_quota.py'
       - 'app/velyqua_api.py'
       - 'tests/test_portal_api.py'
@@ -100,16 +101,18 @@ jobs:
           # Disposable certificate only. Grant the unprivileged proxy access to the key.
           sudo chown 10001:10001 "$RUNNER_TEMP/oq-staging-tls/server.key"
           sudo chmod 600 "$RUNNER_TEMP/oq-staging-tls/server.key"
-          docker pull caddy:2.10.2-alpine
-          image="$(docker image inspect --format '{{index .RepoDigests 0}}' caddy:2.10.2-alpine)"
-          [[ "$image" =~ ^(docker.io/library/)?caddy@sha256:[a-f0-9]{64}$ ]]
-          echo "Staging proxy image: $image"
-          docker run --rm --network host --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /data:uid=10001,gid=10001 --tmpfs /config:uid=10001,gid=10001 -v "$PWD/deploy/staging/Caddyfile.integration:/etc/caddy/Caddyfile:ro" -v "$RUNNER_TEMP/oq-staging-tls:/run/staging-tls:ro" "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-          docker run -d --name oq-staging-ingress --network host --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /data:uid=10001,gid=10001 --tmpfs /config:uid=10001,gid=10001 -v "$PWD/deploy/staging/Caddyfile.integration:/etc/caddy/Caddyfile:ro" -v "$RUNNER_TEMP/oq-staging-tls:/run/staging-tls:ro" "$image" caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+          # Build from the upstream digest observed in the previous qualification.
+          docker build --pull -f deploy/staging/Dockerfile.integration-ingress -t oq-staging-caddy:qualification deploy/staging
+          image="$(docker image inspect --format '{{.Id}}' oq-staging-caddy:qualification)"
+          [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "Staging proxy image ID: $image"
+          docker run --rm --network host --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /data:uid=10001,gid=10001 --tmpfs /config:uid=10001,gid=10001 -v "$PWD/deploy/staging/Caddyfile.integration:/etc/caddy/Caddyfile:ro" -v "$RUNNER_TEMP/oq-staging-tls:/run/staging-tls:ro" "$image" validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run -d --name oq-staging-ingress --network host --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /data:uid=10001,gid=10001 --tmpfs /config:uid=10001,gid=10001 -v "$PWD/deploy/staging/Caddyfile.integration:/etc/caddy/Caddyfile:ro" -v "$RUNNER_TEMP/oq-staging-tls:/run/staging-tls:ro" "$image" run --config /etc/caddy/Caddyfile --adapter caddyfile
           for attempt in $(seq 1 30); do
             if test "$(curl --silent --max-time 2 --cacert "$RUNNER_TEMP/oq-staging-tls/server.crt" -o /dev/null -w '%{http_code}' https://127.0.0.1:18443/fixture/not-exposed)" = 404; then exit 0; fi
             sleep 1
           done
+          docker logs oq-staging-ingress || true
           exit 1
       - name: Qualify actual routers with verified TLS and restricted PostgreSQL
         env:

@@ -1,0 +1,7 @@
+# The upstream binary has a file capability for privileged ports. The staging
+# listener uses port 18443 and needs no Linux capabilities. Copy without xattrs.
+FROM caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+USER root
+RUN cp /usr/bin/caddy /usr/local/bin/caddy-unprivileged && chmod 0755 /usr/local/bin/caddy-unprivileged
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/caddy-unprivileged"]
