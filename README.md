@@ -180,6 +180,10 @@ control. Deployment, rollback and access controls are intentionally preserved.
 The standing [fast-model policy](docs/FAST-MODEL-POLICY.md) prohibits slow local
 models and keeps reasoning at maximum.
 
+## Course and infrastructure qualification
+
+[Current CSD engineering acceptance register](labs/csd/infrastructure/CONSOLIDATED-ACCEPTANCE.md) · [Reproduction guide](labs/csd/infrastructure/README.md) · [Course module mapping](docs/CSD-GATEWAY-QUALIFICATION-20261208.md). Distinguish successful disposable laboratory execution from actual cloud deployment, current production readiness and independent learner assessment.
+
 ## Local verification
 
 ```powershell
