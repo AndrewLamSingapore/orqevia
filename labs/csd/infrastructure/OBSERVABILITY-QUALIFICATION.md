@@ -1,0 +1,7 @@
+# ORQEVIA CSD observability qualification
+
+The existing opt-in OpenTelemetry implementation is retained. This proposed patch prevents raw exception events and automatic exception descriptions in the internal span helper and HTTP middleware, retains error status and a fixed INTERNAL_ERROR code, and adds bounded numeric HTTP status code labels to request counts and duration histograms. It does not change exception propagation, application authorization, runtime collector settings or live deployment.
+
+The regression uses in-memory exporters and synthetic private markers in exception text, headers, query parameters and bodies. It checks 200/401/429/503/500 responses, the absence of raw exception events, the sanitized error code, error span status, request counts and duration measurements. No real collector, Azure resource or production credentials are used. Targeted CI and canonical CI must pass before promotion.
+
+AZ-104 Lab 11 and Azure Monitor Applied Skills follow-up: qualify private collector routing and authentication, metric ingestion and retention, scoped alerts for sustained 503/5xx and 429 conditions, dashboard queries, and a synthetic alert/recovery drill. Do not equate 429 with upstream outage. Establish workload-specific baselines before setting thresholds. No external telemetry export or Azure provisioning is authorized by this lab. Broader data flows, caller-supplied attribute values, runtime logs and external exporter privacy still require independent review. SilverCare SG remains separate.

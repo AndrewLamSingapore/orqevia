@@ -1,0 +1,77 @@
+# Disposable lab only. Apply into a dedicated namespace after creating the source ConfigMap.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all
+  namespace: orqevia-csd-lab
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gateway-config-qualification
+  namespace: orqevia-csd-lab
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: orqevia-csd-preflight
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: qualification
+          # Lab default only. Replace with reviewed digest before execution.
+          image: python:3.12-slim
+          imagePullPolicy: IfNotPresent
+          workingDir: /lab
+          command: ["sh", "-ec"]
+          args:
+            - |
+              python -m unittest discover -s tests -p test_gateway_config_preflight.py -v
+              rc=0
+              env -i PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 python -m scripts.gateway_config_preflight || rc=$?
+              test "$rc" -eq 1
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: qualification-source
+              mountPath: /lab
+              readOnly: true
+      volumes:
+        - name: qualification-source
+          configMap:
+            name: gateway-qualification-source
+            items:
+              - key: preflight
+                path: scripts/gateway_config_preflight.py
+              - key: tests
+                path: tests/test_gateway_config_preflight.py

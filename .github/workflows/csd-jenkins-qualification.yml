@@ -1,0 +1,168 @@
+name: ORQEVIA CSD Jenkins practical
+on:
+  push:
+    branches: ['qualification/csd-jenkins-execution-20261208']
+    paths:
+      - '.github/workflows/csd-jenkins-qualification.yml'
+      - 'labs/csd/jenkins/**'
+      - 'scripts/gateway_config_preflight.py'
+      - 'tests/test_gateway_config_preflight.py'
+  pull_request:
+    paths:
+      - '.github/workflows/csd-jenkins-qualification.yml'
+      - 'labs/csd/jenkins/**'
+      - 'scripts/gateway_config_preflight.py'
+      - 'tests/test_gateway_config_preflight.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  jenkins-practical:
+    if: github.repository == 'AndrewLamSingapore/orqevia' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Run actual Jenkins controller and reviewed SCM pipeline
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(id -u)" -ne 0
+          sha="$(git rev-parse HEAD)"
+          test "$sha" = "$GITHUB_SHA"
+          refspec="+refs/heads/*:refs/remotes/origin/*"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            [[ "$GITHUB_REF" =~ ^refs/pull/([0-9]+)/merge$ ]]
+            refspec="$refspec +$GITHUB_REF:refs/remotes/origin/oq-pr-merge"
+          fi
+          java="$JAVA_HOME_21_X64/bin/java"
+          "$java" -version
+          python3.12 --version
+          lab="$(mktemp -d "$RUNNER_TEMP/oq-jenkins.XXXXXXXX")"
+          controller=
+          image_container=
+          cleanup() {
+            if [ -n "$controller" ]; then
+              kill "$controller" 2>/dev/null || true
+              wait "$controller" 2>/dev/null || true
+            fi
+            if [ -n "$image_container" ]; then docker rm -f "$image_container" >/dev/null 2>&1 || true; fi
+            rm -rf -- "$lab"
+          }
+          trap cleanup EXIT
+          mkdir -p "$lab/jenkins/plugins" "$lab/jenkins/init.groovy.d" "$lab/home"
+          tag=jenkins/jenkins:2.580.3-lts-jdk21
+          docker pull "$tag"
+          image="$(docker image inspect --format '{{index .RepoDigests 0}}' "$tag")"
+          [[ "$image" =~ ^jenkins/jenkins@sha256:[a-f0-9]{64}$ ]]
+          echo "Jenkins image: $image"
+          image_container="$(docker create "$image")"
+          docker cp "$image_container:/usr/share/jenkins/jenkins.war" "$lab/jenkins.war"
+          docker rm "$image_container" >/dev/null
+          image_container=
+          echo "39f69dbd41d78b050183684f81e2eb581bf032ed1c529e5d8fa8884b5fd062e2  $lab/jenkins.war" | sha256sum -c -
+          docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+            -e HOME=/tmp -e JENKINS_HOME=/plugins -v "$lab/jenkins/plugins:/plugins" \
+            --entrypoint /bin/jenkins-plugin-cli "$image" \
+            --war /usr/share/jenkins/jenkins.war --plugin-download-directory /plugins \
+            --plugins workflow-aggregator git
+          find "$lab/jenkins/plugins" -maxdepth 1 -type f \( -name '*.jpi' -o -name '*.hpi' \) -print0 | sort -z | xargs -0 -r sha256sum
+          # A one-run synthetic login, never a repository or owner credential.
+          openssl rand -hex 32 > "$lab/password"
+          printf 'lab:%s\n' "$(cat "$lab/password")" > "$lab/auth"
+          printf 'machine 127.0.0.1 login lab password %s\n' "$(cat "$lab/password")" > "$lab/netrc"
+          cat > "$lab/jenkins/init.groovy.d/qualification.groovy" <<'GROOVY'
+          import jenkins.model.Jenkins
+          import jenkins.model.JenkinsLocationConfiguration
+          import hudson.model.Node
+          import hudson.security.HudsonPrivateSecurityRealm
+          import hudson.security.FullControlOnceLoggedInAuthorizationStrategy
+          import hudson.plugins.git.GitSCM
+          import hudson.plugins.git.BranchSpec
+          import hudson.plugins.git.UserRemoteConfig
+          import org.jenkinsci.plugins.workflow.job.WorkflowJob
+          import org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition
+
+          def j = Jenkins.get()
+          def location = JenkinsLocationConfiguration.get()
+          location.setUrl('http://127.0.0.1:18090/')
+          location.save()
+          def realm = new HudsonPrivateSecurityRealm(false)
+          realm.createAccount('lab', new File(System.getenv('OQ_LAB_PASSWORD_FILE')).text.trim())
+          j.setSecurityRealm(realm)
+          def auth = new FullControlOnceLoggedInAuthorizationStrategy()
+          auth.setAllowAnonymousRead(false)
+          j.setAuthorizationStrategy(auth)
+          j.setSlaveAgentPort(-1)
+          j.setNumExecutors(1)
+          j.setLabelString('orqevia-csd-lab')
+          j.setMode(Node.Mode.EXCLUSIVE)
+          j.setQuietPeriod(0)
+          def sha = System.getenv('OQ_LAB_SHA')
+          assert sha ==~ /[0-9a-f]{40}/
+          def refspec = System.getenv('OQ_LAB_REFSPEC')
+          assert refspec
+          def remote = new UserRemoteConfig('https://github.com/AndrewLamSingapore/orqevia.git', null, refspec, null)
+          def scm = new GitSCM([remote], [new BranchSpec(sha)], false, [], null, null, [])
+          def job = j.createProject(WorkflowJob.class, 'orqevia-csd')
+          def definition = new CpsScmFlowDefinition(scm, 'labs/csd/jenkins/Jenkinsfile')
+          definition.setLightweight(false)
+          job.setDefinition(definition)
+          job.save()
+          j.save()
+          GROOVY
+          # Loopback-only controller, stripped environment, no remote agents or production secrets.
+          env -i PATH="$PATH" HOME="$lab/home" JAVA_HOME="$JAVA_HOME_21_X64" \
+            JENKINS_HOME="$lab/jenkins" OQ_LAB_PASSWORD_FILE="$lab/password" OQ_LAB_SHA="$sha" OQ_LAB_REFSPEC="$refspec" \
+            "$java" -Djenkins.install.runSetupWizard=false -jar "$lab/jenkins.war" \
+            --httpListenAddress=127.0.0.1 --httpPort=18090 --webroot="$lab/webroot" \
+            > "$lab/controller.log" 2>&1 &
+          controller=$!
+          base=http://127.0.0.1:18090
+          ready=0
+          for attempt in $(seq 1 120); do
+            kill -0 "$controller" || break
+            if curl --noproxy '*' -fsS --max-time 3 --netrc-file "$lab/netrc" \
+              "$base/job/orqevia-csd/api/json" -o /dev/null 2>/dev/null; then ready=1; break; fi
+            sleep 2
+          done
+          if [ "$ready" != 1 ]; then
+            tail -60 "$lab/controller.log"
+            exit 1
+          fi
+          # Confirm that the lab job is not accessible anonymously.
+          code="$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "$base/job/orqevia-csd/api/json")"
+          [[ "$code" = 401 || "$code" = 403 ]]
+          curl --noproxy '*' -fsS --netrc-file "$lab/netrc" "$base/jnlpJars/jenkins-cli.jar" -o "$lab/cli.jar"
+          run_build() {
+            number="$1"; expected="$2"; shift 2
+            rc=0
+            timeout 300 "$java" -jar "$lab/cli.jar" -s "$base/" -auth "@$lab/auth" \
+              build orqevia-csd -s -v "$@" > "$lab/build-$number.log" 2>&1 || rc=$?
+            cat "$lab/build-$number.log"
+            grep -Fx "$sha" "$lab/build-$number.log"
+            grep -F "Finished: $expected" "$lab/build-$number.log"
+            if [ "$expected" = SUCCESS ]; then
+              test "$rc" -eq 0
+              grep -F 'Ran 5 tests' "$lab/build-$number.log"
+            else
+              test "$rc" -ne 0
+              test "$rc" -ne 124
+              grep -F 'Deliberate negative build' "$lab/build-$number.log"
+              grep -F 'script returned exit code 1' "$lab/build-$number.log"
+            fi
+            curl --noproxy '*' -fsS --netrc-file "$lab/netrc" \
+              "$base/job/orqevia-csd/$number/api/json?tree=number,result,building" |
+              python3.12 -c 'import json,sys; d=json.load(sys.stdin); assert d["number"]==int(sys.argv[1]) and d["result"]==sys.argv[2] and d["building"] is False; print(json.dumps(d,sort_keys=True))' "$number" "$expected"
+          }
+          run_build 1 SUCCESS
+          run_build 2 FAILURE -p CSD_NEGATIVE_TEST=true
+          run_build 3 SUCCESS -p CSD_NEGATIVE_TEST=false
+          echo "Jenkins practical: SUCCESS -> expected FAILURE -> SUCCESS; revision $sha"
+          # Controller and all synthetic state are discarded by the trap.

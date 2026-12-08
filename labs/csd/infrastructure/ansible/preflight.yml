@@ -1,0 +1,62 @@
+---
+# Local, read-only coursework exercise. Do not target production inventory.
+- name: Qualify the reviewed gateway checkout on a disposable Linux machine
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    checkout_root: "{{ playbook_dir }}/../../../.."
+  tasks:
+    - name: Verify Linux and Python 3.12
+      ansible.builtin.command:
+        argv:
+          - python3.12
+          - -c
+          - "import platform, sys; assert platform.system() == 'Linux'; assert sys.version_info[:2] == (3, 12); print(sys.version.split()[0])"
+      changed_when: false
+    - name: Record source revision
+      ansible.builtin.command:
+        argv: [git, rev-parse, HEAD]
+        chdir: "{{ checkout_root }}"
+      changed_when: false
+      register: revision
+    - name: Run isolated Python qualification
+      ansible.builtin.command:
+        argv:
+          - python3.12
+          - -m
+          - unittest
+          - discover
+          - -s
+          - tests
+          - -p
+          - test_gateway_config_preflight.py
+          - -v
+        chdir: "{{ checkout_root }}"
+      environment:
+        PYTHONDONTWRITEBYTECODE: "1"
+      changed_when: false
+    - name: Verify fail-closed behavior with empty configuration
+      ansible.builtin.command:
+        argv:
+          - env
+          - -i
+          - "PATH={{ lookup('env', 'PATH') }}"
+          - PYTHONDONTWRITEBYTECODE=1
+          - python3.12
+          - -m
+          - scripts.gateway_config_preflight
+        chdir: "{{ checkout_root }}"
+      register: preflight
+      changed_when: false
+      failed_when: preflight.rc != 1
+    - name: Confirm expected sanitized report
+      ansible.builtin.assert:
+        that:
+          - (preflight.stdout | from_json).status == 'FAIL'
+          - (preflight.stdout | from_json).issues | length == 5
+        success_msg: "Missing required configuration rejected; no live credential validation."
+    - name: Record lab revision
+      ansible.builtin.debug:
+        msg: "Qualified source revision {{ revision.stdout }}"

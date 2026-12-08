@@ -1,0 +1,146 @@
+name: ORQEVIA CSD PostgreSQL backup and recovery
+on:
+  push:
+    branches: ['qualification/csd-kubernetes-execution-20261208']
+    paths: ['.github/workflows/csd-postgres-recovery.yml']
+  pull_request:
+    paths:
+      - '.github/workflows/csd-postgres-recovery.yml'
+      - 'deploy/staging/integration-quota.sql'
+      - 'deploy/staging/gateway-budget.sql'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restore:
+    if: github.repository == 'AndrewLamSingapore/orqevia' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Restore real PostgreSQL quota and budget schemas and permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          sha="$(git rev-parse HEAD)"
+          lab="$(mktemp -d "$RUNNER_TEMP/oq-pg-restore.XXXXXXXX")"
+          source="oq-pg-src-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          target="oq-pg-dst-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          name="$source"
+          for candidate in "$source" "$target"; do
+            if docker container inspect "$candidate" >/dev/null 2>&1; then exit 1; fi
+          done
+          cleanup() {
+            docker rm -fv "$source" "$target" >/dev/null 2>&1 || true
+            rm -rf -- "$lab"
+          }
+          trap cleanup EXIT
+          docker pull postgres:17
+          image="$(docker image inspect --format '{{index .RepoDigests 0}}' postgres:17)"
+          [[ "$image" =~ ^(docker.io/library/)?postgres@sha256:[a-f0-9]{64}$ ]]
+          echo "PostgreSQL image: $image"
+          admin_password="$(openssl rand -hex 24)"
+          runtime_password="$(openssl rand -hex 24)"
+          start_db() {
+            docker run -d --name "$name" --network none -e "POSTGRES_PASSWORD=$admin_password" "$image" >/dev/null
+            for i in $(seq 1 60); do
+              if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then return 0; fi
+              sleep 1
+            done
+            return 1
+          }
+          start_db
+          # Use explicit database names, no host ports, no production credentials.
+          sql() {
+            db="$1"; shift
+            docker exec -i "$name" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d "$db" "$@"
+          }
+          runtime() {
+            local db="$1" role="$2"; shift 2
+            docker exec -i -e "PGPASSWORD=$runtime_password" "$name" psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$role" -d "$db" "$@"
+          }
+          sql postgres -c 'CREATE DATABASE oq_source'
+          sql oq_source < deploy/staging/integration-quota.sql
+          sql oq_source < deploy/staging/gateway-budget.sql
+          runtime_roles() {
+            sql postgres -v pw="$runtime_password" <<'SQL'
+          CREATE ROLE oq_integration_quota_runtime LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          CREATE ROLE oq_gateway_budget_runtime LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          SQL
+          }
+          runtime_roles
+          sql oq_source <<'SQL'
+          GRANT USAGE ON SCHEMA orqevia_integration_quota TO oq_integration_quota_runtime;
+          GRANT USAGE ON SCHEMA orqevia_gateway_budget TO oq_gateway_budget_runtime;
+          GRANT EXECUTE ON FUNCTION orqevia_integration_quota.admit(uuid) TO oq_integration_quota_runtime;
+          GRANT EXECUTE ON FUNCTION orqevia_gateway_budget.reserve(uuid,uuid,text) TO oq_gateway_budget_runtime;
+          SQL
+          client=00000000-0000-4000-8000-000000000001
+          binding="$(printf 'synthetic recovery binding' | sha256sum | cut -d' ' -f1)"
+          for i in $(seq 1 16); do
+            test "$(runtime oq_source oq_integration_quota_runtime -c "SELECT allowed FROM orqevia_integration_quota.admit('$client')")" = t
+          done
+          for i in $(seq 1 10); do
+            tenant="$(printf '00000000-0000-4000-8000-%012d' "$(( (i-1)/3+1 ))")"
+            request="$(printf '00000000-0000-4001-8000-%012d' "$i")"
+            test "$(runtime oq_source oq_gateway_budget_runtime -c "SELECT orqevia_gateway_budget.reserve('$tenant','$request','$binding')")" = RESERVED
+          done
+          snapshot() {
+            sql "$1" -c "SELECT client_id, window_start, admitted FROM orqevia_integration_quota.counter ORDER BY client_id,window_start; SELECT tenant_id,request_id,binding,micro_usd,created_at FROM orqevia_gateway_budget.reservation ORDER BY tenant_id,request_id; SELECT id FROM orqevia_gateway_budget.guard ORDER BY id"
+          }
+          snapshot oq_source > "$lab/before"
+          docker exec "$name" pg_dump -U postgres -Fc oq_source > "$lab/archive.dump"
+          sha256sum "$lab/archive.dump" > "$lab/archive.sha256"
+          test -s "$lab/archive.dump"
+          test "$(runtime oq_source oq_integration_quota_runtime -c "SELECT allowed FROM orqevia_integration_quota.admit('00000000-0000-4000-8000-000000000099')")" = t
+          snapshot oq_source > "$lab/post-snapshot"
+          if cmp -s "$lab/before" "$lab/post-snapshot"; then exit 1; fi
+          docker rm -fv "$source" >/dev/null
+          name="$target"
+          start_db
+          runtime_roles
+          sql postgres <<'SQL'
+          CREATE ROLE oq_integration_quota_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          CREATE ROLE oq_gateway_budget_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          SQL
+          start="$(date +%s%N)"
+          sha256sum -c "$lab/archive.sha256"
+          sql postgres -c 'CREATE DATABASE oq_restored'
+          docker exec -i "$name" pg_restore -U postgres --exit-on-error --single-transaction -d oq_restored < "$lab/archive.dump"
+          snapshot oq_restored > "$lab/after"
+          cmp "$lab/before" "$lab/after"
+          test "$(sql oq_restored -c 'SELECT count(*)||chr(124)||sum(micro_usd) FROM orqevia_gateway_budget.reservation')" = '10|100000'
+          test "$(sql oq_restored -c 'SELECT sum(admitted) FROM orqevia_integration_quota.counter')" = 16
+          t=00000000-0000-4000-8000-000000000001
+          r=00000000-0000-4001-8000-000000000001
+          test "$(runtime oq_restored oq_gateway_budget_runtime -c "SELECT orqevia_gateway_budget.reserve('$t','$r','$binding')")" = REPLAY
+          test "$(runtime oq_restored oq_gateway_budget_runtime -c "SELECT orqevia_gateway_budget.reserve('$t','$r',repeat('b',64))")" = CONFLICT
+          test "$(runtime oq_restored oq_gateway_budget_runtime -c "SELECT orqevia_gateway_budget.reserve('00000000-0000-4000-8000-000000000005','00000000-0000-4001-8000-000000000011','$binding')")" = EXHAUSTED
+          # Admission uses current UTC hour. Verify the preserved counter and deny
+          # when the restored window is still current; a natural rollover is not a reset defect.
+          current="$(sql oq_restored -c "SELECT count(*) FROM orqevia_integration_quota.counter WHERE client_id='$client' AND window_start=date_trunc('hour',statement_timestamp(),'UTC') AND admitted=16")"
+          if [ "$current" = 1 ]; then
+            test "$(runtime oq_restored oq_integration_quota_runtime -c "SELECT allowed FROM orqevia_integration_quota.admit('$client')")" = f
+          else
+            echo 'Quota hour rolled over; preserved historical counts verified.'
+          fi
+          test "$(runtime oq_restored oq_integration_quota_runtime -c "SELECT allowed FROM orqevia_integration_quota.admit('00000000-0000-4000-8000-000000000099')")" = t
+          deny() {
+            if runtime oq_restored "$1" -c "$2" > "$lab/deny" 2>&1; then
+              echo 'Unexpected runtime access'; exit 1
+            fi
+            grep -i 'permission denied' "$lab/deny"
+          }
+          deny oq_gateway_budget_runtime 'SELECT * FROM orqevia_gateway_budget.reservation'
+          deny oq_gateway_budget_runtime 'DELETE FROM orqevia_gateway_budget.reservation'
+          deny oq_integration_quota_runtime 'UPDATE orqevia_integration_quota.counter SET admitted=1'
+          deny oq_integration_quota_runtime "SELECT orqevia_gateway_budget.reserve('00000000-0000-4000-8000-000000000001','00000000-0000-4001-8000-000000000001',repeat('a',64))"
+          deny oq_gateway_budget_runtime "SELECT * FROM orqevia_integration_quota.admit('00000000-0000-4000-8000-000000000001')"
+          test "$(sql oq_restored -c "SELECT count(*) FROM pg_roles WHERE rolname IN ('oq_integration_quota_runtime','oq_gateway_budget_runtime') AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolbypassrls")" = 2
+          end="$(date +%s%N)"
+          python3 -c 'import sys; print("Observed restore and validation seconds:",round((int(sys.argv[2])-int(sys.argv[1]))/1e9,4))' "$start" "$end"
+          echo "PostgreSQL logical recovery: PASS; $sha; quota and budget state, ACLs and replay preserved in independent instance; roles explicitly recreated"
+          # Independent disposable instance restore; not full-cluster/PITR or production recovery proof.

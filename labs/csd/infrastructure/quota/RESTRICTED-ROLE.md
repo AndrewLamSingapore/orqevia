@@ -1,0 +1,7 @@
+# Least-privilege quota boundary (isolated CSD lab)
+
+This proof is separate from the earlier owner-role HTTP fixture. The disposable PostgreSQL service creates a non-login schema/function owner and a distinct runtime login. The runtime can execute one fixed-policy function with database-derived UTC windows and a fixed search path; it receives no direct counter table grants. Public function execution is revoked. Seven forbidden direct operations, unassigned-role execution, concurrent quota contention, independent identities and persistent counters are tested. The synthetic runtime password is scoped to disposable CI only.
+
+The function accepts a UUID from a trusted application identity boundary, not from untrusted request input. A compromised runtime could still call the function for arbitrary UUIDs; this is not a complete tenant authorization boundary. No production schema migration, real credentials, public ingress, configurable quotas, retention, pooling, identity lifecycle or live provider calls. The existing HTTP fixture remains separate until its integration with the restricted function is explicitly qualified. A UTC-hour crossing fails the deterministic count check. The existing owner workspace and SilverCare SG remain untouched.
+
+CSD outcomes: PostgreSQL permissions, Linux/Python concurrency, CI and least privilege. Review the SECURITY DEFINER owner, schema grants, search path, and actual negative tests before any production adaptation.

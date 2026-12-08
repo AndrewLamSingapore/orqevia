@@ -1,0 +1,150 @@
+name: ORQEVIA CSD Azure ARM security boundary
+on:
+  push:
+    branches: ['qualification/csd-kubernetes-execution-20261208']
+    paths:
+      - '.github/workflows/csd-azure-arm-boundary.yml'
+      - 'labs/csd/infrastructure/azure/network.json'
+  pull_request:
+    paths:
+      - '.github/workflows/csd-azure-arm-boundary.yml'
+      - 'labs/csd/infrastructure/azure/network.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-arm-boundary:
+    if: github.repository == 'AndrewLamSingapore/orqevia' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Check exact approved ARM network boundary and reject unsafe mutations
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import copy
+          import hashlib
+          import ipaddress
+          import json
+          from pathlib import Path
+
+          def require(condition, reason):
+              if not condition:
+                  raise ValueError(reason)
+
+          def unique(pairs):
+              result = {}
+              for key, value in pairs:
+                  require(key not in result, "Duplicate JSON member")
+                  result[key] = value
+              return result
+
+          path = Path("labs/csd/infrastructure/azure/network.json")
+          raw = path.read_bytes()
+          data = json.loads(raw, object_pairs_hook=unique)
+          nsg_type = "Microsoft.Network/networkSecurityGroups"
+          vnet_type = "Microsoft.Network/virtualNetworks"
+          nsg_ref = "[resourceId('Microsoft.Network/networkSecurityGroups', variables('nsgName'))]"
+          tags = {"Project": "ORQEVIA", "Environment": "csd-lab"}
+
+          def validate(d):
+              require(set(d) == {"$schema", "contentVersion", "parameters", "variables", "resources", "outputs"}, "Unexpected template section")
+              require(d["$schema"] == "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#", "Template schema reference")
+              require(d["contentVersion"] == "1.0.0.0", "Unexpected template version")
+              require(d["parameters"] == {
+                  "location": {"type": "string", "defaultValue": "[resourceGroup().location]"},
+                  "namePrefix": {"type": "string", "defaultValue": "orqevia-csd-lab", "minLength": 3, "maxLength": 40},
+              }, "Unexpected parameters")
+              require(d["variables"] == {
+                  "nsgName": "[concat(parameters('namePrefix'), '-nsg')]",
+                  "vnetName": "[concat(parameters('namePrefix'), '-vnet')]",
+              }, "Unexpected resource naming")
+              resources = d["resources"]
+              require(isinstance(resources, list) and len(resources) == 2, "Unexpected resource count")
+              by_type = {r["type"]: r for r in resources}
+              require(set(by_type) == {nsg_type, vnet_type}, "Unexpected resource type")
+              nsg, vnet = by_type[nsg_type], by_type[vnet_type]
+              shared = {"type", "apiVersion", "name", "location", "tags", "properties"}
+              require(set(nsg) == shared and set(vnet) == shared | {"dependsOn"}, "Unexpected resource scope or properties")
+              for resource in resources:
+                  require(resource["apiVersion"] == "2024-05-01", "Unreviewed API version")
+                  require(resource["location"] == "[parameters('location')]", "Unexpected location")
+                  require(resource["tags"] == tags, "Lab ownership tags")
+              require(nsg["name"] == "[variables('nsgName')]" and vnet["name"] == "[variables('vnetName')]", "Resource name mismatch")
+              require(set(nsg["properties"]) == {"securityRules"}, "Unexpected NSG properties")
+              rules = nsg["properties"]["securityRules"]
+              require(len(rules) == 2, "Unexpected security rule count")
+              expected = []
+              for direction in ("Inbound", "Outbound"):
+                  expected.append({
+                      "name": "deny-all-" + direction.lower(),
+                      "properties": {
+                          "priority": 100, "direction": direction, "access": "Deny",
+                          "protocol": "*", "sourcePortRange": "*", "destinationPortRange": "*",
+                          "sourceAddressPrefix": "*", "destinationAddressPrefix": "*",
+                      },
+                  })
+              require(sorted(rules, key=lambda r: r["name"]) == sorted(expected, key=lambda r: r["name"]), "Deny-all rules weakened or changed")
+              require(vnet["dependsOn"] == [nsg_ref], "NSG dependency missing")
+              props = vnet["properties"]
+              require(set(props) == {"addressSpace", "subnets"}, "Unexpected network properties")
+              require(props["addressSpace"] == {"addressPrefixes": ["10.241.0.0/16"]}, "Unexpected network range")
+              require(len(props["subnets"]) == 1, "Unexpected subnet count")
+              subnet = props["subnets"][0]
+              require(subnet == {
+                  "name": "private-lab",
+                  "properties": {"addressPrefix": "10.241.1.0/24", "defaultOutboundAccess": False,
+                                 "networkSecurityGroup": {"id": nsg_ref}},
+              }, "Private subnet boundary changed")
+              require(type(subnet["properties"]["defaultOutboundAccess"]) is bool, "Outbound flag must be boolean")
+              parent = ipaddress.ip_network(props["addressSpace"]["addressPrefixes"][0])
+              child = ipaddress.ip_network(subnet["properties"]["addressPrefix"])
+              require(parent.is_private and child.subnet_of(parent), "Subnet containment/private address")
+              require(d["outputs"] == {"virtualNetworkId": {"type": "string", "value": "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]"}}, "Unexpected output or data exposure")
+
+          validate(data)
+          print("Approved ARM static resource boundary: PASS")
+          cases = {
+              "public-IP addition": lambda d: d["resources"].append({"type": "Microsoft.Network/publicIPAddresses"}),
+              "nested deployment": lambda d: d["resources"].append({"type": "Microsoft.Resources/deployments"}),
+              "allow inbound": lambda d: d["resources"][0]["properties"]["securityRules"][0]["properties"].update(access="Allow"),
+              "remove outbound deny": lambda d: d["resources"][0]["properties"]["securityRules"].pop(),
+              "default outbound enabled": lambda d: d["resources"][1]["properties"]["subnets"][0]["properties"].update(defaultOutboundAccess=True),
+              "detach NSG": lambda d: d["resources"][1]["properties"]["subnets"][0]["properties"].pop("networkSecurityGroup"),
+              "remove dependency": lambda d: d["resources"][1].update(dependsOn=[]),
+              "extra subnet": lambda d: d["resources"][1]["properties"]["subnets"].append({"name": "unexpected"}),
+              "external deployment scope": lambda d: d["resources"][1].update(subscriptionId="other"),
+              "extra output": lambda d: d["outputs"].update(unreviewed={"type": "string", "value": "unsafe"}),
+              "missing ownership tag": lambda d: d["resources"][0]["tags"].pop("Environment"),
+          }
+          for label, mutate in cases.items():
+              candidate = copy.deepcopy(data)
+              mutate(candidate)
+              try:
+                  validate(candidate)
+              except ValueError:
+                  print("Rejected:", label)
+              else:
+                  raise AssertionError("Unsafe mutation accepted: " + label)
+          try:
+              json.loads('{"resources":[],"resources":[]}', object_pairs_hook=unique)
+          except ValueError:
+              print("Rejected: duplicate JSON member")
+          else:
+              raise AssertionError("Duplicate member accepted")
+          print(json.dumps({
+              "status": "PASS", "negative_cases": len(cases) + 1,
+              "template_sha256": hashlib.sha256(raw).hexdigest(),
+              "scope": "offline exact-boundary assertions only",
+              "azure_provider_validation": False,
+              "azure_what_if": False,
+              "azure_deployment": False,
+          }, sort_keys=True))
+          PY

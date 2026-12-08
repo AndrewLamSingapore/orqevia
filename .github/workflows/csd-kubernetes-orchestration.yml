@@ -1,0 +1,383 @@
+name: ORQEVIA CSD Kubernetes orchestration
+on:
+  push:
+    branches: ['qualification/csd-kubernetes-execution-20261208']
+    paths: ['.github/workflows/csd-kubernetes-orchestration.yml']
+  pull_request:
+    paths:
+      - '.github/workflows/csd-kubernetes-orchestration.yml'
+      - 'app/gateway_qualification.py'
+      - 'app/integration_auth.py'
+      - 'app/integration_quota.py'
+      - 'requirements.txt'
+      - 'scripts/public_execution_lab.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  orchestration:
+    if: github.repository == 'AndrewLamSingapore/orqevia' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Exercise Kubernetes application lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          sha="$(git rev-parse HEAD)"
+          test "$sha" = "$GITHUB_SHA"
+          lab="$(mktemp -d "$RUNNER_TEMP/oq-kube.XXXXXXXX")"
+          export KUBECONFIG="$lab/kubeconfig"
+          cluster="oq-orchestration"
+          ns="oq-csd-app"
+          image="orqevia-csd-gateway:$sha"
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ -f "$KUBECONFIG" ]; then
+              kubectl -n "$ns" get pods,deployments,services -o wide || true
+              kubectl -n "$ns" describe pods || true
+              kubectl -n "$ns" logs -l app=gateway --all-containers=true --tail=60 || true
+              kubectl -n "$ns" get events --sort-by=.metadata.creationTimestamp || true
+            fi
+            if [ -x "$lab/kind" ]; then "$lab/kind" delete cluster --name "$cluster" || true; fi
+            docker image rm "$image" >/dev/null 2>&1 || true
+            rm -rf -- "$lab"
+          }
+          trap cleanup EXIT
+          curl --fail --silent --show-error --location https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64 -o "$lab/kind"
+          echo "517ab7fc89ddeed5fa65abf71530d90648d9638ef0c4cde22c2c11f8097b8889  $lab/kind" | sha256sum -c -
+          chmod 755 "$lab/kind"
+          docker pull python:3.12-slim
+          base="$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)"
+          [[ "$base" =~ ^(docker.io/library/)?python@sha256:[a-f0-9]{64}$ ]]
+          echo "Python image: $base"
+          mkdir "$lab/context"
+          git archive "$sha" app scripts/public_execution_lab.py requirements.txt requirements.pip-security.txt | tar -x -C "$lab/context"
+          cat > "$lab/context/Dockerfile" <<'DOCKER'
+          ARG BASE=python:3.12-slim
+          FROM $BASE
+          WORKDIR /lab
+          ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+          COPY requirements.txt requirements.pip-security.txt ./
+          RUN python -m pip install --no-cache-dir --no-deps --require-hashes --index-url https://pypi.org/simple -r requirements.pip-security.txt && python -m pip install --no-cache-dir -r requirements.txt
+          COPY app app
+          COPY scripts scripts
+          RUN chown -R root:10001 app scripts && chmod -R g=rX,o= app scripts
+          USER 10001:10001
+          CMD ["python","-m","uvicorn","app.gateway_qualification:app","--host","0.0.0.0","--port","8000","--no-proxy-headers","--no-access-log"]
+          DOCKER
+          docker build --build-arg "BASE=$base" --label "org.opencontainers.image.revision=$sha" -t "$image" "$lab/context"
+          docker image inspect --format 'Built image ID: {{.Id}}' "$image"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777,size=32m "$image" python -c 'import os; from app.gateway_qualification import app; from scripts.public_execution_lab import execute; assert os.getuid()==10001; assert execute("800","70")["receipt_check"]["verdict"]=="VALID"; print("Restricted image import and SDK preflight: PASS")'
+          "$lab/kind" create cluster --name "$cluster" --image kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a --wait 180s --kubeconfig "$KUBECONFIG"
+          test "$(kubectl config current-context)" = "kind-$cluster"
+          "$lab/kind" load docker-image "$image" --name "$cluster"
+          kubectl create namespace "$ns"
+          kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted
+          cat > "$lab/workload.yml" <<'YAML'
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: gateway
+          spec:
+            replicas: 2
+            revisionHistoryLimit: 3
+            progressDeadlineSeconds: 90
+            strategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxSurge: 1
+                maxUnavailable: 0
+            selector:
+              matchLabels:
+                app: gateway
+            template:
+              metadata:
+                labels:
+                  app: gateway
+              spec:
+                automountServiceAccountToken: false
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 10001
+                  runAsGroup: 10001
+                  fsGroup: 10001
+                  seccompProfile:
+                    type: RuntimeDefault
+                containers:
+                  - name: gateway
+                    image: IMAGE_PLACEHOLDER
+                    imagePullPolicy: Never
+                    ports:
+                      - containerPort: 8000
+                    env:
+                      - name: ORQEVIA_LOCAL_ONLY
+                        value: "1"
+                      - name: ORQEVIA_INTEGRATION_AUTH_MODE
+                        value: unconfigured
+                    readinessProbe:
+                      exec:
+                        command:
+                          - python
+                          - -c
+                          - |
+                            import urllib.request, urllib.error
+                            r = urllib.request.Request("http://127.0.0.1:8000/v1/qualification/calculate", data=b'{"quantity":800,"units_per_batch":70}', headers={"Content-Type":"application/json"})
+                            try:
+                                urllib.request.urlopen(r, timeout=2)
+                            except urllib.error.HTTPError as e:
+                                assert e.code == 503
+                            else:
+                                raise AssertionError("Unexpected admission")
+                      initialDelaySeconds: 1
+                      periodSeconds: 2
+                      timeoutSeconds: 3
+                    livenessProbe:
+                      tcpSocket:
+                        port: 8000
+                      initialDelaySeconds: 5
+                      periodSeconds: 5
+                    resources:
+                      requests:
+                        cpu: 50m
+                        memory: 128Mi
+                      limits:
+                        cpu: 500m
+                        memory: 512Mi
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: ["ALL"]
+                    volumeMounts:
+                      - name: scratch
+                        mountPath: /tmp
+                volumes:
+                  - name: scratch
+                    emptyDir:
+                      sizeLimit: 32Mi
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: gateway
+          spec:
+            type: ClusterIP
+            selector:
+              app: gateway
+            ports:
+              - port: 8000
+                targetPort: 8000
+          ---
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: gateway-boundary
+          spec:
+            podSelector:
+              matchLabels:
+                app: gateway
+            policyTypes: [Ingress, Egress]
+            ingress:
+              - from:
+                  - podSelector:
+                      matchLabels:
+                        app: lab-client
+                ports:
+                  - protocol: TCP
+                    port: 8000
+            egress: []
+          ---
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: lab-client
+            labels:
+              app: lab-client
+          spec:
+            automountServiceAccountToken: false
+            restartPolicy: Never
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 10001
+              runAsGroup: 10001
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+              - name: client
+                image: IMAGE_PLACEHOLDER
+                imagePullPolicy: Never
+                command:
+                  - python
+                  - -c
+                  - |
+                    import socket
+                    with socket.socket() as listener:
+                        listener.bind(("0.0.0.0", 8080))
+                        listener.listen(8)
+                        while True:
+                            connection, _ = listener.accept()
+                            connection.close()
+                readinessProbe:
+                  tcpSocket:
+                    port: 8080
+                  periodSeconds: 2
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: ["ALL"]
+                resources:
+                  requests:
+                    cpu: 10m
+                    memory: 32Mi
+                  limits:
+                    cpu: 100m
+                    memory: 128Mi
+          YAML
+          sed -i "s|IMAGE_PLACEHOLDER|$image|g" "$lab/workload.yml"
+          kubectl -n "$ns" apply --dry-run=server -f "$lab/workload.yml"
+          kubectl -n "$ns" apply -f "$lab/workload.yml"
+          kubectl -n "$ns" rollout status deployment/gateway --timeout=180s
+          kubectl -n "$ns" wait --for=condition=Ready pod/lab-client --timeout=120s
+          service_ip="$(kubectl -n "$ns" get svc gateway -o jsonpath='{.spec.clusterIP}')"
+          check_service() {
+            kubectl -n "$ns" exec lab-client -- python -c '
+          import sys, urllib.request, urllib.error
+          base="http://"+sys.argv[1]+":8000"
+          for path, data, expected in [("/v1/qualification/calculate", b"{\"quantity\":800,\"units_per_batch\":70}",503),("/pwa/",None,404),("/docs",None,404)]:
+              r=urllib.request.Request(base+path,data=data,headers={"Content-Type":"application/json"})
+              try:
+                  urllib.request.urlopen(r,timeout=5)
+              except urllib.error.HTTPError as e:
+                  assert e.code==expected,(path,e.code)
+                  print(path,e.code)
+              else:
+                  raise AssertionError("Unexpected access")
+          ' "$service_ip"
+          }
+          count_ready() {
+            kubectl -n "$ns" get endpointslices -l kubernetes.io/service-name=gateway -o json |
+              python3 -c 'import json,sys; d=json.load(sys.stdin); print(sum(e.get("conditions",{}).get("ready") is True for s in d["items"] for e in s["endpoints"]))'
+          }
+          wait_ready() {
+            for i in $(seq 1 40); do
+              if [ "$(count_ready)" = "$1" ]; then return 0; fi
+              sleep 2
+            done
+            return 1
+          }
+          wait_ready 2
+          check_service
+          # Actual traffic proof, not merely existence of a policy object.
+          # Probe the known-working service and individual Pod IPs.
+          probe_tcp() {
+            kubectl -n "$ns" exec "$1" -- python -c '
+          import socket, sys
+          try:
+              with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2):
+                  print("CONNECTED")
+          except TimeoutError:
+              print("BLOCKED")
+          ' "$2" "$3"
+          }
+          expect_tcp() {
+            local origin="$1" destination="$2" port="$3" expected="$4" output streak=0
+            for attempt in $(seq 1 15); do
+              output="$(probe_tcp "$origin" "$destination" "$port")" || return 1
+              if [ "$output" = "$expected" ]; then
+                streak=$((streak+1))
+                if [ "$streak" = 3 ]; then
+                  printf '%s -> %s:%s %s (three consecutive attempts)\n' "$origin" "$destination" "$port" "$expected"
+                  return 0
+                fi
+              else
+                test "$output" = CONNECTED || test "$output" = BLOCKED || return 1
+                streak=0
+              fi
+              sleep 1
+            done
+            echo "Policy did not converge: $origin -> $destination:$port expected $expected" >&2
+            return 1
+          }
+          mapfile -t gateway_ips < <(kubectl -n "$ns" get pods -l app=gateway -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}')
+          test "$(printf '%s\n' "${gateway_ips[@]}" | wc -l)" = 2
+          for ip in "$service_ip" "${gateway_ips[@]}"; do
+            expect_tcp lab-client "$ip" 8000 CONNECTED
+          done
+          kubectl -n "$ns" label pod lab-client app=untrusted --overwrite
+          for ip in "$service_ip" "${gateway_ips[@]}"; do
+            expect_tcp lab-client "$ip" 8000 BLOCKED
+          done
+          kubectl -n "$ns" label pod lab-client app=lab-client --overwrite
+          for ip in "$service_ip" "${gateway_ips[@]}"; do
+            expect_tcp lab-client "$ip" 8000 CONNECTED
+          done
+          check_service
+          echo 'Ingress allow/deny/reallow: PASS'
+          client_ip="$(kubectl -n "$ns" get pod lab-client -o jsonpath='{.status.podIP}')"
+          gateway_pod="$(kubectl -n "$ns" get pods -l app=gateway -o jsonpath='{.items[0].metadata.name}')"
+          # The listener is already healthy. Add a narrow, temporary lab-only
+          # exception to prove reachability, then remove it and prove denial.
+          expect_tcp "$gateway_pod" "$client_ip" 8080 BLOCKED
+          kubectl -n "$ns" apply -f - <<'YAML'
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: temporary-egress-proof
+          spec:
+            podSelector:
+              matchLabels:
+                app: gateway
+            policyTypes: [Egress]
+            egress:
+              - to:
+                  - podSelector:
+                      matchLabels:
+                        app: lab-client
+                ports:
+                  - protocol: TCP
+                    port: 8080
+          YAML
+          expect_tcp "$gateway_pod" "$client_ip" 8080 CONNECTED
+          kubectl -n "$ns" delete networkpolicy temporary-egress-proof --wait=true
+          expect_tcp "$gateway_pod" "$client_ip" 8080 BLOCKED
+          check_service
+          echo 'Egress deny/allow/deny: PASS'
+          echo 'NetworkPolicy enforcement: PASS; measured new TCP connections inside disposable kind cluster'
+          kubectl -n "$ns" scale deployment/gateway --replicas=3
+          kubectl -n "$ns" rollout status deployment/gateway --timeout=180s
+          wait_ready 3
+          check_service
+          victim="$(kubectl -n "$ns" get pods -l app=gateway -o jsonpath='{.items[0].metadata.name}')"
+          kubectl -n "$ns" delete pod "$victim" --wait=true --timeout=90s
+          wait_ready 3
+          test "$(kubectl -n "$ns" get pods -l app=gateway -o name | grep -Fxc "pod/$victim" || true)" = 0
+          check_service
+          echo 'Replica scaling and replacement: PASS'
+          kubectl -n "$ns" set image deployment/gateway gateway=orqevia-csd-missing:negative-test
+          if kubectl -n "$ns" rollout status deployment/gateway --timeout=25s; then
+            echo 'Unexpected successful rollout'; exit 1
+          fi
+          wait_ready 3
+          check_service
+          kubectl -n "$ns" rollout undo deployment/gateway
+          kubectl -n "$ns" rollout status deployment/gateway --timeout=180s
+          wait_ready 3
+          check_service
+          test "$(kubectl -n "$ns" get deployment gateway -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image"
+          pod="$(kubectl -n "$ns" get pods -l app=gateway -o jsonpath='{.items[0].metadata.name}')"
+          kubectl -n "$ns" exec "$pod" -- python -c '
+          import os
+          from scripts.public_execution_lab import execute
+          assert os.getuid()==10001
+          r=execute("800","70")
+          assert r["result"]["batches"]==12 and r["receipt_check"]["verdict"]=="VALID"
+          print("Non-root SDK calculation: PASS")
+          '
+          kubectl -n "$ns" get deployment,service,pods,endpointslices
+          echo "Kubernetes orchestration: PASS; revision $sha; fail-closed service only, no shared database or provider dispatch"
