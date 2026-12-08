@@ -211,7 +211,21 @@ jobs:
               - name: client
                 image: IMAGE_PLACEHOLDER
                 imagePullPolicy: Never
-                command: ["python","-c","import time; time.sleep(1200)"]
+                command:
+                  - python
+                  - -c
+                  - |
+                    import socket
+                    with socket.socket() as listener:
+                        listener.bind(("0.0.0.0", 8080))
+                        listener.listen(8)
+                        while True:
+                            connection, _ = listener.accept()
+                            connection.close()
+                readinessProbe:
+                  tcpSocket:
+                    port: 8080
+                  periodSeconds: 2
                 securityContext:
                   allowPrivilegeEscalation: false
                   readOnlyRootFilesystem: true
@@ -259,6 +273,82 @@ jobs:
           }
           wait_ready 2
           check_service
+          # Actual traffic proof, not merely existence of a policy object.
+          # Probe the known-working service and individual Pod IPs.
+          probe_tcp() {
+            kubectl -n "$ns" exec "$1" -- python -c '
+          import socket, sys
+          try:
+              with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2):
+                  print("CONNECTED")
+          except TimeoutError:
+              print("BLOCKED")
+          ' "$2" "$3"
+          }
+          expect_tcp() {
+            local origin="$1" destination="$2" port="$3" expected="$4" output streak=0
+            for attempt in $(seq 1 15); do
+              output="$(probe_tcp "$origin" "$destination" "$port")" || return 1
+              if [ "$output" = "$expected" ]; then
+                streak=$((streak+1))
+                if [ "$streak" = 3 ]; then
+                  printf '%s -> %s:%s %s (three consecutive attempts)\n' "$origin" "$destination" "$port" "$expected"
+                  return 0
+                fi
+              else
+                test "$output" = CONNECTED || test "$output" = BLOCKED || return 1
+                streak=0
+              fi
+              sleep 1
+            done
+            echo "Policy did not converge: $origin -> $destination:$port expected $expected" >&2
+            return 1
+          }
+          mapfile -t gateway_ips < <(kubectl -n "$ns" get pods -l app=gateway -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}')
+          test "$(printf '%s\n' "${gateway_ips[@]}" | wc -l)" = 2
+          for ip in "$service_ip" "${gateway_ips[@]}"; do
+            expect_tcp lab-client "$ip" 8000 CONNECTED
+          done
+          kubectl -n "$ns" label pod lab-client app=untrusted --overwrite
+          for ip in "$service_ip" "${gateway_ips[@]}"; do
+            expect_tcp lab-client "$ip" 8000 BLOCKED
+          done
+          kubectl -n "$ns" label pod lab-client app=lab-client --overwrite
+          for ip in "$service_ip" "${gateway_ips[@]}"; do
+            expect_tcp lab-client "$ip" 8000 CONNECTED
+          done
+          check_service
+          echo 'Ingress allow/deny/reallow: PASS'
+          client_ip="$(kubectl -n "$ns" get pod lab-client -o jsonpath='{.status.podIP}')"
+          gateway_pod="$(kubectl -n "$ns" get pods -l app=gateway -o jsonpath='{.items[0].metadata.name}')"
+          # The listener is already healthy. Add a narrow, temporary lab-only
+          # exception to prove reachability, then remove it and prove denial.
+          expect_tcp "$gateway_pod" "$client_ip" 8080 BLOCKED
+          kubectl -n "$ns" apply -f - <<'YAML'
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: temporary-egress-proof
+          spec:
+            podSelector:
+              matchLabels:
+                app: gateway
+            policyTypes: [Egress]
+            egress:
+              - to:
+                  - podSelector:
+                      matchLabels:
+                        app: lab-client
+                ports:
+                  - protocol: TCP
+                    port: 8080
+          YAML
+          expect_tcp "$gateway_pod" "$client_ip" 8080 CONNECTED
+          kubectl -n "$ns" delete networkpolicy temporary-egress-proof --wait=true
+          expect_tcp "$gateway_pod" "$client_ip" 8080 BLOCKED
+          check_service
+          echo 'Egress deny/allow/deny: PASS'
+          echo 'NetworkPolicy enforcement: PASS; measured new TCP connections inside disposable kind cluster'
           kubectl -n "$ns" scale deployment/gateway --replicas=3
           kubectl -n "$ns" rollout status deployment/gateway --timeout=180s
           wait_ready 3
