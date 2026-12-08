@@ -15,9 +15,6 @@ from .portal_integration import (
     validate_experiment_spec,
 )
 
-router = APIRouter(prefix="/api/integrations/portal", tags=["portal-integration"])
-
-
 class CandidateEnvelope(BaseModel):
     candidate: dict
 
@@ -34,21 +31,31 @@ def _connect() -> sqlite3.Connection:
 
 
 def _require_integration_token(
-    authorization: str | None = Header(default=None),
+    authorization: list[str] | None = Header(default=None),
 ) -> None:
     expected = os.environ.get("ORQEVIA_INTEGRATION_TOKEN", "")
-    if not expected:
+    if not expected or not expected.isascii():
         raise HTTPException(
             status_code=503,
             detail="ORQEVIA integration authentication is not configured",
         )
-    scheme, _, supplied = (authorization or "").partition(" ")
+    if authorization is None or len(authorization) != 1:
+        raise HTTPException(status_code=401, detail="invalid integration token")
+    scheme, _, supplied = authorization[0].partition(" ")
     if (
         scheme.lower() != "bearer"
         or not supplied
+        or not supplied.isascii()
         or not hmac.compare_digest(supplied, expected)
     ):
         raise HTTPException(status_code=401, detail="invalid integration token")
+
+
+router = APIRouter(
+    prefix="/api/integrations/portal",
+    tags=["portal-integration"],
+    dependencies=[Depends(_require_integration_token)],
+)
 
 
 def ensure_portal_schema() -> None:
@@ -116,9 +123,7 @@ def ingest_portal_experiment(envelope: CandidateEnvelope):
 
 
 @router.get("/experiments")
-def list_portal_experiments(
-    _: None = Depends(_require_integration_token),
-):
+def list_portal_experiments():
     """Return persisted VELYQUA-targeted specs to the owner bridge."""
 
     ensure_portal_schema()

@@ -38,7 +38,7 @@ class VelyquaApiTests(unittest.TestCase):
         cls.client = TestClient(app)
 
     def setUp(self):
-        response = self.client.post("/api/integrations/portal/experiments", json=CANDIDATE)
+        response = self.client.post("/api/integrations/portal/experiments", json=CANDIDATE, headers=AUTH)
         self.assertEqual(response.status_code, 200, response.text)
         self.spec = response.json()["experiment_spec"]
 

@@ -1,0 +1,28 @@
+name: ORQEVIA Portal backend authentication qualification
+on:
+  push:
+    branches: [hardening/portal-ingress-20261208]
+  pull_request:
+    paths:
+      - 'app/portal_api.py'
+      - 'tests/test_portal_api.py'
+      - 'tests/test_velyqua_api.py'
+      - '.github/workflows/portal-backend-auth.yml'
+permissions:
+  contents: read
+jobs:
+  portal-auth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pytest
+      - name: Test backend auth and existing synthetic integration flow
+        run: |
+          python -m unittest discover -s tests -p test_portal_api.py -v
+          python -m unittest discover -s tests -p test_velyqua_api.py -v
