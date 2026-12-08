@@ -110,6 +110,46 @@ class InventoryRepairQualificationTests(SimpleTestCase):
             invoke("add", "Invalid", "-1", "5", expected_code=2)
             self.assertEqual(digest(data), data_hash)
             self.assertEqual(invoke("metrics"), EXPECTED)
+
+            # Recover a separately retained synthetic snapshot into a different
+            # directory. Neither the delivered app nor its data needs Studio.
+            backup = data.read_bytes()
+            data.write_bytes(b"invalid-json")
+            invoke("metrics", expected_code=2)
+            self.assertEqual(data.read_bytes(), b"invalid-json")
+            data.write_bytes(backup)
+            self.assertEqual(digest(data), data_hash)
+            self.assertEqual(invoke("metrics"), EXPECTED)
+            with tempfile.TemporaryDirectory(prefix="oq-portable-recovery-") as relocated:
+                isolated = Path(relocated)
+                for name in artifact.files:
+                    target = isolated / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes((root / name).read_bytes())
+                restored = isolated / "restored.json"
+                restored.write_bytes(backup)
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-I",
+                        "-S",
+                        "-B",
+                        str(isolated / "inventory.py"),
+                        "--data",
+                        str(restored),
+                        "metrics",
+                    ],
+                    cwd=isolated,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), EXPECTED)
+                self.assertEqual(digest(restored), data_hash)
+                self.assertEqual(digest(isolated / "inventory.py"), original_hash)
+                self.assertEqual(digest(isolated / "config/app.json"), config_hash)
             print(
                 json.dumps(
                     {
