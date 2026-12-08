@@ -87,7 +87,9 @@ class IntegrationIdentityTests(unittest.TestCase):
             delivery.assert_not_called()
 
     def test_valid_evidence_scope_reaches_actual_flush(self):
-        with patch.object(velyqua_api, "deliver_pending_portal_results", return_value={"status": "fixture"}) as delivery:
+        with patch.object(
+            velyqua_api, "deliver_pending_portal_results", return_value={"status": "fixture"}
+        ) as delivery:
             response = self.client.post(
                 "/api/integrations/portal/results/flush", headers=self.headers(self.evidence_token)
             )
@@ -112,7 +114,9 @@ class IntegrationIdentityTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 503)
                 self.assertNotIn(self.portal_token, response.text)
         with patch.dict(os.environ, {"ORQEVIA_INTEGRATION_TOKEN": "ambiguous-shared-token"}):
-            self.assertEqual(self.client.get("/fixture/identity", headers=self.headers(self.portal_token)).status_code, 503)
+            self.assertEqual(
+                self.client.get("/fixture/identity", headers=self.headers(self.portal_token)).status_code, 503
+            )
 
     def test_shared_mode_retains_compatibility_without_individual_identity(self):
         with patch.dict(

@@ -95,8 +95,10 @@ class IntegrationQuotaTests(unittest.IsolatedAsyncioTestCase):
             from psycopg import sql
 
             conn.execute(
-                sql.SQL("CREATE ROLE oq_integration_quota_runtime LOGIN PASSWORD {} NOSUPERUSER "
-                        "NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS").format(sql.Literal(password))
+                sql.SQL(
+                    "CREATE ROLE oq_integration_quota_runtime LOGIN PASSWORD {} NOSUPERUSER "
+                    "NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
+                ).format(sql.Literal(password))
             )
             conn.execute("GRANT USAGE ON SCHEMA orqevia_integration_quota TO oq_integration_quota_runtime")
             conn.execute(
@@ -169,4 +171,6 @@ class IntegrationQuotaTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(counts, {identities[0]: 16, identities[1]: 1})
         print("ACTUAL_ROUTER_QUOTA: 16 admitted / 84 rejected; independent client and fail-closed DB error PASS")
         if os.environ.get("ORQEVIA_INTEGRATION_QUOTA_TLS_CI") == "1":
-            print("TLS_INGRESS: verified TLS, two real HTTP listeners, route isolation and duplicate credential denial PASS")
+            print(
+                "TLS_INGRESS: verified TLS, two real HTTP listeners, route isolation and duplicate credential denial PASS"
+            )

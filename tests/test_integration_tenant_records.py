@@ -112,8 +112,12 @@ class TenantRecordTests(unittest.TestCase):
         self.assertEqual(self.client.get(portal, headers=self.headers(2)).json(), {"experiments": []})
         self.assertEqual(self.client.get(portal + "/PTL-EXP-TENANT-001", headers=self.headers(2)).status_code, 404)
         self.assertEqual(self.client.get(portal, headers=self.headers(4)).status_code, 403)
-        self.assertEqual(self.client.post(events, json=self.event(spec, self.tenants[0]), headers=self.headers(3)).status_code, 403)
-        self.assertEqual(self.client.post(events, json=self.event(spec, self.tenants[1]), headers=self.headers(3)).status_code, 409)
+        self.assertEqual(
+            self.client.post(events, json=self.event(spec, self.tenants[0]), headers=self.headers(3)).status_code, 403
+        )
+        self.assertEqual(
+            self.client.post(events, json=self.event(spec, self.tenants[1]), headers=self.headers(3)).status_code, 409
+        )
 
         with patch.object(velyqua_api, "deliver_pending_portal_results") as delivery:
             accepted = self.client.post(events, json=self.event(spec, self.tenants[0]), headers=self.headers(1))
@@ -122,7 +126,9 @@ class TenantRecordTests(unittest.TestCase):
             evaluation = "/api/integrations/velyqua/evaluations/" + spec["experiment_id"]
             self.assertEqual(self.client.get(evaluation, headers=self.headers(1)).status_code, 200)
             self.assertEqual(self.client.get(evaluation, headers=self.headers(3)).status_code, 404)
-            self.assertEqual(self.client.post("/api/integrations/portal/results/flush", headers=self.headers(1)).status_code, 403)
+            self.assertEqual(
+                self.client.post("/api/integrations/portal/results/flush", headers=self.headers(1)).status_code, 403
+            )
             delivery.assert_not_called()
 
         two = self.client.post(portal, json=self.candidate("Tenant B"), headers=self.headers(2))

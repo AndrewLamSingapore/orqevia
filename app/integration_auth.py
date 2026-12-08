@@ -65,9 +65,7 @@ def _read_client_file() -> str:
         raise _unavailable() from None
 
 
-def _configured_clients(
-    raw: str, *, lifecycle: bool = False
-) -> tuple[tuple[IntegrationPrincipal, str], ...]:
+def _configured_clients(raw: str, *, lifecycle: bool = False) -> tuple[tuple[IntegrationPrincipal, str], ...]:
     if not raw or len(raw) > _MAX_CONFIG_BYTES:
         raise _unavailable()
     try:
@@ -111,11 +109,7 @@ def _configured_clients(
                 if lifecycle and set(credential) != {"token_sha256", "not_before", "expires_at", "revoked"}:
                     raise ValueError("invalid credential fields")
                 digest = credential["token_sha256"]
-                if (
-                    not isinstance(digest, str)
-                    or re.fullmatch(r"[0-9a-f]{64}", digest) is None
-                    or digest in digests
-                ):
+                if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None or digest in digests:
                     raise ValueError("invalid credential digest")
                 # Even revoked and expired digests must not alias another identity.
                 digests.add(digest)
