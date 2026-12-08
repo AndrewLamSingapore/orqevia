@@ -55,12 +55,13 @@ jobs:
           assert health['ok'] is True, health
           candidate=json.load(open('contracts/examples/portal-aquarium-candidate.json'))
           body=json.dumps({'candidate':candidate}).encode()
-          req=urllib.request.Request('http://127.0.0.1:18000/api/integrations/portal/experiments',data=body,headers={'Content-Type':'application/json'},method='POST')
+          req=urllib.request.Request('http://127.0.0.1:18000/api/integrations/portal/experiments',data=body,headers={'Content-Type':'application/json','Authorization':'Bearer smoke-integration-token'},method='POST')
           with urllib.request.urlopen(req) as r: result=json.load(r)
           assert result['experiment_spec']['target_system']=='velyqua', result
           assert result['experiment_spec']['approval_state']!='approved', result
           cid=candidate['candidate_id']
-          with urllib.request.urlopen(f'http://127.0.0.1:18000/api/integrations/portal/experiments/{cid}') as r: persisted=json.load(r)
+          req=urllib.request.Request(f'http://127.0.0.1:18000/api/integrations/portal/experiments/{cid}',headers={'Authorization':'Bearer smoke-integration-token'})
+          with urllib.request.urlopen(req) as r: persisted=json.load(r)
           assert persisted['experiment_spec']['experiment_id']==result['experiment_spec']['experiment_id']
           spec=result['experiment_spec']
           execution={

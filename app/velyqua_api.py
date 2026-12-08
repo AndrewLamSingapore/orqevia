@@ -8,15 +8,21 @@ import sqlite3
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
+from .integration_auth import IntegrationPrincipal
+from .integration_quota import require_evidence_admission
+from .integration_records import TenantStore, connect_records, legacy_delivery_allowed, record_store
 from .observation_integration import build_portal_result, canonical_event, validate_velyqua_event
 from .portal_api import ensure_portal_schema
 
-router = APIRouter(prefix="/api/integrations", tags=["cross-project-evidence"])
+router = APIRouter(
+    prefix="/api/integrations",
+    tags=["cross-project-evidence"],
+    dependencies=[Depends(require_evidence_admission)],
+)
 
 
 class EventEnvelope(BaseModel):
@@ -24,33 +30,13 @@ class EventEnvelope(BaseModel):
     event: dict
 
 
-def _db_path() -> Path:
-    from .integration_storage import database_path
-    return database_path()
-
-
-def _connect() -> sqlite3.Connection:
-    connection = sqlite3.connect(_db_path(), timeout=20)
-    connection.row_factory = sqlite3.Row
-    return connection
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _require_token(authorization: str | None = Header(default=None)) -> None:
-    expected = os.environ.get("ORQEVIA_INTEGRATION_TOKEN", "")
-    if not expected:
-        raise HTTPException(status_code=503, detail="ORQEVIA integration authentication is not configured")
-    scheme, _, supplied = (authorization or "").partition(" ")
-    if scheme.lower() != "bearer" or not supplied or not hmac.compare_digest(supplied, expected):
-        raise HTTPException(status_code=401, detail="invalid integration token")
-
-
-def ensure_velyqua_schema() -> None:
-    ensure_portal_schema()
-    connection = _connect()
+def ensure_velyqua_schema(store: TenantStore | None = None) -> None:
+    ensure_portal_schema(store)
+    connection = connect_records(store)
     try:
         connection.executescript("""
             CREATE TABLE IF NOT EXISTS velyqua_events(
@@ -134,7 +120,7 @@ def _evaluate(connection: sqlite3.Connection, experiment_id: str, candidate: dic
 
 
 def _record_delivery_failure(result_id: str, message: str) -> None:
-    connection = _connect()
+    connection = connect_records(None)
     try:
         connection.execute(
             """UPDATE portal_result_outbox
@@ -148,6 +134,8 @@ def _record_delivery_failure(result_id: str, message: str) -> None:
 
 
 def deliver_pending_portal_results(limit: int = 10) -> dict:
+    if not legacy_delivery_allowed():
+        return {"status": "tenant_delivery_disabled", "delivered": 0, "pending": True}
     url = os.environ.get("PORTAL_RESULT_URL", "").strip()
     token = os.environ.get("PORTAL_RESULT_TOKEN", "")
     if not url or not token:
@@ -156,7 +144,7 @@ def deliver_pending_portal_results(limit: int = 10) -> dict:
         return {"status": "unsafe_url", "delivered": 0, "pending": True}
 
     ensure_velyqua_schema()
-    connection = _connect()
+    connection = connect_records(None)
     try:
         rows = connection.execute(
             """SELECT result_id,result_json FROM portal_result_outbox
@@ -179,7 +167,7 @@ def deliver_pending_portal_results(limit: int = 10) -> dict:
                 body = json.load(response)
             if body.get("accepted") is not True or body.get("result_id") != row["result_id"]:
                 raise ValueError("Portal acknowledgement did not match the result")
-            connection = _connect()
+            connection = connect_records(None)
             try:
                 connection.execute(
                     """UPDATE portal_result_outbox
@@ -198,17 +186,22 @@ def deliver_pending_portal_results(limit: int = 10) -> dict:
 
 
 @router.post("/velyqua/events")
-def ingest_velyqua_event(envelope: EventEnvelope, _: None = Depends(_require_token)):
+def ingest_velyqua_event(
+    envelope: EventEnvelope, principal: IntegrationPrincipal = Depends(require_evidence_admission)
+):
+    store = record_store(principal)
     try:
         event = validate_velyqua_event(envelope.event)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    ensure_velyqua_schema()
+    if store is not None and event["account_id"] != str(store.tenant_id):
+        raise HTTPException(403, "integration record access denied")
+    ensure_velyqua_schema(store)
     experiment_id = _experiment_id(event)
     encoded = canonical_event(event)
     digest = hashlib.sha256(encoded.encode()).hexdigest()
-    connection = _connect()
+    connection = connect_records(store)
     idempotent = False
     try:
         candidate = _load_candidate(connection, experiment_id)
@@ -247,7 +240,11 @@ def ingest_velyqua_event(envelope: EventEnvelope, _: None = Depends(_require_tok
     finally:
         connection.close()
 
-    delivery = deliver_pending_portal_results()
+    delivery = (
+        deliver_pending_portal_results()
+        if store is None
+        else {"status": "tenant_delivery_disabled", "delivered": 0, "pending": True}
+    )
     return {
         "accepted": True,
         "operation_id": event["operation_id"],
@@ -258,9 +255,12 @@ def ingest_velyqua_event(envelope: EventEnvelope, _: None = Depends(_require_tok
 
 
 @router.get("/velyqua/evaluations/{experiment_id}")
-def get_velyqua_evaluation(experiment_id: str, _: None = Depends(_require_token)):
-    ensure_velyqua_schema()
-    connection = _connect()
+def get_velyqua_evaluation(
+    experiment_id: str, principal: IntegrationPrincipal = Depends(require_evidence_admission)
+):
+    store = record_store(principal)
+    ensure_velyqua_schema(store)
+    connection = connect_records(store)
     try:
         row = connection.execute(
             "SELECT result_json FROM experiment_evaluations WHERE experiment_id=?", (experiment_id,)
@@ -273,5 +273,7 @@ def get_velyqua_evaluation(experiment_id: str, _: None = Depends(_require_token)
 
 
 @router.post("/portal/results/flush")
-def flush_portal_results(_: None = Depends(_require_token)):
+def flush_portal_results(principal: IntegrationPrincipal = Depends(require_evidence_admission)):
+    if record_store(principal) is not None:
+        raise HTTPException(403, "tenant result delivery is not enabled")
     return deliver_pending_portal_results(limit=50)
