@@ -1,0 +1,27 @@
+[Unit]
+Description=ORQEVIA isolated synthetic receipt qualification
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=orqevia-qualification
+Group=orqevia-qualification
+WorkingDirectory=/opt/orqevia-qualification
+StateDirectory=orqevia-qualification
+StateDirectoryMode=0700
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/orqevia-qualification/.venv/bin/python /opt/orqevia-qualification/receipt_service.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=30
+[Install]
+WantedBy=multi-user.target
