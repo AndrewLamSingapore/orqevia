@@ -34,9 +34,7 @@ def build_fixture(identities, connector=connect, admit=owner_admit):
         if not authorization.startswith("Bearer "):
             return JSONResponse({"code": "AUTH_REQUIRED"}, status_code=401)
         token = authorization[7:].encode("utf-8")
-        identity = next(
-            (tenant for key, tenant in identities.items() if hmac.compare_digest(key, token)), None
-        )
+        identity = next((tenant for key, tenant in identities.items() if hmac.compare_digest(key, token)), None)
         if identity is None:
             return JSONResponse({"code": "AUTH_REQUIRED"}, status_code=401)
         try:
@@ -83,9 +81,7 @@ async def run(connector=connect, admit=owner_admit, counter_table="csd_quota_cou
         counts = {code: sum(r.status_code == code for r in results) for code in (200, 429)}
         if counts != {200: 16, 429: 84}:
             raise RuntimeError("HTTP quota contention failed or trusted hour boundary crossed")
-        if any(
-            not 1 <= int(r.headers["Retry-After"]) <= 3600 for r in results if r.status_code == 429
-        ):
+        if any(not 1 <= int(r.headers["Retry-After"]) <= 3600 for r in results if r.status_code == 429):
             raise RuntimeError("Invalid Retry-After")
         other = await two.post("/synthetic-admission", headers=headers(1))
         if other.status_code != 200:
@@ -93,9 +89,7 @@ async def run(connector=connect, admit=owner_admit, counter_table="csd_quota_cou
         with connect() as conn:
             first, second = identities.values()
             for tenant, expected in ((first, 16), (second, 1)):
-                rows = conn.execute(
-                    f"SELECT admitted FROM {counter_table} WHERE tenant_id = %s", (tenant,)
-                ).fetchall()
+                rows = conn.execute(f"SELECT admitted FROM {counter_table} WHERE tenant_id = %s", (tenant,)).fetchall()
                 if rows != [(expected,)]:
                     raise RuntimeError("Unexpected persisted identity counters")
 

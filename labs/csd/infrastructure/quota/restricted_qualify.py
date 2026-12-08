@@ -64,8 +64,7 @@ def run():
             raise RuntimeError("Restricted role unexpectedly gained direct authority")
     with connect() as admin:
         public_grant = admin.execute(
-            "SELECT has_function_privilege('csd_quota_ungranted', "
-            "'csd_quota_private.admit(uuid)', 'EXECUTE')"
+            "SELECT has_function_privilege('csd_quota_ungranted', 'csd_quota_private.admit(uuid)', 'EXECUTE')"
         ).fetchone()
         if public_grant != (False,):
             raise RuntimeError("Unassigned role can execute quota function")
@@ -80,8 +79,7 @@ def run():
         results = list(pool.map(lambda _: admit(first), range(100)))
     accepted = sum(allowed for allowed, _ in results)
     if accepted != 16 or any(
-        (allowed and retry != 0) or (not allowed and not 1 <= retry <= 3600)
-        for allowed, retry in results
+        (allowed and retry != 0) or (not allowed and not 1 <= retry <= 3600) for allowed, retry in results
     ):
         raise RuntimeError("Restricted quota contention failed or UTC hour crossed")
     if admit(second) != (True, 0) or admit(first)[0] is not False:
@@ -93,17 +91,22 @@ def run():
     if counts != [(16,)]:
         raise RuntimeError("Unexpected durable count")
 
-    print(json.dumps({
-        "status": "PASS",
-        "scope": "DISPOSABLE_POSTGRES_RESTRICTED_ROLE_PROOF",
-        "attempts": 100,
-        "admitted": accepted,
-        "refused": 100 - accepted,
-        "direct_authority_denials": len(denied),
-        "unassigned_execute_denied": True,
-        "durable_count": counts[0][0],
-        "production_ingress_enabled": False,
-    }, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "status": "PASS",
+                "scope": "DISPOSABLE_POSTGRES_RESTRICTED_ROLE_PROOF",
+                "attempts": 100,
+                "admitted": accepted,
+                "refused": 100 - accepted,
+                "direct_authority_denials": len(denied),
+                "unassigned_execute_denied": True,
+                "durable_count": counts[0][0],
+                "production_ingress_enabled": False,
+            },
+            sort_keys=True,
+        )
+    )
 
 
 if __name__ == "__main__":
