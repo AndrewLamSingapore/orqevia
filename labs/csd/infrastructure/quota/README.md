@@ -1,0 +1,9 @@
+# Atomic PostgreSQL quota proof — CSD laboratory
+
+This is a disposable database experiment, not an integrated gateway limiter. It exercises a single atomic INSERT/ON CONFLICT/UPDATE statement across independent PostgreSQL connections. The fixture cap is 16 admissions per synthetic UUID and fixed time bucket. One hundred contenders across 16 worker threads must receive exactly 16 unique admission sequence numbers and 84 refusals; an independent identity and a different time bucket each begin at one. The original counter remains capped after reconnect.
+
+Execute only in the isolated GitHub Actions service created by csd-postgres-quota.yml. The database and user names and loopback port are fixed; opt-in and a synthetic password are required. The service is disposable; never use existing Studio/owner/customer databases. The script intentionally fails if the table already exists. No real tenant identifiers, provider keys, live inference, cloud spending or SilverCare integration.
+
+Production follow-up: derive tenant identity exclusively from authenticated server-side context, derive time windows from trusted database time, use reviewed per-route policy, implement bounded retention and storage/failure controls, migrate under a separate role, restrict runtime database privileges, implement ingress 429/Retry-After responses and fail-closed behavior on limiter outage, and verify concurrent workers and multi-instance request flows. The CI fixture uses a database owner and fixed synthetic time windows; neither is acceptable as a production authorization boundary. No request rate, actual SLA or distributed deployment capacity is established by this experiment.
+
+CSD outcomes: Python concurrency and exceptions; PostgreSQL atomic operations; Docker-backed CI service; repeatable acceptance evidence. Independently reproduce and explain the SQL locking and fixed-window limitations.

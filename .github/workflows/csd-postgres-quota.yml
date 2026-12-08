@@ -1,0 +1,41 @@
+name: ORQEVIA CSD PostgreSQL quota proof
+on:
+  pull_request:
+    paths:
+      - 'labs/csd/infrastructure/quota/**'
+      - '.github/workflows/csd-postgres-quota.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quota-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: orqevia_csd_quota
+          POSTGRES_USER: orqevia_csd_quota
+          POSTGRES_PASSWORD: synthetic-quota-ci-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U orqevia_csd_quota -d orqevia_csd_quota"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install pinned PostgreSQL client
+        run: python -m pip install 'psycopg[binary]==3.3.9'
+      - name: Exercise disposable database quota contention
+        env:
+          ORQEVIA_QUOTA_LAB: '1'
+          ORQEVIA_QUOTA_LAB_PASSWORD: synthetic-quota-ci-only
+        run: python -m labs.csd.infrastructure.quota.qualify
