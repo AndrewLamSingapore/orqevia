@@ -8,6 +8,7 @@ on:
       - 'app/integration_auth.py'
       - 'app/velyqua_api.py'
       - 'tests/test_portal_api.py'
+      - 'tests/test_integration_identity.py'
       - 'tests/test_velyqua_api.py'
       - '.github/workflows/portal-backend-auth.yml'
 permissions:
@@ -28,3 +29,4 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_portal_api.py -v
           python -m unittest discover -s tests -p test_velyqua_api.py -v
+          python -m unittest discover -s tests -p test_integration_identity.py -v
