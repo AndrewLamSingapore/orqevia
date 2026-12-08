@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "observed_date": "2026-12-09",
+  "scope": "Connected public GitHub repository inventory; source baseline, not runtime registry or release authorization",
+  "control_plane": "AndrewLamSingapore/orqevia",
+  "publication_mode": "public_directory_only",
+  "runtime_verification": "not_performed",
+  "policy": {
+    "domain_ownership": "preserved",
+    "private_data_transfer": false,
+    "credential_transfer": false,
+    "automatic_execution": false,
+    "production_activation": false,
+    "provider_activation": false
+  },
+  "repositories": [
+    {
+      "repository": "AndrewLamSingapore/orqevia",
+      "source_ref": "main",
+      "observed_commit": "10b1b3e0d656fcc85cb3ed8779fbc8e99ceb2c85",
+      "source_url": "https://github.com/AndrewLamSingapore/orqevia/tree/10b1b3e0d656fcc85cb3ed8779fbc8e99ceb2c85",
+      "role": "control_plane",
+      "documented_public_url": "https://authority-engine-app.vercel.app/orqevia",
+      "boundary": "Protected owner workspace; public walkthrough only; source baseline before this publication.",
+      "live_status": "unverified"
+    },
+    {
+      "repository": "AndrewLamSingapore/authority-engine",
+      "source_ref": "main",
+      "observed_commit": "7b8d123c6e452bea2c89457c6a224ff856404323",
+      "source_url": "https://github.com/AndrewLamSingapore/authority-engine/tree/7b8d123c6e452bea2c89457c6a224ff856404323",
+      "role": "public_trust_and_discovery",
+      "documented_public_url": "https://authority-engine-app.vercel.app/",
+      "boundary": "Public portfolio and evidence; no private execution authority.",
+      "live_status": "unverified"
+    },
+    {
+      "repository": "AndrewLamSingapore/AndrewLamSingapore",
+      "source_ref": "main",
+      "observed_commit": "03760f5ca8897f602f986c7254dfcb6736016f66",
+      "source_url": "https://github.com/AndrewLamSingapore/AndrewLamSingapore/tree/03760f5ca8897f602f986c7254dfcb6736016f66",
+      "role": "public_identity",
+      "documented_public_url": "https://github.com/AndrewLamSingapore",
+      "boundary": "Profile and directory.",
+      "live_status": "unverified"
+    },
+    {
+      "repository": "AndrewLamSingapore/velyqua",
+      "source_ref": "main",
+      "observed_commit": "5f177b3181c9f8f299d00d196c05826400438eea",
+      "source_url": "https://github.com/AndrewLamSingapore/velyqua/tree/5f177b3181c9f8f299d00d196c05826400438eea",
+      "role": "aquatic_intelligence",
+      "documented_public_url": "https://velyqua.vercel.app/",
+      "boundary": "Manual records and deterministic care; no equipment control.",
+      "live_status": "unverified"
+    },
+    {
+      "repository": "AndrewLamSingapore/the-portal",
+      "source_ref": "main",
+      "observed_commit": "4433b3e0bc91f39a526ae867ab42777c59dbe63c",
+      "source_url": "https://github.com/AndrewLamSingapore/the-portal/tree/4433b3e0bc91f39a526ae867ab42777c59dbe63c",
+      "role": "research_discovery",
+      "documented_public_url": "https://the-portal-ten.vercel.app/",
+      "boundary": "Discovery; owning product retains data and authority.",
+      "live_status": "unverified"
+    },
+    {
+      "repository": "AndrewLamSingapore/living-worlds",
+      "source_ref": "main",
+      "observed_commit": "0d43a5908ebc8f29dbed1d2481a4e3c92c488a31",
+      "source_url": "https://github.com/AndrewLamSingapore/living-worlds/tree/0d43a5908ebc8f29dbed1d2481a4e3c92c488a31",
+      "role": "simulation",
+      "documented_public_url": "https://living-worlds-andrew-lam-singapore.vercel.app/",
+      "boundary": "Independent simulation and deterministic practice.",
+      "live_status": "unverified"
+    },
+    {
+      "repository": "AndrewLamSingapore/sky-tablet",
+      "source_ref": "main",
+      "observed_commit": "16505051171d6efe6020604accd40ca7ec311d96",
+      "source_url": "https://github.com/AndrewLamSingapore/sky-tablet/tree/16505051171d6efe6020604accd40ca7ec311d96",
+      "role": "research_education",
+      "documented_public_url": "https://sky-tablet.vercel.app/",
+      "boundary": "Exploratory research and education, not validated scientific findings.",
+      "live_status": "unverified"
+    },
+    {
+      "repository": "AndrewLamSingapore/velyqua-website",
+      "source_ref": "main",
+      "observed_commit": "cea23e87a0968a5682b66afedfdf9ca347142c26",
+      "source_url": "https://github.com/AndrewLamSingapore/velyqua-website/tree/cea23e87a0968a5682b66afedfdf9ca347142c26",
+      "role": "product_discovery",
+      "documented_public_url": "https://velyqua-website.vercel.app/",
+      "boundary": "Public marketing surface, not care engine.",
+      "live_status": "unverified"
+    },
+    {
+      "repository": "AndrewLamSingapore/maxwell-operations-toolkit",
+      "source_ref": "main",
+      "observed_commit": "2e1c803d95c04f238cc680889449229a1b3aa90d",
+      "source_url": "https://github.com/AndrewLamSingapore/maxwell-operations-toolkit/tree/2e1c803d95c04f238cc680889449229a1b3aa90d",
+      "role": "deterministic_operations",
+      "documented_public_url": "https://maxwell-operations-toolkit.vercel.app/",
+      "boundary": "Illustrative workload estimator; not live pricing.",
+      "live_status": "unverified"
+    },
+    {
+      "repository": "AndrewLamSingapore/lam-flask-portfolio",
+      "source_ref": "main",
+      "observed_commit": "c70af77c4a59313bce6393fd0b1ed4b49a1881f0",
+      "source_url": "https://github.com/AndrewLamSingapore/lam-flask-portfolio/tree/c70af77c4a59313bce6393fd0b1ed4b49a1881f0",
+      "role": "coursework_evidence",
+      "documented_public_url": "https://lamportfolio.pythonanywhere.com/",
+      "boundary": "Coursework evidence only; no guestbook access or data ingestion.",
+      "live_status": "unverified"
+    }
+  ]
+}
