@@ -2,6 +2,8 @@
 
 This lab is independent of SilverCare SG and the protected ORQEVIA runtime. It uses only the standard library, synthetic configuration and a reviewed Git checkout. No API keys, PostgreSQL instance, inference calls, production access or cloud deployment are required. Git checkout and Jenkins installation require their normal network/access arrangements; run the tests offline thereafter where practical.
 
+Current evidence: see the [consolidated CSD acceptance register](../infrastructure/CONSOLIDATED-ACCEPTANCE.md), including the successful isolated Jenkins controller/pipeline exercise. The following is a reproduction guide; independent learner execution and production deployment are separate.
+
 ## Setup and demonstration
 
 1. On an isolated disposable Linux VM or lab agent, install Git, Python 3.12 and Jenkins using the school's approved procedure. Do not expose Jenkins publicly; do not mount production directories, credentials or the host Docker socket.
