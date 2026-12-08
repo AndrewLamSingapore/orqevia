@@ -8,6 +8,7 @@ from app.agent_registry import load_agent_registry
 
 CAPABILITY = "responsibility.a17"
 
+
 def cert(level="L7", trust="L7-CURRENT", health="HEALTHY"):
     return {"agent_id": "a17", "capability_id": CAPABILITY, "level": level, "trust_state": trust, "health": health}
 
