@@ -13,14 +13,14 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from .integration_auth import require_evidence_client
+from .integration_quota import require_evidence_admission
 from .observation_integration import build_portal_result, canonical_event, validate_velyqua_event
 from .portal_api import ensure_portal_schema
 
 router = APIRouter(
     prefix="/api/integrations",
     tags=["cross-project-evidence"],
-    dependencies=[Depends(require_evidence_client)],
+    dependencies=[Depends(require_evidence_admission)],
 )
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from .integration_auth import require_portal_client
+from .integration_quota import require_portal_admission
 from .portal_integration import (
     build_experiment_spec,
     validate_experiment_candidate,
@@ -33,7 +33,7 @@ def _connect() -> sqlite3.Connection:
 router = APIRouter(
     prefix="/api/integrations/portal",
     tags=["portal-integration"],
-    dependencies=[Depends(require_portal_client)],
+    dependencies=[Depends(require_portal_admission)],
 )
 
 
