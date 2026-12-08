@@ -181,12 +181,11 @@ class GatewayQualificationTests(unittest.TestCase):
         self.assertFalse(first["record"]["billable"])
         response = self.client.post(path, json=body, headers=self.headers)
         self.assertEqual(response.json(), {"record": first["record"], "replay": True})
-        self.assertEqual(self.client.get(path + "/" + request, headers=self.headers).json(), {"record": first["record"]})
-        self.assertEqual(self.client.get(path + "/" + request).status_code, 401)
         self.assertEqual(
-            self.client.post(path, json={**body, "quantity": 900}, headers=self.headers).status_code, 409
+            self.client.get(path + "/" + request, headers=self.headers).json(), {"record": first["record"]}
         )
-
+        self.assertEqual(self.client.get(path + "/" + request).status_code, 401)
+        self.assertEqual(self.client.post(path, json={**body, "quantity": 900}, headers=self.headers).status_code, 409)
 
     def test_provider_configuration_outage_does_not_block_deterministic_work(self):
         plan = {"provider_id": "fixture", "allow_cloud": True, "data_classification": "CLOUD_PERMITTED"}
