@@ -33,7 +33,7 @@ trap 'printf "%s\n" "$status" > "$evidence/terminal-status.txt"' EXIT
 az version -o json > "$evidence/cli-version.json"
 az account show --subscription "$subscription" -o json > "$evidence/account.private.json"
 az group show --subscription "$subscription" --name "$group" -o json > "$evidence/group.private.json"
-python3 - "$subscription" "$tenant" "$group" "$evidence" <<'PY'
+python3 -I - "$subscription" "$tenant" "$group" "$evidence" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -52,7 +52,7 @@ assert resource_group.get("tags", {}).get("Environment") == "csd-lab"
 print("Explicit subscription, tenant, resource group and lab tags verified.")
 PY
 az resource list --subscription "$subscription" --resource-group "$group" -o json > "$evidence/resources-before.private.json"
-python3 - "$evidence/resources-before.private.json" <<'PY'
+python3 -I - "$evidence/resources-before.private.json" <<'PY'
 import json, sys
 from pathlib import Path
 assert json.loads(Path(sys.argv[1]).read_text()) == [], "Lab group must be empty"
@@ -67,7 +67,7 @@ az deployment group what-if --subscription "$subscription" --resource-group "$gr
   --name "$deployment" --template-file "$template" --mode Incremental \
   --no-pretty-print --only-show-errors -o json > "$evidence/what-if.private.json"
 az resource list --subscription "$subscription" --resource-group "$group" -o json > "$evidence/resources-after.private.json"
-python3 - "$evidence" "$sha" "$actual" "$subscription" "$group" <<'PY'
+python3 -I - "$evidence" "$sha" "$actual" "$subscription" "$group" <<'PY'
 import json
 import sys
 from pathlib import Path
