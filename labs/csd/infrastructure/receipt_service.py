@@ -7,6 +7,7 @@ from uuid import UUID
 from app.gateway_receipts import read_calculation, record_calculation
 from app.integration_records import TenantStore
 
+
 def require(condition):
     if not condition:
         raise RuntimeError("receipt service qualification failed")
