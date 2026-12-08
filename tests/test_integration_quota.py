@@ -367,6 +367,53 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(calculated.status_code, 200, calculated.text)
                     self.assertEqual(calculated.json()["receipt_check"]["verdict"], "VALID")
                     self.assertEqual(calculated.json()["tampered_receipt_check"]["verdict"], "INVALID")
+                    # Exercise the existing durable receipt API through the same private TLS ingress.
+                    receipt_path = "/v1/qualification/calculations"
+                    receipt_id = str(uuid4())
+                    receipt_body = {"request_id": receipt_id, "quantity": 800, "units_per_batch": 70}
+                    read_path = receipt_path + "/" + receipt_id
+                    self.assertEqual((await one.post(receipt_path, json=receipt_body)).status_code, 401)
+                    self.assertEqual((await two.get(read_path, headers=headers(3))).status_code, 403)
+                    created = await one.post(receipt_path, json=receipt_body, headers=headers(0))
+                    repeated = await two.post(receipt_path, json=receipt_body, headers=headers(1))
+                    self.assertEqual(created.status_code, 200)
+                    self.assertEqual(repeated.status_code, 200)
+                    self.assertIs(created.json()["replay"], False)
+                    self.assertIs(repeated.json()["replay"], True)
+                    original = created.json()["record"]
+                    self.assertEqual(repeated.json()["record"], original)
+                    self.assertEqual(original["result"]["batches"], 12)
+                    self.assertIs(original["provider_called"], False)
+                    self.assertIs(original["billable"], False)
+                    self.assertEqual(
+                        {created.headers.get("X-Fixture-Instance"), repeated.headers.get("X-Fixture-Instance")},
+                        {"18081", "18082"},
+                    )
+                    fetched = await one.get(read_path, headers=headers(1))
+                    self.assertEqual(fetched.status_code, 200)
+                    self.assertEqual(fetched.json()["record"], original)
+                    collision = await two.post(
+                        receipt_path, json={**receipt_body, "quantity": 900}, headers=headers(1)
+                    )
+                    self.assertEqual(collision.status_code, 409)
+                    self.assertEqual((await one.get(read_path, headers=headers(2))).status_code, 404)
+                    separate = await two.post(
+                        receipt_path, json={**receipt_body, "quantity": 900}, headers=headers(2)
+                    )
+                    self.assertEqual(separate.status_code, 200)
+                    self.assertIs(separate.json()["replay"], False)
+                    self.assertEqual(separate.json()["record"]["result"]["batches"], 13)
+                    for suffix in ("/not-a-uuid", "/" + receipt_id + "/extra"):
+                        denied = await one.get(receipt_path + suffix, headers=headers(0))
+                        self.assertEqual(denied.status_code, 404)
+                        self.assertNotIn("X-Fixture-Instance", denied.headers)
+                # Both fixture listeners have stopped. Start fresh application instances
+                # against the original tenant stores; this is not a host reboot.
+                async with clients_for(application) as (one, two):
+                    recovered = await one.get(read_path, headers=headers(0))
+                    self.assertEqual(recovered.status_code, 200)
+                    self.assertEqual(recovered.json()["record"], original)
+                    print("GATEWAY_RECEIPT_NETWORK: TLS, replay, tenant isolation and listener restart PASS")
         with admin() as connection:
             counts = dict(
                 connection.execute(
@@ -377,5 +424,5 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
             quota_count = connection.execute("SELECT sum(admitted) FROM orqevia_integration_quota.counter").fetchone()[
                 0
             ]
-            self.assertEqual(quota_count, 9)
+            self.assertEqual(quota_count, 16)
         print("GATEWAY_NETWORK: TLS, scoped identity, shared tenant budget, quota, evidence and isolation PASS")
