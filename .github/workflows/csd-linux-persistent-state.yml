@@ -38,14 +38,17 @@ jobs:
           install_dir="/opt/$stem"
           state="/var/lib/$stem"
           unit_path="/etc/systemd/system/$unit"
-          for path in "$install_dir" "$state" "$unit_path"; do
+          override_dir="$unit_path.d"
+          override_path="$override_dir/qualification-fault.conf"
+          for path in "$install_dir" "$state" "$unit_path" "$override_dir"; do
             sudo test ! -e "$path"
             sudo test ! -L "$path"
           done
           lab="$(mktemp -d "$RUNNER_TEMP/oq-persistent.XXXXXXXX")"
           cleanup() {
             sudo systemctl disable --now "$unit" >/dev/null 2>&1 || true
-            sudo rm -f -- "$unit_path"
+            sudo rm -f -- "$override_path" "$unit_path"
+            sudo rmdir -- "$override_dir" 2>/dev/null || true
             sudo systemctl daemon-reload
             sudo systemctl reset-failed "$unit" 2>/dev/null || true
             sudo rm -rf -- "$install_dir" "$state"
@@ -150,6 +153,46 @@ jobs:
           assert first["record_sha256"] == second["record_sha256"]
           assert first["uid"] == second["uid"] != 0
           print(json.dumps({"status": "PASS", "new_service_invocation": True, "persistent_receipt_equal": True, "idempotent_replay": True, "nonroot_uid": first["uid"]}, sort_keys=True))
+          PY
+          # Inject a reversible service-start failure only into this disposable unit.
+          # A failed process is not recovery evidence; observe the failed state first.
+          sudo systemctl stop "$unit"
+          test "$(systemctl is-active "$unit" || true)" = inactive
+          sudo install -d -o root -g root -m 0755 "$override_dir"
+          printf '[Service]\nExecStart=\nExecStart=/bin/false\n' > "$lab/qualification-fault.conf"
+          sudo install -o root -g root -m 0644 "$lab/qualification-fault.conf" "$override_path"
+          sudo systemctl daemon-reload
+          if sudo systemctl start "$unit"; then
+            echo "Expected injected start failure was not observed" >&2
+            exit 1
+          fi
+          test "$(systemctl is-failed "$unit" || true)" = failed
+          test "$(systemctl show -p Result --value "$unit")" = exit-code
+          test "$(systemctl show -p ExecMainStatus --value "$unit")" = 1
+          test -s "$state/synthetic.sqlite3"
+          echo "FAULT_OBSERVED: disposable unit exit-code=1"
+          # Fixed, preselected lab correction: remove only the injected override.
+          sudo rm -- "$override_path"
+          sudo rmdir -- "$override_dir"
+          sudo systemctl daemon-reload
+          sudo systemctl reset-failed "$unit"
+          sudo systemctl start "$unit"
+          test "$(systemctl is-active "$unit")" = active
+          third="$(systemctl show -p InvocationID --value "$unit")"
+          [[ "$third" =~ ^[0-9a-f]{32}$ ]]
+          test "$third" != "$first"
+          test "$third" != "$second"
+          sudo journalctl "_SYSTEMD_INVOCATION_ID=$third" -o cat --no-pager | grep -E '^\{"record_sha256":' > "$lab/recovered.json"
+          python - "$lab/first.json" "$lab/recovered.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          original, recovered = [json.loads(Path(p).read_text()) for p in sys.argv[1:]]
+          assert original["replay"] is False and recovered["replay"] is True
+          assert original["record_sha256"] == recovered["record_sha256"]
+          assert original["uid"] == recovered["uid"] != 0
+          print(json.dumps({"status": "PASS", "fault_observed": True, "known_good_unit_restored": True, "receipt_equal": True, "new_service_invocation": True}, sort_keys=True))
           PY
           systemctl show "$unit" -p User -p NoNewPrivileges -p PrivateNetwork -p ProtectSystem -p StateDirectory -p UnitFileState
           sudo systemctl disable --now "$unit"
