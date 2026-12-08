@@ -7,6 +7,9 @@ pipeline {
         disableConcurrentBuilds()
         timeout(time: 10, unit: 'MINUTES')
     }
+    parameters {
+        booleanParam(name: 'CSD_NEGATIVE_TEST', defaultValue: false, description: 'Deliberately fail this disposable lab build using empty gateway configuration.')
+    }
     environment {
         PYTHONDONTWRITEBYTECODE = '1'
     }
@@ -38,6 +41,16 @@ pipeline {
                     rc=0
                     env -i PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 python3.12 -m scripts.gateway_config_preflight || rc=$?
                     test "$rc" -eq 1
+                '''
+            }
+        }
+        stage('Deliberate negative build') {
+            when { expression { params.CSD_NEGATIVE_TEST } }
+            steps {
+                sh '''
+                    set -eu
+                    # The real preflight must reject missing settings. Do not suppress its exit code.
+                    env -i PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 python3.12 -m scripts.gateway_config_preflight
                 '''
             }
         }
