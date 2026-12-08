@@ -1,0 +1,22 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://127.0.0.1:18443 {
+	bind 127.0.0.1
+	tls /run/staging-tls/server.crt /run/staging-tls/server.key
+	header Cache-Control "no-store"
+	header X-Content-Type-Options "nosniff"
+	@integrations path /api/integrations/portal/experiments /api/integrations/portal/experiments/* /api/integrations/velyqua/events /api/integrations/velyqua/evaluations/* /api/integrations/portal/results/flush
+	handle @integrations {
+		reverse_proxy 127.0.0.1:18081 127.0.0.1:18082 {
+			lb_policy round_robin
+			header_up -X-Client-ID
+			header_up -X-Tenant-ID
+		}
+	}
+	handle {
+		respond "Not Found" 404
+	}
+}
