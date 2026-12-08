@@ -154,6 +154,11 @@ Owner / trusted device
 
 ## Public ecosystem
 
+**Unified ecosystem register (9 December 2026):** [machine-readable public source baseline](docs/evidence/ecosystem-publication-baseline-20261209.json) records all ten connected public repositories at observed main revisions. ORQEVIA is the control plane; each domain retains its independent source, data, runtime and release authority. The register is a publication/discovery inventory, not a deployment receipt, an active adapter registry, or permission to execute. Public URLs are documented by the owning projects, not independently live-verified in this register.
+
+Additional public pathways: [Founder profile](https://github.com/AndrewLamSingapore) · [Maxwell operations toolkit](https://github.com/AndrewLamSingapore/maxwell-operations-toolkit) · [Flask engineering portfolio](https://github.com/AndrewLamSingapore/lam-flask-portfolio). Coursework remains evidence only; no guestbook data or private records are integrated.
+
+
 - [Authority Engine](https://authority-engine-app.vercel.app/) — public
   operations-intelligence portfolio and evidence hub.
 - [VELYQUA product website](https://velyqua-website.vercel.app/) and [application](https://velyqua.vercel.app/) — software-first living-water intelligence with clearly labelled research goals.
