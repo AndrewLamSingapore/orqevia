@@ -37,6 +37,67 @@ jobs:
             grep -E 'localhost[[:space:]]*:.*changed=0.*unreachable=0.*failed=0' "$RUNNER_TEMP/ansible-$pass.log"
           done
           echo 'Ansible read-only repeatability: PASS'
+      - name: Configure and recover an isolated Linux service with Ansible and systemd
+        shell: bash
+        env:
+          ANSIBLE_NOCOLOR: '1'
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          lab="$(mktemp -d "$RUNNER_TEMP/orqevia-service.XXXXXXXX")"
+          unit="orqevia-csd-lab-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.service"
+          cleanup() {
+            sudo systemctl stop "$unit" || true
+            sudo systemctl reset-failed "$unit" 2>/dev/null || true
+            rm -rf -- "$lab"
+          }
+          trap cleanup EXIT
+          for pass in 1 2; do
+            ansible localhost -i localhost, -c local -m ansible.builtin.copy \
+              -a "content=ORQEVIA_LAB_PORT=18765 dest=$lab/service.env mode=0600" \
+              | tee "$lab/config-$pass.log"
+          done
+          grep -F 'localhost | CHANGED' "$lab/config-1.log"
+          grep -F 'localhost | SUCCESS' "$lab/config-2.log"
+          test "$(stat -c %a "$lab/service.env")" = 600
+          python="$(command -v python)"
+          sudo systemd-run --unit="$unit" --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$GITHUB_WORKSPACE" \
+            --property="EnvironmentFile=$lab/service.env" \
+            --property=Restart=on-failure --property=RestartSec=1s \
+            --property=NoNewPrivileges=yes --property=PrivateTmp=yes \
+            --property=UMask=0077 \
+            /bin/bash -c 'exec "$1" -m scripts.public_execution_lab --serve --port "$ORQEVIA_LAB_PORT"' _ "$python"
+          smoke() {
+            for attempt in $(seq 1 30); do
+              if curl --noproxy '*' --fail --silent --max-time 2 \
+                'http://127.0.0.1:18765/?quantity=800&units=70' -o "$lab/response.html"; then
+                grep -F '12 batches' "$lab/response.html" &&
+                  grep -F 'Receipt integrity: VALID' "$lab/response.html" && return 0
+              fi
+              sleep 1
+            done
+            return 1
+          }
+          smoke
+          before="$(systemctl show -p MainPID --value "$unit")"
+          test "$before" -gt 1
+          test "$(ps -o uid= -p "$before" | tr -d ' ')" = "$(id -u)"
+          kill -KILL "$before"
+          for attempt in $(seq 1 30); do
+            after="$(systemctl show -p MainPID --value "$unit")"
+            if [ "$after" -gt 1 ] && [ "$after" != "$before" ]; then break; fi
+            sleep 1
+          done
+          test "$after" -gt 1 && test "$after" != "$before"
+          smoke
+          test "$(ps -o uid= -p "$after" | tr -d ' ')" = "$(id -u)"
+          systemctl is-active "$unit"
+          systemctl show "$unit" -p MainPID -p NRestarts -p User -p NoNewPrivileges
+          sudo journalctl -u "$unit" --no-pager -n 20
+          sudo systemctl stop "$unit"
+          test "$(systemctl is-active "$unit" || true)" != active
+          echo 'Linux supervised service and Ansible file convergence: PASS; disposable local SDK lab only'
   terraform:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
