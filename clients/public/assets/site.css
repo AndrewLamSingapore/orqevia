@@ -54,3 +54,24 @@ main { width: min(1232px,calc(100% - 48px)); margin: auto; }
 .capability{border-radius:12px;padding:clamp(20px,3vw,34px)}
 .capability h3{font-size:1.65rem}
 @media(max-width:639px){.hero{min-height:480px;padding:28px 18px}.hero h1{font-size:clamp(2.5rem,10vw,3.6rem)}.hero-actions{gap:12px}.hero .primary-link{width:100%;max-width:320px}.editorial-heading h2{font-size:2rem}}
+
+/* Owner-directed public-only monochrome palette; never change shared PWA tokens. */
+:root{color-scheme:dark;background:#000000}
+body{--oq-bg:#000000;--oq-surface:#0B0B0B;--oq-raised:#1A1A1A;--oq-panel:#0B0B0B;--oq-panel-text:#FFFFFF;--oq-text:#FFFFFF;--oq-muted:#B3B3B3;--oq-line:#777777;--oq-subtle-line:#303030;--oq-accent:#FFFFFF;--oq-accent-ink:#000000;--oq-focus:#FFFFFF;--oq-danger:#FCA5A5;--oq-ok:#86EFAC;--oq-warn:#FACC78;color:var(--oq-text);background:var(--oq-bg);font-size:1.0625rem;line-height:1.65}
+.site-header nav{font-size:1rem}
+.site-header,.principle-strip{border-color:#303030}
+.hero{background:#000000;border-color:#303030;color:#FFFFFF}
+.hero::before{background:none}
+.hero h1,.hero h1 em,.hero .text-link{color:#FFFFFF}
+.hero .eyebrow,.hero .hero-caption,.hero .intro{color:#B3B3B3}
+.primary-link,.hero .primary-link{background:#FFFFFF;color:#000000;border-color:#FFFFFF;font-size:1rem}
+.primary-link:hover,.hero .primary-link:hover{background:#E6E6E6;color:#000000}
+button.secondary,.menu-toggle{background:#0B0B0B;color:#FFFFFF;border-color:#777777;font-size:1rem}
+button.secondary:hover{background:#1A1A1A;color:#FFFFFF}
+.capability{background:#0B0B0B;border-color:#303030;color:#FFFFFF}
+.eyebrow,.hero-caption,.capability-number,.principle-strip,.site-footer,.site-footer small{font-size:.875rem;line-height:1.5;letter-spacing:.03em}
+.capability p,.flow span,.flow p{font-size:1rem;line-height:1.6}
+.hero :focus-visible,:focus-visible{outline:3px solid #FFFFFF;outline-offset:3px}
+.disclosure{border-left-color:#777777}
+.site-footer>div{flex-wrap:wrap}
+@media(max-width:639px){.hero{min-height:0}.hero h1{line-height:1.08}.site-header nav a{font-size:1rem}}
