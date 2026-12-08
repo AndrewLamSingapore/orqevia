@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 _TMP = tempfile.TemporaryDirectory()
 os.environ["ORQEVIA_DATA_DIR"] = _TMP.name
@@ -158,6 +159,44 @@ class VelyquaApiTests(unittest.TestCase):
             headers={"Authorization": "Bearer wrong"},
         )
         self.assertEqual(response.status_code, 401)
+
+    def test_all_cross_project_routes_reject_ambiguous_credentials_before_side_effects(self):
+        routes = (
+            ("POST", "/api/integrations/velyqua/events", self.event("awaiting_owner_approval", "op-denied")),
+            ("GET", f"/api/integrations/velyqua/evaluations/{self.spec['experiment_id']}", None),
+            ("POST", "/api/integrations/portal/results/flush", None),
+        )
+        bad_headers = (
+            {},
+            {"Authorization": "Bearer wrong"},
+            [("Authorization", AUTH["Authorization"]), ("Authorization", "Bearer wrong")],
+            [("Authorization", AUTH["Authorization"]), ("Authorization", AUTH["Authorization"])],
+            [(b"authorization", b"Bearer \xe9")],
+        )
+        for method, path, payload in routes:
+            for headers in bad_headers:
+                with self.subTest(method=method, path=path, headers=headers):
+                    with (
+                        patch.object(velyqua_api, "ensure_velyqua_schema") as storage,
+                        patch.object(velyqua_api, "deliver_pending_portal_results") as delivery,
+                    ):
+                        result = self.client.request(method, path, headers=headers, json=payload)
+                        self.assertEqual(result.status_code, 401, result.text)
+                        storage.assert_not_called()
+                        delivery.assert_not_called()
+
+    def test_missing_or_invalid_server_token_fails_closed(self):
+        for token in ("", "non-ascii-\u00e9"):
+            with patch.dict(os.environ, {"ORQEVIA_INTEGRATION_TOKEN": token}):
+                with patch.object(velyqua_api, "deliver_pending_portal_results") as delivery:
+                    result = self.client.post("/api/integrations/portal/results/flush", headers=AUTH)
+                    self.assertEqual(result.status_code, 503)
+                    delivery.assert_not_called()
+
+    def test_authenticated_flush_preserves_existing_contract(self):
+        result = self.client.post("/api/integrations/portal/results/flush", headers=AUTH)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["status"], "not_configured")
 
 
 if __name__ == "__main__":

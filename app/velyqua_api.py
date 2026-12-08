@@ -10,13 +10,18 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
+from .integration_auth import require_integration_token
 from .observation_integration import build_portal_result, canonical_event, validate_velyqua_event
 from .portal_api import ensure_portal_schema
 
-router = APIRouter(prefix="/api/integrations", tags=["cross-project-evidence"])
+router = APIRouter(
+    prefix="/api/integrations",
+    tags=["cross-project-evidence"],
+    dependencies=[Depends(require_integration_token)],
+)
 
 
 class EventEnvelope(BaseModel):
@@ -37,15 +42,6 @@ def _connect() -> sqlite3.Connection:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _require_token(authorization: str | None = Header(default=None)) -> None:
-    expected = os.environ.get("ORQEVIA_INTEGRATION_TOKEN", "")
-    if not expected:
-        raise HTTPException(status_code=503, detail="ORQEVIA integration authentication is not configured")
-    scheme, _, supplied = (authorization or "").partition(" ")
-    if scheme.lower() != "bearer" or not supplied or not hmac.compare_digest(supplied, expected):
-        raise HTTPException(status_code=401, detail="invalid integration token")
 
 
 def ensure_velyqua_schema() -> None:
@@ -198,7 +194,7 @@ def deliver_pending_portal_results(limit: int = 10) -> dict:
 
 
 @router.post("/velyqua/events")
-def ingest_velyqua_event(envelope: EventEnvelope, _: None = Depends(_require_token)):
+def ingest_velyqua_event(envelope: EventEnvelope):
     try:
         event = validate_velyqua_event(envelope.event)
     except ValueError as exc:
@@ -258,7 +254,7 @@ def ingest_velyqua_event(envelope: EventEnvelope, _: None = Depends(_require_tok
 
 
 @router.get("/velyqua/evaluations/{experiment_id}")
-def get_velyqua_evaluation(experiment_id: str, _: None = Depends(_require_token)):
+def get_velyqua_evaluation(experiment_id: str):
     ensure_velyqua_schema()
     connection = _connect()
     try:
@@ -273,5 +269,5 @@ def get_velyqua_evaluation(experiment_id: str, _: None = Depends(_require_token)
 
 
 @router.post("/portal/results/flush")
-def flush_portal_results(_: None = Depends(_require_token)):
+def flush_portal_results():
     return deliver_pending_portal_results(limit=50)

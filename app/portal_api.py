@@ -1,19 +1,19 @@
 from __future__ import annotations
 
-import hmac
 import json
-import os
 import sqlite3
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from .integration_auth import require_integration_token
 from .portal_integration import (
     build_experiment_spec,
     validate_experiment_candidate,
     validate_experiment_spec,
 )
+
 
 class CandidateEnvelope(BaseModel):
     candidate: dict
@@ -30,31 +30,10 @@ def _connect() -> sqlite3.Connection:
     return connection
 
 
-def _require_integration_token(
-    authorization: list[str] | None = Header(default=None),
-) -> None:
-    expected = os.environ.get("ORQEVIA_INTEGRATION_TOKEN", "")
-    if not expected or not expected.isascii():
-        raise HTTPException(
-            status_code=503,
-            detail="ORQEVIA integration authentication is not configured",
-        )
-    if authorization is None or len(authorization) != 1:
-        raise HTTPException(status_code=401, detail="invalid integration token")
-    scheme, _, supplied = authorization[0].partition(" ")
-    if (
-        scheme.lower() != "bearer"
-        or not supplied
-        or not supplied.isascii()
-        or not hmac.compare_digest(supplied, expected)
-    ):
-        raise HTTPException(status_code=401, detail="invalid integration token")
-
-
 router = APIRouter(
     prefix="/api/integrations/portal",
     tags=["portal-integration"],
-    dependencies=[Depends(_require_integration_token)],
+    dependencies=[Depends(require_integration_token)],
 )
 
 

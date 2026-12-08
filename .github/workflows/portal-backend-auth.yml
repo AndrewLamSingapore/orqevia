@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - 'app/portal_api.py'
+      - 'app/integration_auth.py'
+      - 'app/velyqua_api.py'
       - 'tests/test_portal_api.py'
       - 'tests/test_velyqua_api.py'
       - '.github/workflows/portal-backend-auth.yml'
