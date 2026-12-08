@@ -186,3 +186,57 @@ class GatewayQualificationTests(unittest.TestCase):
         self.assertEqual(
             self.client.post(path, json={**body, "quantity": 900}, headers=self.headers).status_code, 409
         )
+
+
+    def test_provider_configuration_outage_does_not_block_deterministic_work(self):
+        plan = {"provider_id": "fixture", "allow_cloud": True, "data_classification": "CLOUD_PERMITTED"}
+        calculation = {"quantity": 800, "units_per_batch": 70, "request_id": str(uuid4())}
+        path = "/v1/qualification/calculations"
+        with (
+            patch.object(gateway_qualification, "load_catalog", side_effect=OSError("private-marker")) as catalog,
+            patch.object(gateway_qualification, "reserve_budget") as reserve,
+        ):
+            response = self.client.post("/v1/qualification/provider-plan", json=plan, headers=self.headers)
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json(), {"detail": "provider configuration unavailable"})
+            response = self.client.post(
+                "/v1/qualification/provider-reserve",
+                json={**plan, "request_id": str(uuid4())},
+                headers=self.headers,
+            )
+            self.assertEqual(response.status_code, 503)
+            reserve.assert_not_called()
+            self.assertEqual(catalog.call_count, 2)
+            self.assertEqual(self.client.post(path, json=calculation).status_code, 401)
+            response = self.client.post(path, json=calculation, headers=self.headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            record = response.json()["record"]
+            self.assertEqual(record["result"]["batches"], 12)
+            self.assertFalse(record["provider_called"])
+            self.assertFalse(record["billable"])
+            receipt_path = path + "/" + calculation["request_id"]
+            self.assertEqual(self.client.get(receipt_path, headers=self.headers).json(), {"record": record})
+            self.quota.side_effect = HTTPException(429, "integration quota exceeded")
+            self.assertEqual(self.client.post(path, json=calculation, headers=self.headers).status_code, 429)
+            self.assertEqual(self.client.get(receipt_path, headers=self.headers).status_code, 429)
+            self.assertEqual(catalog.call_count, 2)
+            reserve.assert_not_called()
+
+    def test_interrupted_calculation_rolls_back_and_can_retry(self):
+        path = "/v1/qualification/calculations"
+        body = {"quantity": 800, "units_per_batch": 70, "request_id": str(uuid4())}
+        receipt_path = path + "/" + body["request_id"]
+        with patch("app.gateway_receipts.execute", side_effect=ValueError("private-marker")) as execution:
+            failed = self.client.post(path, json=body, headers=self.headers)
+            self.assertEqual(failed.status_code, 503)
+            self.assertEqual(failed.json(), {"detail": "gateway execution record unavailable"})
+            execution.assert_called_once()
+            self.assertEqual(self.client.get(receipt_path, headers=self.headers).status_code, 404)
+        recovered = self.client.post(path, json=body, headers=self.headers)
+        self.assertEqual(recovered.status_code, 200, recovered.text)
+        first = recovered.json()
+        self.assertFalse(first["replay"])
+        self.assertEqual(first["record"]["result"]["batches"], 12)
+        self.assertEqual(self.client.get(receipt_path, headers=self.headers).json(), {"record": first["record"]})
+        replay = self.client.post(path, json=body, headers=self.headers)
+        self.assertEqual(replay.json(), {"record": first["record"], "replay": True})
