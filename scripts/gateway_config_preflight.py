@@ -3,6 +3,7 @@
 No network calls, secret values, environment changes, or deployment authority.
 This verifies required configuration presence only, not operational readiness.
 """
+
 import json
 import os
 import sys
