@@ -1,4 +1,5 @@
 """Offline cloud target and reboot evidence checks; never authorizes actions."""
+
 import argparse
 import json
 import re
@@ -21,7 +22,10 @@ def uuid_valid(value):
 def target_check(approved, observed):
     """Compare private operator-approved scope with read-only CLI metadata."""
     require(isinstance(approved, dict) and isinstance(observed, dict), "invalid_metadata")
-    require(set(approved) == {"cloud", "account", "region", "scope", "monthly_limit_minor", "currency"}, "invalid_approval_fields")
+    require(
+        set(approved) == {"cloud", "account", "region", "scope", "monthly_limit_minor", "currency"},
+        "invalid_approval_fields",
+    )
     cloud = approved["cloud"]
     require(cloud in ("azure-global", "azure-china", "aws-global", "aws-china"), "unsupported_cloud")
     require(approved["scope"] == "isolated-qualification", "scope_denied")
@@ -42,20 +46,44 @@ def target_check(approved, observed):
         require(region.startswith("china") == (cloud == "azure-china"), "partition_region_mismatch")
     else:
         partition = "aws-cn" if cloud == "aws-china" else "aws"
-        require(isinstance(account, str) and re.fullmatch(r"[0-9]{12}", account) and identity.get("Account") == account, "account_mismatch")
+        require(
+            isinstance(account, str) and re.fullmatch(r"[0-9]{12}", account) and identity.get("Account") == account,
+            "account_mismatch",
+        )
         arn = identity.get("Arn")
         require(isinstance(arn, str), "invalid_principal")
         parts = arn.split(":", 5)
-        require(len(parts) == 6 and parts[:2] == ["arn", partition] and parts[2] in ("iam", "sts") and parts[4] == account and bool(parts[5]), "cloud_mismatch")
-        require((region in ("cn-north-1", "cn-northwest-1")) if cloud == "aws-china" else not region.startswith("cn-") and not region.startswith("us-gov-") and not region.startswith("us-iso"), "partition_region_mismatch")
-    return {"status": "PASS", "cloud": cloud, "scope": "metadata-match-only",
-            "budget_enforced": False, "deployment_authorized": False}
+        require(
+            len(parts) == 6
+            and parts[:2] == ["arn", partition]
+            and parts[2] in ("iam", "sts")
+            and parts[4] == account
+            and bool(parts[5]),
+            "cloud_mismatch",
+        )
+        require(
+            (region in ("cn-north-1", "cn-northwest-1"))
+            if cloud == "aws-china"
+            else not region.startswith("cn-") and not region.startswith("us-gov-") and not region.startswith("us-iso"),
+            "partition_region_mismatch",
+        )
+    return {
+        "status": "PASS",
+        "cloud": cloud,
+        "scope": "metadata-match-only",
+        "budget_enforced": False,
+        "deployment_authorized": False,
+    }
 
 
 def reboot_check(before, after):
     """Validate comparison of two operator-collected observations, not attestation."""
     for record in (before, after):
-        require(isinstance(record, dict) and set(record) == {"boot_id", "revision", "receipt_sha256", "replay", "service_active", "uid"}, "invalid_receipt")
+        require(
+            isinstance(record, dict)
+            and set(record) == {"boot_id", "revision", "receipt_sha256", "replay", "service_active", "uid"},
+            "invalid_receipt",
+        )
         require(uuid_valid(record["boot_id"]), "invalid_boot_id")
         for field, length in (("revision", 40), ("receipt_sha256", 64)):
             value = record[field]
@@ -67,8 +95,13 @@ def reboot_check(before, after):
     require(before["receipt_sha256"] == after["receipt_sha256"], "receipt_changed")
     require(before["uid"] == after["uid"], "identity_changed")
     require(before["replay"] is False and after["replay"] is True, "replay_not_proven")
-    return {"status": "PASS", "scope": "observation-comparison-only", "boot_changed": True,
-            "receipt_equal": True, "independent_attestation": False}
+    return {
+        "status": "PASS",
+        "scope": "observation-comparison-only",
+        "boot_changed": True,
+        "receipt_equal": True,
+        "independent_attestation": False,
+    }
 
 
 def load(path):
@@ -78,6 +111,7 @@ def load(path):
             require(key not in result, "duplicate_metadata")
             result[key] = value
         return result
+
     with Path(path).open("rb") as stream:
         raw = stream.read(65537)
     require(len(raw) <= 65536, "metadata_too_large")
