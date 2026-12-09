@@ -1,4 +1,5 @@
 """Synthetic PRI-002 contract tests; not live release evidence."""
+
 from copy import deepcopy
 from datetime import datetime, timezone
 import unittest
