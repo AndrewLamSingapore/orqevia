@@ -1,5 +1,6 @@
 """Private independent gateway qualification, never an owner-runtime entrypoint."""
 
+import asyncio
 from decimal import Decimal
 import hashlib
 import json
@@ -36,6 +37,26 @@ app = FastAPI(
 )
 _PROMPT = "Reply exactly: ORQEVIA synthetic qualification."
 _MAX_COST = Decimal("0.01")
+_MAX_BODY_BYTES = 8192
+_BODY_TIMEOUT_SECONDS = 5
+
+
+@app.middleware("http")
+async def bound_qualification_body(request: Request, call_next):
+    # Bound actual bytes, including bodies without Content-Length. No
+    # parsing, admission, storage or model selection on oversized requests.
+    if request.method == "POST":
+        body = bytearray()
+        try:
+            async with asyncio.timeout(_BODY_TIMEOUT_SECONDS):
+                async for chunk in request.stream():
+                    if len(body) + len(chunk) > _MAX_BODY_BYTES:
+                        return JSONResponse(status_code=413, content={"detail": "gateway request too large"})
+                    body.extend(chunk)
+        except TimeoutError:
+            return JSONResponse(status_code=408, content={"detail": "gateway request timeout"})
+        request._body = bytes(body)
+    return await call_next(request)
 
 
 @app.exception_handler(RequestValidationError)

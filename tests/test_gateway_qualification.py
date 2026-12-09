@@ -95,6 +95,24 @@ class GatewayQualificationTests(unittest.TestCase):
         for route in ("/docs", "/openapi.json", "/pwa/", "/api/integrations/portal/experiments", "/health"):
             self.assertEqual(self.client.get(route, headers=self.headers).status_code, 404)
 
+    def test_body_bound_rejects_oversize_before_admission_and_recovers(self):
+        path = "/v1/qualification/calculations"
+        body = {"quantity": 800, "units_per_batch": 70, "request_id": str(uuid4())}
+        marker = "synthetic-private-body-marker"
+        encoded = json.dumps({**body, "padding": marker + "x" * 8192}).encode()
+        headers = {**self.headers, "Content-Type": "application/json"}
+        with patch.object(gateway_qualification, "record_calculation") as record:
+            for content in (encoded, iter((encoded[:4096], encoded[4096:]))):
+                response = self.client.post(path, content=content, headers=headers)
+                self.assertEqual(response.status_code, 413)
+                self.assertEqual(response.json(), {"detail": "gateway request too large"})
+                self.assertNotIn(marker, response.text)
+            record.assert_not_called()
+            self.quota.assert_not_called()
+        result = self.client.post(path, json=body, headers=self.headers)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(result.json()["replay"])
+
     def test_no_quota_or_invalid_mode_fails_closed(self):
         path = "/v1/qualification/calculate"
         body = {"quantity": 800, "units_per_batch": 70}
