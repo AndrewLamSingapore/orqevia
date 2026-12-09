@@ -1,0 +1,3 @@
+# PRI-003 release planning reference
+
+Stacks on PRI-002. Deterministic in-memory advisory planning only. Evaluates fresh inputs, suppresses identical candidates, holds conflicting repository observations, deduplicates identical candidates and nominates at most one review candidate globally. Lexical order is a temporary deterministic tie-break, not a priority or fairness guarantee. No persistent queue, authenticated evidence, quota reservation, dispatch, release or spending. Before publication, require protected policy, authenticated adapters, durable atomic leases, fairness, crash recovery and exact-artifact staging acceptance. Run `python -B -m unittest discover -s tests -p 'test_portfolio_release_*.py' -v`.

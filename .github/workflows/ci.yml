@@ -40,8 +40,8 @@ jobs:
           export ORQEVIA_COMPUTE_QUEUE_DB="$ORQEVIA_DATA_DIR/queue.db"
           python scripts/check_canonical_state.py
           python scripts/run_canonical_ci.py
-      - name: Portfolio release qualification reference contracts
-        run: python -B -m unittest discover -s tests -p test_portfolio_release_qualification.py -v
+      - name: Portfolio release qualification and planning reference contracts
+        run: python -B -m unittest discover -s tests -p 'test_portfolio_release_*.py' -v
       - name: Explicit scaffolding regression and independent generated application qualification
         env:
           ORQEVIA_SCAFFOLD_CONTAINER_TEST: '1'
