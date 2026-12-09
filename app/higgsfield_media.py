@@ -337,7 +337,8 @@ class HiggsfieldApiProvider:
             raise MediaProviderError("DATA_LOCALITY", pre_execution=True)
         if request.charge_authorized is not True:
             raise MediaProviderError("CHARGE_NOT_AUTHORIZED", pre_execution=True)
-        if estimate.usd > request.max_cost_usd:
+        if (self.settings.max_cost_usd <= 0 or estimate.usd > self.settings.max_cost_usd
+                or estimate.usd > request.max_cost_usd):
             raise MediaProviderError("COST_LIMIT_EXCEEDED", pre_execution=True)
         headers = self._headers(idempotency_key=request.idempotency_key)
         last: MediaProviderError | None = None
@@ -1314,6 +1315,10 @@ class HiggsfieldMediaService:
         existing = self.store.get_by_idempotency(request.idempotency_key, owner_id=owner_id)
         if existing and existing["request_id"]:
             return self._public_or_existing(existing)
+        # Zero media budget disables new provider submissions before estimation.
+        # Existing job retrieval, status and cancellation remain available.
+        if self.settings.max_cost_usd <= 0:
+            raise MediaProviderError("COST_LIMIT_EXCEEDED", pre_execution=True)
         if (
             self.store.active_count(owner_id=owner_id, provider_id=self.provider_id())
             >= self.settings.max_concurrent_jobs
