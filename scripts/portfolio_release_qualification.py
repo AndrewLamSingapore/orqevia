@@ -3,6 +3,7 @@
 Inputs are normalized observations, NOT authenticated by this module.
 A positive result is review-ready only, never permission to deploy.
 """
+
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -37,12 +38,7 @@ def evaluate(inventory, observed, candidate, *, now, max_age=900):
     candidate: normalized evidence for one repository and immutable source.
     Caller must separately authenticate provenance and authorize all mutations.
     """
-    if (
-        not isinstance(now, datetime)
-        or now.tzinfo is None
-        or type(max_age) is not int
-        or not 0 < max_age <= 3600
-    ):
+    if not isinstance(now, datetime) or now.tzinfo is None or type(max_age) is not int or not 0 < max_age <= 3600:
         raise ValueError("explicit timezone-aware clock and bounded age required")
     reasons = []
     if (
@@ -51,15 +47,12 @@ def evaluate(inventory, observed, candidate, *, now, max_age=900):
         or not isinstance(observed, dict)
         or inventory != observed
         or any(
-            not _valid(NAME, name)
-            or (target is not None and (not isinstance(target, str) or not target))
+            not _valid(NAME, name) or (target is not None and (not isinstance(target, str) or not target))
             for name, target in inventory.items()
         )
     ):
         reasons.append("inventory_mismatch")
-    elif len([v for v in inventory.values() if v is not None]) != len(
-        {v for v in inventory.values() if v is not None}
-    ):
+    elif len([v for v in inventory.values() if v is not None]) != len({v for v in inventory.values() if v is not None}):
         reasons.append("duplicate_target")
     if not isinstance(candidate, dict):
         candidate = {}
