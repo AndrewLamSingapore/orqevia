@@ -1,0 +1,78 @@
+name: Independent installed Python dependency assurance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/runtime-dependency-assurance.yml'
+      - 'Dockerfile'
+      - 'requirements*.txt'
+      - 'uv.lock'
+      - 'pyproject.toml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installed-python-advisories:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build and inventory actual default production image
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git rev-parse HEAD > evidence/source.txt
+          docker build --build-arg ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)" -t orqevia:dependency-assurance .
+          test "$(docker image inspect orqevia:dependency-assurance --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+          docker image inspect orqevia:dependency-assurance --format '{{.Id}} {{.Architecture}}' >> evidence/source.txt
+          docker run --rm --network none --entrypoint python orqevia:dependency-assurance -m pip list --format=json > evidence/installed-python.json
+          docker run --rm --network none --entrypoint python orqevia:dependency-assurance -m pip check | tee evidence/pip-check.txt
+      - name: Compare installed versions against public OSV advisories
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import re
+          import urllib.request
+          from pathlib import Path
+          def normalized(name):
+              return re.sub(r"[-_.]+", "-", name).lower()
+          installed = json.loads(Path("evidence/installed-python.json").read_text())
+          assert installed and all(isinstance(x["version"], str) and x["version"] for x in installed)
+          pairs = sorted({(normalized(x["name"]), x["version"]) for x in installed})
+          findings = []
+          for offset in range(0, len(pairs), 50):
+              batch = pairs[offset:offset+50]
+              payload = {"queries": [{"package":{"name":n,"ecosystem":"PyPI"},"version":v} for n,v in batch]}
+              req = urllib.request.Request("https://api.osv.dev/v1/querybatch", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req, timeout=45) as response:
+                  results = json.load(response)["results"]
+              if not isinstance(results, list) or len(results) != len(batch):
+                  raise SystemExit("Incomplete advisory response")
+              for (name, version), entry in zip(batch, results, strict=True):
+                  if not isinstance(entry, dict) or set(entry) - {"vulns"}:
+                      raise SystemExit("Unexpected advisory result; review completeness")
+                  for advisory in entry.get("vulns", []):
+                      findings.append({"name":name,"version":version,"advisory":advisory["id"]})
+          report = {"scope":"installed default image Python distribution names and versions only; not OS packages, vendor code, optional PostgreSQL image, model assets or exhaustive security assurance","queried":len(pairs),"matches":findings}
+          Path("evidence/advisories.json").write_text(json.dumps(report, indent=2)+"\n")
+          print(json.dumps(report))
+          if findings:
+              raise SystemExit("Known advisory matches require review")
+          PY
+      - name: Preserve inventory and findings
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-python-assurance-${{ matrix.arch }}
+          path: evidence/
+          retention-days: 14
