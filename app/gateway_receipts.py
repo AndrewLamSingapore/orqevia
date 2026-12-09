@@ -38,6 +38,8 @@ def _validate(row):
         if hashlib.sha256(encoded.encode()).hexdigest() != row["record_digest"]:
             raise ValueError("record digest mismatch")
         record = json.loads(encoded)
+        if record["request_id"] != row["request_id"]:
+            raise ValueError("request identifier binding mismatch")
         if validate_receipt(record["receipt"])["verdict"] != "VALID":
             raise ValueError("receipt integrity mismatch")
         if record["receipt"]["envelope"]["observations"][0]["value"] != record["result"]:
