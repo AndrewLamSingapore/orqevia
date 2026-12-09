@@ -8,8 +8,21 @@ permissions:
   contents: read
 jobs:
   isolated-runtime:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: amd64
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+            machine: aarch64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
+    env:
+      EXPECTED_ARCH: ${{ matrix.architecture }}
+      EXPECTED_MACHINE: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -22,16 +35,25 @@ jobs:
           git -C "$RUNNER_TEMP/runtime-source" checkout --detach 9081df8b6accf54d70759e6cd89a46980977d963
           test "$(git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD)" = 9081df8b6accf54d70759e6cd89a46980977d963
           mkdir -p evidence
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          printf 'native_runner_architecture=%s\n' "$(uname -m)" > evidence/platform.txt
+          if [ "$EXPECTED_ARCH" = arm64 ]; then
+            echo 'runtime_limit=2 CPUs, 10 GiB (qualification headroom, not an OCI measurement)' >> evidence/platform.txt
+          fi
           git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD > evidence/source.txt
           docker build --build-arg ORQEVIA_RUNTIME_REVISION=9081df8b6accf54d70759e6cd89a46980977d963 -t orqevia:offhost "$RUNNER_TEMP/runtime-source"
           docker image inspect orqevia:offhost --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' >> evidence/source.txt
+          test "$(docker image inspect orqevia:offhost --format '{{.Architecture}}')" = "$EXPECTED_ARCH"
+          docker image inspect orqevia:offhost --format '{{.Os}}/{{.Architecture}}' >> evidence/platform.txt
       - name: Run model-free gateway with no external network
         shell: bash
         run: |
           set -euo pipefail
+          limits=()
+          if [ "$EXPECTED_ARCH" = arm64 ]; then limits=(--cpus=2 --memory=10g --memory-swap=10g); fi
           docker volume create orqevia-qualification-data
           launch() {
-            docker run -d --name orqevia-qualification --network none               --mount type=volume,source=orqevia-qualification-data,target=/data               --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly"               -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1               -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0               -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only               -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0               -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0               orqevia:offhost
+            docker run -d "${limits[@]}" --name orqevia-qualification --network none               --mount type=volume,source=orqevia-qualification-data,target=/data               --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly"               -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1               -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0               -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only               -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0               -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0               orqevia:offhost
             test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' orqevia-qualification)" = none
             docker exec -i orqevia-qualification python - <<'PY'
           import json, socket, time, urllib.request
@@ -84,6 +106,8 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          limits=()
+          if [ "$EXPECTED_ARCH" = arm64 ]; then limits=(--cpus=2 --memory=10g --memory-swap=10g); fi
           backup="$RUNNER_TEMP/orqevia-qualification-backup.tar"
           altered="$RUNNER_TEMP/orqevia-qualification-altered.tar"
           trap 'rm -f "$backup" "$altered"' EXIT
@@ -102,7 +126,7 @@ jobs:
           docker volume create orqevia-qualification-restored-data
           docker run --rm -i --network none --mount type=volume,source=orqevia-qualification-restored-data,target=/data --entrypoint sh orqevia:offhost -c 'test -z "$(ls -A /data)" && tar -C /data -xf -' < "$backup"
           docker rm orqevia-qualification
-          docker run -d --name orqevia-qualification-restored --network none --mount type=volume,source=orqevia-qualification-restored-data,target=/data --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly" -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0 -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 orqevia:offhost
+          docker run -d "${limits[@]}" --name orqevia-qualification-restored --network none --mount type=volume,source=orqevia-qualification-restored-data,target=/data --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly" -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0 -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 orqevia:offhost
           test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' orqevia-qualification-restored)" = none
           docker exec -i orqevia-qualification-restored python - <<'PY'
           import json, socket, time, urllib.request
@@ -124,7 +148,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: offhost-runtime-evidence
+          name: offhost-runtime-evidence-${{ matrix.architecture }}
           path: evidence/
           retention-days: 14
       - name: Remove only disposable test resources
