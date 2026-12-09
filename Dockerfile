@@ -1,5 +1,11 @@
 FROM python:3.12-slim
 
+# Refresh installed Debian packages from the image's configured signed repositories.
+# The independent package advisory gate still decides acceptance after the build.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
