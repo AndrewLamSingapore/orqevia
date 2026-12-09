@@ -3,6 +3,7 @@
 Only a single trusted local process boundary and SQLite filesystem are in scope.
 No remote calls, quota consumption, credential handling or deployment authority.
 """
+
 from contextlib import closing, contextmanager
 import hashlib
 import re
@@ -72,9 +73,7 @@ def reserve(path, inventory, observed, candidates, *, now, max_age=900):
     An uncertain active reservation never expires automatically.
     """
     with _transaction(path) as db:
-        active = db.execute(
-            "SELECT reservation_id FROM release_review WHERE status='ACTIVE'"
-        ).fetchone()
+        active = db.execute("SELECT reservation_id FROM release_review WHERE status='ACTIVE'").fetchone()
         if active is not None:
             return _result("HOLD_ACTIVE_REVIEW")
         # Remove previously reviewed artifacts from selection only after
@@ -139,12 +138,7 @@ def snapshot(path):
     """Return local review metadata, never secrets or authorization."""
     with _transaction(path) as db:
         db.row_factory = sqlite3.Row
-        return [
-            dict(row)
-            for row in db.execute(
-                "SELECT * FROM release_review ORDER BY created_at,reservation_id"
-            )
-        ]
+        return [dict(row) for row in db.execute("SELECT * FROM release_review ORDER BY created_at,reservation_id")]
 
 
 def resolution_digest(data):

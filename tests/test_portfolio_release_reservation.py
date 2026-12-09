@@ -1,4 +1,5 @@
 """PRI-004 synthetic local journal tests; no publication or provider access."""
+
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -7,7 +8,11 @@ import tempfile
 import unittest
 
 from scripts.portfolio_release_reservation import (
-    close_review, initialize, reserve, resolution_digest, snapshot,
+    close_review,
+    initialize,
+    reserve,
+    resolution_digest,
+    snapshot,
 )
 
 
@@ -30,40 +35,44 @@ class TestPortfolioReleaseReservation(unittest.TestCase):
             "deployed_artifact_sha256": "c" * 64,
             "observed_at": stamp,
             "required_checks": ["CI"],
-            "checks": {"CI": {
-                "source_sha": "a" * 40,
-                "conclusion": "success",
-                "observed_at": stamp,
-            }},
+            "checks": {
+                "CI": {
+                    "source_sha": "a" * 40,
+                    "conclusion": "success",
+                    "observed_at": stamp,
+                }
+            },
             "quota": {
-                "target": name, "remaining": 1, "incremental_cost_minor": 0,
-                "restricted": False, "observed_at": stamp,
+                "target": name,
+                "remaining": 1,
+                "incremental_cost_minor": 0,
+                "restricted": False,
+                "observed_at": stamp,
             },
         }
         for key in ("review", "build", "security", "functional", "public_claims"):
             row[key] = {
-                "source_sha": "a" * 40, "result": "pass",
-                "evidence_sha256": "d" * 64, "observed_at": stamp,
+                "source_sha": "a" * 40,
+                "result": "pass",
+                "evidence_sha256": "d" * 64,
+                "observed_at": stamp,
             }
         return row
 
     def admit(self, rows, now=None):
-        return reserve(
-            self.path, self.inventory, self.inventory, rows, now=now or self.now
-        )
+        return reserve(self.path, self.inventory, self.inventory, rows, now=now or self.now)
 
     def close(self, identifier):
         return close_review(
-            self.path, identifier,
+            self.path,
+            identifier,
             resolution_sha256=resolution_digest(b"synthetic review closed"),
             now=self.now,
         )
 
     def test_concurrent_reservations_are_serialized(self):
         with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(
-                lambda name: self.admit([self.candidate(name)]), ["a", "b"]
-            ))
+            results = list(pool.map(lambda name: self.admit([self.candidate(name)]), ["a", "b"]))
         self.assertCountEqual(
             [x["decision"] for x in results],
             ["REVIEW_RESERVED", "HOLD_ACTIVE_REVIEW"],
