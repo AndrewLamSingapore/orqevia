@@ -11,10 +11,10 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from app import gateway_qualification, integration_auth, integration_records
+from app import gateway_qualification, integration_auth, integration_records, observability
 from app.openai_deepseek_providers import DeepSeekChatProvider
 
 
@@ -239,3 +239,78 @@ class GatewayQualificationTests(unittest.TestCase):
         self.assertEqual(self.client.get(receipt_path, headers=self.headers).json(), {"record": first["record"]})
         replay = self.client.post(path, json=body, headers=self.headers)
         self.assertEqual(replay.json(), {"record": first["record"], "replay": True})
+
+    def test_gateway_observability_privacy_and_recovery_signals(self):
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+        for key, expected in observability.PRIVACY_FASTAPI_TELEMETRY.items():
+            self.assertEqual(gateway_qualification.app._telemetry[key], expected)
+
+        exporter = InMemorySpanExporter()
+        traces = TracerProvider()
+        traces.add_span_processor(SimpleSpanProcessor(exporter))
+        reader = InMemoryMetricReader()
+        metrics = MeterProvider(metric_readers=[reader])
+        self.addCleanup(traces.shutdown)
+        self.addCleanup(metrics.shutdown)
+        app = FastAPI(telemetry=observability.PRIVACY_FASTAPI_TELEMETRY)
+        app.exception_handlers.update(gateway_qualification.app.exception_handlers)
+        app.include_router(gateway_qualification.app.router)
+        app.add_middleware(
+            observability.ObservabilityMiddleware,
+            tracer_instance=traces.get_tracer("gateway-fixture"),
+            meter_instance=metrics.get_meter("gateway-fixture"),
+        )
+        marker = "private-gateway-sentinel-never-export"
+        request_id = str(uuid4())
+        path = "/v1/qualification/calculations"
+        body = {"quantity": 800, "units_per_batch": 70, "request_id": request_id}
+        params = {"private": marker}
+        with TestClient(app) as client:
+            self.assertEqual(client.post(path, json=body, params=params).status_code, 401)
+            self.assertEqual(
+                client.post(path, json={**body, "private": marker}, headers=self.headers, params=params).status_code,
+                422,
+            )
+            with patch.dict(os.environ, {"ORQEVIA_INTEGRATION_QUOTA_MODE": "off"}):
+                self.assertEqual(client.post(path, json=body, headers=self.headers, params=params).status_code, 503)
+            self.quota.side_effect = HTTPException(429, "integration quota exceeded")
+            self.assertEqual(client.post(path, json=body, headers=self.headers, params=params).status_code, 429)
+            self.quota.side_effect = lambda principal: principal
+            created = client.post(path, json=body, headers=self.headers, params=params)
+            self.assertEqual(created.status_code, 200)
+            recovered = client.get(path + "/" + request_id, headers=self.headers, params=params)
+            self.assertEqual(recovered.status_code, 200)
+            self.assertEqual(recovered.json()["record"], created.json()["record"])
+            self.assertEqual(client.request("PRIVATE-METHOD", path, params=params).status_code, 405)
+
+        spans = exporter.get_finished_spans()
+        expected_codes = {200, 401, 405, 422, 429, 503}
+        self.assertEqual(len(spans), 7)
+        self.assertEqual({item.attributes["http.response.status_code"] for item in spans}, expected_codes)
+        self.assertEqual({item.attributes["route_class"] for item in spans}, {"qualification_gateway"})
+        self.assertEqual({item.attributes["http.method"] for item in spans}, {"GET", "POST", "OTHER"})
+        for item in spans:
+            self.assertFalse(item.events)
+            for secret in (marker, self.token, request_id, "PRIVATE-METHOD"):
+                self.assertNotIn(secret, item.to_json())
+        data = reader.get_metrics_data()
+        self.assertIsNotNone(data)
+        for secret in (marker, self.token, request_id, "PRIVATE-METHOD"):
+            self.assertNotIn(secret, data.to_json())
+        by_name = {
+            metric.name: metric.data.data_points
+            for resource in data.resource_metrics
+            for scope in resource.scope_metrics
+            for metric in scope.metrics
+        }
+        for name in ("orqevia.http.server.requests", "orqevia.http.server.duration"):
+            self.assertEqual(
+                {point.attributes["http.response.status_code"] for point in by_name[name]},
+                expected_codes,
+            )
+        print("GATEWAY_OBSERVABILITY: bounded route/status metrics and private-data exclusion PASS")
