@@ -57,6 +57,7 @@ class GatewayQualificationTests(unittest.TestCase):
                 os.environ,
                 {
                     "ORQEVIA_GATEWAY_MODE": "qualification",
+                    "ORQEVIA_OPEN_ACCESS": "0",
                     "ORQEVIA_INTEGRATION_AUTH_MODE": "scoped-file",
                     "ORQEVIA_INTEGRATION_TOKEN": "",
                     "ORQEVIA_INTEGRATION_CLIENTS_JSON": "",
@@ -106,6 +107,37 @@ class GatewayQualificationTests(unittest.TestCase):
             self.assertEqual(response.status_code, 429)
             self.assertEqual(response.headers["Retry-After"], "60")
             execution.assert_not_called()
+
+    def test_owner_open_access_mode_blocks_all_gateway_operations(self):
+        request_id = str(uuid4())
+        calculation = {"quantity": 800, "units_per_batch": 70}
+        plan = {"provider_id": "fixture", "allow_cloud": True, "data_classification": "CLOUD_PERMITTED"}
+        requests = (
+            ("POST", "/v1/qualification/calculate", calculation),
+            ("POST", "/v1/qualification/calculations", {**calculation, "request_id": request_id}),
+            ("GET", "/v1/qualification/calculations/" + request_id, None),
+            ("POST", "/v1/qualification/provider-plan", plan),
+            ("POST", "/v1/qualification/provider-reserve", {**plan, "request_id": request_id}),
+        )
+        with (
+            patch.object(gateway_qualification, "record_store") as store,
+            patch.object(gateway_qualification, "execute") as execution,
+            patch.object(gateway_qualification, "load_catalog") as catalog,
+            patch.object(gateway_qualification, "reserve_budget") as reserve,
+            patch.object(gateway_qualification, "record_calculation") as record,
+            patch.object(gateway_qualification, "read_calculation") as read,
+        ):
+            for value in ("1", "true", "yes", "on", " TRUE "):
+                with patch.dict(os.environ, {"ORQEVIA_OPEN_ACCESS": value}):
+                    for method, path, body in requests:
+                        with self.subTest(value=value, method=method, path=path):
+                            response = self.client.request(method, path, json=body, headers=self.headers)
+                            self.assertEqual(response.status_code, 503)
+                            self.assertEqual(response.json(), {"detail": "gateway qualification unavailable"})
+            for operation in (store, self.quota, execution, catalog, reserve, record, read):
+                operation.assert_not_called()
+        response = self.client.post("/v1/qualification/calculate", json=calculation, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
 
     def test_provider_plan_uses_real_policy_and_budget_no_dispatch(self):
         entry = {
