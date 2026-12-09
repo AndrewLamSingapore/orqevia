@@ -55,6 +55,8 @@ jobs:
               assert int(status["CapEff"].strip(),16)==int(status["CapBnd"].strip(),16)==0
               assert status["NoNewPrivs"].strip()=="1"
           assert {n for _,n in socket.if_nameindex()}=={"lo"}
+          assert os.statvfs("/").f_flag & os.ST_RDONLY, "root filesystem must be read-only"
+          assert not (os.statvfs("/data").f_flag & os.ST_RDONLY), "disposable state must be writable"
           policy=QueuePolicy.from_env()
           assert policy.max_job_cost_usd==policy.daily_cost_ceiling_usd==0
           queue=JobQueue("/data/worker-test.db",policy)
