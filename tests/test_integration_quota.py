@@ -1,7 +1,7 @@
 """Real PostgreSQL admission through the existing integration routers in CI."""
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 import hashlib
 import json
 import os
@@ -184,7 +184,7 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
         import psycopg
         from psycopg import sql
 
-        from app import gateway_qualification, integration_auth, integration_records
+        from app import gateway_qualification, gateway_receipts, integration_auth, integration_quota, integration_records
         from app.openai_deepseek_providers import DeepSeekChatProvider
 
         def admin():
@@ -533,6 +533,61 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
                             )
                         )
 
+                    # Instrument the existing functions only in the disposable
+                    # fixture. No caching, shortcuts, or payload/identity logging.
+                    # The fourth phase uses the remaining four admissions per
+                    # synthetic identity under the unchanged hourly cap.
+                    stage_targets = (
+                        ("auth_file_read", integration_auth, "_read_client_file"),
+                        ("auth_parse_validate", integration_auth, "_configured_clients"),
+                        ("tenant_store_resolution", gateway_qualification, "record_store"),
+                        ("postgres_quota_admission", integration_quota, "_admit"),
+                        ("receipt_read_inclusive", gateway_qualification, "read_calculation"),
+                        ("receipt_validation_nested", gateway_receipts, "_validate"),
+                    )
+                    stage_samples = {name: [] for name, _, _ in stage_targets}
+                    sample_lock = threading.Lock()
+
+                    def measure(name, operation):
+                        def timed(*args, **kwargs):
+                            started = time.perf_counter_ns()
+                            try:
+                                return operation(*args, **kwargs)
+                            finally:
+                                elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
+                                with sample_lock:
+                                    stage_samples[name].append(elapsed_ms)
+
+                        return timed
+
+                    with ExitStack() as stack:
+                        for name, module, attribute in stage_targets:
+                            original_operation = getattr(module, attribute)
+                            stack.enter_context(patch.object(module, attribute, measure(name, original_operation)))
+                        profile_gate = asyncio.Semaphore(4)
+                        profiled = await asyncio.gather(*(load_read(i, profile_gate) for i in range(48)))
+                    self.assertEqual(len(profiled), 48)
+                    if tls:
+                        self.assertEqual({instance for _, instance in profiled}, {"18081", "18082"})
+                    for name, values in stage_samples.items():
+                        self.assertEqual(len(values), 48, name)
+                        self.assertTrue(all(value >= 0 for value in values))
+                        values.sort()
+                        print(
+                            "GATEWAY_READ_STAGE: "
+                            + json.dumps(
+                                {
+                                    "scope": "instrumented disposable fixture; overlapping stage times",
+                                    "stage": name,
+                                    "samples": len(values),
+                                    "p50_ms": round(values[23], 3),
+                                    "p95_ms": round(values[45], 3),
+                                    "max_ms": round(values[-1], 3),
+                                },
+                                sort_keys=True,
+                            )
+                        )
+
         with admin() as connection:
             counts = dict(
                 connection.execute(
@@ -543,12 +598,12 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
             quota_count = connection.execute("SELECT sum(admitted) FROM orqevia_integration_quota.counter").fetchone()[
                 0
             ]
-            self.assertEqual(quota_count, 184)
+            self.assertEqual(quota_count, 232)
             admissions = dict(
                 connection.execute(
                     "SELECT client_id, sum(admitted) FROM orqevia_integration_quota.counter GROUP BY client_id"
                 ).fetchall()
             )
             for identity in identities[4:]:
-                self.assertEqual(admissions[identity], 12)
+                self.assertEqual(admissions[identity], 16)
         print("GATEWAY_NETWORK: TLS, scoped identity, shared tenant budget, quota, evidence and isolation PASS")
