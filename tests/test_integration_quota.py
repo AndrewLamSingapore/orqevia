@@ -270,7 +270,12 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
         }
 
         def application():
-            app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+            app = FastAPI(
+                docs_url=None,
+                redoc_url=None,
+                openapi_url=None,
+                middleware=list(gateway_qualification.app.user_middleware),
+            )
             app.exception_handlers.update(gateway_qualification.app.exception_handlers)
             app.include_router(gateway_qualification.app.router)
             return app
@@ -372,6 +377,20 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
                     receipt_id = str(uuid4())
                     receipt_body = {"request_id": receipt_id, "quantity": 800, "units_per_batch": 70}
                     read_path = receipt_path + "/" + receipt_id
+                    oversized = json.dumps({**receipt_body, "padding": "x" * 8192}).encode()
+
+                    async def chunks():
+                        yield oversized[:4096]
+                        yield oversized[4096:]
+
+                    for content in (oversized, chunks()):
+                        rejected = await one.post(
+                            receipt_path,
+                            content=content,
+                            headers={**headers(0), "Content-Type": "application/json"},
+                        )
+                        self.assertEqual(rejected.status_code, 413, rejected.text)
+                        self.assertEqual(rejected.json(), {"detail": "gateway request too large"})
                     self.assertEqual((await one.post(receipt_path, json=receipt_body)).status_code, 401)
                     self.assertEqual((await two.get(read_path, headers=headers(3))).status_code, 403)
                     created = await one.post(receipt_path, json=receipt_body, headers=headers(0))
