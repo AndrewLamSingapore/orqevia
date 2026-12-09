@@ -1,5 +1,6 @@
 """Independent gateway boundary: no owner routes, no live model calls."""
 
+import asyncio
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
@@ -112,6 +114,37 @@ class GatewayQualificationTests(unittest.TestCase):
         result = self.client.post(path, json=body, headers=self.headers)
         self.assertEqual(result.status_code, 200, result.text)
         self.assertFalse(result.json()["replay"])
+
+    def test_body_read_deadline_and_exact_size_boundary(self):
+        path = "/v1/qualification/calculations"
+        body = {"quantity": 800, "units_per_batch": 70, "request_id": str(uuid4())}
+        encoded = json.dumps(body).encode()
+        headers = {**self.headers, "Content-Type": "application/json"}
+
+        async def slow_body():
+            yield encoded[:10]
+            await asyncio.sleep(1)
+            yield encoded[10:]
+
+        async def exercise():
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=gateway_qualification.app), base_url="http://fixture"
+            ) as client:
+                with patch.object(gateway_qualification, "_BODY_TIMEOUT_SECONDS", 0.05):
+                    response = await client.post(path, content=slow_body(), headers=headers)
+                self.assertEqual(response.status_code, 408, response.text)
+                self.assertEqual(response.json(), {"detail": "gateway request timeout"})
+
+        with patch.object(gateway_qualification, "record_calculation") as record:
+            asyncio.run(exercise())
+            record.assert_not_called()
+            self.quota.assert_not_called()
+        # JSON whitespace is valid; the exact raw byte limit remains admissible.
+        padded = encoded.ljust(8192, b" ")
+        response = self.client.post(path, content=padded, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["replay"])
+        self.quota.assert_called_once()
 
     def test_no_quota_or_invalid_mode_fails_closed(self):
         path = "/v1/qualification/calculate"
@@ -307,7 +340,10 @@ class GatewayQualificationTests(unittest.TestCase):
         metrics = MeterProvider(metric_readers=[reader])
         self.addCleanup(traces.shutdown)
         self.addCleanup(metrics.shutdown)
-        app = FastAPI(telemetry=observability.PRIVACY_FASTAPI_TELEMETRY)
+        app = FastAPI(
+            telemetry=observability.PRIVACY_FASTAPI_TELEMETRY,
+            middleware=list(gateway_qualification.app.user_middleware),
+        )
         app.exception_handlers.update(gateway_qualification.app.exception_handlers)
         app.include_router(gateway_qualification.app.router)
         app.add_middleware(

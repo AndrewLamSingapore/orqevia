@@ -270,7 +270,12 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
         }
 
         def application():
-            app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+            app = FastAPI(
+                docs_url=None,
+                redoc_url=None,
+                openapi_url=None,
+                middleware=list(gateway_qualification.app.user_middleware),
+            )
             app.exception_handlers.update(gateway_qualification.app.exception_handlers)
             app.include_router(gateway_qualification.app.router)
             return app
