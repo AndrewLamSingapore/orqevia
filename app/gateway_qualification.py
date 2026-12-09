@@ -19,13 +19,20 @@ from app.integration_auth import IntegrationPrincipal, require_integration_token
 from app.integration_quota import enforce_quota
 from app.integration_records import TenantStore, record_store
 from app.local_inference_policy import china_cloud, china_job_allowed, local_only
+from app.observability import PRIVACY_FASTAPI_TELEMETRY
 from app.provider_runtime import ProviderFailure
 from app.reasoning_budgets import select_budget, verify_reserved_cost
 from app.tier_router import classify_for_cloud
 from scripts.public_execution_lab import execute
 
 
-app = FastAPI(title="ORQEVIA independent gateway qualification", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    title="ORQEVIA independent gateway qualification",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    telemetry=PRIVACY_FASTAPI_TELEMETRY,
+)
 _PROMPT = "Reply exactly: ORQEVIA synthetic qualification."
 _MAX_COST = Decimal("0.01")
 
