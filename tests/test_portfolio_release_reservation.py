@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 
@@ -88,7 +89,10 @@ class TestPortfolioReleaseReservation(unittest.TestCase):
         )
         next_result = self.admit([self.candidate("a"), self.candidate("b")])
         self.assertEqual(next_result["decision"], "REVIEW_RESERVED")
-        self.assertEqual(snapshot(self.path)[-1]["status"] in ("ACTIVE", "CLOSED"), True)
+        active = [row for row in snapshot(self.path) if row["status"] == "ACTIVE"]
+        self.assertEqual(len(active), 1)
+        self.assertEqual(active[0]["repository"], "owner/b")
+        self.assertEqual(active[0]["reservation_id"], next_result["reservation_id"])
 
     def test_close_requires_exact_active_id(self):
         result = self.admit([self.candidate("a")])
@@ -118,7 +122,7 @@ class TestPortfolioReleaseReservation(unittest.TestCase):
 
     def test_missing_database_fails_without_recreation(self):
         self.path.unlink()
-        with self.assertRaises(Exception):
+        with self.assertRaises(sqlite3.OperationalError):
             self.admit([self.candidate("a")])
         self.assertFalse(self.path.exists())
 
