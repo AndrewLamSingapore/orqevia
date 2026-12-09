@@ -414,6 +414,54 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(recovered.status_code, 200)
                     self.assertEqual(recovered.json()["record"], original)
                     print("GATEWAY_RECEIPT_NETWORK: TLS, replay, tenant isolation and listener restart PASS")
+                    # Measure the existing authenticated read path, not model
+                    # execution or production capacity. Stay within each
+                    # fixture client's real hourly admission limit.
+                    gate = asyncio.Semaphore(4)
+                    expected_records = [original, original, separate.json()["record"]]
+
+                    async def timed_read(index):
+                        identity = index % 3
+                        async with gate:
+                            started = time.perf_counter()
+                            response = await (one if index % 2 else two).get(
+                                read_path, headers=headers(identity)
+                            )
+                            elapsed_ms = (time.perf_counter() - started) * 1000
+                        self.assertEqual(response.status_code, 200, response.text)
+                        self.assertEqual(response.json()["record"], expected_records[identity])
+                        return elapsed_ms, response.headers.get("X-Fixture-Instance")
+
+                    started = time.perf_counter()
+                    measurements = await asyncio.gather(*(timed_read(i) for i in range(24)))
+                    duration = time.perf_counter() - started
+                    latencies = sorted(value for value, _ in measurements)
+                    tls = os.environ.get("ORQEVIA_INTEGRATION_QUOTA_TLS_CI") == "1"
+                    if tls:
+                        self.assertEqual({instance for _, instance in measurements}, {"18081", "18082"})
+                    self.assertTrue(duration > 0 and all(value >= 0 for value in latencies))
+
+                    def percentile(percent):
+                        return latencies[(len(latencies) * percent + 99) // 100 - 1]
+
+                    print(
+                        "GATEWAY_READ_BASELINE: "
+                        + json.dumps(
+                            {
+                                "scope": "disposable synthetic receipt reads; not production or model latency",
+                                "transport": "loopback TLS" if tls else "in-process ASGI",
+                                "samples": len(latencies),
+                                "concurrency_limit": 4,
+                                "successes": len(measurements),
+                                "p50_ms": round(percentile(50), 3),
+                                "p95_ms": round(percentile(95), 3),
+                                "max_ms": round(latencies[-1], 3),
+                                "requests_per_second": round(len(latencies) / duration, 3),
+                            },
+                            sort_keys=True,
+                        )
+                    )
+
         with admin() as connection:
             counts = dict(
                 connection.execute(
@@ -424,5 +472,5 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
             quota_count = connection.execute("SELECT sum(admitted) FROM orqevia_integration_quota.counter").fetchone()[
                 0
             ]
-            self.assertEqual(quota_count, 16)
+            self.assertEqual(quota_count, 40)
         print("GATEWAY_NETWORK: TLS, scoped identity, shared tenant budget, quota, evidence and isolation PASS")
