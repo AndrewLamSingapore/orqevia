@@ -1,0 +1,35 @@
+name: CN-003 enterprise identity qualification
+on:
+  pull_request:
+    paths:
+      - 'qualification/cn003/**'
+      - 'scripts/cn001_maxwell_reference.py'
+      - 'app/evidence_product.py'
+      - '.github/workflows/cn003-identity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/maxwell-operations-toolkit
+          ref: 37363050ad74db0e2b6929efc45291bfb04bb084
+          path: .cn003-maxwell
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Verify pinned dependency and identity boundary
+        env:
+          PYTHONPATH: .cn003-maxwell
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          test "$(git -C .cn003-maxwell rev-parse HEAD)" = 37363050ad74db0e2b6929efc45291bfb04bb084
+          python -m unittest discover -s qualification/cn003 -v
