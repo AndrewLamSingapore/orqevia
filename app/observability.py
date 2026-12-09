@@ -264,6 +264,8 @@ def trace_headers(headers: Mapping[str, str] | None = None) -> dict[str, str]:
 
 
 def _route_class(path: str) -> str:
+    if path == "/v1/qualification" or path.startswith("/v1/qualification/"):
+        return "qualification_gateway"
     if path == "/health":
         return "health"
     if path.startswith("/pwa/"):
@@ -295,8 +297,11 @@ class ObservabilityMiddleware:
         parent = propagate.extract(carrier)
         path = str(scope.get("path", ""))
         route_class = _route_class(path)
+        method = scope.get("method")
+        if method not in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "TRACE"):
+            method = "OTHER"
         attributes = {
-            "http.method": str(scope.get("method", ""))[:16],
+            "http.method": method,
             "route_class": route_class,
         }
         started = time.perf_counter()
