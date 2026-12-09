@@ -1,5 +1,7 @@
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import uuid
@@ -453,11 +455,16 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
     spec = _inventory_spec()
     candidate = tmp_path / "candidate"
     materialize(generate_inventory_project(spec), str(candidate))
+    source_hashes = {
+        file.relative_to(candidate): hashlib.sha256(file.read_bytes()).hexdigest()
+        for file in candidate.rglob("*")
+        if file.is_file()
+    }
     data = tmp_path / "inventory.json"
 
     def invoke(*args, ok=True):
         run = subprocess.run(
-            [sys.executable, "-I", "-B", str(candidate / "inventory.py"),
+            [sys.executable, "-I", "-S", "-B", str(candidate / "inventory.py"),
              "--data", str(data), *args],
             cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=10,
         )
@@ -490,12 +497,36 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
     lock.unlink()
     invoke("remove", second["id"], "--confirm")
     assert invoke("list") == [exported["records"][0]]
+    snapshot = data.read_bytes()
     malformed = {**exported, "records": [dict(first, quantity=True)]}
     data.write_text(json.dumps(malformed), encoding="utf-8")
     original = data.read_bytes()
     invoke("add", "Refuse corrupt state", "1", "1", ok=False)
     assert data.read_bytes() == original
     assert not lock.exists()
+
+    # Operator-controlled recovery from an exact known-good synthetic snapshot.
+    data.write_bytes(snapshot)
+    expected = {"items": 1, "units_on_hand": 12, "low_stock": 0}
+    assert invoke("metrics") == expected
+    assert data.read_bytes() == snapshot
+
+    # Relocate the same generated source and recovered records without ORQEVIA.
+    original_candidate, original_data = candidate, data
+    candidate = tmp_path / "relocated" / "candidate"
+    shutil.copytree(original_candidate, candidate)
+    data = candidate.parent / "restored.json"
+    data.write_bytes(snapshot)
+    assert invoke("metrics") == expected
+    assert invoke("list") == [exported["records"][0]]
+    assert invoke("export") == json.loads(snapshot)
+    assert data.read_bytes() == original_data.read_bytes() == snapshot
+    for root in (original_candidate, candidate):
+        assert {
+            file.relative_to(root): hashlib.sha256(file.read_bytes()).hexdigest()
+            for file in root.rglob("*")
+            if file.is_file()
+        } == source_hashes
 
 
 @pytest.mark.skipif(
