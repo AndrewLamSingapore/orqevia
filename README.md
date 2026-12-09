@@ -218,3 +218,8 @@ Sky Tablet's Project Genesis and Authority Engine's updated cinematic journey ha
 ## Independent portable evidence laboratory
 
 [Build and verify the standalone Python evidence laboratory](docs/PORTABLE-EXECUTION-LAB.md). The original SDK and disposable calculation can be packaged together without the private runtime. Qualification and machine installation are separate.
+
+
+## Technical interview and independent reproduction
+
+[Technical assessment, reproduction exercise and reviewer criteria](TECHNICAL_ASSESSMENT.md). Independent execution and interview results are not yet certified.
