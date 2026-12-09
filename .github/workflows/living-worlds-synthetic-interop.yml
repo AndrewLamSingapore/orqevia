@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/living-worlds
-          ref: aaf25c87c81ae0b135aa0afdf089f037e53bef7b
+          ref: 09bc5817466e5ea686f722c39a243939a40b11a1
           persist-credentials: false
           path: living-worlds
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1

@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/sky-tablet
-          ref: 0282dd1166621aef59b505a3a533113fdebd0758
+          ref: 77391d290e9d0b5f1391a483af91bbe43ffd539c
           persist-credentials: false
           path: genesis
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1

@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/the-portal
-          ref: 192be83268dc72d6f686e3570e3d400fc2df0ec8
+          ref: 2028d3ecdd9e88bdf2d980618328f57d37de0bc0
           persist-credentials: false
           path: portal
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
