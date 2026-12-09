@@ -1,0 +1,112 @@
+name: Restricted worker admission qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/worker-admission-qualification.yml'
+      - 'app/job_queue.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build source and initialize disposable state
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git rev-parse HEAD > evidence/source.txt
+          docker build --build-arg ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)" -t orqevia:worker-test .
+          docker image inspect orqevia:worker-test --format '{{.Id}} {{.Architecture}}' >> evidence/source.txt
+          test "$(docker image inspect orqevia:worker-test --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+          docker volume create orqevia-worker-test
+          docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-worker-test,target=/data --entrypoint chown orqevia:worker-test 10001:10001 /data
+      - name: Verify worker admission, zero budget and durable results
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_worker() {
+            docker run --rm -i --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --mount type=volume,source=orqevia-worker-test,target=/data \
+              -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_OTEL_ENABLED=0 \
+              -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 \
+              --entrypoint python orqevia:worker-test -
+          }
+          run_worker <<'PY' | tee evidence/worker.json
+          import hashlib, json, os, socket, time
+          from pathlib import Path
+          from app.job_queue import JobQueue, Provider, QueuePolicy, WorkerPool
+          assert os.getuid()==10001 and os.getgid()==10001
+          for proc in ("self","1"):
+              with open("/proc/"+proc+"/status") as f:
+                  status=dict(line.rstrip().split(":",1) for line in f if ":" in line)
+              assert int(status["CapEff"].strip(),16)==int(status["CapBnd"].strip(),16)==0
+              assert status["NoNewPrivs"].strip()=="1"
+          assert {n for _,n in socket.if_nameindex()}=={"lo"}
+          policy=QueuePolicy.from_env()
+          assert policy.max_job_cost_usd==policy.daily_cost_ceiling_usd==0
+          queue=JobQueue("/data/worker-test.db",policy)
+          local=Provider("fixture-local","local","fixture-local-model",32768,0,1)
+          cloud=Provider("fixture-cloud","cloud","fixture-cloud-model",0,0,1)
+          denied=queue.submit(agent="a02",prompt="synthetic cloud fixture",model=cloud.model,allow_cloud=True,data_classification="CLOUD_PERMITTED",preferred_provider=cloud.name,max_retries=2)
+          allowed=queue.submit(agent="a17",prompt="synthetic local fixture",model=local.model,allow_cloud=False)
+          calls=[]
+          def execute(job,provider):
+              calls.append((job["id"],provider.kind))
+              assert provider.kind=="local"
+              return {"result":hashlib.sha256(job["prompt"].encode()).hexdigest(),"actual_cost_usd":0}
+          pool=WorkerPool(queue,[cloud,local],execute)
+          pool.start()
+          try:
+              for _ in range(200):
+                  if queue.get(allowed["id"])["status"]=="completed" and queue.get(denied["id"])["status"]=="budget_blocked":
+                      break
+                  time.sleep(.1)
+              else:
+                  raise AssertionError("worker fixture did not reach expected terminal states")
+          finally:
+              threads=list(pool.threads)
+              pool.stop()
+              assert all(not t.is_alive() for t in threads)
+          good=queue.get(allowed["id"]); bad=queue.get(denied["id"])
+          assert calls==[(allowed["id"],"local")]
+          assert good["attempts"]==1 and good["actual_cost_usd"]==0
+          assert bad["attempts"]==0 and bad["provider"] is None
+          receipt={"allowed":good["id"],"denied":bad["id"],"result":good["result"],"fixture_calls":1,"cloud_calls":0}
+          Path("/data/receipt.json").write_text(json.dumps(receipt))
+          print(json.dumps(receipt))
+          PY
+          run_worker <<'PY' | tee evidence/restart.txt
+          import json
+          from pathlib import Path
+          from app.job_queue import JobQueue, QueuePolicy
+          receipt=json.loads(Path("/data/receipt.json").read_text())
+          queue=JobQueue("/data/worker-test.db",QueuePolicy.from_env())
+          local=queue.get(receipt["allowed"]); cloud=queue.get(receipt["denied"])
+          assert local["status"]=="completed" and local["result"]==receipt["result"] and local["attempts"]==1
+          assert cloud["status"]=="budget_blocked" and cloud["attempts"]==0
+          assert not queue.list(status="running") and not queue.list(status="queued")
+          print("PASS: exact terminal records persisted across restricted container recreation")
+          PY
+      - name: Preserve scoped evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: restricted-worker-evidence-${{ matrix.arch }}
+          path: evidence/
+          retention-days: 14
+      - name: Remove disposable test state
+        if: always()
+        run: docker volume rm orqevia-worker-test 2>/dev/null || true
