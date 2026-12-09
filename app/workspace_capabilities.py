@@ -25,11 +25,19 @@ def ideas(root,value=None):
 
 def scaffold(value):
     from .scaffolding import ScaffoldingEngine
-    if not isinstance(value,dict) or set(value)-{'kind','name','description'} or value.get('kind') not in {'project','verification'}:raise ValueError('Supported generators: project and verification')
-    name=value.get('name');description=value.get('description','')
-    if not isinstance(name,str) or not 1<=len(name)<=100 or not isinstance(description,str) or len(description)>2000:raise ValueError('A bounded project name and description are required')
-    engine=ScaffoldingEngine()
-    result=engine.project({'name':name,'description':description}) if value['kind']=='project' else engine.verification({'target_name':name})
+    if not isinstance(value, dict):
+        raise ValueError('A bounded scaffold request is required')
+    engine = ScaffoldingEngine()
+    if value.get('kind') == 'inventory_project':
+        if set(value) != {'kind', 'spec'}:
+            raise ValueError('Inventory construction accepts a declarative spec only')
+        result = engine.inventory_project(value['spec'])
+    else:
+        if set(value)-{'kind','name','description'} or value.get('kind') not in ('project','verification'):
+            raise ValueError('Supported generators: project, verification and inventory_project')
+        name=value.get('name');description=value.get('description','')
+        if not isinstance(name,str) or not 1<=len(name)<=100 or not isinstance(description,str) or len(description)>2000:raise ValueError('A bounded project name and description are required')
+        result=engine.project({'name':name,'description':description}) if value['kind']=='project' else engine.verification({'target_name':name})
     return {'kind':result.kind,'artifact_id':result.artifact_id,'fingerprint':result.fingerprint(),
         'files':result.files,'warnings':result.warnings,'execution_performed':False,
         'disclosure':'Reviewable generated candidate. Code and placeholder test templates have not been executed or deployed.'}
