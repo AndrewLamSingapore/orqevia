@@ -1,0 +1,35 @@
+name: CN-001 synthetic reference qualification
+on:
+  pull_request:
+    paths:
+      - 'scripts/cn001_maxwell_reference.py'
+      - 'qualification/cn001/**'
+      - 'app/evidence_product.py'
+      - '.github/workflows/cn001-reference.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/maxwell-operations-toolkit
+          ref: 37363050ad74db0e2b6929efc45291bfb04bb084
+          path: .cn001-maxwell
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Verify Maxwell checkout
+        run: test "$(git -C .cn001-maxwell rev-parse HEAD)" = 37363050ad74db0e2b6929efc45291bfb04bb084
+      - name: Test actual estimator and evidence SDK (no pip install)
+        env:
+          PYTHONPATH: .cn001-maxwell
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python -m unittest discover -s qualification/cn001 -v
