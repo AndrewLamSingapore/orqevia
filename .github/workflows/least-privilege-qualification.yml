@@ -8,8 +8,16 @@ permissions:
   contents: read
 jobs:
   isolated-gateway:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -21,6 +29,7 @@ jobs:
           git rev-parse HEAD > evidence/source.txt
           docker build --build-arg ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)" -t orqevia:least-privilege .
           docker image inspect orqevia:least-privilege --format '{{.Id}} {{.Architecture}}' >> evidence/source.txt
+          test "$(docker image inspect orqevia:least-privilege --format '{{.Architecture}}')" = "${{ matrix.arch }}"
           docker volume create orqevia-lp-test
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-lp-test,target=/data --entrypoint chown orqevia:least-privilege 10001:10001 /data
       - name: Verify non-root model-free gateway and persistence
@@ -96,7 +105,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: least-privilege-candidate-evidence
+          name: least-privilege-candidate-evidence-${{ matrix.arch }}
           path: evidence/
           retention-days: 14
       - name: Remove disposable resources
