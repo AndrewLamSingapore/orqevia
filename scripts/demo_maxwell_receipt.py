@@ -9,7 +9,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-MAXWELL_REV = "50a07f7d538092b3af882f88ac42c870de801756"
+MAXWELL_REV = "9c60b839cabdd2a704a27c5a850a8a4755affe43"
 DOMAIN = "orqevia.maxwell.synthetic-receipt.v1"
 
 

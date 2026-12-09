@@ -9,7 +9,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-REVISION = "0282dd1166621aef59b505a3a533113fdebd0758"
+REVISION = "77391d290e9d0b5f1391a483af91bbe43ffd539c"
 LIMIT = (
     "Exploratory numerical comparison only; no inference of intention, lost civilisation or statistical significance."
 )

@@ -14,7 +14,7 @@ SCOPE = [
     "fixed-bench-frame-001",
     "SYNTHETIC_ONLY",
     "read-only-acquisition-integrity",
-    "b676a77e46fb28f6af559175d2edd741ef6d9a08",
+    "3031bffe5ee6f5eaf62c377a99dd7273962c932e",
 ]
 
 

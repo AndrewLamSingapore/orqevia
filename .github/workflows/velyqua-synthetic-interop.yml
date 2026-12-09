@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/velyqua
-          ref: b676a77e46fb28f6af559175d2edd741ef6d9a08
+          ref: 3031bffe5ee6f5eaf62c377a99dd7273962c932e
           persist-credentials: false
           path: velyqua
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1

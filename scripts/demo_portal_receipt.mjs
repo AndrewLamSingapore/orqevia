@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-const revision='192be83268dc72d6f686e3570e3d400fc2df0ec8';
+const revision='2028d3ecdd9e88bdf2d980618328f57d37de0bc0';
 const [checkout,output]=process.argv.slice(2);
 if(!checkout||!output)throw Error('Specify pinned Portal checkout and new output directory');
 const root=resolve(checkout);

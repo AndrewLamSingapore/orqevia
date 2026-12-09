@@ -14,11 +14,11 @@ from pathlib import Path
 from app.evidence_product import EvidenceLedger, action, validate_receipt
 
 PRODUCTS = (
-    ("maxwell", "50a07f7d538092b3af882f88ac42c870de801756", "maxwell.synthetic-workload.v1"),
-    ("velyqua", "b676a77e46fb28f6af559175d2edd741ef6d9a08", "velyqua.synthetic-acquisition.v1"),
-    ("portal", "192be83268dc72d6f686e3570e3d400fc2df0ec8", "portal-artifact-snapshot-v1"),
-    ("living-worlds", "aaf25c87c81ae0b135aa0afdf089f037e53bef7b", "living-worlds.synthetic-simulation.v1"),
-    ("genesis", "0282dd1166621aef59b505a3a533113fdebd0758", "genesis.synthetic-experiment.v1"),
+    ("maxwell", "9c60b839cabdd2a704a27c5a850a8a4755affe43", "maxwell.synthetic-workload.v1"),
+    ("velyqua", "3031bffe5ee6f5eaf62c377a99dd7273962c932e", "velyqua.synthetic-acquisition.v1"),
+    ("portal", "2028d3ecdd9e88bdf2d980618328f57d37de0bc0", "portal-artifact-snapshot-v1"),
+    ("living-worlds", "09bc5817466e5ea686f722c39a243939a40b11a1", "living-worlds.synthetic-simulation.v1"),
+    ("genesis", "77391d290e9d0b5f1391a483af91bbe43ffd539c", "genesis.synthetic-experiment.v1"),
 )
 
 

@@ -7,7 +7,7 @@ if(!root)throw Error('Specify demonstration output directory');
 const receipt=JSON.parse(readFileSync(join(root,'receipt.json'),'utf8'));
 const payload=readFileSync(join(root,'artifact.json'));
 const demoKey=readFileSync(join(root,'demo-public-key.txt'),'ascii');
-const scope=['orqevia.genesis.synthetic-receipt.v1','fixed-scale-experiment-001','SYNTHETIC_ONLY','read-only-numerical-experiment','0282dd1166621aef59b505a3a533113fdebd0758'];
+const scope=['orqevia.genesis.synthetic-receipt.v1','fixed-scale-experiment-001','SYNTHETIC_ONLY','read-only-numerical-experiment','77391d290e9d0b5f1391a483af91bbe43ffd539c'];
 const limit='Exploratory numerical comparison only; no inference of intention, lost civilisation or statistical significance.';
 const expected=['genesis.synthetic-experiment.v1','100','200','1000',String(100*1000/1000),String(4*200*1000/1000),limit];
 const bytes=v=>Buffer.from(JSON.stringify(v),'ascii');
