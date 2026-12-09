@@ -50,3 +50,33 @@ def test_cloud_lease_expiry_does_not_replay_ambiguous_call(tmp_path):
     assert q.recover_expired()==1
     assert q.get(job['id'])['status']=='failed'
     assert q.claim('two',[PROVIDER]) is None
+
+
+
+def test_zero_global_budget_blocks_zero_priced_cloud_claims(tmp_path):
+    provider = Provider('fixture-cloud', 'cloud', 'fixture-model', 0, 0, 2)
+    for index, policy in enumerate((QueuePolicy(cloud_wait_seconds=0, max_job_cost_usd=0),
+                                    QueuePolicy(cloud_wait_seconds=0, daily_cost_ceiling_usd=0))):
+        q = JobQueue(tmp_path / f'zero-{index}.db', policy)
+        queued = submit(q)
+        assert q.claim('worker', [provider]) is None
+        assert q.get(queued['id'])['status'] == 'budget_blocked'
+        direct = submit(q)
+        assert q.claim_direct(direct['id'], [provider]) is None
+        assert q.get(direct['id'])['status'] == 'budget_blocked'
+        assert q.get(direct['id'])['attempts'] == 0
+
+
+def test_zero_daily_budget_denies_even_zero_estimate_inline_reservation(tmp_path):
+    import pytest
+    q = setup_queue(tmp_path, ceiling=0)
+    provider = Provider('fixture-cloud', 'cloud', 'fixture-model', 0, 0, 2)
+    with pytest.raises(ValueError, match='zero cloud cost ceiling'):
+        q.reserve_cloud_chain(agent='a02', requests=[{'provider': provider, 'prompt': 'fixture', 'max_cost_usd': 1}], timeout_seconds=10, binding={'parent_task_id': 'fixture'})
+
+
+def test_zero_budget_does_not_block_local_work(tmp_path):
+    q = JobQueue(tmp_path / 'local.db', QueuePolicy(max_job_cost_usd=0, daily_cost_ceiling_usd=0))
+    job = q.submit(agent='a02', prompt='fixture', model='fixture-model', allow_cloud=True)
+    provider = Provider('fixture-local', 'local', 'fixture-model', 32768, 0, 1)
+    assert q.claim('worker', [provider])['id'] == job['id']
