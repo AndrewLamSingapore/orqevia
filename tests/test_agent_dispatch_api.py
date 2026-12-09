@@ -39,6 +39,92 @@ class AgentDispatchTests(HarnessApiTests):
         identifier=accepted.json()['job']['id']
         assert compute_queue_api.queue.get(identifier)['response_format']=='strict_json'
 
+    def test_inventory_advisory_handoff_remains_local_and_nonexecuting(self):
+        """Synthetic response fixture; no live model or automatic action authority."""
+        from pathlib import Path
+        from app.artifact_factory import ArtifactFactory
+        from app.response_schema import validate_response_value
+        from app.scaffolding import ScaffoldingEngine
+        from app.structured_output import parse_json, StructuredOutputError
+        from app.workspace_capabilities import scaffold
+
+        def closed(properties):
+            return {
+                'type': 'object', 'properties': properties,
+                'required': list(properties), 'additionalProperties': False,
+            }
+
+        string = {'type': 'string', 'minLength': 1, 'maxLength': 80}
+        schema = closed({
+            'version': {'type': 'integer'},
+            'template': string, 'title': string, 'record': string,
+            'fields': {
+                'type': 'array', 'minItems': 3, 'maxItems': 3,
+                'items': closed({'id': string, 'type': string, 'label': string}),
+            },
+        })
+        request = {
+            'capability': 'responsibility.a17',
+            'objective': 'Return a declarative inventory specification for name, quantity and minimum.',
+            'task_class': 'classification', 'data_classification': 'LOCAL_ONLY',
+            'max_cost_usd': 0, 'response_format': 'strict_json', 'response_schema': schema,
+        }
+        with patch('app.scaffolding.ScaffoldingEngine.inventory_project') as compiler:
+            denied = self.client.post('/api/agents/dispatch', json=request)
+            self.assertEqual(denied.status_code, 401)
+            self.assertEqual(compute_queue_api.queue.list(), [])
+            response = self.client.post('/api/agents/dispatch', headers=self.headers, json=request)
+            self.assertEqual(response.status_code, 202, response.text)
+            compiler.assert_not_called()
+
+        dispatch = response.json()
+        job = compute_queue_api.queue.get(dispatch['job']['id'])
+        self.assertEqual(job['agent'], 'a17')
+        self.assertEqual(job['status'], 'queued')
+        self.assertEqual(job['response_format'], 'strict_json')
+        self.assertEqual(job['data_classification'], 'LOCAL_ONLY')
+        self.assertEqual(job['max_cost_usd'], 0)
+        self.assertFalse(job['allow_cloud'])
+        persisted_schema = json.loads(job['response_schema'])
+        fixture = {
+            'version': 1, 'template': 'inventory', 'title': 'Synthetic Inventory', 'record': 'Item',
+            'fields': [
+                {'id': 'name', 'type': 'text', 'label': 'Name'},
+                {'id': 'quantity', 'type': 'integer', 'label': 'Quantity'},
+                {'id': 'minimum', 'type': 'integer', 'label': 'Minimum'},
+            ],
+        }
+        parsed, normalized = parse_json(json.dumps(fixture), allow_fence_normalization=False)
+        self.assertFalse(normalized)
+        self.assertEqual(validate_response_value(parsed, persisted_schema), ())
+        self.assertTrue(validate_response_value({**parsed, 'command': 'run'}, persisted_schema))
+        with self.assertRaises(StructuredOutputError):
+            parse_json('{"version":1,"version":2}', allow_fence_normalization=False)
+
+        # Shape validation is not domain acceptance. An unsupported template
+        # fits the schema but must still be rejected by the fixed compiler.
+        wrong_template = {**parsed, 'template': 'arbitrary'}
+        self.assertEqual(validate_response_value(wrong_template, persisted_schema), ())
+        with self.assertRaises(ValueError):
+            scaffold({'kind': 'inventory_project', 'spec': wrong_template})
+
+        # Explicit test-owned handoff only; the model contribution is data.
+        result = scaffold({'kind': 'inventory_project', 'spec': parsed})
+        expected = ScaffoldingEngine().inventory_project(fixture)
+        self.assertEqual(result['fingerprint'], expected.fingerprint())
+        self.assertEqual(result['files'], expected.files)
+        self.assertFalse(result['execution_performed'])
+        factory = ArtifactFactory(Path(self.case.name) / 'synthetic-inventory-artifacts')
+        receipt = factory.create(
+            kind='json', content=expected.to_json(), task_id=dispatch['correlation_id'],
+            creator=job['agent'], provenance='Synthetic advisory fixture; no inference or execution',
+        )
+        stored, raw = factory.retrieve(receipt['artifact_id'])
+        self.assertEqual(stored['task_id'], dispatch['correlation_id'])
+        self.assertEqual(json.loads(raw)['fingerprint'], result['fingerprint'])
+        self.assertEqual(stored['validation_state'], 'STRUCTURE_VALIDATED')
+        self.assertEqual(compute_queue_api.queue.get(job['id'])['status'], 'queued')
+
     def setUp(self):
         super().setUp()
         os.environ['ORQEVIA_REGISTRY_V1_ENABLED']='1'
