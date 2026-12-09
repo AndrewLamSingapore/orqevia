@@ -79,6 +79,59 @@ jobs:
           if findings:
               raise SystemExit("Known Debian advisory matches require review")
           PY
+      - name: Reconcile OSV matches with Debian Security Tracker
+        if: ${{ always() && hashFiles('evidence/os-advisories.json') != '' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections
+          import datetime
+          import hashlib
+          import json
+          import re
+          import subprocess
+          import urllib.request
+          from pathlib import Path
+
+          report = json.loads(Path("evidence/os-advisories.json").read_text())
+          suite = {"Debian:12": "bookworm", "Debian:13": "trixie"}[report["ecosystem"]]
+          url = "https://security-tracker.debian.org/tracker/data/json"
+          with urllib.request.urlopen(url, timeout=90) as response:
+              raw = response.read()
+          tracker = json.loads(raw)
+          if not isinstance(tracker, dict) or not tracker:
+              raise SystemExit("Missing Debian tracker data")
+          rows = []
+          for item in report["matches"]:
+              advisory = item["advisory"]
+              cve = re.fullmatch(r"(?:DEBIAN-)?(CVE-\d{4}-\d+)", advisory)
+              entry = tracker.get(item["source"], {}).get(cve.group(1), {}) if cve else {}
+              release = entry.get("releases", {}).get(suite, {})
+              status = release.get("status")
+              fixed = release.get("fixed_version")
+              comparison = None
+              if status == "resolved" and isinstance(fixed, str) and fixed:
+                  if fixed == "0":
+                      comparison = "tracker_reports_not_affected"
+                  else:
+                      result = subprocess.run(["dpkg", "--compare-versions", item["version"], "ge", fixed], check=False)
+                      if result.returncode not in (0, 1):
+                          raise SystemExit("Invalid Debian package version comparison")
+                      comparison = "at_or_above_fixed_version" if result.returncode == 0 else "below_fixed_version"
+              rows.append({**item, "tracker_status": status, "fixed_version": fixed,
+                           "urgency": release.get("urgency"), "repositories": release.get("repositories"),
+                           "nodsa": release.get("nodsa"), "nodsa_reason": release.get("nodsa_reason"),
+                           "version_comparison": comparison,
+                           "disposition": "requires_review"})
+          counts = collections.Counter((r["tracker_status"] or "unmapped") for r in rows)
+          output = {"source": url, "retrieved_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    "tracker_sha256": hashlib.sha256(raw).hexdigest(), "suite": suite,
+                    "count": len(rows), "status_counts": dict(counts), "matches": rows,
+                    "scope": "Triage evidence only. All OSV matches remain blocked by the original gate."}
+          Path("evidence/debian-triage.json").write_text(json.dumps(output, indent=2) + "\n")
+          print(json.dumps({"count": len(rows), "status_counts": dict(counts)}))
+          PY
+
       - name: Preserve OS inventory and advisory findings
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
