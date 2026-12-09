@@ -654,3 +654,31 @@ def test_media_routes_require_owner_auth(monkeypatch):
     response = client.get("/media/v1/health", headers={"Authorization": "Bearer fixture-owner-token"})
     assert response.status_code == 200
     assert response.json()["provider"] == "higgsfield"
+
+
+@pytest.mark.parametrize(("ceiling", "estimate"), (("0", "0"), ("0.01", "0.02")))
+def test_direct_provider_enforces_media_ceiling_before_transport(ceiling, estimate):
+    def unexpected(request):
+        pytest.fail("provider transport must not run")
+
+    provider = HiggsfieldApiProvider(
+        settings(max_cost_usd=Decimal(ceiling)),
+        secret_resolver=lambda _: "id:secret",
+        transport=httpx.MockTransport(unexpected),
+    )
+    with pytest.raises(MediaProviderError, match="COST_LIMIT_EXCEEDED"):
+        asyncio.run(provider.submit(media_request(), MediaEstimate(Decimal(estimate))))
+
+
+def test_zero_media_budget_blocks_new_submission_before_estimate(tmp_path):
+    def unexpected(request):
+        pytest.fail("provider transport must not run")
+
+    policy = settings(max_cost_usd=Decimal("0"), database_path=str(tmp_path / "media.db"))
+    provider = HiggsfieldApiProvider(
+        policy, secret_resolver=lambda _: "id:secret", transport=httpx.MockTransport(unexpected),
+    )
+    service = HiggsfieldMediaService(policy, provider=provider, store=MediaJobStore(tmp_path / "media.db"))
+    with pytest.raises(MediaProviderError, match="COST_LIMIT_EXCEEDED"):
+        asyncio.run(service.submit(media_request(), owner_id="owner"))
+    assert service.store.get_by_idempotency("fixture-key", owner_id="owner") is None
