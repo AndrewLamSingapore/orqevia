@@ -229,14 +229,14 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
                     )
                 )
 
-        identities = [uuid4() for _ in range(4)]
+        identities = [uuid4() for _ in range(16)]
         tenants = [uuid4(), uuid4()]
         tokens = [secrets.token_urlsafe(32) for _ in identities]
         now = int(time.time())
         records = [
             {
                 "client_id": str(identity),
-                "scopes": ["gateway"] if index < 3 else ["portal"],
+                "scopes": ["portal"] if index == 3 else ["gateway"],
                 "credentials": [
                     {
                         "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
@@ -295,6 +295,7 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
             catalog = root / "catalog.json"
             catalog.write_text(json.dumps({"models": [entry, {**entry, "id": "other-fixture"}]}))
             bindings = {str(identities[i]): str(tenants[0 if i < 2 else 1]) for i in range(3)}
+            bindings.update({str(identities[i]): str(tenants[i % 2]) for i in range(4, 16)})
             with (
                 patch.object(integration_auth, "_CLIENT_FILE", str(keyfile)),
                 patch.object(integration_records, "_TENANT_ROOT", tenant_root),
@@ -481,6 +482,57 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
                         )
                     )
 
+                    # A separate cohort exercises stepped load without changing
+                    # the real per-client quota (16/hour) or earlier checks.
+                    # Each of 12 identities consumes 12 admissions across three phases.
+                    import resource
+
+                    for concurrency in (1, 4, 12):
+                        load_gate = asyncio.Semaphore(concurrency)
+
+                        async def load_read(index, gate):
+                            identity = 4 + index % 12
+                            async with gate:
+                                start = time.perf_counter()
+                                response = await (one if index % 2 else two).get(
+                                    read_path, headers=headers(identity)
+                                )
+                                elapsed = (time.perf_counter() - start) * 1000
+                            self.assertEqual(response.status_code, 200, response.text)
+                            expected = original if identity % 2 == 0 else separate.json()["record"]
+                            self.assertEqual(response.json()["record"], expected)
+                            return elapsed, response.headers.get("X-Fixture-Instance")
+
+                        cpu_start = time.process_time()
+                        started = time.perf_counter()
+                        samples = await asyncio.gather(*(load_read(i, load_gate) for i in range(48)))
+                        elapsed = time.perf_counter() - started
+                        cpu_ms = (time.process_time() - cpu_start) * 1000
+                        timings = sorted(value for value, _ in samples)
+                        self.assertGreater(elapsed, 0)
+                        self.assertTrue(all(value >= 0 for value in timings))
+                        if tls:
+                            self.assertEqual({instance for _, instance in samples}, {"18081", "18082"})
+                        print(
+                            "GATEWAY_READ_STEPPED_LOAD: "
+                            + json.dumps(
+                                {
+                                    "scope": "disposable synthetic receipt reads; no production capacity claim",
+                                    "transport": "loopback TLS" if tls else "in-process ASGI",
+                                    "concurrency_limit": concurrency,
+                                    "samples": len(samples),
+                                    "successes": len(samples),
+                                    "p50_ms": round(timings[(len(timings) * 50 + 99) // 100 - 1], 3),
+                                    "p95_ms": round(timings[(len(timings) * 95 + 99) // 100 - 1], 3),
+                                    "max_ms": round(timings[-1], 3),
+                                    "requests_per_second": round(len(samples) / elapsed, 3),
+                                    "fixture_process_cpu_ms": round(cpu_ms, 3),
+                                    "fixture_process_peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                                },
+                                sort_keys=True,
+                            )
+                        )
+
         with admin() as connection:
             counts = dict(
                 connection.execute(
@@ -491,5 +543,12 @@ class GatewayNetworkTests(unittest.IsolatedAsyncioTestCase):
             quota_count = connection.execute("SELECT sum(admitted) FROM orqevia_integration_quota.counter").fetchone()[
                 0
             ]
-            self.assertEqual(quota_count, 40)
+            self.assertEqual(quota_count, 184)
+            admissions = dict(
+                connection.execute(
+                    "SELECT client_id, sum(admitted) FROM orqevia_integration_quota.counter GROUP BY client_id"
+                ).fetchall()
+            )
+            for identity in identities[4:]:
+                self.assertEqual(admissions[identity], 12)
         print("GATEWAY_NETWORK: TLS, scoped identity, shared tenant budget, quota, evidence and isolation PASS")
