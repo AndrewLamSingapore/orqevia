@@ -79,6 +79,47 @@ jobs:
           docker rm -f orqevia-qualification
           launch
           docker exec -i orqevia-qualification python -c 'import sys,json,hashlib,urllib.request; receipt=json.load(sys.stdin); base="http://127.0.0.1:8000"; task=json.load(urllib.request.urlopen(base+"/control/api/objectives/"+receipt["task"],timeout=10)); assert task["state"]=="COMPLETED"; raw=urllib.request.urlopen(base+"/control/api/artifacts/"+receipt["artifact"],timeout=10).read(); assert hashlib.sha256(raw).hexdigest()==receipt["artifact_sha256"]; print("PASS: identical artifact and completed task after container recreation")' < evidence/recovery-receipt.json | tee evidence/restart.txt
+      - name: Restore quiesced synthetic state into an independent volume
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          backup="$RUNNER_TEMP/orqevia-qualification-backup.tar"
+          altered="$RUNNER_TEMP/orqevia-qualification-altered.tar"
+          trap 'rm -f "$backup" "$altered"' EXIT
+          docker stop --time 30 orqevia-qualification
+          test "$(docker inspect -f '{{.State.Status}}' orqevia-qualification)" = exited
+          test "$(docker inspect -f '{{.State.ExitCode}}' orqevia-qualification)" = 0
+          docker run --rm --network none --mount type=volume,source=orqevia-qualification-data,target=/data,readonly --entrypoint tar orqevia:offhost -C /data -cf - . > "$backup"
+          digest=$(sha256sum "$backup" | cut -d ' ' -f 1)
+          test -s "$backup"
+          printf '%s  %s\n' "$digest" "$backup" | sha256sum -c -
+          cp "$backup" "$altered"
+          printf 'corruption-test' >> "$altered"
+          if printf '%s  %s\n' "$digest" "$altered" | sha256sum -c -; then
+            echo 'Altered backup unexpectedly accepted'; exit 1
+          fi
+          docker volume create orqevia-qualification-restored-data
+          docker run --rm -i --network none --mount type=volume,source=orqevia-qualification-restored-data,target=/data --entrypoint sh orqevia:offhost -c 'test -z "$(ls -A /data)" && tar -C /data -xf -' < "$backup"
+          docker rm orqevia-qualification
+          docker run -d --name orqevia-qualification-restored --network none --mount type=volume,source=orqevia-qualification-restored-data,target=/data --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly" -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0 -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 orqevia:offhost
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' orqevia-qualification-restored)" = none
+          docker exec -i orqevia-qualification-restored python - <<'PY'
+          import json, socket, time, urllib.request
+          assert {name for _, name in socket.if_nameindex()} == {'lo'}
+          for _ in range(60):
+              try:
+                  with urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2) as r:
+                      assert r.status == 200 and json.load(r) == {'ok': True}
+                      break
+              except (OSError, ValueError):
+                  time.sleep(1)
+          else:
+              raise SystemExit('restored gateway not ready')
+          PY
+          docker exec -i orqevia-qualification-restored python -c 'import sys,json,hashlib,urllib.request; receipt=json.load(sys.stdin); base="http://127.0.0.1:8000"; task=json.load(urllib.request.urlopen(base+"/control/api/objectives/"+receipt["task"],timeout=10)); assert task["state"]=="COMPLETED"; raw=urllib.request.urlopen(base+"/control/api/artifacts/"+receipt["artifact"],timeout=10).read(); assert hashlib.sha256(raw).hexdigest()==receipt["artifact_sha256"]; print("PASS: completed task and exact artifact recovered from independent backup volume")' < evidence/recovery-receipt.json | tee evidence/backup-restore.txt
+          docker exec orqevia-qualification-restored python /qualification/run_production_entrypoint.py --cases 5 | tee evidence/post-restore-benchmark.json
+          printf 'backup_sha256=%s\ncorruption_rejected=true\nseparate_volume=true\n' "$digest" >> evidence/backup-restore.txt
       - name: Preserve scoped evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -90,4 +131,6 @@ jobs:
         if: always()
         run: |
           docker rm -f orqevia-qualification 2>/dev/null || true
+          docker rm -f orqevia-qualification-restored 2>/dev/null || true
+          docker volume rm orqevia-qualification-restored-data 2>/dev/null || true
           docker volume rm orqevia-qualification-data 2>/dev/null || true
