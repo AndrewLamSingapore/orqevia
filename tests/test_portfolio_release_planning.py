@@ -1,4 +1,5 @@
 """Synthetic release planning contracts, not operational evidence."""
+
 from copy import deepcopy
 from datetime import datetime, timezone
 import unittest
