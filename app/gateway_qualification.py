@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import open_access
 from app.compute_catalog import load_catalog, model_spec
 from app.gateway_budget import reserve_budget
 from app.gateway_receipts import read_calculation, record_calculation
@@ -46,7 +47,8 @@ def require_gateway_client(
     principal: IntegrationPrincipal = Depends(require_integration_token),
 ) -> TenantStore:
     if (
-        os.environ.get("ORQEVIA_GATEWAY_MODE") != "qualification"
+        open_access.enabled()
+        or os.environ.get("ORQEVIA_GATEWAY_MODE") != "qualification"
         or os.environ.get("ORQEVIA_INTEGRATION_AUTH_MODE") != "scoped-file"
         or os.environ.get("ORQEVIA_INTEGRATION_QUOTA_MODE") != "local-staging"
         or os.environ.get("ORQEVIA_INTEGRATION_RECORD_MODE") != "tenant-staging"
