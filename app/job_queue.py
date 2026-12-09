@@ -426,6 +426,8 @@ class JobQueue:
             raise ValueError('invalid cloud reservation task scope')
         if type(timeout_seconds) not in (int, float) or not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 30:
             raise ValueError('invalid cloud reservation timeout')
+        if self.policy.max_job_cost_usd <= 0 or self.policy.daily_cost_ceiling_usd <= 0:
+            raise ValueError('zero cloud cost ceiling disables cloud reservation')
         prepared = []
         from .tier_router import classify_for_cloud
         for request in requests:
@@ -504,6 +506,10 @@ class JobQueue:
         if local:return local[0],"local capacity available",0
         if not row["allow_cloud"]:
             return None,"local capacity unavailable; cloud not permitted",0
+        # A zero global budget disables cloud dispatch, even when a provider
+        # advertises zero or has an unpopulated price estimate. Local work remains eligible.
+        if self.policy.max_job_cost_usd <= 0 or self.policy.daily_cost_ceiling_usd <= 0:
+            return None,"zero cloud cost ceiling disables cloud dispatch",0
         from .tier_router import classify_for_cloud
         if not classify_for_cloud(row['data_classification'],row['prompt']):return None,'data locality excludes cloud',0
         waited=max(0,time.time()-datetime.fromisoformat(row["created_at"]).timestamp())
