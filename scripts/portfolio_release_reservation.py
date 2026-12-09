@@ -84,8 +84,7 @@ def reserve(path, inventory, observed, candidates, *, now, max_age=900):
             return _result("HOLD_OR_NO_CHANGE")
         for row in [first, *proposal["deferred"]]:
             previous = db.execute(
-                "SELECT reservation_id FROM release_review "
-                "WHERE repository=? AND artifact_sha256=?",
+                "SELECT reservation_id FROM release_review WHERE repository=? AND artifact_sha256=?",
                 (row["repository"], row["artifact_sha256"]),
             ).fetchone()
             if previous is not None:
