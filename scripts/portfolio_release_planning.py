@@ -2,6 +2,7 @@
 
 No queue reservation, trusted provenance, provider calls or publication authority.
 """
+
 from scripts.portfolio_release_qualification import evaluate
 
 
@@ -14,19 +15,13 @@ def plan(inventory, observed, candidates, *, now, max_age=900):
     """
     if not isinstance(candidates, list) or len(candidates) > 100:
         raise ValueError("bounded candidate list required")
-    receipts = [
-        evaluate(inventory, observed, candidate, now=now, max_age=max_age)
-        for candidate in candidates
-    ]
+    receipts = [evaluate(inventory, observed, candidate, now=now, max_age=max_age) for candidate in candidates]
     # Include raw target only from a valid inventory mapping, not caller metadata.
     groups = {}
     held = []
     for receipt in receipts:
         repo = receipt["repository"]
-        if (
-            receipt["decision"] != "REVIEW_READY"
-            and receipt["decision"] != "NO_DEPLOY_IDENTICAL_ARTIFACT"
-        ):
+        if receipt["decision"] != "REVIEW_READY" and receipt["decision"] != "NO_DEPLOY_IDENTICAL_ARTIFACT":
             held.append(receipt)
         else:
             groups.setdefault(repo, []).append(receipt)
@@ -37,10 +32,7 @@ def plan(inventory, observed, candidates, *, now, max_age=900):
         if any(row["repository"] == repo for row in held):
             conflicts.append(repo)
             continue
-        identities = {
-            (row["source_sha"], row["artifact_sha256"], row["decision"])
-            for row in rows
-        }
+        identities = {(row["source_sha"], row["artifact_sha256"], row["decision"]) for row in rows}
         if len(identities) != 1:
             conflicts.append(repo)
             continue
