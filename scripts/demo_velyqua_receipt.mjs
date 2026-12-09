@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
-const revision='b676a77e46fb28f6af559175d2edd741ef6d9a08';
+const revision='3031bffe5ee6f5eaf62c377a99dd7273962c932e';
 const [checkout,output]=process.argv.slice(2);
 if(!checkout||!output)throw Error('Specify pinned VELYQUA checkout and new output directory');
 const root=resolve(checkout);

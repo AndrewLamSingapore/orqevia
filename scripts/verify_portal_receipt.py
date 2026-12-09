@@ -14,7 +14,7 @@ SCOPE = [
     "fixed-research-snapshot-001",
     "SYNTHETIC_ONLY",
     "read-only-research-provenance",
-    "192be83268dc72d6f686e3570e3d400fc2df0ec8",
+    "2028d3ecdd9e88bdf2d980618328f57d37de0bc0",
 ]
 
 

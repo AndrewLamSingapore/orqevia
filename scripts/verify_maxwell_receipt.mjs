@@ -11,7 +11,7 @@ const receipt = JSON.parse(readFileSync(join(root, 'receipt.json'), 'utf8'));
 const artifact = readFileSync(join(root, 'artifact.json'));
 const keyHex = readFileSync(join(root, 'demo-public-key.txt'), 'ascii');
 const expected = ['maxwell.synthetic-workload.v1','unstuff','40ft','700','1','5','false','10.750','2.5','12.5'];
-const scope = ['orqevia.maxwell.synthetic-receipt.v1','fixed-workload-001','SYNTHETIC_ONLY','read-only-educational-estimator','50a07f7d538092b3af882f88ac42c870de801756'];
+const scope = ['orqevia.maxwell.synthetic-receipt.v1','fixed-workload-001','SYNTHETIC_ONLY','read-only-educational-estimator','9c60b839cabdd2a704a27c5a850a8a4755affe43'];
 const bytes = value => Buffer.from(JSON.stringify(value),'ascii');
 const exactHex = (value, length) => typeof value === 'string' && value.length === length && /^[0-9a-f]+$/.test(value);
 function check(record, payload, trustedDemoKey) {

@@ -47,31 +47,31 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/maxwell-operations-toolkit
-          ref: 50a07f7d538092b3af882f88ac42c870de801756
+          ref: 9c60b839cabdd2a704a27c5a850a8a4755affe43
           persist-credentials: false
           path: maxwell
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/velyqua
-          ref: b676a77e46fb28f6af559175d2edd741ef6d9a08
+          ref: 3031bffe5ee6f5eaf62c377a99dd7273962c932e
           persist-credentials: false
           path: velyqua
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/the-portal
-          ref: 192be83268dc72d6f686e3570e3d400fc2df0ec8
+          ref: 2028d3ecdd9e88bdf2d980618328f57d37de0bc0
           persist-credentials: false
           path: portal
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/living-worlds
-          ref: aaf25c87c81ae0b135aa0afdf089f037e53bef7b
+          ref: 09bc5817466e5ea686f722c39a243939a40b11a1
           persist-credentials: false
           path: living-worlds
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/sky-tablet
-          ref: 0282dd1166621aef59b505a3a533113fdebd0758
+          ref: 77391d290e9d0b5f1391a483af91bbe43ffd539c
           persist-credentials: false
           path: genesis
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1

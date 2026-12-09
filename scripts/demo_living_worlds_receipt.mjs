@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-const revision='aaf25c87c81ae0b135aa0afdf089f037e53bef7b';
+const revision='09bc5817466e5ea686f722c39a243939a40b11a1';
 const [checkout,output]=process.argv.slice(2);
 if(!checkout||!output)throw Error('Specify pinned Living Worlds checkout and new output directory');
 const root=resolve(checkout);
