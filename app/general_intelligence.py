@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from graphlib import TopologicalSorter, CycleError
+from itertools import islice
 import math
 from typing import Iterable
 
@@ -110,17 +111,51 @@ class InductionResult:
     uncertainty: tuple[str, ...]
 
 
+def summarize_induction(observations: Iterable[tuple[bool | None, str | None]], *, minimum: int = 3):
+    """Shared descriptive evidence summary, not a calibrated truth probability."""
+    if type(minimum) is not int or minimum < 1:
+        raise ValueError("minimum must be a positive integer")
+    rows = list(islice(observations, 10001))
+    if len(rows) > 10000:
+        raise ValueError("observation limit exceeded")
+    support = counter = unknown = 0
+    groups = set()
+    for value, group in rows:
+        if value is None:
+            unknown += 1
+            continue
+        if type(value) is not bool:
+            raise ValueError("observation polarity must be boolean or unknown")
+        support += int(value)
+        counter += int(not value)
+        if group is not None and group != "":
+            groups.add(group)
+    uncertainty = []
+    if support + counter < minimum:
+        uncertainty.append("insufficient_sample")
+    if len(groups) < 2:
+        uncertainty.append("distribution_coverage")
+    if counter:
+        uncertainty.append("counterexamples_present")
+    if unknown:
+        uncertainty.append("unknown_observations")
+    return {
+        "sample_size": len(rows),
+        "support": support,
+        "counterexamples": counter,
+        "unknown": unknown,
+        "distribution_count": len(groups),
+        "uncertainties": tuple(uncertainty),
+    }
+
+
 def induce(proposition: str, observations: Iterable[tuple[bool, str]], *, minimum=3) -> InductionResult:
-    rows=list(observations)
-    if minimum < 2: raise ValueError("minimum must be at least two")
-    support=sum(value for value, _ in rows); counter=len(rows)-support
-    distributions=len({group for _, group in rows})
-    uncertainty=[]
-    if len(rows)<minimum: uncertainty.append("insufficient_sample")
-    if distributions<2: uncertainty.append("distribution_coverage")
-    if counter: uncertainty.append("counterexamples_present")
-    kind=ClaimKind.UNKNOWN if not rows else ClaimKind.HYPOTHESIS
-    return InductionResult(kind, proposition, len(rows), support, counter, distributions, tuple(uncertainty))
+    if type(minimum) is not int or minimum < 2:
+        raise ValueError("minimum must be at least two")
+    summary = summarize_induction(observations, minimum=minimum)
+    kind = ClaimKind.HYPOTHESIS if summary["support"] + summary["counterexamples"] else ClaimKind.UNKNOWN
+    return InductionResult(kind, proposition, summary["sample_size"], summary["support"],
+                           summary["counterexamples"], summary["distribution_count"], summary["uncertainties"])
 
 
 @dataclass(frozen=True)
@@ -135,6 +170,7 @@ class DeductionResult:
 def deduce(*, antecedent: str, consequent: str, antecedent_true: bool | None = None,
            consequent_true: bool | None = None, premise_evidence: bool = False,
            requested_rule: str = "modus_ponens") -> DeductionResult:
+    premise_evidence = premise_evidence is True
     if requested_rule == "modus_ponens" and antecedent_true is True:
         return DeductionResult(consequent, True, premise_evidence, requested_rule)
     if requested_rule == "modus_tollens" and consequent_true is False:
