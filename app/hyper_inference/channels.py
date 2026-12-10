@@ -196,7 +196,7 @@ def _direct(task: dict[str, Any]) -> ChannelResult:
             "antecedent_true": task.get("antecedent_true"),
             "consequent_true": task.get("consequent_true"),
             "rule": task["rule"],
-            "premise_evidence": bool(task.get("premise_evidence")),
+            "premise_evidence": task.get("premise_evidence", False),
         })
     elif task.get("hypotheses"):
         ranked = _score_hypotheses(task, _hypotheses(task))

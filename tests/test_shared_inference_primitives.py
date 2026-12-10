@@ -3,6 +3,7 @@
 import unittest
 
 from app.general_intelligence import ClaimKind, deduce, induce, summarize_induction
+from app.hyper_inference.channels import run_channel
 from app.hyper_inference.engines import run_engine
 
 
@@ -52,6 +53,19 @@ class SharedInferenceTests(unittest.TestCase):
         )
         self.assertFalse(result.conclusion["premise_verified"])
         self.assertEqual(result.conclusion["confidence_kind"], "formal_rule_validity")
+
+    def test_direct_channel_does_not_coerce_premise_evidence(self):
+        result = run_channel(
+            "channel.direct",
+            {
+                "antecedent": "P",
+                "consequent": "Q",
+                "antecedent_true": True,
+                "rule": "modus_ponens",
+                "premise_evidence": "false",
+            },
+        )
+        self.assertFalse(result.result["premise_verified"])
 
     def test_induction_parity_preserves_counterexamples_and_unknowns(self):
         observations = [(True, "a"), (False, "b"), (None, None)]
