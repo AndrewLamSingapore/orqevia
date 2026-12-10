@@ -295,6 +295,4 @@ def execute(fabric_id, operation, payload):
         }
     if (fabric_id, operation) in {("f17", "image.inspect"), ("f32", "image.measure")}:
         return _inspect_image(payload, measure=fabric_id == "f32")
-    if fabric_id in {"f31", "f33"}:
-        raise ValueError("Fabric execution unavailable: " + CONTRACTS[fabric_id]["reason"])
     raise ValueError("Unsupported multimodal fabric operation")
