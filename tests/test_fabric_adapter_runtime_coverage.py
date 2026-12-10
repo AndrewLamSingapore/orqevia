@@ -93,9 +93,8 @@ def assert_receipt(tmp_path, identifier, operation, value, *, identity=None):
         ).hexdigest()
     )
     assert fabric_runtime.read_execution(tmp_path, receipt["execution_id"], identity) == receipt
-    assert (
-        run(tmp_path, identifier, operation, value, identity=identity, execution_id=receipt["execution_id"]) == receipt
-    )
+    replay = run(tmp_path, identifier, operation, value, identity=identity, execution_id=receipt["execution_id"])
+    assert replay == receipt
     return receipt["result"]
 
 
