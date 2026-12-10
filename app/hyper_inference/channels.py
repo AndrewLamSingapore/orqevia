@@ -13,6 +13,7 @@ import random
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from .constraint_contract import validate_integer_problem, verify_integer_assignment
 from .engines import EngineResult, InferenceEngineRegistry, run_engine
 
 
@@ -189,6 +190,11 @@ def _score_hypotheses(task: dict[str, Any], hypotheses: list[dict[str, Any]]) ->
 
 
 def _direct(task: dict[str, Any]) -> ChannelResult:
+    if "constraint_problem" in task:
+        problem = validate_integer_problem(task["constraint_problem"])
+        solved = run_engine("reasoning.constraint", problem)
+        return ChannelResult("channel.direct", solved.ok, solved.conclusion, 0.0,
+                             trace=solved.trace)
     if task.get("rule"):
         result = run_engine("reasoning.deductive", {
             "antecedent": task.get("antecedent", ""),
@@ -334,13 +340,26 @@ def _multi_agent_debate(task: dict[str, Any]) -> ChannelResult:
 def _independent_critique(task: dict[str, Any]) -> ChannelResult:
     candidate = task.get("candidate") or {}
     objections: list[str] = []
-    if not candidate.get("proposition"):
+    explanation = candidate.get("best_explanation")
+    has_proposition = bool(candidate.get("proposition") or candidate.get("conclusion"))
+    if isinstance(explanation, dict):
+        has_proposition = has_proposition or bool(explanation.get("proposition"))
+        observations = task.get("observations") or task.get("evidence") or []
+        if observations:
+            explained = explanation.get("explains", ())
+            if not isinstance(explained, (list, tuple, set)) or any(
+                type(index) is not int or not 0 <= index < len(observations) for index in explained
+            ):
+                objections.append("candidate has invalid observation references")
+            elif set(explained) != set(range(len(observations))):
+                objections.append("candidate leaves observations unexplained")
+    if not has_proposition:
         objections.append("candidate lacks a proposition")
-    if candidate.get("confidence", 0.0) > 0.99:
+    if task.get("candidate_confidence", candidate.get("confidence", 0.0)) > 0.99:
         objections.append("candidate confidence is implausibly certain")
     return ChannelResult("channel.independent-critique", True,
-                         {"objections": objections, "diagnostic_only": True,
-                          "independent_review_verified": False},
+                         {"objections": objections, "rule_based_only": True,
+                          "diagnostic_only": True, "independent_review_verified": False},
                          0.0, contradictions=tuple(objections), trace=("critique",))
 
 
@@ -382,6 +401,17 @@ def _simulation_driven(task: dict[str, Any]) -> ChannelResult:
 
 def _verifier_guided(task: dict[str, Any]) -> ChannelResult:
     candidate = task.get("candidate") or {}
+    if "constraint_problem" in task:
+        problem = validate_integer_problem(task["constraint_problem"])
+        verified, reason = verify_integer_assignment(problem, candidate.get("assignment"))
+        result = {"candidate_verified": verified, "reason": reason,
+                  "verification_scope": "supplied_integer_constraints_only",
+                  "external_truth_verified": False}
+        if verified:
+            result["verified_result"] = {"assignment": candidate["assignment"]}
+        return ChannelResult("channel.verifier-guided", verified, result, 0.0,
+                             contradictions=() if verified else (reason,),
+                             trace=("independent_predicate_check",))
     constraints = task.get("constraints") or {}
     if constraints.get("variables"):
         result = run_engine("reasoning.constraint", {
