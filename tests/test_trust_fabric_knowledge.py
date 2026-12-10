@@ -36,7 +36,9 @@ def test_replay_persists_after_reopen(fixture, tmp_path):
     ledger.close()
 
 
-@pytest.mark.parametrize("change", ["recipient", "source", "nonce", "artifact", "missing_grant", "revoked", "expired", "wire"])
+@pytest.mark.parametrize(
+    "change", ["recipient", "source", "nonce", "artifact", "missing_grant", "revoked", "expired", "wire"]
+)
 def test_rejection_does_not_consume_nonce(fixture, change):
     request = request_bytes("maxwell", "a" * 64)
     wire, pins, grants = bound(fixture, request)
@@ -122,8 +124,7 @@ def test_all_legacy_domains_are_isolated(fixture):
         pin["key"] = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
         pins[(issuer, key_id)] = pin
         grant = deepcopy(template_grants["demo-grant"])
-        grant.update(product=domain, issuer=issuer, key_id=key_id,
-                     action=fields[2], request_sha256=fields[11])
+        grant.update(product=domain, issuer=issuer, key_id=key_id, action=fields[2], request_sha256=fields[11])
         grants[grant_id] = grant
         records[domain] = (canonical(signed(key, fields)), artifact, request)
     assert set(records) == {"maxwell", "velyqua", "portal", "genesis", "living-worlds"}

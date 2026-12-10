@@ -67,8 +67,8 @@ def admit(wire, artifact, request, pins, grants, now, connection):
         connection.execute("BEGIN IMMEDIATE")
         started = True
         exists = connection.execute(
-            "SELECT 1 FROM synthetic_knowledge_admissions "
-            "WHERE source=? AND recipient=? AND nonce=?", (source, recipient, nonce)
+            "SELECT 1 FROM synthetic_knowledge_admissions WHERE source=? AND recipient=? AND nonce=?",
+            (source, recipient, nonce),
         ).fetchone()
         if exists:
             connection.rollback()
