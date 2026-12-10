@@ -1,7 +1,7 @@
 name: Algorithm assurance seed
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'oaf/algorithm-assurance-v0.1']
     paths:
       - 'governance/algorithm-assurance/**'
       - 'scripts/algorithm_assurance.py'
@@ -13,7 +13,7 @@ on:
       - 'tests/test_algorithm_discovery.py'
       - '.github/workflows/algorithm-assurance.yml'
   push:
-    branches: [main, 'oaf/algorithm-assurance-v0.1']
+    branches: [main, 'oaf/algorithm-assurance-v0.1', 'oaf/dependency-resolution-v0.2']
     paths:
       - 'governance/algorithm-assurance/**'
       - 'scripts/algorithm_assurance.py'
@@ -121,6 +121,18 @@ jobs:
           payload=json.dumps(summary,sort_keys=True)
           Path("discovery-output/semantic-summary.json").write_text(payload+"\n")
           print("OAAF_SEMANTIC_SUMMARY "+payload)
+          PY
+      - name: Test static dependency refinement
+        run: node --test assurance/tools/assurance-parser/resolve.test.mjs
+      - name: Refine graph without executing target code
+        run: |
+          node assurance/tools/assurance-parser/resolve.mjs discovery-output/semantic-graph.json assurance/governance/algorithm-assurance/discovery/index.json > discovery-output/dependency-candidates.json
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          p=Path("discovery-output/dependency-candidates.json")
+          r=json.loads(p.read_text())
+          print("OAAF_DEPENDENCY_SUMMARY "+json.dumps({"repository":r["repository"],"commit":r["commit"],"classification_counts":r["classification_counts"],"reference_status_counts":r["reference_status_counts"],"candidate_links":len(r["candidate_links"]),"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"dependency_resolution_complete":False},sort_keys=True))
           PY
       - name: Retain source-only discovery evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

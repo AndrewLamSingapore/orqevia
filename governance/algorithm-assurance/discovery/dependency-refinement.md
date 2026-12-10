@@ -1,0 +1,3 @@
+# Static dependency refinement candidate
+
+Stacked on OAAF v0.1; not a production change. Refines pinned structural graphs into source-role candidate passports and unique/ambiguous local import path candidates. Explicit relative JavaScript/TypeScript imports and Python relative imports in explicit packages are supported. All call names and unsupported imports remain unresolved. Unique path candidates are not runtime dependencies or proof of algorithm semantics. No dependency execution, target package installation, cross-repository inference, or promotion. The workflow records counts and an artifact digest for every target. Review graph identity and ambiguity handling before expanding to language-aware module resolution.
