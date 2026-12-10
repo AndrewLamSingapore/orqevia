@@ -159,7 +159,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '22'
-      - run: node --test tools/assurance-parser/contracts.test.mjs
+      - run: node --test tools/assurance-parser/contracts.test.mjs tools/assurance-parser/passports.test.mjs
+      - run: node tools/assurance-parser/passports.mjs governance/algorithm-assurance
       - name: Verify canonical contract bytes against pinned consumer copies
         run: |
           mkdir -p contract-output

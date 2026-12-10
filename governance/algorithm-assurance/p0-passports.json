@@ -1,0 +1,232 @@
+{
+  "schema_version": 1,
+  "scope": "P0_seed_components_only",
+  "qualification": "BLOCKED",
+  "production_authorized": false,
+  "notes": "Manually authored source-reading specifications at pinned baseline revisions. Invariants are required properties, not proof that baseline or candidate satisfies them. Complexity bounds are preliminary, not benchmarks. No independent approval.",
+  "passports": [
+    {
+      "id": "OQ-EVIDENCE",
+      "repository": "AndrewLamSingapore/orqevia",
+      "commit": "26990d0d1ebd3b8f899fdd4987803935044639a7",
+      "path": "app/evidence_product.py",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "9d30f98368d72a7757686c1425c2369c6f554dac",
+      "entrypoints": [
+        "validate_envelope",
+        "validate_receipt",
+        "EvidenceLedger.create",
+        "EvidenceLedger.mutate",
+        "EvidenceLedger.verify_chain"
+      ],
+      "purpose": "Validate evidence references and integrity, persist action event chains, and produce bounded receipts.",
+      "invariants": [
+        "Evidence identities are unambiguous and references identify admitted records.",
+        "Verified claims and effects require appropriate authenticated observation evidence.",
+        "Canonical serialization rejects non-finite values; head digest and revision match the event chain.",
+        "Idempotency must bind the operation and request, not merely the key."
+      ],
+      "complexity": "Envelope scan O(N+R+B) excluding sorting and external verification; event-chain verification O(E+B), where N records, R references, E events and B total serialized bytes. Canonical key sorting adds per-object sorting cost.",
+      "tests": [
+        "Duplicate or malformed evidence identifiers",
+        "Non-finite JSON and receipt tampering",
+        "Same-key changed request",
+        "Concurrent mutation and retry identity"
+      ],
+      "candidate_pr": "https://github.com/AndrewLamSingapore/orqevia/pull/613",
+      "limits": "Baseline has known defects; candidate PR covers envelope and creation replay, not all mutation semantics. No external truth or signature authority implied."
+    },
+    {
+      "id": "OQ-ROUTING",
+      "repository": "AndrewLamSingapore/orqevia",
+      "commit": "26990d0d1ebd3b8f899fdd4987803935044639a7",
+      "path": "app/routing_policy.py",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "837da9f17010a0df00cf78a4d4b1753b03553f85",
+      "entrypoints": [
+        "RoutingPolicy.decide",
+        "policy_manifest"
+      ],
+      "purpose": "Select the next allowed reasoning stage; does not execute models or actions.",
+      "invariants": [
+        "Verified deterministic satisfaction stops escalation.",
+        "Unknown confidence routes to local stage; strong confidence does not escalate.",
+        "Partial or limited confidence reaches frontier only with explicit allowance and availability.",
+        "Consequential routing retains approval requirement; routing never grants execution authority."
+      ],
+      "complexity": "O(C) normalization for confidence string length C; otherwise constant-size decision and output.",
+      "tests": [
+        "Exhaustive valid Boolean/confidence combinations",
+        "Malformed and truthy non-Boolean authority inputs",
+        "Unknown confidence and consequential approval propagation"
+      ],
+      "candidate_pr": null,
+      "limits": "Caller-supplied confidence and Boolean authority are not authenticated by this routine. Type strictness and actual dispatch enforcement need separate review."
+    },
+    {
+      "id": "OQ-BUDGET",
+      "repository": "AndrewLamSingapore/orqevia",
+      "commit": "26990d0d1ebd3b8f899fdd4987803935044639a7",
+      "path": "app/reasoning_budgets.py",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "083d7f512b3e019315444c7b19143f126d134b7c",
+      "entrypoints": [
+        "select_budget",
+        "verify_reserved_cost"
+      ],
+      "purpose": "Choose configured task caps and compare estimated cost to reservation and job constraints.",
+      "invariants": [
+        "Configured output/context and timeout stay within model/job caps.",
+        "Extensions require admitted configuration or trusted persisted selection.",
+        "Required checks reject unknown prices and inadequate reservation.",
+        "No automatic budget extension or replay."
+      ],
+      "complexity": "Selection expected O(1) for bounded dictionary lookups; cost check O(M+B) for M messages and B encoded content bytes, excluding decimal operand precision.",
+      "tests": [
+        "Cap boundaries and extension selection",
+        "Finite pricing and timeout values",
+        "Reservation exact boundary and missing rates",
+        "Mandatory checking on unconfigured path"
+      ],
+      "candidate_pr": null,
+      "limits": "Cost estimate depends on supplied prices, message encoding and trusted job/model bounds; it is not measured provider billing."
+    },
+    {
+      "id": "OQ-KEYS",
+      "repository": "AndrewLamSingapore/orqevia",
+      "commit": "26990d0d1ebd3b8f899fdd4987803935044639a7",
+      "path": "app/agent_cert_ed25519.py",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "e9fa3533b964181d65af020264f164674c5a2b15",
+      "entrypoints": [
+        "Ed25519CertificationVerifier.__call__",
+        "verifier_from_pin_file",
+        "_signed_bytes"
+      ],
+      "purpose": "Authenticate certification records using explicitly pinned Ed25519 public keys.",
+      "invariants": [
+        "Unknown or revoked key pins do not authenticate records.",
+        "Record signature binds domain, signer, key identifier and non-attestation fields.",
+        "Subject, reviewer and service separation requirements hold.",
+        "Chronology and bounded signed payload are validated."
+      ],
+      "complexity": "O(B + per-object key sorting) for serialization and hashing/signature processing, plus registry lookups; configured signed bytes limited to 64 KiB.",
+      "tests": [
+        "Record field or signature tampering",
+        "Unknown pin and identity mismatch",
+        "Timestamp order and oversized signed payload",
+        "Cross-domain signature rejection and key revocation"
+      ],
+      "candidate_pr": null,
+      "limits": "Authentication is not proof of evidence correctness or current expiry enforcement; caller registry and pin custody remain separate. Historical signature domain must not change silently."
+    },
+    {
+      "id": "VQ-DECISION",
+      "repository": "AndrewLamSingapore/velyqua",
+      "commit": "cde5deb5177dca40784e3c69d48b3cce8c930015",
+      "path": "src/domain/decisionEngine.ts",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "209f1b43482b353bbeb0f319c5ebbf70b199a193",
+      "entrypoints": [
+        "activeBreathingReports",
+        "activeMissingReports",
+        "evaluateTank",
+        "previewWaterChange"
+      ],
+      "purpose": "Manual-first freshwater aquarium decision support based on keeper observations and readings.",
+      "invariants": [
+        "Ongoing breathing warnings take priority until a valid linked outcome.",
+        "Fresh supported positive ammonia/nitrite reading cannot be hidden by conflicting equal-time readings.",
+        "Missing, stale or ambiguous evidence must not grant reassurance.",
+        "Water-change preview is conditional arithmetic, not autonomous dosing."
+      ],
+      "complexity": "Repeated reading sorts O(R log R), activity sort O(A log A), and nested missing-case matching worst O(A²); R readings and A activities. Candidate breathing chronology also uses nested matching.",
+      "tests": [
+        "Earlier, invalid, future and unrelated breathing resolutions",
+        "Same-time contradictory readings and input permutation",
+        "Stale/future measurements and missing tests",
+        "Water-change arithmetic and source-water boundaries"
+      ],
+      "candidate_pr": "https://github.com/AndrewLamSingapore/velyqua/pull/171",
+      "limits": "Product thresholds and keeper observations are not clinical validation or live sensing. Test chronology in candidate branch, including conflict recovery."
+    },
+    {
+      "id": "TP-EVIDENCE",
+      "repository": "AndrewLamSingapore/the-portal",
+      "commit": "ddfeb37b92b604df0d42c8bdb0d8b5a3ea8405b8",
+      "path": "lib/ethereum-evidence.js",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "5f4cf5de0139ef5f41172e9aa7e58e26cc33c1c8",
+      "entrypoints": [
+        "normalizeDeclaration",
+        "verifyTransaction"
+      ],
+      "purpose": "Compare Sepolia transaction declarations with bounded RPC evidence and derived fees.",
+      "invariants": [
+        "Wrong network or conflicting transaction/receipt/block identity cannot produce verified conclusions.",
+        "Integer quantities are interpreted without floating-point precision loss.",
+        "Unsupported status remains unknown rather than inferred failure.",
+        "Finality claims are explicitly single-source and require consistent evidence."
+      ],
+      "complexity": "Fixed number of RPC requests; local O(B+F) excluding canonical sort/hash and integer operand precision, B payload bytes and F declared fields. Network latency dominates.",
+      "tests": [
+        "Wrong chain and mismatched receipt/block identity",
+        "Malformed or unsupported status/quantity",
+        "Missing inclusion or finalized block",
+        "Large integer fee arithmetic"
+      ],
+      "candidate_pr": "https://github.com/AndrewLamSingapore/the-portal/pull/175",
+      "limits": "Candidate fixes consistency but not independent canonical membership or consensus verification. RPC source trust and response size remain boundaries."
+    },
+    {
+      "id": "AE-POLICY",
+      "repository": "AndrewLamSingapore/authority-engine",
+      "commit": "6d8a646971dc7aa7a4b37895a49b1125a20916e2",
+      "path": "api/_authority-policy.js",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "ac1bea2f2d841a4ac947393bb9613a04ca516400",
+      "entrypoints": [
+        "assessPortfolioEvent",
+        "decideCandidate",
+        "draftFromCandidate"
+      ],
+      "purpose": "Screen portfolio evidence and enforce explicit review before draft creation.",
+      "invariants": [
+        "Invalid contract, self-source or credential-bearing evidence is rejected.",
+        "E0/E1 stays quarantined; E2+ requires provenance before reviewability.",
+        "Persisted candidate representations and identity are reconciled before approval and drafting.",
+        "Draft creation requires explicit approved status, not automatic publication."
+      ],
+      "complexity": "Recursive traversal O(N+B) for N JSON nodes and B text bytes under ordinary regex behavior; regex worst cases, recursion depth and serialized payload bounds need measurement.",
+      "tests": [
+        "Nested private and credential-bearing fields",
+        "Malformed/encoded inputs and deep payloads",
+        "E0–E5 maturity and provenance combinations",
+        "Stored representation disagreement and identity tampering"
+      ],
+      "candidate_pr": null,
+      "limits": "Pattern-based redaction is not exhaustive privacy assurance. Provenance presence is not authenticity. Experimental packed kernel is separate."
+    }
+  ]
+}
