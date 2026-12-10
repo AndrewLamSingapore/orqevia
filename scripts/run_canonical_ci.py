@@ -201,7 +201,8 @@ def main():
         'hyper_inference_constraint_contract',
     ])
     names.extend(['academy_heldout_integrity', 'library_acceptance_integrity', 'retrieval_qualification'])
-    names.extend(['civilian_observation_fixture', 'civilian_predictive_benchmark'])
+    names.extend(['civilian_observation_fixture', 'civilian_predictive_benchmark',
+                  'civilian_predictive_decision'])
     paths=[ROOT/'tests'/('test_'+name+'.py') for name in names]
     # Missing suites must fail visibly rather than silently reducing coverage.
     missing=[str(p.relative_to(ROOT)) for p in paths if not p.is_file()]

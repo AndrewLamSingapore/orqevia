@@ -39,6 +39,10 @@ A versioned observation envelope carries domain and schema identity, opaque obse
 
 Reuse `app/predictive_intelligence.py` persistence baseline in `scripts/civilian_predictive_benchmark.py`. Four explicitly invented, equally spaced temperature families (constant, linear, reversal, oscillation) each have six training values and four chronological one-step held-out targets. Compare a fixed two-point trend against persistence, report MAE in integer centidegrees, per-case input-prefix SHA-256 and dataset identity, and retain every family. The trend interval radius is the maximum absolute training residual; report held-out empirical coverage, not calibrated probability. Predictions may use previously observed held-out values but never the current or later target. No model selection, real sensor data, physical model, safety threshold, scientific validation or action authority. These hand-designed cases are not independent evidence of forecasting competence. The isolated fixture does not authenticate provenance or implement the full prediction/decision contract. Run `python -m scripts.civilian_predictive_benchmark` and `python -m pytest -q tests/test_civilian_predictive_benchmark.py` in a disposable checkout.
 
+## Synthetic predictive decision contract
+
+`python -m scripts.civilian_predictive_decision` recomputes the complete fixed benchmark before producing a versioned decision receipt. It rejects altered nested values, missing families, extra fields, duplicate JSON keys, nonfinite values and over-budget inputs. The receipt binds the dataset, benchmark and decision fingerprints; it reports per-family candidate performance and coverage without suppressing failed cases. This is same-source reproducibility, not independently authenticated evidence. Every accepted report withholds operational recommendations and grants no action authority. No live model selection, persistent learning, calibration, measured observations or physical control. Invalid evidence raises a validation error and produces no receipt.
+
 ## Delivery order and gates
 
 1. Preserve and qualify current cognitive baseline; independently verify role competence, contradiction adjudication and current host deployment. Do not treat a merged PR as runtime evidence.
@@ -54,7 +58,7 @@ Reuse `app/predictive_intelligence.py` persistence baseline in `scripts/civilian
 | --- | --- | --- |
 | G0 source baseline | Merged revision, required CI, reconciliation | Partial: PR #639 PR-head CI verified; current deployed state unverified |
 | G1 doctrine | Review of boundaries, domain ownership and implementation plan | Proposed |
-| G2 contract | Versioned schema, invalid-input tests, no-authority regression, canonical CI | Partial candidate: synthetic observation only; CI and prediction/decision contracts pending |
+| G2 contract | Versioned schema, invalid-input tests, no-authority regression, canonical CI | Partial candidate: synthetic observation, prediction and decision fixtures; full contracts and CI pending |
 | G3 cognitive competence | Held-out tasks, contradiction adjudication and independent verifier | Unverified |
 | G4 predictive pilot | Predeclared metrics and baseline, held-out measured data, uncertainty | Synthetic comparison candidate; measured pilot and calibration unverified |
 | G5 resilience | Failure injection, recovery receipts, measured resource limits | Unverified |
