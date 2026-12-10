@@ -4,6 +4,7 @@ Run with a trusted, disposable checkout of the pinned Maxwell revision.
 Only exact reviewed estimator and demonstration-policy bytes may be used.
 No customer records, pricing output, model calls, network or authority.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -21,8 +22,7 @@ import tempfile
 REVISION = "e096aef5232240dc96f6da90c7ae2557fc1c439e"
 ESTIMATOR_BLOB = "fcb6647fab6a7989e457c2b74b73abdcdc787787"
 POLICY_BLOB = "020dfb2665871d2a47da7c6cf62169567e55cc73"
-FIXTURES = ((800, 20, 4, True), (200, 5, 3, False),
-            (1, 1, 1, False), (100000, 20, 64, True))
+FIXTURES = ((800, 20, 4, True), (200, 5, 3, False), (1, 1, 1, False), (100000, 20, 64, True))
 NAMESPACE = "synthetic.maxwell.qualification"
 
 
@@ -39,9 +39,7 @@ def pinned_bytes(path: Path, expected: str) -> bytes:
 
 def independent_workload(cartons: int, skus: int, crew: int, special: bool) -> dict:
     # Independent exact rational calculation of the pinned teaching policy.
-    hours = Fraction(3, 4) + Fraction(cartons, 70) * (
-        1 + Fraction(skus - 1, 100)
-    ) * (Fraction(5, 4) if special else 1)
+    hours = Fraction(3, 4) + Fraction(cartons, 70) * (1 + Fraction(skus - 1, 100)) * (Fraction(5, 4) if special else 1)
     half_hours = -(-(hours * 2 / crew).numerator // (hours * 2 / crew).denominator)
     scaled = hours * 1000 + Fraction(1, 2)
     rounded = scaled.numerator // scaled.denominator
@@ -71,33 +69,52 @@ def qualify(root: Path) -> dict:
             expected = independent_workload(cartons, skus, crew, special)
             if any(getattr(estimate, k) != v for k, v in expected.items()):
                 raise ValueError("Independent workload comparison failed")
-            rows.append({
-                "cartons": cartons, "skus": skus, "crew": crew,
-                "special_handling": special,
-                **{k: str(v) for k, v in expected.items()},
-            })
+            rows.append(
+                {
+                    "cartons": cartons,
+                    "skus": skus,
+                    "crew": crew,
+                    "special_handling": special,
+                    **{k: str(v) for k, v in expected.items()},
+                }
+            )
     finally:
         del sys.modules[name]
     with tempfile.TemporaryDirectory(prefix="orqevia-maxwell-") as directory:
         ledger = EvidenceLedger(Path(directory) / "qualification.sqlite3")
         with action(
-            ledger, namespace=NAMESPACE, objective="Synthetic Maxwell workload parity",
+            ledger,
+            namespace=NAMESPACE,
+            objective="Synthetic Maxwell workload parity",
             actor={"type": "LOCAL_DEMO", "id": "maxwell-qualification"},
             authority={"scope": "synthetic.calculate", "source": "local-demo-only"},
             idempotency_key="maxwell:create",
         ) as item:
             item.invoke(tool_ref="pinned-maxwell-workload:v1", idempotency_key="maxwell:invoke")
-            ref = item.observe("synthetic-parity", {"revision": REVISION, "rows": rows},
-                               idempotency_key="maxwell:observation")
-            item.claim("Pinned workload matches independent rational calculation",
-                       state="CALCULATED", evidence_refs=[ref], idempotency_key="maxwell:claim")
+            ref = item.observe(
+                "synthetic-parity", {"revision": REVISION, "rows": rows}, idempotency_key="maxwell:observation"
+            )
+            item.claim(
+                "Pinned workload matches independent rational calculation",
+                state="CALCULATED",
+                evidence_refs=[ref],
+                idempotency_key="maxwell:claim",
+            )
             item.verify("PARTIAL", [ref], idempotency_key="maxwell:verify")
             receipt = item.receipt()
-            if (validate_receipt(receipt)["verdict"] != "VALID"
-                    or ledger.verify_chain(item.action_id, namespace=NAMESPACE)["verdict"] != "VALID"):
+            if (
+                validate_receipt(receipt)["verdict"] != "VALID"
+                or ledger.verify_chain(item.action_id, namespace=NAMESPACE)["verdict"] != "VALID"
+            ):
                 raise ValueError("Qualification receipt integrity failed")
-    return {"status": "SYNTHETIC_PARITY", "revision": REVISION, "rows": rows,
-            "receipt": receipt, "execution_authorized": False, "model_invoked": False}
+    return {
+        "status": "SYNTHETIC_PARITY",
+        "revision": REVISION,
+        "rows": rows,
+        "receipt": receipt,
+        "execution_authorized": False,
+        "model_invoked": False,
+    }
 
 
 def main() -> None:
