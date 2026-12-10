@@ -9,7 +9,6 @@ necessary, apply independent verification, and produce a traceable result.
 from __future__ import annotations
 
 import json
-import hashlib
 import math
 import re
 import unicodedata
@@ -213,12 +212,9 @@ class AdaptiveInferenceRouter:
         # 3. Retrieve relevant evidence.
         evidence_rows = list(evidence or [])
         if not evidence_rows and self.vector_store.vectors:
-            query = [int.from_bytes(hashlib.sha256(word.encode("utf-8")).digest()[:8], "big") % 7
-                     for word in objective.split()] or [0]
-            evidence_rows = [
-                {"proposition": key, "score": score}
-                for key, score in self.vector_store.search(query, top_k=3)
-            ]
+            # The reference vector store has no qualified objective encoder or
+            # provenance binding. Its keys are not evidence propositions.
+            trace.append("retrieval=unqualified_vector_store_not_used")
         trace.append(f"evidence={len(evidence_rows)}")
 
         # 4. Select appropriate inference channels.
