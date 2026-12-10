@@ -339,10 +339,22 @@ class OfflineSurvival:
         if resolved_dependency is DependencyClass.NON_DEFERABLE:
             raise OperationRejected(f"{operation_type} is unknown or non-deferable; refusing to queue it")
         with closing(self.connect()) as db, db:
+            # Serialize lookup and insertion across processes.
+            db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 "SELECT * FROM deferred_operations WHERE idempotency_key=?", (idempotency_key,)
             ).fetchone()
             if existing:
+                if (
+                    existing["objective_id"] != objective_id
+                    or existing["operation_type"] != operation_type
+                    or existing["payload_ref"] != payload_ref
+                    or existing["payload_digest"] != _digest(payload)
+                    or existing["authorization_ref"] != authorization_ref
+                    or existing["dependency"] != resolved_dependency.value
+                    or existing["expires_at"] != expires_at
+                ):
+                    raise OperationRejected("idempotency key is already bound to a different operation")
                 return self._row_to_operation(existing)
             operation_id = str(uuid.uuid4())
             state = QueueState.DEFERRED_OFFLINE if self._state in (CapabilityState.OFFLINE, CapabilityState.DEGRADED) else QueueState.PENDING
@@ -395,12 +407,13 @@ class OfflineSurvival:
             db.execute(f"UPDATE deferred_operations SET {columns} WHERE id=?", (*fields.values(), operation_id))
 
     def _claim(self, operation: DeferredOperation, *, now: float) -> bool:
-        """Atomically grant one reconciler a bounded lease for an operation."""
+        """Claim once; interrupted or long-running dispatches cannot be safely replayed."""
         lease_until = now + 300.0
         with closing(self.connect()) as db, db:
             cursor = db.execute(
                 "UPDATE deferred_operations SET state=?, next_retry_at=?, reason=? "
-                "WHERE id=? AND state IN (?,?,?,?) AND next_retry_at<=?",
+                "WHERE id=? AND state IN (?,?) AND next_retry_at<=? "
+                "AND (expires_at IS NULL OR expires_at>?)",
                 (
                     QueueState.RECONCILING.value,
                     lease_until,
@@ -408,8 +421,7 @@ class OfflineSurvival:
                     operation.id,
                     QueueState.PENDING.value,
                     QueueState.DEFERRED_OFFLINE.value,
-                    QueueState.FAILED.value,
-                    QueueState.RECONCILING.value,
+                    now,
                     now,
                 ),
             )
@@ -418,16 +430,21 @@ class OfflineSurvival:
     def expire(self, *, now: float | None = None) -> list[str]:
         """Mark expired operations explicitly; they are never executed afterwards."""
         moment = time.time() if now is None else float(now)
-        expired: list[str] = []
-        for operation in self.pending():
-            if operation.expires_at is not None and operation.expires_at <= moment:
-                self._update(
-                    operation.id,
-                    state=QueueState.EXPIRED.value,
-                    reason="expired before reconciliation",
-                )
-                expired.append(operation.id)
-        return expired
+        # Never mark a claimed or ambiguously failed dispatch as never executed.
+        # The conditional update also prevents a race with another reconciler.
+        with closing(self.connect()) as db, db:
+            rows = db.execute(
+                "UPDATE deferred_operations SET state=?, reason=? "
+                "WHERE state IN (?,?) AND expires_at IS NOT NULL AND expires_at<=? RETURNING id",
+                (
+                    QueueState.EXPIRED.value,
+                    "expired before reconciliation",
+                    QueueState.PENDING.value,
+                    QueueState.DEFERRED_OFFLINE.value,
+                    moment,
+                ),
+            ).fetchall()
+        return [row["id"] for row in rows]
 
     def reconcile(
         self,
@@ -447,7 +464,8 @@ class OfflineSurvival:
 
         Authority revocation and staleness stop execution. Remote-side application is detected
         and recorded without duplicating the side effect. Failures retain the item with accurate
-        retry state. Unknown operation types are non-deferable and fail loudly rather than being
+        reconciliation state; failed dispatches are never automatically replayed. Interrupted claims
+        remain held for operator reconciliation. Unknown operation types are non-deferable and fail loudly rather than being
         silently completed.
         """
         moment = time.time() if now is None else float(now)
@@ -462,14 +480,41 @@ class OfflineSurvival:
         due = [
             operation
             for operation in self.pending()
-            if operation.state in (QueueState.PENDING, QueueState.DEFERRED_OFFLINE, QueueState.FAILED, QueueState.RECONCILING)
+            if operation.state in (QueueState.PENDING, QueueState.DEFERRED_OFFLINE, QueueState.FAILED)
             and operation.next_retry_at <= moment
         ][:limit]
         results: list[ReconcileResult] = []
         for operation in due:
+            # A failed dispatch may already have had an external effect.
+            # Positive read-only confirmation can reconcile it, but negative or
+            # missing lookup evidence cannot authorize automatic replay.
+            if operation.state is QueueState.FAILED:
+                if remote_applied is None or authority_valid(operation) is not True:
+                    continue
+                if dependency_available is not None and dependency_available(operation) is not True:
+                    continue
+                if remote_applied(operation) is not True:
+                    continue
+                receipt = {"already_applied": True, "idempotency_key": operation.idempotency_key}
+                with closing(self.connect()) as db, db:
+                    cursor = db.execute(
+                        "UPDATE deferred_operations SET state=?, receipt_json=?, reconciled_at=?, reason=? "
+                        "WHERE id=? AND state=?",
+                        (
+                            QueueState.RECONCILED.value,
+                            json.dumps(receipt, sort_keys=True),
+                            moment,
+                            "remote application confirmed after uncertain failure; not replayed",
+                            operation.id,
+                            QueueState.FAILED.value,
+                        ),
+                    )
+                if cursor.rowcount == 1:
+                    results.append(ReconcileResult(operation.id, QueueState.RECONCILED, False, "already_applied", receipt))
+                continue
             if not self._claim(operation, now=moment):
                 continue
-            if not authority_valid(operation):
+            if authority_valid(operation) is not True:
                 self._update(
                     operation.id,
                     state=QueueState.SUPERSEDED.value,
@@ -477,7 +522,7 @@ class OfflineSurvival:
                 )
                 results.append(ReconcileResult(operation.id, QueueState.SUPERSEDED, False, "authority_invalid"))
                 continue
-            if dependency_available is not None and not dependency_available(operation):
+            if dependency_available is not None and dependency_available(operation) is not True:
                 self._update(
                     operation.id,
                     state=QueueState.DEFERRED_OFFLINE.value,
@@ -496,7 +541,7 @@ class OfflineSurvival:
                 )
                 results.append(ReconcileResult(operation.id, QueueState.FAILED, False, "unknown_operation_type"))
                 continue
-            if still_relevant is not None and not still_relevant(operation):
+            if still_relevant is not None and still_relevant(operation) is not True:
                 self._update(
                     operation.id,
                     state=QueueState.SUPERSEDED.value,
@@ -504,7 +549,7 @@ class OfflineSurvival:
                 )
                 results.append(ReconcileResult(operation.id, QueueState.SUPERSEDED, False, "stale"))
                 continue
-            if remote_applied is not None and remote_applied(operation):
+            if remote_applied is not None and remote_applied(operation) is True:
                 receipt = {"already_applied": True, "idempotency_key": operation.idempotency_key}
                 self._update(
                     operation.id,
@@ -521,8 +566,9 @@ class OfflineSurvival:
                 self._fail(operation, moment, f"{type(exc).__name__}: {exc}")
                 results.append(ReconcileResult(operation.id, QueueState.FAILED, False, "executor_error"))
                 continue
-            if not response.get("accepted"):
-                self._fail(operation, moment, f"remote did not accept: {response.get('detail', 'no detail')}")
+            if not isinstance(response, dict) or response.get("accepted") is not True:
+                detail = response.get('detail', 'no detail') if isinstance(response, dict) else 'invalid response'
+                self._fail(operation, moment, f"remote did not accept: {detail}")
                 results.append(ReconcileResult(operation.id, QueueState.FAILED, False, "not_accepted"))
                 continue
             receipt = _redact_secrets({key: value for key, value in response.items() if key != "accepted"})
@@ -537,6 +583,73 @@ class OfflineSurvival:
             )
             results.append(ReconcileResult(operation.id, QueueState.RECONCILED, True, "executed", receipt))
         return results
+
+    def reconcile_interrupted(
+        self,
+        operation_id: str,
+        *,
+        authority_valid: Callable[[DeferredOperation], bool],
+        dispatch_quiescent: Callable[[DeferredOperation], bool],
+        remote_receipt: Callable[[DeferredOperation], dict[str, Any] | None],
+        now: float | None = None,
+    ) -> ReconcileResult:
+        """Read-only recovery via trusted, server-supplied verification adapters.
+
+        Quiescence must establish the original dispatcher has stopped, not
+        merely that a lease expired. This method never invokes an executor or
+        authorizes a retry. Callers must authenticate the operator and adapters;
+        receipt fields alone do not authenticate the remote source.
+        """
+        moment = time.time() if now is None else float(now)
+        operation = self.get(operation_id)
+        if operation.state is not QueueState.RECONCILING:
+            raise OperationRejected("only interrupted claims can be recovered here")
+        if self._state is not CapabilityState.ONLINE or moment < operation.next_retry_at:
+            return ReconcileResult(operation.id, operation.state, False, "recovery_not_ready")
+        try:
+            if authority_valid(operation) is not True or dispatch_quiescent(operation) is not True:
+                return ReconcileResult(operation.id, operation.state, False, "recovery_not_authorized")
+            proof = remote_receipt(operation)
+        except Exception:
+            return ReconcileResult(operation.id, operation.state, False, "recovery_verifier_unavailable")
+        if (
+            type(proof) is not dict
+            or proof.get("accepted") is not True
+            or proof.get("idempotency_key") != operation.idempotency_key
+            or proof.get("operation_type") != operation.operation_type
+            or proof.get("payload_digest") != operation.payload_digest
+            or not isinstance(proof.get("receipt_id"), str)
+            or not 1 <= len(proof["receipt_id"].strip()) <= 200
+            or len(proof["receipt_id"]) > 200
+        ):
+            return ReconcileResult(operation.id, operation.state, False, "remote_confirmation_missing")
+        # Store only bounded identity fields, never arbitrary remote response data.
+        receipt = {
+            "already_applied": True,
+            "idempotency_key": operation.idempotency_key,
+            "operation_type": operation.operation_type,
+            "payload_digest": operation.payload_digest,
+            "receipt_id": proof["receipt_id"],
+            "recovery": "interrupted_dispatch",
+        }
+        with closing(self.connect()) as db, db:
+            cursor = db.execute(
+                "UPDATE deferred_operations SET state=?, receipt_json=?, reconciled_at=?, reason=? "
+                "WHERE id=? AND state=? AND next_retry_at=?",
+                (
+                    QueueState.RECONCILED.value,
+                    json.dumps(receipt, sort_keys=True),
+                    moment,
+                    "interrupted dispatch independently confirmed; no replay",
+                    operation.id,
+                    QueueState.RECONCILING.value,
+                    operation.next_retry_at,
+                ),
+            )
+        if cursor.rowcount != 1:
+            current = self.get(operation.id)
+            return ReconcileResult(current.id, current.state, False, "recovery_state_changed", current.receipt)
+        return ReconcileResult(operation.id, QueueState.RECONCILED, False, "already_applied", receipt)
 
     def _fail(self, operation: DeferredOperation, moment: float, error: str, *, terminal: bool = False) -> None:
         attempts = operation.attempt_count + 1
@@ -557,5 +670,5 @@ class OfflineSurvival:
             attempt_count=attempts,
             last_error=error,
             next_retry_at=moment + delay,
-            reason="retained for later reconciliation",
+            reason="uncertain remote outcome; automatic replay prohibited",
         )
