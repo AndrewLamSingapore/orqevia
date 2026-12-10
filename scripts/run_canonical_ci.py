@@ -23,7 +23,9 @@ def main():
            'direct_execution','connector_sdk']
     names.extend(['agent_coaching','coaching_observation','autonomy_sync_receipts'])
     names.extend(['academy', 'academy_api', 'probability_curriculum'])
+    names.append('academy_heldout_integrity')
     names.extend(['activity_pockets', 'pif_acceleration', 'docker_storage'])
+    names.append('library_acceptance_integrity')
     names.append('docker_model_init')
     names.extend(['pif', 'pif_validation_performance', 'mel', 'intelligence_capabilities_api'])
     names.append('workspace_observation')
@@ -39,6 +41,7 @@ def main():
     names.append('structured_output')
     names.append('structured_output_verifier')
     names.append('semantic_evidence_adversarial')
+    names.append('retrieval_qualification')
     names.extend(['exposure_intelligence', 'exposure_api'])
     names.append('authoritative_result_metadata')
     names.append('supreme_integration')
@@ -187,6 +190,7 @@ def main():
         'collective_contract_diagnostics',
         'competence_evidence_integrity',
         'collaborative_handoff_integrity',
+        'multi_specialist_evidence',
         'workflow_engine',
         'workflow_handoff',
         'handoff',

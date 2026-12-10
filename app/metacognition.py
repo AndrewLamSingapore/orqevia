@@ -132,20 +132,38 @@ def compete_hypotheses(hypotheses: Iterable[Hypothesis], evidence: Iterable[Evid
     """Score alternatives without converting the highest score into truth."""
     evidence_by_id = _unique_evidence(evidence)
     output = []
+    seen_hypotheses: set[str] = set()
     for hypothesis in hypotheses:
-        if not math.isfinite(hypothesis.prior) or not 0 <= hypothesis.prior <= 1:
+        identity = hypothesis.hypothesis_id
+        if not isinstance(identity, str) or not identity.strip() or identity in seen_hypotheses:
+            raise ValueError("hypothesis identity must be nonblank and unique")
+        seen_hypotheses.add(identity)
+        if not isinstance(hypothesis.proposition, str) or not hypothesis.proposition.strip():
+            raise ValueError("hypothesis proposition must be nonblank")
+        if type(hypothesis.prior) not in (int, float) or not math.isfinite(hypothesis.prior) or not 0 <= hypothesis.prior <= 1:
             raise ValueError("hypothesis prior must be finite and within [0,1]")
         positive_ids = set(hypothesis.evidence_ids)
         negative_ids = set(hypothesis.counterevidence_ids)
         if positive_ids & negative_ids:
             raise ValueError("one evidence identity cannot occupy both hypothesis roles")
-        support = sum(evidence_by_id[x].quality for x in sorted(positive_ids) if x in evidence_by_id)
-        oppose = sum(evidence_by_id[x].quality for x in sorted(negative_ids) if x in evidence_by_id)
+        support = oppose = 0.0
+        missing = False
+        for identities, polarity in ((positive_ids, True), (negative_ids, False)):
+            for evidence_id in sorted(identities):
+                row = evidence_by_id.get(evidence_id)
+                if row is None:
+                    missing = True
+                    continue
+                if row.proposition != hypothesis.proposition or row.supports is not polarity:
+                    raise ValueError("hypothesis reference does not match proposition and polarity")
+                if polarity:
+                    support += row.quality
+                else:
+                    oppose += row.quality
         score = max(0.0, min(1.0, hypothesis.prior + .2 * support - .25 * oppose))
-        contradictory = bool(support and oppose)
-        status = "CONTRADICTED" if contradictory else "SUPPORTED" if support else "HYPOTHESIS"
-        output.append(HypothesisAssessment(hypothesis.hypothesis_id, round(score, 4), status,
-                                           contradictory or not support))
+        status = "CONTRADICTED" if oppose else "SUPPORTED" if support else "HYPOTHESIS"
+        output.append(HypothesisAssessment(identity, round(score, 4), status,
+                                           missing or bool(oppose) or not support))
     return tuple(sorted(output, key=lambda item: (-item.score, item.hypothesis_id)))
 
 
