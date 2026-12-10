@@ -105,7 +105,7 @@ def retain_candidate(store, context, report):
         memory_class=MemoryClass.INFERENCE, scope=Scope.OWNER_PRIVATE,
         scope_id=context.actor_id, value=expected, source=SOURCE,
         source_version=SCHEMA, source_authority="INFERENCE",
-        verification_ref=sha)
+        verification_ref=sha, write_request_id=fingerprint([SCHEMA, context.actor_id, sha]))
     return retrieve_candidate(store, context, record["record_id"])
 
 
