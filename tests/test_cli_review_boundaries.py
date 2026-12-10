@@ -1,4 +1,5 @@
 """Synthetic CLI regression tests; never contact a provider or live Docker."""
+
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,10 +15,24 @@ def dry_run(repo, path):
     if not SHELL:
         pytest.skip("PowerShell runtime not installed")
     return subprocess.run(
-        [SHELL, "-NoProfile", "-NonInteractive", "-File", str(SCRIPT),
-         "-RepoPath", str(repo), "-Question", "Synthetic review",
-         "-Path", path, "-DryRun"],
-        capture_output=True, text=True, timeout=30, check=False,
+        [
+            SHELL,
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(SCRIPT),
+            "-RepoPath",
+            str(repo),
+            "-Question",
+            "Synthetic review",
+            "-Path",
+            path,
+            "-DryRun",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
 
 
@@ -69,9 +84,7 @@ def test_retired_benchmark_is_not_an_active_release_entrypoint():
     assert not (ROOT / "benchmarks" / "run_endpoint.py").exists()
     assert (ROOT / "benchmarks" / "portfolio-v2.json").is_file()
     assert (ROOT / "benchmarks" / "run_production_entrypoint.py").is_file()
-    workflow = (ROOT / ".github/workflows/release-acceptance.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = (ROOT / ".github/workflows/release-acceptance.yml").read_text(encoding="utf-8")
     assert "run_production_entrypoint.py --cases 50" in workflow
     assert "ORQEVIA_REGISTRY_V1_ENABLED" not in workflow
     assert "error.code==307" in workflow
