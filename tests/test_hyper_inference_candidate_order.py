@@ -71,3 +71,23 @@ def test_critique_does_not_ignore_candidate_score():
         {"candidate": {"proposition": "test hypothesis"}, "candidate_confidence": 1.0},
     )
     assert "candidate confidence is implausibly certain" in result.contradictions
+
+
+def test_critique_checks_observation_coverage_without_debate():
+    for explains, expected in (
+        ([0], "candidate leaves observations unexplained"),
+        ([0, 2], "candidate has invalid observation references"),
+        ([True, 0], "candidate has invalid observation references"),
+        ([0, 1], None),
+    ):
+        result = run_channel(
+            "channel.independent-critique",
+            {
+                "candidate": {"best_explanation": {"proposition": "test", "explains": explains}},
+                "observations": ["first", "second"],
+                "candidate_confidence": 0.6,
+            },
+        )
+        assert result.contradictions == ((expected,) if expected else ())
+        assert result.confidence == 0.0
+        assert result.result["independent_review_verified"] is False
