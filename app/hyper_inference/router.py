@@ -251,24 +251,25 @@ class AdaptiveInferenceRouter:
 
         # 6. Invoke authorised models and tools.
         receipts: list[dict[str, Any]] = []
-        try:
-            route = self.model_proxy.route(
-                required_capabilities=set(required_capabilities),
-                agent_permissions=permissions,
-            )
-            receipts.append(self.model_proxy.invoke(
-                agent_id=agent_id, prompt=objective, route=route,
-                agent_permissions=permissions,
-            ).as_dict())
-        except ProxyError as exc:
-            trace.append(f"model_denied={type(exc).__name__}")
-        for tool_id in self.tool_proxy.discover(
-            capabilities=set(required_capabilities), agent_permissions=permissions
-        ):
-            receipts.append(self.tool_proxy.invoke(
-                agent_id=agent_id, tool_id=tool_id, params={"objective": objective},
-                agent_permissions=permissions,
-            ).as_dict())
+        if required_capabilities:
+            try:
+                route = self.model_proxy.route(
+                    required_capabilities=set(required_capabilities),
+                    agent_permissions=permissions,
+                )
+                receipts.append(self.model_proxy.invoke(
+                    agent_id=agent_id, prompt=objective, route=route,
+                    agent_permissions=permissions,
+                ).as_dict())
+            except ProxyError as exc:
+                trace.append(f"model_denied={type(exc).__name__}")
+            for tool_id in self.tool_proxy.discover(
+                capabilities=set(required_capabilities), agent_permissions=permissions
+            ):
+                receipts.append(self.tool_proxy.invoke(
+                    agent_id=agent_id, tool_id=tool_id, params={"objective": objective},
+                    agent_permissions=permissions,
+                ).as_dict())
 
         # 7. Detect contradictory results.
         contradictions = self._detect_contradictions(channel_results)
