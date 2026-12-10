@@ -8,8 +8,7 @@ from scripts.public_execution_lab import execute
 
 class CognitiveFabricLabTests(unittest.TestCase):
     def setUp(self):
-        self.correct = {"quantity": 800, "units_per_batch": 70,
-                        "batches": 12, "unused_capacity": 40}
+        self.correct = {"quantity": 800, "units_per_batch": 70, "batches": 12, "unused_capacity": 40}
 
     def test_matching_proposal_never_grants_authority(self):
         with patch("socket.socket", side_effect=AssertionError("network forbidden")):
@@ -51,9 +50,7 @@ class CognitiveFabricLabTests(unittest.TestCase):
                 data["result"]["batches"] = 13
             else:
                 data["ledger_check"]["verdict"] = "INVALID"
-            with self.subTest(target=target), patch(
-                "scripts.cognitive_fabric_lab.execute", return_value=data
-            ):
+            with self.subTest(target=target), patch("scripts.cognitive_fabric_lab.execute", return_value=data):
                 result = reconcile("800", "70", self.correct)
                 self.assertEqual(result["status"], "EVIDENCE_REJECTED")
                 self.assertIsNone(result["result"])
