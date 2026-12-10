@@ -63,3 +63,16 @@ def test_review_denies_redirected_file(tmp_path):
     result = dry_run(repo, "example.md")
     assert result.returncode != 0
     assert "DRY RUN" not in result.stdout
+
+
+def test_retired_benchmark_is_not_an_active_release_entrypoint():
+    assert not (ROOT / "benchmarks" / "run_endpoint.py").exists()
+    assert (ROOT / "benchmarks" / "portfolio-v2.json").is_file()
+    assert (ROOT / "benchmarks" / "run_production_entrypoint.py").is_file()
+    workflow = (ROOT / ".github/workflows/release-acceptance.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "run_production_entrypoint.py --cases 50" in workflow
+    assert "ORQEVIA_REGISTRY_V1_ENABLED" not in workflow
+    assert "error.code==307" in workflow
+    assert "/pwa/?view=console" in workflow
