@@ -169,7 +169,8 @@ def main():
     names.append('public_execution_lab')
     names.append('local_inference_policy')
     names.append('gateway_config_preflight')
-    names.extend(['hyper_inference_retrieval_boundary', 'hyper_inference_candidate_order'])
+    names.extend(['hyper_inference_retrieval_boundary', 'hyper_inference_candidate_order',
+                  'hyper_inference_constraint_contract'])
     paths=[ROOT/'tests'/('test_'+name+'.py') for name in names]
     # Missing suites must fail visibly rather than silently reducing coverage.
     missing=[str(p.relative_to(ROOT)) for p in paths if not p.is_file()]

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .channels import CHANNEL_SPECS, ChannelResult, run_channel
+from .constraint_contract import validate_integer_problem, validate_assignment
 from .engines import ENGINE_SPECS, InferenceEngineRegistry
 from .matrices import CapabilityMatrix, VectorStore
 from .proxies import ModelProxyRegistry, ProxyError, ToolProxyRegistry
@@ -188,14 +189,25 @@ class AdaptiveInferenceRouter:
               evidence: list[dict[str, Any]] | None = None,
               hypotheses: list[dict[str, Any]] | None = None,
               agent_permissions: set[str] | None = None,
-              complexity: str = "low") -> RouterResult:
-        if not objective or not objective.strip():
+              complexity: str = "low",
+              constraint_problem: dict[str, Any] | None = None,
+              candidate_assignment: dict[str, int] | None = None) -> RouterResult:
+        if not isinstance(objective, str) or not objective.strip():
             raise ValueError("objective is required")
+        if not isinstance(agent_id, str):
+            raise ValueError("agent_id must be a string")
         agent_id = agent_id.strip()
         if not agent_id:
             raise ValueError("agent_id is required")
         if complexity not in {"low", "medium", "high", "critical"}:
             raise ValueError("unsupported complexity")
+        if constraint_problem is not None:
+            if evidence or hypotheses:
+                raise ValueError("structured constraint mode does not accept evidence or hypotheses")
+            return self._route_integer_constraints(objective, agent_id, complexity,
+                                                   constraint_problem, candidate_assignment)
+        if candidate_assignment is not None:
+            raise ValueError("candidate_assignment requires constraint_problem")
         permissions = {"reason.advisory"} if agent_permissions is None else set(agent_permissions)
         trace_id = str(uuid.uuid4())
         trace: list[str] = []
@@ -357,6 +369,52 @@ class AdaptiveInferenceRouter:
             escalation=escalation,
             conclusion=conclusion,
             receipts=tuple(receipts),
+        )
+
+    @staticmethod
+    def _route_integer_constraints(objective: str, agent_id: str, complexity: str,
+                                   problem: dict[str, Any],
+                                   assignment: dict[str, int] | None) -> RouterResult:
+        # Explicit finite-integer contract; no semantic or external proxy dispatch.
+        problem = validate_integer_problem(problem)
+        if assignment is not None:
+            assignment = validate_assignment(problem, assignment)
+        task = {"constraint_problem": problem}
+        results: list[ChannelResult] = []
+        selected = []
+        if assignment is None:
+            direct = run_channel("channel.direct", task)
+            selected.append(direct.channel_id)
+            results.append(direct)
+            assignment = direct.result.get("assignment")
+        candidate = {"assignment": assignment} if assignment is not None else {}
+        verification_run = run_channel("channel.verifier-guided", {**task, "candidate": candidate})
+        selected.append(verification_run.channel_id)
+        results.append(verification_run)
+        verified = verification_run.ok and verification_run.result.get("candidate_verified") is True
+        contradictions = list(verification_run.contradictions)
+        high_complexity = complexity in {"high", "critical"}
+        reasons = []
+        if not verified:
+            reasons.append("constraint_assignment_not_verified")
+        if high_complexity:
+            reasons.append(f"task_complexity={complexity}")
+        return RouterResult(
+            trace_id=str(uuid.uuid4()), objective=objective, task_class="constraint",
+            required_capabilities=("constraint_satisfaction", "unsat_detection"),
+            evidence_retrieved=0, channels_selected=tuple(selected),
+            channel_results=tuple(result.as_dict() for result in results),
+            contradictions=tuple(contradictions),
+            evidence_requests=() if verified else ("valid assignment or additional constraint evidence",),
+            verification=verification_run.result,
+            escalation={"required": bool(reasons), "reasons": reasons,
+                        "channel": "owner_or_independent_review" if reasons else "none"},
+            conclusion={"objective": objective, "agent_id": agent_id, "task_class": "constraint",
+                        "task_classes": ["constraint"], "classification_method": "explicit_typed_contract",
+                        "best_result": candidate, "confidence": 0.0,
+                        "confidence_kind": "not_applicable_formal_check",
+                        "verified": verified, "verification_scope": "supplied_integer_constraints_only",
+                        "external_truth_verified": False},
         )
 
     @staticmethod
