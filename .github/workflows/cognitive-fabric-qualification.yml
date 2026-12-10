@@ -1,0 +1,64 @@
+name: Cognitive fabric Python qualification
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/cognitive_fabric_lab.py'
+      - 'scripts/qualify_cognitive_advisory.py'
+      - 'scripts/qualify_local_neural_benchmark.py'
+      - 'tests/test_local_neural_benchmark.py'
+      - 'app/model_gateway.py'
+      - 'app/local_inference_policy.py'
+      - 'app/compute_profile.py'
+      - 'tests/test_cognitive_advisory.py'
+      - 'app/metacognition.py'
+      - 'scripts/qualify_maxwell_cognitive_adapter.py'
+      - 'scripts/public_execution_lab.py'
+      - 'app/evidence_product.py'
+      - 'tests/test_cognitive_fabric_lab.py'
+      - '.github/workflows/cognitive-fabric-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/maxwell-operations-toolkit
+          ref: e096aef5232240dc96f6da90c7ae2557fc1c439e
+          path: .qualification-maxwell
+          persist-credentials: false
+      - name: Symbolic and evidence regression
+        run: |
+          python -B -m unittest discover -s tests -p test_cognitive_fabric_lab.py -v
+          python -B -m unittest discover -s tests -p test_cognitive_advisory.py -v
+          python -B -m unittest discover -s tests -p test_local_neural_benchmark.py -v
+          python -B -m scripts.qualify_local_neural_benchmark --seed 17 --count 4
+          python -B -m unittest discover -s tests -p test_public_execution_lab.py -v
+      - name: Pinned Python domain parity and negative control
+        run: |
+          python -B -m scripts.qualify_maxwell_cognitive_adapter .qualification-maxwell
+          python -B - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from scripts.qualify_maxwell_cognitive_adapter import qualify
+          with TemporaryDirectory() as root:
+              target = Path(root) / "maxwell_toolkit"
+              target.mkdir()
+              (target / "estimator.py").write_bytes(b"unreviewed")
+              try:
+                  qualify(Path(root))
+              except ValueError as exc:
+                  assert "Pinned source mismatch" in str(exc)
+              else:
+                  raise AssertionError("Unreviewed estimator accepted")
+          PY

@@ -6,7 +6,9 @@ grants tools, or awards certification.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field
+from math import isfinite
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -232,9 +234,13 @@ class Academy:
         )
         if scenario is None or scenario["room_id"] != room_id:
             raise AcademyError(f"unknown scenario for room {room_id}: {scenario_id}")
-        if tokens < 0 or tokens > room["max_tokens"]:
+        if scenario["unseen"]:
+            raise AcademyError("held-out scenario cannot be used for training")
+        if type(tokens) is not int or not 0 <= tokens <= room["max_tokens"]:
             raise AcademyError("training attempt exceeds token budget")
-        if wall_seconds < 0 or wall_seconds > room["max_wall_seconds"]:
+        if (type(wall_seconds) not in (int, float)
+                or not 0 <= wall_seconds <= room["max_wall_seconds"]
+                or not isfinite(wall_seconds)):
             raise AcademyError("training attempt exceeds wall-clock budget")
         count = sum(
             1
@@ -253,10 +259,10 @@ class Academy:
             "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
             "status": "recorded",
             "feedback": [],
-            "result": result or {},
+            "result": deepcopy(result) if result is not None else {},
         }
         self.training_attempts.append(attempt)
-        return dict(attempt)
+        return deepcopy(attempt)
 
     def record_feedback(self, attempt_id: str, feedback: str) -> dict[str, Any]:
         for attempt in self.training_attempts:
@@ -265,7 +271,7 @@ class Academy:
                     {"feedback": feedback, "recorded_at_utc": datetime.now(timezone.utc).isoformat()}
                 )
                 attempt["status"] = "feedback_recorded"
-                return dict(attempt)
+                return deepcopy(attempt)
         raise AcademyError(f"unknown attempt: {attempt_id}")
 
     def retention_test_due(self, agent_id: str, room_id: str) -> str:
@@ -291,17 +297,19 @@ class Academy:
         )
         if scenario is None or scenario["room_id"] != room_id or not scenario["unseen"]:
             raise AcademyError("assessment requires an unseen scenario")
+        if any(attempt["scenario_id"] == scenario_id for attempt in self.training_attempts):
+            raise AcademyError("held-out scenario has recorded training exposure")
         record = {
             "assessment_id": f"a-{len(self.assessment_results) + 1:04d}",
             "agent_id": agent_id,
             "room_id": room_id,
             "scenario_id": scenario_id,
             "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
-            "outcome": outcome,
+            "outcome": deepcopy(outcome),
             "status": "assessed_not_certified",
         }
         self.assessment_results.append(record)
-        return dict(record)
+        return deepcopy(record)
 
 
 class PersistentAcademy(Academy):
