@@ -114,22 +114,6 @@ CONTRACTS = {
             "RGB/RGBA PNG-only; other bit depths, interlaced PNG and other image formats are rejected.",
         ],
     },
-    "f31": {
-        "version": "0.1.0",
-        "operations": [],
-        "availability": "UNAVAILABLE",
-        "reason": "No tested backend STT/TTS runtime; existing browser Web Speech needs device permission and physical verification.",
-        "limitations": [
-            "Browser implementation: clients/pwa/voice.mjs; generic audio parsing does not establish speech recognition."
-        ],
-    },
-    "f33": {
-        "version": "0.1.0",
-        "operations": [],
-        "availability": "UNAVAILABLE",
-        "reason": "No authorized connected physical device, telemetry adapter or tested action interlock is configured.",
-        "limitations": ["No physical actions or fabricated device telemetry."],
-    },
 }
 
 
