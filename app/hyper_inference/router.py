@@ -185,6 +185,15 @@ class AdaptiveInferenceRouter:
         self.max_parallel = max_parallel
         self.semantic_classifier = semantic_classifier
 
+    def solve_constraints(self, problem: dict[str, Any], *, task_id: str,
+                          agent_permissions: set[str], gateway: Any = None,
+                          max_nodes: int = 10000) -> dict[str, Any]:
+        """Explicit bounded hybrid route; ordinary routing remains unchanged."""
+        from .hybrid_constraints import solve
+
+        return solve(problem, gateway=gateway, task_id=task_id,
+                     agent_permissions=agent_permissions, max_nodes=max_nodes)
+
     def route(self, *, objective: str, agent_id: str,
               evidence: list[dict[str, Any]] | None = None,
               hypotheses: list[dict[str, Any]] | None = None,
