@@ -390,6 +390,78 @@ def test_actual_memory_search_and_integrity_results_keep_result_contracts(contra
     _assert_declared_shape(check, contracts["f12"]["output_schema"])
 
 
+def _execute_qualified_step(client, contracts, fabric_id, operation, parameters):
+    body = {"operation": operation, "parameters": parameters, "execution_id": str(uuid.uuid4())}
+    _assert_declared_shape(body, contracts[fabric_id]["input_schema"])
+    response = client.post(f"/api/collective/v1/fabrics/{fabric_id}/execute", json=body)
+    assert response.status_code == 200, response.json()
+    envelope = response.json()
+    _assert_declared_shape(envelope, contracts[fabric_id]["output_schema"])
+    receipt = envelope["data"]
+    assert receipt["status"] == "COMPLETED"
+    assert receipt["execution_id"] == body["execution_id"]
+    assert receipt["result_sha256"] == hashlib.sha256(
+        json.dumps(receipt["result"], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+    replay = client.post(f"/api/collective/v1/fabrics/{fabric_id}/execute", json=body)
+    assert replay.status_code == 200
+    assert replay.json()["data"] == receipt
+    return receipt
+
+
+def test_document_statistics_forecast_and_receipt_interoperability(contract_client):
+    contracts = {item["id"]: item for item in load_fabric_registry()["fabrics"]}
+    raw = '{"values":[1,2,4,7]}'
+
+    def step(fabric_id, operation, parameters):
+        return _execute_qualified_step(contract_client, contracts, fabric_id, operation, parameters)
+
+    inspection = step("f17", "document.inspect", {"text": raw})
+    parsed = step("f30", "parse-document", {"format": "json", "text": raw})
+    assert inspection["result"]["source_sha256"] == parsed["result"]["input_sha256"]
+    values = parsed["result"]["document"]["values"]
+    assert values == [1, 2, 4, 7]
+
+    stats = step("f35", "summarize_statistics", {"values": values})
+    assert stats["result"]["mean"] == 3.5
+    assert stats["result"]["count"] == 4
+    forecast = step("f26", "naive_forecast", {"series": values, "horizon": 3})
+    assert [row["value"] for row in forecast["result"]["forecast"]] == [7, 7, 7]
+    assert forecast["result"]["interval"]["calibrated"] is False
+
+    for receipt in (inspection, parsed, stats, forecast):
+        verified = step("f12", "verify_execution_integrity", {"execution_id": receipt["execution_id"]})
+        assert verified["result"]["integrity_verified"] is True
+        assert verified["result"]["correctness_verified"] is False
+        assert verified["result"]["result_sha256"] == receipt["result_sha256"]
+
+
+def test_document_privacy_and_governed_memory_interoperability(contract_client):
+    contracts = {item["id"]: item for item in load_fabric_registry()["fabrics"]}
+    raw = '{"note":"interoperabilitycanary","contact":"person@example.org","unused":"discard"}'
+
+    def step(fabric_id, operation, parameters):
+        return _execute_qualified_step(contract_client, contracts, fabric_id, operation, parameters)
+
+    parsed = step("f30", "parse-document", {"format": "json", "text": raw})
+    minimized = step(
+        "f28",
+        "minimize-record",
+        {"record": parsed["result"]["document"], "allow_fields": ["note", "contact"]},
+    )
+    safe = minimized["result"]["record"]
+    assert safe == {"note": "interoperabilitycanary", "contact": "[REDACTED EMAIL]"}
+    assert minimized["result"]["confidential_computing"] is False
+    stored = step("f14", "store_context", {"key": "interoperability", "value": safe, "source": "synthetic fixture"})
+    readback = step("f14", "search_context", {"query": "interoperabilitycanary"})
+    assert len(readback["result"]["records"]) == 1
+    assert "person@example.org" not in json.dumps(readback["result"])
+    assert "discard" not in json.dumps(readback["result"])
+    checked = step("f12", "verify_execution_integrity", {"execution_id": stored["execution_id"]})
+    assert checked["result"]["integrity_verified"] is True
+    assert checked["result"]["correctness_verified"] is False
+
+
 def test_empty_parameter_and_execution_id_defaults_match_the_real_http_wrapper(contract_client):
     item = next(item for item in load_fabric_registry()["fabrics"] if item["id"] == "f16")
     body = {"operation": "release_identity"}
