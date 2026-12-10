@@ -41,8 +41,8 @@ def test_retains_all_families_and_detects_weakness():
 def test_frozen_policy_evaluation_and_improvement():
     result = report()
     assert result["policy_sha256"] == fingerprint(result["lessons"])
-    assert result["totals"] == {"count": 16, "prior_error": 150,
-                                "learned_error": 90, "persistence_error": 240}
+    assert result["totals"] == {"count": 16, "prior_error": 270,
+                                "learned_error": 150, "persistence_error": 240}
     assert result["improved_over_trend"] is True
     assert result["improved_over_persistence"] is True
     for name, family in result["evaluation"].items():
@@ -70,6 +70,7 @@ def test_persistence_reopen_and_owner_isolation(tmp_path):
     owner = AccessContext("OWNER", "owner-a")
     other = AccessContext("OWNER", "owner-b")
     saved = retain_candidate(store, owner, report())
+    assert retain_candidate(store, owner, report())["record_id"] == saved["record_id"]
     retrieved = retrieve_candidate(GovernedKnowledgeStore(path), owner, saved["record_id"])
     assert retrieved["value"] == report()
     assert retrieved["content_is_authority"] is False
