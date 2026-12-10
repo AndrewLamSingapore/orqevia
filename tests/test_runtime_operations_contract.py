@@ -116,14 +116,13 @@ ConvertTo-Json -Compress @{opened=$script:opened;private_api=$LocalBase;no_open_
 
     def test_recovery_sensitive_helpers_fail_closed(self):
         bootstrap = (ROOT / "scripts" / "bootstrap_connected_loop.ps1").read_text(encoding="utf-8")
-        trace = (ROOT / "scripts" / "enable-public-trace.ps1").read_text(encoding="utf-8")
         compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("InitializeNewTrustEpoch", bootstrap)
         self.assertIn("will not create replacement state", bootstrap)
         self.assertNotIn("RotateTokens", bootstrap)
-        self.assertIn("ApplyRestart", trace)
-        self.assertIn("source secret file was preserved", trace)
-        self.assertNotIn("Remove-Item", trace)
+        self.assertFalse((ROOT / "scripts" / "enable-public-trace.ps1").exists())
+        self.assertFalse((ROOT / "scripts" / "ENABLE_PUBLIC_TRACE.cmd").exists())
+        self.assertIn("ORQEVIA_PUBLIC_AGENT_TRACE: ${ORQEVIA_PUBLIC_AGENT_TRACE:-0}", compose)
         self.assertNotIn(":latest", compose)
 
     def test_native_direct_runtime_has_no_registry_enablement_ceremony(self):
