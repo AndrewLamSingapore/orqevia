@@ -16,6 +16,8 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
+from app.general_intelligence import deduce, summarize_induction
+
 
 @dataclass(frozen=True)
 class EngineResult:
@@ -258,58 +260,47 @@ def _require(mapping: dict[str, Any], *keys: str) -> None:
 def _deduce(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "antecedent", "consequent", "rule")
     rule = payload["rule"]
-    antecedent_true = payload.get("antecedent_true")
-    consequent_true = payload.get("consequent_true")
-    valid = False
-    if rule == "modus_ponens":
-        valid = antecedent_true is True
-    elif rule == "modus_tollens":
-        valid = consequent_true is False
-    elif rule == "affirming_consequent":
-        valid = False  # formal fallacy; always invalid as a rule
-    elif rule == "denying_antecedent":
-        valid = False  # formal fallacy; always invalid as a rule
-    else:
+    if rule not in {"modus_ponens", "modus_tollens", "affirming_consequent", "denying_antecedent"}:
         raise ValueError(f"unsupported deductive rule: {rule}")
+    result = deduce(
+        antecedent=payload["antecedent"], consequent=payload["consequent"],
+        antecedent_true=payload.get("antecedent_true"), consequent_true=payload.get("consequent_true"),
+        premise_evidence=payload.get("premise_evidence", False), requested_rule=rule,
+    )
+    # Preserve the Hyper-Inference presentation contract while sharing rule logic.
+    proposition = f"not ({payload['antecedent']})" if result.valid and rule == "modus_tollens" else result.conclusion
     conclusion = {
-        "conclusion": payload["consequent"] if valid else None,
-        "valid": valid,
-        "premise_verified": bool(payload.get("premise_evidence", False)),
+        "conclusion": proposition,
+        "valid": result.valid,
+        "premise_verified": result.factual_premises_verified,
         "rule": rule,
+        "confidence_kind": "formal_rule_validity",
     }
-    confidence = 1.0 if valid else 0.0
-    uncertainties = () if valid else ("invalid_rule_application",)
-    return EngineResult("reasoning.deductive", True, conclusion, confidence,
+    uncertainties = () if result.valid else ("invalid_rule_application",)
+    return EngineResult("reasoning.deductive", True, conclusion, float(result.valid),
                         evidence_ids=tuple(payload.get("evidence_ids", ())),
                         uncertainties=uncertainties, trace=(f"rule={rule}",))
 
 
 def _induce(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "proposition", "observations")
-    observations = payload["observations"]
-    minimum = int(payload.get("minimum", 3))
-    if minimum < 1:
-        raise ValueError("minimum must be positive")
-    support = sum(1 for row in observations if row.get("supports") is True)
-    counterexamples = sum(1 for row in observations if row.get("supports") is False)
-    total = len(observations)
-    uncertainties: list[str] = []
-    if total < minimum:
-        uncertainties.append("insufficient_sample")
-    if counterexamples:
-        uncertainties.append("counterexamples_present")
-    groups = {row.get("group") for row in observations}
-    if len(groups) < 2:
-        uncertainties.append("distribution_coverage")
-    confidence = round(support / total, 4) if total else 0.0
+    summary = summarize_induction(
+        ((row.get("supports"), row.get("group")) for row in payload["observations"]),
+        minimum=payload.get("minimum", 3),
+    )
+    total = summary["sample_size"]
     hypothesis = {
         "proposition": payload["proposition"],
-        "support": support,
-        "counterexamples": counterexamples,
+        "support": summary["support"],
+        "counterexamples": summary["counterexamples"],
+        "unknown": summary["unknown"],
         "sample_size": total,
+        "distribution_count": summary["distribution_count"],
+        "confidence_kind": "observed_support_fraction",
     }
+    confidence = round(summary["support"] / total, 4) if total else 0.0
     return EngineResult("reasoning.inductive", True, hypothesis, confidence,
-                        uncertainties=tuple(uncertainties), trace=(f"n={total}",))
+                        uncertainties=summary["uncertainties"], trace=(f"n={total}",))
 
 
 def _abduce(payload: dict[str, Any]) -> EngineResult:
@@ -353,21 +344,29 @@ def _causal(payload: dict[str, Any]) -> EngineResult:
     for source, target in edges:
         adjacency[source].append(target)
 
-    def reaches(start: str, goal: str, seen: set[str]) -> bool:
-        if start == goal:
-            return True
-        for nxt in adjacency.get(start, ()):
-            if nxt not in seen:
-                if reaches(nxt, goal, seen | {nxt}):
+    def reaches(start: str, goal: str) -> bool:
+        # A global visited set bounds traversal to the supplied graph.
+        seen = {start}
+        pending = [start]
+        while pending:
+            for nxt in adjacency[pending.pop()]:
+                if nxt == goal:
                     return True
+                if nxt not in seen:
+                    seen.add(nxt)
+                    pending.append(nxt)
         return False
 
     cause = payload["claim"].get("cause")
     effect = payload["claim"].get("effect")
     relation = None
-    if cause and effect:
+    if cause not in nodes or effect not in nodes:
+        raise ValueError("causal claim references an unknown node")
+    if cause == effect:
+        relation = "absent"
+    else:
         direct = (cause, effect) in [tuple(edge) for edge in edges]
-        indirect = reaches(cause, effect, {cause}) and not direct
+        indirect = not direct and reaches(cause, effect)
         if direct:
             relation = "direct"
         elif indirect:
@@ -386,18 +385,23 @@ def _bayesian(payload: dict[str, Any]) -> EngineResult:
     prior = float(payload["prior"])
     lik_pos = float(payload["likelihood_positive"])
     lik_neg = float(payload["likelihood_negative"])
-    observed = bool(payload["evidence_observed"])
+    observed = payload["evidence_observed"]
+    if type(observed) is not bool:
+        raise ValueError("evidence_observed must be boolean")
     for value in (prior, lik_pos, lik_neg):
         if not 0.0 <= value <= 1.0:
             raise ValueError("bayesian probabilities must be within [0,1]")
     if observed:
         numerator = prior * lik_pos
         denominator = numerator + (1.0 - prior) * lik_neg
-        posterior = numerator / denominator if denominator else prior
+        posterior = numerator / denominator if denominator else None
     else:
         numerator = prior * (1.0 - lik_pos)
         denominator = numerator + (1.0 - prior) * (1.0 - lik_neg)
-        posterior = numerator / denominator if denominator else prior
+        posterior = numerator / denominator if denominator else None
+    if posterior is None:
+        return EngineResult("reasoning.bayesian", False, {"posterior": None, "evidence_observed": observed}, 0.0,
+                            uncertainties=("zero_probability_evidence",), trace=("undefined_bayes_update",))
     conclusion = {"posterior": round(posterior, 4), "evidence_observed": observed}
     return EngineResult("reasoning.bayesian", True, conclusion, round(posterior, 4),
                         trace=("bayes_update",))
@@ -406,10 +410,12 @@ def _bayesian(payload: dict[str, Any]) -> EngineResult:
 def _probabilistic(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "values")
     values = [float(value) for value in payload["values"]]
-    if not values:
-        raise ValueError("probabilistic reasoning requires values")
+    if not values or any(not math.isfinite(value) for value in values):
+        raise ValueError("probabilistic reasoning requires finite values")
     mean = sum(values) / len(values)
     variance = sum((value - mean) ** 2 for value in values) / len(values)
+    if not math.isfinite(mean) or not math.isfinite(variance):
+        raise ValueError("summary statistics exceed finite range")
     entropy = 0.0
     if min(values) >= 0.0 and abs(sum(values) - 1.0) < 1e-6:
         entropy = -sum(value * math.log(value) for value in values if value > 0)
@@ -448,36 +454,68 @@ def _counterfactual(payload: dict[str, Any]) -> EngineResult:
     value = world.get(query)
     conclusion = {"counterfactual_value": value, "minimal_edits": edits,
                   "original_value": original, "intervened": dict(intervention)}
-    confidence = 1.0 if edits else 0.5
-    return EngineResult("reasoning.counterfactual", True, conclusion, confidence,
-                        trace=(f"edits={len(edits)}",))
+    # A dictionary intervention is not a structural causal model.
+    direct = query in intervention
+    conclusion["causal_effect_established"] = False
+    conclusion["direct_assignment_only"] = direct
+    return EngineResult("reasoning.counterfactual", direct, conclusion, 0.0,
+                        uncertainties=("structural_causal_model_missing",), trace=(f"edits={len(edits)}",))
 
 
 def _temporal(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "events")
     events = payload["events"]
+    if not events or len(events) > 10000:
+        raise ValueError("temporal reasoning requires 1 to 10000 events")
     ordering: dict[str, int] = {}
     violations: list[str] = []
+    ids = [event.get("id") for event in events]
+    if any(not isinstance(event_id, str) or not event_id for event_id in ids) or len(set(ids)) != len(ids):
+        raise ValueError("temporal event identities must be unique nonempty strings")
+    adjacency = {event_id: set() for event_id in ids}
+    indegree = dict.fromkeys(ids, 0)
     for event in events:
-        event_id = event.get("id")
+        event_id = event["id"]
         at = event.get("at")
-        before = event.get("before")
-        after = event.get("after")
         if at is not None:
-            ordering[event_id] = int(at)
-    for event in events:
-        event_id = event.get("id")
-        if event.get("before") in ordering and event_id in ordering:
-            if ordering[event_id] >= ordering[event["before"]]:
-                violations.append(f"{event_id} must precede {event['before']}")
-        if event.get("after") in ordering and event_id in ordering:
-            if ordering[event_id] <= ordering[event["after"]]:
-                violations.append(f"{event_id} must follow {event['after']}")
-    conclusion = {"consistent": not violations, "violations": violations,
-                  "ordering": ordering}
-    confidence = 0.0 if violations else 1.0
-    return EngineResult("reasoning.temporal", True, conclusion, confidence,
-                        uncertainties=tuple(violations), trace=("ordering_check",))
+            if type(at) is not int:
+                raise ValueError("temporal timestamps must be integers")
+            ordering[event_id] = at
+        for relation in ("before", "after"):
+            other = event.get(relation)
+            if other is None:
+                continue
+            if other not in adjacency:
+                raise ValueError("temporal reference is not declared")
+            source, target = (event_id, other) if relation == "before" else (other, event_id)
+            if target not in adjacency[source]:
+                adjacency[source].add(target)
+                indegree[target] += 1
+    pending = [node for node in ids if indegree[node] == 0]
+    visited = 0
+    # Propagate the greatest known predecessor timestamp, including via untimed events.
+    lower_bound: dict[str, int] = {}
+    while pending:
+        node = pending.pop()
+        visited += 1
+        if node in ordering:
+            if node in lower_bound and ordering[node] <= lower_bound[node]:
+                violations.append(f"{node} violates a predecessor timestamp")
+            lower_bound[node] = max(ordering[node], lower_bound.get(node, ordering[node]))
+        for target in adjacency[node]:
+            if node in lower_bound:
+                lower_bound[target] = max(lower_bound[node], lower_bound.get(target, lower_bound[node]))
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                pending.append(target)
+    if visited != len(ids):
+        violations.append("temporal_order_cycle")
+    incomplete = len(ordering) != len(ids)
+    conclusion = {"consistent": False if violations else None if incomplete else True,
+                  "violations": violations, "ordering": ordering}
+    uncertainties = tuple(violations) + (("missing_event_timestamps",) if incomplete else ())
+    return EngineResult("reasoning.temporal", True, conclusion, 0.0 if uncertainties else 1.0,
+                        uncertainties=uncertainties, trace=("bounded_topological_ordering",))
 
 
 def _spatial(payload: dict[str, Any]) -> EngineResult:
@@ -487,9 +525,13 @@ def _spatial(payload: dict[str, Any]) -> EngineResult:
     left, right = relation["a"], relation["b"]
     if left not in points or right not in points:
         raise ValueError("spatial relation references an unknown point")
+    if any(not point or any(not math.isfinite(value) for value in point) for point in points.values()):
+        raise ValueError("spatial coordinates must be finite and nonempty")
     distance = math.dist(points[left], points[right])
     kind = relation.get("kind", "near")
     threshold = float(relation.get("threshold", 10.0))
+    if not math.isfinite(distance) or not math.isfinite(threshold) or threshold < 0:
+        raise ValueError("spatial distance and threshold must be finite and nonnegative")
     satisfied = False
     if kind == "near":
         satisfied = distance <= threshold
@@ -508,38 +550,69 @@ def _spatial(payload: dict[str, Any]) -> EngineResult:
 def _constraint(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "variables", "domains", "constraints")
     variables = list(payload["variables"])
+    if len(variables) > 64 or len(set(variables)) != len(variables):
+        raise ValueError("constraint variables must be unique and limited to 64")
+    if set(payload["domains"]) != set(variables):
+        raise ValueError("constraint domains must match declared variables")
     domains = {var: list(payload["domains"][var]) for var in variables}
     constraints = list(payload["constraints"])
+    if len(constraints) > 256 or any(len(domain) > 256 for domain in domains.values()):
+        raise ValueError("constraint input exceeds bounded solver limits")
+    declared = set(variables)
+    for constraint in constraints:
+        refs = constraint["vars"]
+        op = constraint["type"]
+        if op not in {"eq", "neq", "lt"} or len(refs) < 2 or not set(refs) <= declared:
+            raise ValueError("invalid constraint operation or variable reference")
+        if op == "lt" and len(refs) != 2:
+            raise ValueError("lt requires exactly two variables")
+    requested_budget = payload.get("max_nodes", 10000)
+    if type(requested_budget) is not int or not 1 <= requested_budget <= 10000:
+        raise ValueError("constraint max_nodes must be in [1,10000]")
+    visited = 0
+
+    class SearchBudgetExhausted(Exception):
+        pass
 
     def satisfied(assignment: dict[str, Any], constraint: dict[str, Any]) -> bool:
-        values = [assignment[var] for var in constraint["vars"]]
+        # Equality and all-different are monotone under partial assignment:
+        # a violation cannot be repaired by assigning more variables.
+        values = [assignment[var] for var in constraint["vars"] if var in assignment]
         op = constraint["type"]
         if op == "neq":
             return len(set(values)) == len(values)
         if op == "eq":
-            return len(set(values)) == 1
+            return len(set(values)) <= 1
         if op == "lt":
-            return values[0] < values[1]
+            return len(values) < 2 or values[0] < values[1]
         raise ValueError(f"unsupported constraint type: {op}")
 
     assignment: dict[str, Any] = {}
     def backtrack(index: int) -> bool:
+        nonlocal visited
         if index == len(variables):
             return True
         var = variables[index]
         for value in domains[var]:
+            if visited >= requested_budget:
+                raise SearchBudgetExhausted
+            visited += 1
             candidate = {**assignment, var: value}
-            if all(satisfied(candidate, c) for c in constraints if all(v in candidate for v in c["vars"])):
+            if all(satisfied(candidate, c) for c in constraints):
                 assignment[var] = value
                 if backtrack(index + 1):
                     return True
                 del assignment[var]
         return False
 
-    satisfiable = backtrack(0)
+    try:
+        satisfiable = backtrack(0)
+    except SearchBudgetExhausted:
+        return EngineResult("reasoning.constraint", False, {"satisfiable": None, "assignment": None}, 0.0,
+                            uncertainties=("search_budget_exhausted",), trace=(f"visited={visited}",))
     conclusion = {"satisfiable": satisfiable, "assignment": assignment if satisfiable else None}
     return EngineResult("reasoning.constraint", True, conclusion, float(satisfiable),
-                        trace=("backtracking_search",))
+                        trace=("backtracking_search", f"visited={visited}"),)
 
 
 def _meta(payload: dict[str, Any]) -> EngineResult:
@@ -553,8 +626,8 @@ def _meta(payload: dict[str, Any]) -> EngineResult:
             continue
         gain = float(strategy.get("expected_information_gain", 0.0))
         cost = float(strategy.get("cost", 1.0))
-        if cost <= 0:
-            raise ValueError("strategy cost must be positive")
+        if not math.isfinite(cost) or cost <= 0 or not math.isfinite(gain) or not 0 <= gain <= 1:
+            raise ValueError("strategy cost must be positive and gain finite within [0,1]")
         score = gain / cost
         alternatives.append({"name": strategy["name"], "score": round(score, 4),
                              "requires": strategy.get("requires", ())})
