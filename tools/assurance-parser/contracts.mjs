@@ -17,6 +17,8 @@ const consumers={
   'living-worlds':{manifests:['contracts/portfolio-contracts.manifest.json','server/services/generated/portfolio-contracts.manifest.json'],generated:{'generated/javascript/validators.js':'server/services/generated/portfolio-contracts.js'}}
 };
 const sha256=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+// Match the canonical generator's stable(JSON.parse(source)) schema encoding.
+export const schemaDigest=bytes=>sha256(JSON.stringify(JSON.parse(bytes.toString('utf8')),null,2)+'\n');
 const requireCondition=(ok,msg)=>{if(!ok)throw new Error(msg);};
 const sameKeys=(object,keys)=>object&&Object.keys(object).sort().join('\0')===[...keys].sort().join('\0');
 export function checkContracts(read){
@@ -26,17 +28,17 @@ export function checkContracts(read){
   requireCondition(manifest.contract_version==='3.0.0','contract version requires explicit review');
   requireCondition(sameKeys(manifest.schemas,schemaNames)&&sameKeys(manifest.generated,generatedNames),'manifest scope changed');
   const edges=[];
-  function match(repo,source,target,expected){
+  function match(repo,source,target,expected,digest=sha256){
     const origin=read(canonical,source), copy=read(repo,target);
-    requireCondition(/^[a-f0-9]{64}$/.test(expected)&&sha256(origin)===expected,'canonical digest mismatch: '+source);
-    requireCondition(sha256(copy)===expected&&copy.equals(origin),'consumer copy mismatch: '+repo+'/'+target);
-    edges.push({consumer:owner+repo,path:target,canonical_repository:owner+canonical,canonical_path:source,sha256:expected,kind:'exact_source_copy'});
+    requireCondition(/^[a-f0-9]{64}$/.test(expected)&&digest(origin)===expected,'canonical digest mismatch: '+source);
+    requireCondition(digest(copy)===expected&&copy.equals(origin),'consumer copy mismatch: '+repo+'/'+target);
+    edges.push({consumer:owner+repo,path:target,canonical_repository:owner+canonical,canonical_path:source,sha256:sha256(origin),manifest_digest:expected,digest_encoding:digest===schemaDigest?'generator-json-indent2-lf':'raw-bytes',kind:'exact_source_copy'});
   }
-  for(const n of schemaNames)requireCondition(sha256(read(canonical,'portfolio-contracts/schemas/'+n))===manifest.schemas[n],'canonical schema digest mismatch: '+n);
+  for(const n of schemaNames)requireCondition(schemaDigest(read(canonical,'portfolio-contracts/schemas/'+n))===manifest.schemas[n],'canonical schema digest mismatch: '+n);
   for(const n of generatedNames)requireCondition(sha256(read(canonical,'portfolio-contracts/'+n))===manifest.generated[n],'canonical generated digest mismatch: '+n);
   for(const [repo,c] of Object.entries(consumers)){
     for(const p of c.manifests)match(repo,manifestPath,p,sha256(manifestBytes));
-    for(const n of schemaNames)match(repo,'portfolio-contracts/schemas/'+n,'contracts/'+n,manifest.schemas[n]);
+    for(const n of schemaNames)match(repo,'portfolio-contracts/schemas/'+n,'contracts/'+n,manifest.schemas[n],schemaDigest);
     for(const [n,p] of Object.entries(c.generated))match(repo,'portfolio-contracts/'+n,p,manifest.generated[n]);
   }
   return {contract_version:manifest.contract_version,canonical_files:11,consumer_repositories:5,edges,source_copy_parity:true,runtime_verified:false,production_authorized:false,qualification:'BLOCKED'};
