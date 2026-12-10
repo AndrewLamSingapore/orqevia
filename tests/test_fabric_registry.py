@@ -400,9 +400,12 @@ def _execute_qualified_step(client, contracts, fabric_id, operation, parameters)
     receipt = envelope["data"]
     assert receipt["status"] == "COMPLETED"
     assert receipt["execution_id"] == body["execution_id"]
-    assert receipt["result_sha256"] == hashlib.sha256(
-        json.dumps(receipt["result"], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
+    assert (
+        receipt["result_sha256"]
+        == hashlib.sha256(
+            json.dumps(receipt["result"], sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=True).encode()
+        ).hexdigest()
+    )
     replay = client.post(f"/api/collective/v1/fabrics/{fabric_id}/execute", json=body)
     assert replay.status_code == 200
     assert replay.json()["data"] == receipt
