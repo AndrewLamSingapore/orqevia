@@ -23,6 +23,7 @@ from .channels import CHANNEL_SPECS, ChannelResult, run_channel
 from .engines import ENGINE_SPECS, InferenceEngineRegistry
 from .matrices import CapabilityMatrix, VectorStore
 from .proxies import ModelProxyRegistry, ProxyError, ToolProxyRegistry
+from .semantic_classification import LocalSemanticClassifier
 
 
 AGENT_REGISTRY_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "agent_registry.json"
@@ -173,7 +174,8 @@ class AdaptiveInferenceRouter:
                  vector_store: VectorStore | None = None,
                  model_proxy: ModelProxyRegistry | None = None,
                  tool_proxy: ToolProxyRegistry | None = None,
-                 max_parallel: int = 4) -> None:
+                 max_parallel: int = 4,
+                 semantic_classifier: LocalSemanticClassifier | None = None) -> None:
         self.capability_matrix = capability_matrix or build_capability_matrix()
         self.vector_store = vector_store or VectorStore()
         self.model_proxy = model_proxy or ModelProxyRegistry()
@@ -181,6 +183,7 @@ class AdaptiveInferenceRouter:
         if type(max_parallel) is not int or not 1 <= max_parallel <= 8:
             raise ValueError("max_parallel must be in [1,8]")
         self.max_parallel = max_parallel
+        self.semantic_classifier = semantic_classifier
 
     def route(self, *, objective: str, agent_id: str,
               evidence: list[dict[str, Any]] | None = None,
@@ -202,6 +205,16 @@ class AdaptiveInferenceRouter:
         task_classes = classify_tasks(objective)
         task_class = task_classes[0]
         trace.append(f"classify={','.join(task_classes)}")
+        semantic_shadow = None
+        if self.semantic_classifier is not None and "reason.advisory" in permissions:
+            semantic_shadow = self.semantic_classifier.classify(
+                objective, allowed_labels=tuple(_TASK_CAPABILITIES), task_id=trace_id,
+            )
+            semantic_shadow["agrees_with_lexical"] = (
+                semantic_shadow["status"] == "classified"
+                and set(semantic_shadow["labels"]) == set(task_classes)
+            )
+            semantic_shadow["affects_routing"] = False
 
         # 2. Identify required reasoning capabilities.
         required_capabilities = tuple(dict.fromkeys(
@@ -316,6 +329,8 @@ class AdaptiveInferenceRouter:
             "confidence": self._best_confidence(channel_results),
             "verified": verified and not contradictions,
         }
+        if semantic_shadow is not None:
+            conclusion["semantic_shadow"] = semantic_shadow
         trace.append("result=traced")
         return RouterResult(
             trace_id=trace_id,
