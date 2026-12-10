@@ -1,0 +1,60 @@
+# GENESIS — Civilian intelligence architecture / 综合创世纪架构
+
+Status: proposed architecture doctrine, 10 December 2026. Not a runtime release, certification, affiliation or production-readiness claim.
+
+## Purpose and scope
+
+GENESIS is an architectural framework, not another agent, service, management hierarchy or replacement identity. ORQEVIA remains the sole active intelligence system and the governed coordination core. VELYQUA and THE PORTAL remain sovereign biological and scientific domains; Authority Engine may provide a separately qualified public evidence and accountability interface. The six external inspirations are conceptual analogies only: no partnership, access, endorsement or technical replication is asserted.
+
+## Existing baseline
+
+Read [current source state](../ORQEVIA-CURRENT-STATE.md), [unified operational architecture](TOTAL-INTEGRATION-ARCHITECTURE.md), [independent AI profile](INDEPENDENT-AI-PROFILE.md), and [verifiable agentic intelligence](VERIFIABLE-AGENTIC-INTELLIGENCE.md). PR [#639](https://github.com/AndrewLamSingapore/orqevia/pull/639) consolidated specialist evidence, hypothesis binding and evaluator scope corrections (merged; four PR-head workflows successful when inspected). This does not certify deployment, substantive reasoning competence or physical control. Maintain 21 capability identities and 29 owned responsibilities; direct dispatch remains the default.
+
+## Six pillars
+
+| Pillar | Candidate capability | Qualification gate |
+| --- | --- | --- |
+| Systems architecture / 体系架构 | Versioned task and evidence interfaces; reuse existing coordinator | Contract conformance, authority denial and backward compatibility |
+| Collective intelligence / 协同智能 | Bounded specialist contributions and explicit disagreement | Missing/duplicate/contradictory contributions, correlated failure and independent evaluation |
+| Predictive simulation / 预测模拟 | Advisory scenario comparison, uncertainty and domain-owned digital twins | Time-separated validation, simple baseline comparison, error and calibration reporting; no unsupported forecasts |
+| Environmental sensing / 环境感知 | Read-only domain observations and timestamped quality metadata | Missing, stale, replayed, miscalibrated and out-of-order inputs rejected or labelled |
+| Modular resilience / 模块化韧性 | Fault isolation, recoverable tasks and bounded retries | Failure injection, backup restoration, rollback, resource limits; measured RTO/RPO before claims |
+| Machine perception / 机器感知 | Optional multimodal observation adapters | Labelled datasets, uncertainty/abstention, distribution shift and sensor conflict testing |
+
+## Authority and data flow
+
+Observe → interpret → predict (optional) → verify → decide → authorized action (optional) → measure → propose improvement. Every stage has a terminal failure or abstention path. No observation, model output, consensus, score or external document grants authority. Verification separates deterministic checks, model judgment and independent domain evidence. A simulated result is not an observed fact. Never silently truncate evaluator scope. No self-modification, unapproved retraining or autonomous change to execution policy.
+
+Reuse existing authentication, local-only precedence, reviewed model policy, credential isolation, spending caps, evidence receipts, durable task state and authorized execution interfaces. No new external network, model, host, wallet, sensor actuator, production or financial authority. Domain adapters are deny-by-default and read-only initially. No raw private domain data moves across boundaries by default. Signed receipts and public anchoring require separate qualification; never expose secrets or private evidence.
+
+## Candidate contract (design, not implemented)
+
+A versioned observation envelope carries domain and schema identity, opaque observation ID, observed and ingested timestamps, units, source reference and content hash, quality flags, classification and permitted scope. A separate prediction envelope references the input snapshot, model/algorithm version, horizon, assumptions, uncertainty and validation evidence. A decision record binds the objective, full evaluated scope, evidence references, conflicts, verification status, policy decision and terminal outcome. IDs and hashes support integrity, not truth or authorization. Authenticate provenance at ingress; reject unknown schemas, expired scope, unsupported units and missing mandatory fields. Keep data minimization, retention and redaction domain-owned. Specify size/time budgets and fail closed when exceeded. No action endpoint in the initial candidate.
+
+## Delivery order and gates
+
+1. Preserve and qualify current cognitive baseline; independently verify role competence, contradiction adjudication and current host deployment. Do not treat a merged PR as runtime evidence.
+2. Review this doctrine; map existing code and contracts before adding any implementation. One consolidated candidate branch/PR per batch. No parallel coordinator or duplicated evidence store.
+3. Specify observation/prediction contract and deterministic validation in an isolated, standard-library offline fixture lab; adversarial regression and canonical CI registration required. No production interface change.
+4. Run a read-only VELYQUA pilot with synthetic then separately authorized measured observations. Compare against a simple persistence baseline using held-out time windows; report errors, calibration, sample limitations and abstention. No autonomous life-support control.
+5. Qualify THE PORTAL's research evidence and hypothesis interfaces using reproducible source-bound experiments. Distinguish hypothesis, simulation and verified discovery.
+6. Qualify resilience, independent security review, domain interoperability and actual host deployment with explicit authorization and rollback. Public claims remain limited to observed evidence.
+
+## Acceptance register
+
+| Gate | Required evidence | Status |
+| --- | --- | --- |
+| G0 source baseline | Merged revision, required CI, reconciliation | Partial: PR #639 PR-head CI verified; current deployed state unverified |
+| G1 doctrine | Review of boundaries, domain ownership and implementation plan | Proposed |
+| G2 contract | Versioned schema, invalid-input tests, no-authority regression, canonical CI | Not implemented |
+| G3 cognitive competence | Held-out tasks, contradiction adjudication and independent verifier | Unverified |
+| G4 predictive pilot | Predeclared metrics and baseline, held-out measured data, uncertainty | Not implemented |
+| G5 resilience | Failure injection, recovery receipts, measured resource limits | Unverified |
+| G6 integration | Domain consent, scoped interfaces, provenance, isolation and security tests | Not implemented |
+| G7 deployment | Exact runtime revision, observed health, rollback and independent acceptance | Unverified |
+
+Record PASS, FAIL, BLOCKED or NOT APPLICABLE per applicable test with revision and evidence references; untested is never PASS. Keep design, source implementation, fixture tests, live tests, deployment and operational qualification separate. No numerical readiness percentage without a defined denominator and observed test results.
+
+## Non-goals
+
+No replication of military or space systems, no national-scale infrastructure requirement, no new hardware assumptions, no identity revival, no automatic deployment, no cross-domain credential sharing and no claims of scientific discovery from generated text alone.
