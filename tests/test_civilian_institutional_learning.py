@@ -5,7 +5,7 @@ import pytest
 from app.governed_knowledge import AccessContext, GovernedKnowledgeStore
 from scripts.civilian_predictive_benchmark import fingerprint, run_benchmark
 from scripts.civilian_institutional_learning import (
-    learning_report, retain_candidate, retrieve_candidate,
+    learning_report, retain_candidate, retrieve_candidate, evaluate_retained_candidate,
 )
 
 
@@ -111,3 +111,21 @@ def test_corrupted_store_rejected(tmp_path):
                    (saved["record_id"],))
     with pytest.raises(ValueError, match="integrity"):
         retrieve_candidate(store, owner, saved["record_id"])
+
+
+def test_reloaded_policy_improves_on_third_fixture_set(tmp_path):
+    path = tmp_path / "learning.db"
+    owner = AccessContext("OWNER", "owner-a")
+    saved = retain_candidate(GovernedKnowledgeStore(path), owner, report())
+    followup = evaluate_retained_candidate(GovernedKnowledgeStore(path), owner, saved["record_id"])
+    assert followup["parent_receipt_sha256"] == saved["value"]["receipt_sha256"]
+    assert followup["policy_sha256"] == saved["value"]["policy_sha256"]
+    assert followup["totals"] == {"count": 16, "prior_error": 360,
+                                  "learned_error": 200, "persistence_error": 320}
+    assert followup["improved_over_trend"] and followup["improved_over_persistence"]
+    assert followup["action_authorized"] is False
+    assert followup["publication_authorized"] is False
+    for name, family in followup["families"].items():
+        assert family["dataset_sha256"] not in (
+            saved["value"]["lessons"][name]["training_family_sha256"],
+            saved["value"]["evaluation"][name]["dataset_sha256"])
