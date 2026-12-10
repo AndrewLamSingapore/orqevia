@@ -65,9 +65,7 @@ def _summarize(rows: list[dict]) -> dict:
             sum(row["returned"] > 0 for row in negative) / len(negative) if negative else None
         ),
         "no_evidence_correct_abstention_rate": (
-            sum(not row["failed"] and row["returned"] == 0 for row in negative) / len(negative)
-            if negative
-            else None
+            sum(not row["failed"] and row["returned"] == 0 for row in negative) / len(negative) if negative else None
         ),
         "calibration": {
             "probability_coverage": len(predictions) / len(rows),
@@ -121,11 +119,7 @@ def evaluate_retrieval(
             raise ValueError("invalid recorded response")
         retrieved = response.get("results")
         status = response["status"]
-        if (
-            not isinstance(retrieved, list)
-            or len(retrieved) > top_k
-            or (status == "RETRIEVED") != bool(retrieved)
-        ):
+        if not isinstance(retrieved, list) or len(retrieved) > top_k or (status == "RETRIEVED") != bool(retrieved):
             raise ValueError("response status and result count disagree")
         actual = []
         for item in retrieved:
@@ -153,18 +147,20 @@ def evaluate_retrieval(
         hits = [index + 1 for index, identity in enumerate(actual) if identity in expected]
         failed = status == "FAILED"
         correct = not failed and (bool(hits) if expected else not actual)
-        rows.append({
-            "case_id": case_id,
-            "language": case["language"],
-            "answerable": bool(expected),
-            "failed": failed,
-            "hit": bool(hits),
-            "recall": len(hits) / len(expected) if expected else 0.0,
-            "rr": 1 / hits[0] if hits else 0.0,
-            "returned": len(actual),
-            "probability": probability,
-            "correct": correct,
-        })
+        rows.append(
+            {
+                "case_id": case_id,
+                "language": case["language"],
+                "answerable": bool(expected),
+                "failed": failed,
+                "hit": bool(hits),
+                "recall": len(hits) / len(expected) if expected else 0.0,
+                "rr": 1 / hits[0] if hits else 0.0,
+                "returned": len(actual),
+                "probability": probability,
+                "correct": correct,
+            }
+        )
     return {
         "schema": "orqevia.retrieval_qualification.v1",
         "dataset_id": dataset_id,
