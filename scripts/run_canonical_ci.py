@@ -169,6 +169,28 @@ def main():
     names.append('public_execution_lab')
     names.append('local_inference_policy')
     names.append('gateway_config_preflight')
+    # Mandatory offline inference, certification and collaboration regressions.
+    names.extend([
+        'hyper_inference',
+        'inference_correctness_audit',
+        'inference_engine_correctness',
+        'adaptive_routing_audit',
+        'inference_evidence_calibration',
+        'numerical_inference_audit',
+        'inference_channel_assurance',
+        'semantic_routing_shadow',
+        'semantic_routing_benchmark',
+        'shared_inference_primitives',
+        'inference_proxy_integrity',
+        'inference_evaluator_integrity',
+        'collective_certification_coverage',
+        'collective_contract_diagnostics',
+        'competence_evidence_integrity',
+        'collaborative_handoff_integrity',
+        'workflow_engine',
+        'workflow_handoff',
+        'handoff',
+    ])
     paths=[ROOT/'tests'/('test_'+name+'.py') for name in names]
     # Missing suites must fail visibly rather than silently reducing coverage.
     missing=[str(p.relative_to(ROOT)) for p in paths if not p.is_file()]
