@@ -466,36 +466,68 @@ def _counterfactual(payload: dict[str, Any]) -> EngineResult:
     value = world.get(query)
     conclusion = {"counterfactual_value": value, "minimal_edits": edits,
                   "original_value": original, "intervened": dict(intervention)}
-    confidence = 1.0 if edits else 0.5
-    return EngineResult("reasoning.counterfactual", True, conclusion, confidence,
-                        trace=(f"edits={len(edits)}",))
+    # A dictionary intervention is not a structural causal model.
+    direct = query in intervention
+    conclusion["causal_effect_established"] = False
+    conclusion["direct_assignment_only"] = direct
+    return EngineResult("reasoning.counterfactual", direct, conclusion, 0.0,
+                        uncertainties=("structural_causal_model_missing",), trace=(f"edits={len(edits)}",))
 
 
 def _temporal(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "events")
     events = payload["events"]
+    if not events or len(events) > 10000:
+        raise ValueError("temporal reasoning requires 1 to 10000 events")
     ordering: dict[str, int] = {}
     violations: list[str] = []
+    ids = [event.get("id") for event in events]
+    if any(not isinstance(event_id, str) or not event_id for event_id in ids) or len(set(ids)) != len(ids):
+        raise ValueError("temporal event identities must be unique nonempty strings")
+    adjacency = {event_id: set() for event_id in ids}
+    indegree = dict.fromkeys(ids, 0)
     for event in events:
-        event_id = event.get("id")
+        event_id = event["id"]
         at = event.get("at")
-        before = event.get("before")
-        after = event.get("after")
         if at is not None:
-            ordering[event_id] = int(at)
-    for event in events:
-        event_id = event.get("id")
-        if event.get("before") in ordering and event_id in ordering:
-            if ordering[event_id] >= ordering[event["before"]]:
-                violations.append(f"{event_id} must precede {event['before']}")
-        if event.get("after") in ordering and event_id in ordering:
-            if ordering[event_id] <= ordering[event["after"]]:
-                violations.append(f"{event_id} must follow {event['after']}")
-    conclusion = {"consistent": not violations, "violations": violations,
-                  "ordering": ordering}
-    confidence = 0.0 if violations else 1.0
-    return EngineResult("reasoning.temporal", True, conclusion, confidence,
-                        uncertainties=tuple(violations), trace=("ordering_check",))
+            if type(at) is not int:
+                raise ValueError("temporal timestamps must be integers")
+            ordering[event_id] = at
+        for relation in ("before", "after"):
+            other = event.get(relation)
+            if other is None:
+                continue
+            if other not in adjacency:
+                raise ValueError("temporal reference is not declared")
+            source, target = (event_id, other) if relation == "before" else (other, event_id)
+            if target not in adjacency[source]:
+                adjacency[source].add(target)
+                indegree[target] += 1
+    pending = [node for node in ids if indegree[node] == 0]
+    visited = 0
+    # Propagate the greatest known predecessor timestamp, including via untimed events.
+    lower_bound: dict[str, int] = {}
+    while pending:
+        node = pending.pop()
+        visited += 1
+        if node in ordering:
+            if node in lower_bound and ordering[node] <= lower_bound[node]:
+                violations.append(f"{node} violates a predecessor timestamp")
+            lower_bound[node] = max(ordering[node], lower_bound.get(node, ordering[node]))
+        for target in adjacency[node]:
+            if node in lower_bound:
+                lower_bound[target] = max(lower_bound[node], lower_bound.get(target, lower_bound[node]))
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                pending.append(target)
+    if visited != len(ids):
+        violations.append("temporal_order_cycle")
+    incomplete = len(ordering) != len(ids)
+    conclusion = {"consistent": False if violations else None if incomplete else True,
+                  "violations": violations, "ordering": ordering}
+    uncertainties = tuple(violations) + (("missing_event_timestamps",) if incomplete else ())
+    return EngineResult("reasoning.temporal", True, conclusion, 0.0 if uncertainties else 1.0,
+                        uncertainties=uncertainties, trace=("bounded_topological_ordering",))
 
 
 def _spatial(payload: dict[str, Any]) -> EngineResult:
