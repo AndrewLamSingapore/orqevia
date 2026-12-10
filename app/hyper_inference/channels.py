@@ -173,11 +173,16 @@ def _rank_evidence(task: dict[str, Any], evidence: list[dict[str, Any]]) -> list
 
 
 def _hypotheses(task: dict[str, Any]) -> list[dict[str, Any]]:
-    return list(task.get("hypotheses") or [])
+    rows = list(task.get("hypotheses") or [])
+    if len(rows) > 256:
+        raise ValueError("hypothesis limit exceeded")
+    return rows
 
 
 def _score_hypotheses(task: dict[str, Any], hypotheses: list[dict[str, Any]]) -> list[dict[str, Any]]:
     observations = task.get("observations") or task.get("evidence") or []
+    if len(observations) > 10000:
+        raise ValueError("observation limit exceeded")
     payload = {"observations": observations, "hypotheses": hypotheses}
     result = run_engine("reasoning.abductive", payload)
     return result.conclusion.get("ranked_hypotheses", [])
@@ -205,6 +210,9 @@ def _direct(task: dict[str, Any]) -> ChannelResult:
                 {"name": "bounded_default", "expected_information_gain": 1.0, "cost": 1.0},
             ],
         })
+    if result.engine_id == "reasoning.meta":
+        return ChannelResult("channel.direct", result.ok, {**result.conclusion, "planning_only": True}, 0.0,
+                             evidence_ids=result.evidence_ids, trace=result.trace)
     return ChannelResult("channel.direct", result.ok, result.conclusion, result.confidence,
                          evidence_ids=result.evidence_ids, trace=result.trace)
 
@@ -223,7 +231,10 @@ def _sequential_refinement(task: dict[str, Any]) -> ChannelResult:
         return ChannelResult("channel.sequential-refinement", False, {}, 0.0,
                              contradictions=("no_initial_hypothesis",))
     refined = dict(hypotheses[0])
-    for _ in range(min(3, int(task.get("max_refinements", 3)))):
+    refinements = task.get("max_refinements", 3)
+    if type(refinements) is not int or not 0 <= refinements <= 3:
+        raise ValueError("max_refinements must be an integer in [0,3]")
+    for _ in range(refinements):
         critique = run_engine("reasoning.meta", {
             "objective": refined.get("proposition", task.get("objective", "")),
             "strategies": [
@@ -234,8 +245,9 @@ def _sequential_refinement(task: dict[str, Any]) -> ChannelResult:
         })
         selected = critique.conclusion.get("selected_strategy") or {}
         refined["refinements"] = refined.get("refinements", []) + [selected.get("name")]
-    return ChannelResult("channel.sequential-refinement", True, {"refined_hypothesis": refined},
-                         refined.get("prior", 0.5), trace=("refined",))
+    return ChannelResult("channel.sequential-refinement", True,
+                         {"refined_hypothesis": refined, "planning_only": True, "evidence_updated": False},
+                         0.0, trace=("strategy_proposals_only",))
 
 
 def _tree_search(task: dict[str, Any]) -> ChannelResult:
@@ -333,9 +345,8 @@ def _independent_critique(task: dict[str, Any]) -> ChannelResult:
 
 def _retrieval_grounded(task: dict[str, Any]) -> ChannelResult:
     evidence = _rank_evidence(task, list(task.get("evidence") or []))
-    confidence = min(1.0, len(evidence) / max(1, int(task.get("required_evidence", 1))))
     return ChannelResult("channel.retrieval-grounded", bool(evidence),
-                         {"grounded_evidence": evidence}, confidence,
+                         {"grounded_evidence": evidence, "lexical_matches_only": True}, 0.0,
                          trace=(f"grounded={len(evidence)}",))
 
 
