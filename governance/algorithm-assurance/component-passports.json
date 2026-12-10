@@ -1,0 +1,587 @@
+{
+  "schema_version": 1,
+  "scope": "all_seed_components",
+  "qualification": "BLOCKED",
+  "production_authorized": false,
+  "notes": "Source-reading specifications for all 19 registered seed components. Required invariants are obligations, not proof. Complexity bounds are preliminary. No independent approval.",
+  "passports": [
+    {
+      "id": "OQ-EVIDENCE",
+      "repository": "AndrewLamSingapore/orqevia",
+      "commit": "26990d0d1ebd3b8f899fdd4987803935044639a7",
+      "path": "app/evidence_product.py",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "9d30f98368d72a7757686c1425c2369c6f554dac",
+      "entrypoints": [
+        "validate_envelope",
+        "validate_receipt",
+        "EvidenceLedger.create",
+        "EvidenceLedger.mutate",
+        "EvidenceLedger.verify_chain"
+      ],
+      "purpose": "Validate evidence references and integrity, persist action event chains, and produce bounded receipts.",
+      "invariants": [
+        "Evidence identities are unambiguous and references identify admitted records.",
+        "Verified claims and effects require appropriate authenticated observation evidence.",
+        "Canonical serialization rejects non-finite values; head digest and revision match the event chain.",
+        "Idempotency must bind the operation and request, not merely the key."
+      ],
+      "complexity": "Envelope scan O(N+R+B) excluding sorting and external verification; event-chain verification O(E+B), where N records, R references, E events and B total serialized bytes. Canonical key sorting adds per-object sorting cost.",
+      "tests": [
+        "Duplicate or malformed evidence identifiers",
+        "Non-finite JSON and receipt tampering",
+        "Same-key changed request",
+        "Concurrent mutation and retry identity"
+      ],
+      "candidate_pr": "https://github.com/AndrewLamSingapore/orqevia/pull/613",
+      "limits": "Baseline has known defects; candidate PR covers envelope and creation replay, not all mutation semantics. No external truth or signature authority implied."
+    },
+    {
+      "id": "OQ-ROUTING",
+      "repository": "AndrewLamSingapore/orqevia",
+      "commit": "26990d0d1ebd3b8f899fdd4987803935044639a7",
+      "path": "app/routing_policy.py",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "837da9f17010a0df00cf78a4d4b1753b03553f85",
+      "entrypoints": [
+        "RoutingPolicy.decide",
+        "policy_manifest"
+      ],
+      "purpose": "Select the next allowed reasoning stage; does not execute models or actions.",
+      "invariants": [
+        "Verified deterministic satisfaction stops escalation.",
+        "Unknown confidence routes to local stage; strong confidence does not escalate.",
+        "Partial or limited confidence reaches frontier only with explicit allowance and availability.",
+        "Consequential routing retains approval requirement; routing never grants execution authority."
+      ],
+      "complexity": "O(C) normalization for confidence string length C; otherwise constant-size decision and output.",
+      "tests": [
+        "Exhaustive valid Boolean/confidence combinations",
+        "Malformed and truthy non-Boolean authority inputs",
+        "Unknown confidence and consequential approval propagation"
+      ],
+      "candidate_pr": null,
+      "limits": "Caller-supplied confidence and Boolean authority are not authenticated by this routine. Type strictness and actual dispatch enforcement need separate review."
+    },
+    {
+      "id": "OQ-BUDGET",
+      "repository": "AndrewLamSingapore/orqevia",
+      "commit": "26990d0d1ebd3b8f899fdd4987803935044639a7",
+      "path": "app/reasoning_budgets.py",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "083d7f512b3e019315444c7b19143f126d134b7c",
+      "entrypoints": [
+        "select_budget",
+        "verify_reserved_cost"
+      ],
+      "purpose": "Choose configured task caps and compare estimated cost to reservation and job constraints.",
+      "invariants": [
+        "Configured output/context and timeout stay within model/job caps.",
+        "Extensions require admitted configuration or trusted persisted selection.",
+        "Required checks reject unknown prices and inadequate reservation.",
+        "No automatic budget extension or replay."
+      ],
+      "complexity": "Selection expected O(1) for bounded dictionary lookups; cost check O(M+B) for M messages and B encoded content bytes, excluding decimal operand precision.",
+      "tests": [
+        "Cap boundaries and extension selection",
+        "Finite pricing and timeout values",
+        "Reservation exact boundary and missing rates",
+        "Mandatory checking on unconfigured path"
+      ],
+      "candidate_pr": null,
+      "limits": "Cost estimate depends on supplied prices, message encoding and trusted job/model bounds; it is not measured provider billing."
+    },
+    {
+      "id": "OQ-KEYS",
+      "repository": "AndrewLamSingapore/orqevia",
+      "commit": "26990d0d1ebd3b8f899fdd4987803935044639a7",
+      "path": "app/agent_cert_ed25519.py",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "e9fa3533b964181d65af020264f164674c5a2b15",
+      "entrypoints": [
+        "Ed25519CertificationVerifier.__call__",
+        "verifier_from_pin_file",
+        "_signed_bytes"
+      ],
+      "purpose": "Authenticate certification records using explicitly pinned Ed25519 public keys.",
+      "invariants": [
+        "Unknown or revoked key pins do not authenticate records.",
+        "Record signature binds domain, signer, key identifier and non-attestation fields.",
+        "Subject, reviewer and service separation requirements hold.",
+        "Chronology and bounded signed payload are validated."
+      ],
+      "complexity": "O(B + per-object key sorting) for serialization and hashing/signature processing, plus registry lookups; configured signed bytes limited to 64 KiB.",
+      "tests": [
+        "Record field or signature tampering",
+        "Unknown pin and identity mismatch",
+        "Timestamp order and oversized signed payload",
+        "Cross-domain signature rejection and key revocation"
+      ],
+      "candidate_pr": null,
+      "limits": "Authentication is not proof of evidence correctness or current expiry enforcement; caller registry and pin custody remain separate. Historical signature domain must not change silently."
+    },
+    {
+      "id": "VQ-DECISION",
+      "repository": "AndrewLamSingapore/velyqua",
+      "commit": "cde5deb5177dca40784e3c69d48b3cce8c930015",
+      "path": "src/domain/decisionEngine.ts",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "209f1b43482b353bbeb0f319c5ebbf70b199a193",
+      "entrypoints": [
+        "activeBreathingReports",
+        "activeMissingReports",
+        "evaluateTank",
+        "previewWaterChange"
+      ],
+      "purpose": "Manual-first freshwater aquarium decision support based on keeper observations and readings.",
+      "invariants": [
+        "Ongoing breathing warnings take priority until a valid linked outcome.",
+        "Fresh supported positive ammonia/nitrite reading cannot be hidden by conflicting equal-time readings.",
+        "Missing, stale or ambiguous evidence must not grant reassurance.",
+        "Water-change preview is conditional arithmetic, not autonomous dosing."
+      ],
+      "complexity": "Repeated reading sorts O(R log R), activity sort O(A log A), and nested missing-case matching worst O(A²); R readings and A activities. Candidate breathing chronology also uses nested matching.",
+      "tests": [
+        "Earlier, invalid, future and unrelated breathing resolutions",
+        "Same-time contradictory readings and input permutation",
+        "Stale/future measurements and missing tests",
+        "Water-change arithmetic and source-water boundaries"
+      ],
+      "candidate_pr": "https://github.com/AndrewLamSingapore/velyqua/pull/171",
+      "limits": "Product thresholds and keeper observations are not clinical validation or live sensing. Test chronology in candidate branch, including conflict recovery."
+    },
+    {
+      "id": "TP-EVIDENCE",
+      "repository": "AndrewLamSingapore/the-portal",
+      "commit": "ddfeb37b92b604df0d42c8bdb0d8b5a3ea8405b8",
+      "path": "lib/ethereum-evidence.js",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "5f4cf5de0139ef5f41172e9aa7e58e26cc33c1c8",
+      "entrypoints": [
+        "normalizeDeclaration",
+        "verifyTransaction"
+      ],
+      "purpose": "Compare Sepolia transaction declarations with bounded RPC evidence and derived fees.",
+      "invariants": [
+        "Wrong network or conflicting transaction/receipt/block identity cannot produce verified conclusions.",
+        "Integer quantities are interpreted without floating-point precision loss.",
+        "Unsupported status remains unknown rather than inferred failure.",
+        "Finality claims are explicitly single-source and require consistent evidence."
+      ],
+      "complexity": "Fixed number of RPC requests; local O(B+F) excluding canonical sort/hash and integer operand precision, B payload bytes and F declared fields. Network latency dominates.",
+      "tests": [
+        "Wrong chain and mismatched receipt/block identity",
+        "Malformed or unsupported status/quantity",
+        "Missing inclusion or finalized block",
+        "Large integer fee arithmetic"
+      ],
+      "candidate_pr": "https://github.com/AndrewLamSingapore/the-portal/pull/175",
+      "limits": "Candidate fixes consistency but not independent canonical membership or consensus verification. RPC source trust and response size remain boundaries."
+    },
+    {
+      "id": "AE-POLICY",
+      "repository": "AndrewLamSingapore/authority-engine",
+      "commit": "6d8a646971dc7aa7a4b37895a49b1125a20916e2",
+      "path": "api/_authority-policy.js",
+      "priority": "P0",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "ac1bea2f2d841a4ac947393bb9613a04ca516400",
+      "entrypoints": [
+        "assessPortfolioEvent",
+        "decideCandidate",
+        "draftFromCandidate"
+      ],
+      "purpose": "Screen portfolio evidence and enforce explicit review before draft creation.",
+      "invariants": [
+        "Invalid contract, self-source or credential-bearing evidence is rejected.",
+        "E0/E1 stays quarantined; E2+ requires provenance before reviewability.",
+        "Persisted candidate representations and identity are reconciled before approval and drafting.",
+        "Draft creation requires explicit approved status, not automatic publication."
+      ],
+      "complexity": "Recursive traversal O(N+B) for N JSON nodes and B text bytes under ordinary regex behavior; regex worst cases, recursion depth and serialized payload bounds need measurement.",
+      "tests": [
+        "Nested private and credential-bearing fields",
+        "Malformed/encoded inputs and deep payloads",
+        "E0–E5 maturity and provenance combinations",
+        "Stored representation disagreement and identity tampering"
+      ],
+      "candidate_pr": null,
+      "limits": "Pattern-based redaction is not exhaustive privacy assurance. Provenance presence is not authenticity. Experimental packed kernel is separate."
+    },
+    {
+      "id": "VQ-MERGE",
+      "repository": "AndrewLamSingapore/velyqua",
+      "commit": "cde5deb5177dca40784e3c69d48b3cce8c930015",
+      "path": "src/sync/merge.ts",
+      "priority": "P1",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "976ac4d722b98862cf9f521aa5335d4b012f12a0",
+      "entrypoints": [
+        "mergeTankSnapshots",
+        "mergeById"
+      ],
+      "purpose": "Merge offline and cloud tank records by identity and timestamp.",
+      "invariants": [
+        "Preserve independent records; newer admitted revisions supersede older ones.",
+        "Divergent equal-time records must not silently suppress evidence.",
+        "Explicit deletion semantics must be defined separately."
+      ],
+      "complexity": "O(N log N) time and O(N) auxiliary storage for N records, assuming expected constant-time map operations.",
+      "tests": [
+        "Permutation and equal-time conflict tests",
+        "Invalid timestamps and deleted records",
+        "Revision-guarded upload and retry"
+      ],
+      "candidate_pr": "https://github.com/AndrewLamSingapore/velyqua/pull/171",
+      "limits": "Baseline tie resolution is order-dependent; candidate pauses record conflicts. Scalar conflicts and deletion semantics remain open."
+    },
+    {
+      "id": "TP-BUDGET",
+      "repository": "AndrewLamSingapore/the-portal",
+      "commit": "ddfeb37b92b604df0d42c8bdb0d8b5a3ea8405b8",
+      "path": "lib/living-budget.js",
+      "priority": "P2",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "78e7bff27468050d8d156e36de16b5ba06fed20b",
+      "entrypoints": [
+        "rollBudgetState",
+        "admitModelRequest",
+        "reconcileUsageMicroUsd",
+        "settleModelReservation"
+      ],
+      "purpose": "Legacy paid-model budget reservation and settlement.",
+      "invariants": [
+        "Admitted reservation must stay within daily/monthly caps.",
+        "Malformed or negative usage must not create refunds.",
+        "Settlement must be replay-safe and bound to the reservation window."
+      ],
+      "complexity": "Constant local arithmetic and fixed SQL statement count; database locking, indexing and network latency dominate.",
+      "tests": [
+        "Negative/non-finite usage",
+        "Concurrent admission and duplicate settlement",
+        "Day/month boundary and actual cost exceeding reservation"
+      ],
+      "candidate_pr": null,
+      "limits": "Paid execution retired; this is legacy code, not an active model authorization. Actual settlement and reservation atomicity require separate review before any reactivation."
+    },
+    {
+      "id": "LW-REPLAY",
+      "repository": "AndrewLamSingapore/living-worlds",
+      "commit": "cedc750b9ff199bbd6a6675cdc4329b5b5d6be62",
+      "path": "src/tabletop/saved-practice-controller.js",
+      "priority": "P1",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "ac6a40432a4327328c0977d3eddf1627e7e8d383",
+      "entrypoints": [
+        "replayLocalJournal",
+        "createSavedPracticeController"
+      ],
+      "purpose": "Reconstruct device-only tabletop practice from a bounded action journal.",
+      "invariants": [
+        "Replay accepts only bounded admitted action shapes.",
+        "State is derived by applying rules, not trusting saved snapshots.",
+        "Failed storage writes do not advance in-memory state."
+      ],
+      "complexity": "O(B + A*T) replay for B journal characters, A actions <=256, T rules cost; persistence serializes journal on each action.",
+      "tests": [
+        "Invalid/oversized journals",
+        "Replay equivalence and failed storage writes",
+        "Competing tab updates"
+      ],
+      "candidate_pr": null,
+      "limits": "Read-compare-write is not atomic across tabs; single-device practice only, not an authoritative multiplayer ledger."
+    },
+    {
+      "id": "LW-DECISION",
+      "repository": "AndrewLamSingapore/living-worlds",
+      "commit": "cedc750b9ff199bbd6a6675cdc4329b5b5d6be62",
+      "path": "src/character-decisions.js",
+      "priority": "P1",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "119c5758ebda0b95b67d0b4addb4a177aa2e1fef",
+      "entrypoints": [
+        "decideCharacterAction"
+      ],
+      "purpose": "Rank synthetic character options subject to adaptation, knowledge and objective constraints.",
+      "invariants": [
+        "Reject mismatched campaign/turn/subject and invalid options.",
+        "Respect admitted intents and scoped evidence, including contradictory claims.",
+        "Equal scores use deterministic identifier ordering."
+      ],
+      "complexity": "O(O log O + O*Q*K) after adaptation and knowledge projection, O options <=64, Q requirements <=8, K scoped records.",
+      "tests": [
+        "Input permutation and tied scores",
+        "Contradictory modality-scoped evidence",
+        "Fear constraint and invalid snapshots"
+      ],
+      "candidate_pr": null,
+      "limits": "Synthetic ranking only; caller must supply authoritative options for any future real execution."
+    },
+    {
+      "id": "ST-BAYES",
+      "repository": "AndrewLamSingapore/sky-tablet",
+      "commit": "eded3e39783fc83516d88bacb1449a01eab3d042",
+      "path": "labs/observatory/cosmic_address.py",
+      "priority": "P1",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "cc3ac4bd6a6ef3237302f72c29a6e201ecfbd3bc",
+      "entrypoints": [
+        "decode",
+        "phase_logpdf",
+        "posterior",
+        "longitude"
+      ],
+      "purpose": "Decode bounded synthetic phase grids using normalized likelihoods.",
+      "invariants": [
+        "Finite supported inputs produce finite normalized probabilities.",
+        "Identical signatures share posterior mass under equal priors.",
+        "Unknown rotational phase cannot determine longitude."
+      ],
+      "complexity": "O(ND) time, O(N) score storage for N candidate signatures of dimension D, excluding supplied grid.",
+      "tests": [
+        "Exact grid and equal-score parity",
+        "Nonfinite inputs and extreme sigma",
+        "Rotation degeneracy and reference implementation"
+      ],
+      "candidate_pr": "https://github.com/AndrewLamSingapore/sky-tablet/pull/63",
+      "limits": "Synthetic grid only, no historical astronomy or physical validation. Sigma floor is an engineering choice."
+    },
+    {
+      "id": "ST-INTAKE",
+      "repository": "AndrewLamSingapore/sky-tablet",
+      "commit": "eded3e39783fc83516d88bacb1449a01eab3d042",
+      "path": "labs/evidence/intelligence.py",
+      "priority": "P1",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "c767b65f172040ed12bbbb02d8b6c5bbc22a2a00",
+      "entrypoints": [
+        "fingerprint",
+        "assess",
+        "unique_pairs"
+      ],
+      "purpose": "Structurally validate offline evidence candidates and declared review roles.",
+      "invariants": [
+        "Review fingerprints bind to normalized candidate content.",
+        "Distinct roles and declared actors are required.",
+        "Missing or blocking roles cannot yield editorial eligibility; publication remains denied."
+      ],
+      "complexity": "O(B) bounded text and serialization work with fixed fields and at most three reviews; CLI input limit 65536 bytes.",
+      "tests": [
+        "Duplicate JSON keys and changed fingerprint",
+        "Repeated actor or role",
+        "Missing/blocking reviews and malformed URLs"
+      ],
+      "candidate_pr": null,
+      "limits": "Declared identities and source accuracy are not authenticated; no scientific or editorial approval is granted."
+    },
+    {
+      "id": "AE-KERNEL",
+      "repository": "AndrewLamSingapore/authority-engine",
+      "commit": "6d8a646971dc7aa7a4b37895a49b1125a20916e2",
+      "path": "experiments/deterministic-policy/kernel.mjs",
+      "priority": "P2",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "d7f48f8555080cc97fa3af27e90e035929b1c2fb",
+      "entrypoints": [
+        "branchVerdict",
+        "compileTable",
+        "packedVerdict",
+        "compactVerdict"
+      ],
+      "purpose": "Experimental deterministic leaf verdict via packed lookup tables.",
+      "invariants": [
+        "All 262144 admitted states agree with branch specification.",
+        "Reserved bits and invalid maturity reject.",
+        "Imported tables must reject undefined verdicts and detect corruption."
+      ],
+      "complexity": "O(2^b) compilation, O(1) lookup, 2^b/4 bytes storage; b=7 or 18.",
+      "tests": [
+        "Exhaustive full-domain equivalence",
+        "Malformed state/table and corrupted code",
+        "Benchmark lookup overhead"
+      ],
+      "candidate_pr": "https://github.com/AndrewLamSingapore/authority-engine/pull/268",
+      "limits": "Experimental leaf only; full production policy equivalence not established. Mutable table contract and benchmark remain."
+    },
+    {
+      "id": "MX-ESTIMATE",
+      "repository": "AndrewLamSingapore/maxwell-operations-toolkit",
+      "commit": "e096aef5232240dc96f6da90c7ae2557fc1c439e",
+      "path": "maxwell_toolkit/estimator.py",
+      "priority": "P1",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "fcb6647fab6a7989e457c2b74b73abdcdc787787",
+      "entrypoints": [
+        "estimate_quote",
+        "compare_crews",
+        "load_policy"
+      ],
+      "purpose": "Calculate illustrative worker-hours and quote components using bounded Decimal inputs.",
+      "invariants": [
+        "Positive throughput/increments and bounded numeric precision.",
+        "Billable worker hours round upward; money rounds half-up.",
+        "Crew recommendation minimizes billable hours among enumerated eligible crews, then crew size."
+      ],
+      "complexity": "O(1) bounded-precision estimate; O(C) crew comparison time and rows for C<=64.",
+      "tests": [
+        "Independent Decimal arithmetic and rounding oracle",
+        "Monotonic input scenarios and invalid policy",
+        "Exhaustive eligible crew selection"
+      ],
+      "candidate_pr": null,
+      "limits": "Illustrative non-binding teaching policy; no commercial rate or feasibility calibration."
+    },
+    {
+      "id": "VW-COVERAGE",
+      "repository": "AndrewLamSingapore/velyqua-website",
+      "commit": "d9eb7f0e42f690d43c84b9e74866f9704db40656",
+      "path": "components/EvidenceCoverage.tsx",
+      "priority": "P2",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "5601c8967c55ea585d3b964681b67674a2c988f2",
+      "entrypoints": [
+        "EvidenceCoverage"
+      ],
+      "purpose": "Count recent/stale/missing fictional measurements in local UI.",
+      "invariants": [
+        "Exactly four fictional records across the three statuses.",
+        "Counts sum to four; missing data is not reassurance.",
+        "No real care-engine assessment or persistence."
+      ],
+      "complexity": "O(N) updates/counts, N fixed at four; O(N) state.",
+      "tests": [
+        "All 81 combinations",
+        "Invalid selection ignored",
+        "Educational disclaimer and accessible status"
+      ],
+      "candidate_pr": null,
+      "limits": "UI example, not real measurement freshness or aquarium safety."
+    },
+    {
+      "id": "LF-AUTH",
+      "repository": "AndrewLamSingapore/lam-flask-portfolio",
+      "commit": "590c1fb0ff8f8e6db7743691196faeef64b545aa",
+      "path": "flask_app.py",
+      "priority": "P1",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "fe6886e88879069636f2d12b0e9c55cf1167206f",
+      "entrypoints": [
+        "csrf_token",
+        "valid_csrf",
+        "load_user",
+        "login",
+        "add_comment",
+        "logout"
+      ],
+      "purpose": "Coursework session authentication and authorized guestbook submission.",
+      "invariants": [
+        "Authenticated server-side user and valid CSRF required for comments.",
+        "Passwords stored as hashes; login clears old session.",
+        "Bounded inputs and security headers retained."
+      ],
+      "complexity": "Fixed request path with database lookup and password KDF cost; comment listing bounded to 100.",
+      "tests": [
+        "Missing/incorrect CSRF and unauthenticated requests",
+        "Login/session rotation and logout",
+        "Rate-limit and multiworker deployment configuration review"
+      ],
+      "candidate_pr": null,
+      "limits": "Educational application; secure cookie setting and stable secret depend on deployment; rate limiting not established."
+    },
+    {
+      "id": "LF-SQLITE",
+      "repository": "AndrewLamSingapore/lam-flask-portfolio",
+      "commit": "590c1fb0ff8f8e6db7743691196faeef64b545aa",
+      "path": "sqlite_lab.py",
+      "priority": "P2",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "85638a07fb320a446b40418073eb7abcd3119ac4",
+      "entrypoints": [
+        "run_lab"
+      ],
+      "purpose": "Demonstrate isolated SQLite commit, rollback and uniqueness constraint.",
+      "invariants": [
+        "Only admitted scenarios execute.",
+        "Commit retains second row; rollback/duplicate leaves original row.",
+        "Each run uses a new in-memory database."
+      ],
+      "complexity": "O(1) fixed two-row teaching scenario.",
+      "tests": [
+        "All three outcomes and invalid scenario",
+        "Repeated runs isolated"
+      ],
+      "candidate_pr": null,
+      "limits": "Educational demonstration, not a database engine benchmark."
+    },
+    {
+      "id": "GP-PROVENANCE",
+      "repository": "AndrewLamSingapore/AndrewLamSingapore",
+      "commit": "23bd4ed679650a1fb9e9d9d4aa8c48eb2b679edb",
+      "path": "scripts/consolidated-release-evidence.py",
+      "priority": "P1",
+      "assessment": "source_reviewed_candidate",
+      "qualification": "unverified",
+      "production_authorized": false,
+      "blob": "fbac49c4588f030cae165230ce696ee5cdbcf535",
+      "entrypoints": [
+        "module_level_patch_selection"
+      ],
+      "purpose": "Select historical consolidated release patches with declared digests and allowed paths.",
+      "invariants": [
+        "Exactly one expected patch, bounded length, checksum match and allowlisted paths.",
+        "Reject credential-shaped strings and symlinked patch inputs.",
+        "No deployment authority inferred from patch records."
+      ],
+      "complexity": "O(B+F) patch text scan for B bytes and F enumerated paths, plus filesystem discovery and regex cost.",
+      "tests": [
+        "Checksum mismatch and unexpected paths",
+        "Missing, duplicate and symlink inputs",
+        "Python optimized mode and credential screening"
+      ],
+      "candidate_pr": null,
+      "limits": "Uses Python assert for validation; optimized execution can disable checks. Historical revisions and regex screening are not runtime authorization."
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+# Adjudication work queue
+
+Revision-bound source-role and seed priority lanes guide manual algorithm adjudication. Every candidate retains an unverified passport. A path-only TypeScript compiler bundler model, explicit Python repository-root package model, and same-file symbol-name candidates add possible relationships without pretending to resolve actual bindings. The scanner never loads or executes target modules or configuration. All 19 seed paths must exist in pinned graphs; a mismatch blocks the run. Purpose, invariants, complexity and qualification are not automatically assigned. No production authority is granted.

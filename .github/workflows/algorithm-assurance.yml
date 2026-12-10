@@ -1,7 +1,7 @@
 name: Algorithm assurance seed
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'oaf/algorithm-assurance-v0.1']
     paths:
       - 'governance/algorithm-assurance/**'
       - 'scripts/algorithm_assurance.py'
@@ -13,7 +13,7 @@ on:
       - 'tests/test_algorithm_discovery.py'
       - '.github/workflows/algorithm-assurance.yml'
   push:
-    branches: [main, 'oaf/algorithm-assurance-v0.1']
+    branches: [main, 'oaf/algorithm-assurance-v0.1', 'oaf/dependency-resolution-v0.2']
     paths:
       - 'governance/algorithm-assurance/**'
       - 'scripts/algorithm_assurance.py'
@@ -122,10 +122,80 @@ jobs:
           Path("discovery-output/semantic-summary.json").write_text(payload+"\n")
           print("OAAF_SEMANTIC_SUMMARY "+payload)
           PY
+      - name: Test static dependency refinement
+        run: node --test assurance/tools/assurance-parser/resolve.test.mjs
+      - name: Refine graph without executing target code
+        run: |
+          node assurance/tools/assurance-parser/resolve.mjs discovery-output/semantic-graph.json assurance/governance/algorithm-assurance/discovery/index.json > discovery-output/dependency-candidates.json
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          p=Path("discovery-output/dependency-candidates.json")
+          r=json.loads(p.read_text())
+          print("OAAF_DEPENDENCY_SUMMARY "+json.dumps({"repository":r["repository"],"commit":r["commit"],"classification_counts":r["classification_counts"],"reference_status_counts":r["reference_status_counts"],"candidate_links":len(r["candidate_links"]),"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"dependency_resolution_complete":False},sort_keys=True))
+          PY
+      - name: Verify adjudication and language-model candidates
+        run: node --test assurance/tools/assurance-parser/adjudicate.test.mjs
+      - name: Build prioritized adjudication queue
+        run: |
+          node assurance/tools/assurance-parser/adjudicate.mjs discovery-output/semantic-graph.json assurance/governance/algorithm-assurance/registry.json > discovery-output/adjudication.json
+          node --input-type=module -e 'import fs from "node:fs"; import crypto from "node:crypto"; const bytes=fs.readFileSync("discovery-output/adjudication.json"); const r=JSON.parse(bytes); console.log("OAAF_ADJUDICATION_SUMMARY "+JSON.stringify({repository:r.repository,commit:r.commit,seed_paths_validated:r.seed_paths_validated,lane_counts:r.lane_counts,reference_model_counts:r.reference_model_counts,candidate_links:r.links.length,sha256:crypto.createHash("sha256").update(bytes).digest("hex"),qualification:r.qualification}));'
       - name: Retain source-only discovery evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: oaaf-symbols-${{ matrix.name }}
           path: discovery-output/
+          if-no-files-found: error
+          retention-days: 30
+
+  verify-contract-parity:
+    needs: validate-seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - run: node --test tools/assurance-parser/contracts.test.mjs tools/assurance-parser/passports.test.mjs
+      - run: node tools/assurance-parser/passports.mjs governance/algorithm-assurance
+      - name: Verify canonical contract bytes against pinned consumer copies
+        run: |
+          mkdir -p contract-output
+          node tools/assurance-parser/contracts.mjs governance/algorithm-assurance/discovery/index.json "$RUNNER_TEMP/oaaf-contract-sources" > contract-output/parity.json
+          node --input-type=module -e 'import fs from "node:fs"; import crypto from "node:crypto"; const bytes=fs.readFileSync("contract-output/parity.json"); const r=JSON.parse(bytes); console.log("OAAF_CONTRACT_SUMMARY "+JSON.stringify({contract_version:r.contract_version,canonical_files:r.canonical_files,consumer_repositories:r.consumer_repositories,matching_copies:r.edges.length,shared_blob_groups:r.shared_blob_groups.length,runtime_verified:r.runtime_verified,sha256:crypto.createHash("sha256").update(bytes).digest("hex")}));'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: oaaf-contract-parity
+          path: contract-output/
+          if-no-files-found: error
+          retention-days: 30
+
+  bounded-invariant-probes:
+    needs: validate-seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Execute explicitly pinned standalone baseline kernels
+        run: |
+          mkdir -p invariant-output
+          node tools/assurance-parser/invariants.mjs "$RUNNER_TEMP/oaaf-invariant-sources" | tee invariant-output/results.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: oaaf-bounded-invariants
+          path: invariant-output/
           if-no-files-found: error
           retention-days: 30
