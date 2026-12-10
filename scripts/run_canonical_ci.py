@@ -187,6 +187,7 @@ def main():
         'collective_contract_diagnostics',
         'competence_evidence_integrity',
         'collaborative_handoff_integrity',
+        'multi_specialist_evidence',
         'workflow_engine',
         'workflow_handoff',
         'handoff',
