@@ -172,6 +172,6 @@ def test_unknown_operation_and_unavailable_runtimes_are_not_passed():
     ]:
         with pytest.raises(ValueError):
             execute(fabric_id, operation, {})
-    assert CONTRACTS["f31"]["availability"] == CONTRACTS["f33"]["availability"] == "UNAVAILABLE"
-    assert CONTRACTS["f31"]["operations"] == CONTRACTS["f33"]["operations"] == []
+    # F31 and F33 are owned by the central runtime, not this adapter.
+    assert set(CONTRACTS) == {"f17", "f32"}
     assert MAX_IMAGE_PIXELS == 262144

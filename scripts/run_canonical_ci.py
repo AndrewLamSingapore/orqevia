@@ -155,6 +155,7 @@ def main():
     names.append('fabric_adapters')
     names.extend(['fabric_registry', 'fabric_verification', 'repository_evaluation'])
     names.extend(['fabric_runtime', 'fabric_analytics', 'fabric_foundations', 'fabric_multimodal', 'fabric_speech'])
+    names.append('fabric_adapter_runtime_coverage')
     names.append('fabric_browser')
     names.append('fabric_research')
     names.extend(['resource_guardian', 'home_eco', 'background_admission',
