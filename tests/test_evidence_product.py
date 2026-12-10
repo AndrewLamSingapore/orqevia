@@ -187,3 +187,54 @@ def test_ledger_connections_are_closed_so_the_file_can_be_deleted(tmp_path):
     # open SQLite file and raises PermissionError here if a connection leaks.
     db_path.unlink()
     assert not db_path.exists()
+
+
+def test_duplicate_and_cross_namespace_evidence_identifiers_rejected(tmp_path):
+    _, item, _ = build(tmp_path)
+    original = item.envelope
+    for duplicate in ("observation", "artifact_collision"):
+        bad = json.loads(json.dumps(original))
+        if duplicate == "observation":
+            bad["observations"].append(dict(bad["observations"][0]))
+        else:
+            bad["artifacts"][0]["artifact_id"] = bad["observations"][0]["observation_id"]
+        assert "INVALID_SCHEMA:duplicate_evidence_identifier" in validate_envelope(bad)["errors"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("identifier", []), ("identifier", None), ("reference", {}), ("state", []),
+    ("digest", None), ("digest", "z" * 64), ("numeric", float("nan")),
+    ("numeric", float("inf")),
+])
+def test_malformed_nested_values_fail_closed(tmp_path, field, value):
+    _, item, _ = build(tmp_path)
+    bad = json.loads(json.dumps(item.envelope))
+    if field == "identifier":
+        bad["observations"][0]["observation_id"] = value
+    elif field == "reference":
+        bad["claims"][0]["evidence_refs"] = [value]
+    elif field == "state":
+        bad["claims"][0]["state"] = value
+    elif field == "digest":
+        bad["artifacts"][0]["digest"]["value"] = value
+    else:
+        bad["observations"][0]["value"] = value
+    assert validate_envelope(bad)["verdict"] == "INVALID"
+
+
+def test_artifact_only_cannot_be_host_verified_claim(tmp_path):
+    _, item, artifact = build(tmp_path)
+    bad = json.loads(json.dumps(item.envelope))
+    aid = bad["artifacts"][0]["artifact_id"]
+    bad["claims"][1]["evidence_refs"] = [aid]
+    result = validate_envelope(bad, artifact_bytes={aid: artifact.read_bytes()}, observation_verifier=host_verifier)
+    assert "INVALID_REFERENCE:system_claim_without_host_verified_evidence" in result["errors"]
+
+
+def test_nonfinite_canonical_json_rejected_and_receipt_invalid(tmp_path):
+    with pytest.raises(ValueError):
+        canonical_bytes({"value": float("nan")})
+    _, item, _ = build(tmp_path)
+    receipt = make_receipt(item.envelope)
+    receipt["envelope"]["observations"][0]["value"] = float("inf")
+    assert validate_receipt(receipt)["verdict"] == "INVALID"
