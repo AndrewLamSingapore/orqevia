@@ -8,7 +8,10 @@ from __future__ import annotations
 import argparse
 from itertools import product
 import json
+import os
+import tempfile
 import time
+from pathlib import Path
 
 from app.hyper_inference.hybrid_constraints import propose, solve
 
@@ -77,22 +80,69 @@ def evaluate(gateway=None, *, limit=4, max_nodes=3):
             "independent_external_validation": False, "production_verified": False, "rows": rows}
 
 
+def run_live(*, limit=4, max_nodes=3):
+    """Explicit isolated-host qualification; no operational ledger or cloud calls."""
+    if type(limit) is not int or not 1 <= limit <= 12:
+        raise ValueError("live qualification limit must be 1–12")
+    if type(max_nodes) is not int or not 1 <= max_nodes <= 10000:
+        raise ValueError("invalid search budget")
+    if (
+        os.getenv("ORQEVIA_LOCAL_ONLY") != "1"
+        or os.getenv("ORQEVIA_INDEPENDENT_AI") != "1"
+        or os.getenv("ORQEVIA_CHINA_CLOUD", "0") != "0"
+        or os.getenv("ORQEVIA_BENCHMARK_ISOLATED_HOST") != "1"
+    ):
+        raise PermissionError("Explicit isolated local qualification required")
+
+    from app.compute_ledger import ComputeLedger
+    from app.compute_profile import generation_options, load_compute_profile, verify_runtime_identity
+    from app.local_inference_policy import validate_local_runtime
+    from app.model_gateway import ModelGateway
+    from app.settings import PrimeSettings
+
+    settings = PrimeSettings.from_env()
+    if settings.ollama_base_url != "http://127.0.0.1:11434":
+        raise PermissionError("Qualification requires literal loopback Ollama")
+    validate_local_runtime(settings.ollama_base_url, settings.required_models)
+    profile = load_compute_profile()
+    if (
+        not profile
+        or settings.fast_model not in profile["models"]
+        or settings.context_tokens > min(profile["context_tokens"], 8192)
+        or settings.max_output_tokens > min(profile["output_limit"], 512)
+        or generation_options()
+    ):
+        raise PermissionError("Measured model and bounded generation configuration required")
+    verify_runtime_identity(profile, settings.ollama_base_url)
+    with tempfile.TemporaryDirectory(prefix="orqevia-hybrid-benchmark-") as directory:
+        ledger = ComputeLedger(str(Path(directory) / "compute.sqlite3"))
+        gateway = ModelGateway(ledger=ledger, settings=settings)
+        report = evaluate(gateway, limit=limit, max_nodes=max_nodes)
+        events = ledger.recent(limit=12)
+        report["compute"] = [
+            {key: row[key] for key in ("provider", "model", "latency_ms", "input_units", "output_units", "success")}
+            for row in events
+        ]
+        report["model_source"] = "isolated_local_gateway_requested"
+        report["model_digest"] = profile["models"][settings.fast_model]["digest"]
+        report["runtime_version"] = profile["runtime_version"]
+        report["model_calls_recorded"] = len(events)
+        report["model_successes_recorded"] = sum(row["success"] for row in events)
+        return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=4, choices=range(1, 28))
     parser.add_argument("--max-nodes", type=int, default=3)
     parser.add_argument("--live-local", action="store_true")
     args = parser.parse_args()
-    gateway = None
-    if args.live_local:
-        from app.local_inference_policy import validate_local_runtime
-        from app.model_gateway import ModelGateway
-        gateway = ModelGateway()
-        validate_local_runtime(gateway.ollama_url, (gateway.local_fast,))
-    report = evaluate(gateway, limit=args.limit, max_nodes=args.max_nodes)
-    if args.live_local:
-        report["model_source"] = "configured_local_gateway_requested"
-    print(json.dumps(report, indent=2))
+    report = (
+        run_live(limit=args.limit, max_nodes=args.max_nodes)
+        if args.live_local
+        else evaluate(limit=args.limit, max_nodes=args.max_nodes)
+    )
+    print(json.dumps(report, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":
