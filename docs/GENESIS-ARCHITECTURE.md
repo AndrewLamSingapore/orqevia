@@ -6,6 +6,10 @@ Status: proposed architecture doctrine, 10 December 2026. Not a runtime release,
 
 GENESIS is an architectural framework, not another agent, service, management hierarchy or replacement identity. ORQEVIA remains the sole active intelligence system and the governed coordination core. VELYQUA and THE PORTAL remain sovereign biological and scientific domains; Authority Engine may provide a separately qualified public evidence and accountability interface. The six external inspirations are conceptual analogies only: no partnership, access, endorsement or technical replication is asserted.
 
+## Identity separation and existing interfaces
+
+The civilian architecture is distinct from the existing [Genesis–ORQEVIA synthetic experiment](GENESIS-SYNTHETIC-INTEROP.md) tied to sky-tablet. Do not repurpose its namespace, workflow or scientific claims. Reuse the existing domain-owned VELYQUA observation contract (`app/observation_integration.py`) and existing cognitive, evidence and recovery interfaces. The isolated civilian observation fixture is a strict synthetic-only candidate, not a replacement for domain ingress. It rejects unsupported fields, identities, units, nonnumeric values, stale/future/inverted timestamps and inconsistent digests. It cannot authenticate provenance, detect replay across invocations, accept measured observations, predict outcomes or authorize action. The 15-minute freshness limit and broad numeric bounds are fixture assumptions only, not biological care thresholds.
+
 ## Existing baseline
 
 Read [current source state](../ORQEVIA-CURRENT-STATE.md), [unified operational architecture](TOTAL-INTEGRATION-ARCHITECTURE.md), [independent AI profile](INDEPENDENT-AI-PROFILE.md), and [verifiable agentic intelligence](VERIFIABLE-AGENTIC-INTELLIGENCE.md). PR [#639](https://github.com/AndrewLamSingapore/orqevia/pull/639) consolidated specialist evidence, hypothesis binding and evaluator scope corrections (merged; four PR-head workflows successful when inspected). This does not certify deployment, substantive reasoning competence or physical control. Maintain 21 capability identities and 29 owned responsibilities; direct dispatch remains the default.
@@ -27,7 +31,7 @@ Observe → interpret → predict (optional) → verify → decide → authorize
 
 Reuse existing authentication, local-only precedence, reviewed model policy, credential isolation, spending caps, evidence receipts, durable task state and authorized execution interfaces. No new external network, model, host, wallet, sensor actuator, production or financial authority. Domain adapters are deny-by-default and read-only initially. No raw private domain data moves across boundaries by default. Signed receipts and public anchoring require separate qualification; never expose secrets or private evidence.
 
-## Candidate contract (design, not implemented)
+## Candidate contract (design; isolated observation fixture only)
 
 A versioned observation envelope carries domain and schema identity, opaque observation ID, observed and ingested timestamps, units, source reference and content hash, quality flags, classification and permitted scope. A separate prediction envelope references the input snapshot, model/algorithm version, horizon, assumptions, uncertainty and validation evidence. A decision record binds the objective, full evaluated scope, evidence references, conflicts, verification status, policy decision and terminal outcome. IDs and hashes support integrity, not truth or authorization. Authenticate provenance at ingress; reject unknown schemas, expired scope, unsupported units and missing mandatory fields. Keep data minimization, retention and redaction domain-owned. Specify size/time budgets and fail closed when exceeded. No action endpoint in the initial candidate.
 
@@ -46,7 +50,7 @@ A versioned observation envelope carries domain and schema identity, opaque obse
 | --- | --- | --- |
 | G0 source baseline | Merged revision, required CI, reconciliation | Partial: PR #639 PR-head CI verified; current deployed state unverified |
 | G1 doctrine | Review of boundaries, domain ownership and implementation plan | Proposed |
-| G2 contract | Versioned schema, invalid-input tests, no-authority regression, canonical CI | Not implemented |
+| G2 contract | Versioned schema, invalid-input tests, no-authority regression, canonical CI | Partial candidate: synthetic observation only; CI and prediction/decision contracts pending |
 | G3 cognitive competence | Held-out tasks, contradiction adjudication and independent verifier | Unverified |
 | G4 predictive pilot | Predeclared metrics and baseline, held-out measured data, uncertainty | Not implemented |
 | G5 resilience | Failure injection, recovery receipts, measured resource limits | Unverified |
