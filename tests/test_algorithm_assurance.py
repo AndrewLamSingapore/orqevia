@@ -1,4 +1,5 @@
 """Regression tests for structural validation, not domain algorithm qualification."""
+
 import copy
 import importlib.util
 import json
@@ -78,8 +79,9 @@ class AssuranceTests(unittest.TestCase):
                     MODULE.load_registry(path)
 
     def test_cli_denies_qualification(self):
-        run = subprocess.run([sys.executable, "-B", str(SCRIPT), "--require-qualified"],
-                             capture_output=True, text=True, check=False)
+        run = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), "--require-qualified"], capture_output=True, text=True, check=False
+        )
         self.assertEqual(run.returncode, 1)
         self.assertFalse(json.loads(run.stdout)["production_authorized"])
 

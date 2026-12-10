@@ -1,4 +1,5 @@
 """Offline OAAF seed registry structural validator; no certification authority."""
+
 import argparse
 import json
 import re
@@ -7,10 +8,21 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT = ROOT / "governance" / "algorithm-assurance" / "registry.json"
 OWNER = "AndrewLamSingapore/"
-REPOSITORIES = frozenset(OWNER + name for name in (
-    "orqevia", "velyqua", "the-portal", "living-worlds", "sky-tablet",
-    "authority-engine", "maxwell-operations-toolkit", "velyqua-website",
-    "lam-flask-portfolio", "AndrewLamSingapore"))
+REPOSITORIES = frozenset(
+    OWNER + name
+    for name in (
+        "orqevia",
+        "velyqua",
+        "the-portal",
+        "living-worlds",
+        "sky-tablet",
+        "authority-engine",
+        "maxwell-operations-toolkit",
+        "velyqua-website",
+        "lam-flask-portfolio",
+        "AndrewLamSingapore",
+    )
+)
 MAX_BYTES = 1_000_000
 
 
@@ -55,11 +67,15 @@ def assess(registry):
     if type(registry["schema_version"]) is not int or registry["schema_version"] != 1:
         raise ValueError("unsupported schema")
     from datetime import date
+
     if not matches(registry["observed_date"], r"\d{4}-\d{2}-\d{2}"):
         raise ValueError("invalid observation date")
     date.fromisoformat(registry["observed_date"])
-    if (registry["scope"] != "partial_seed" or registry["control_plane"] != OWNER + "orqevia"
-            or registry["retired_systems"] != ["JARVIS PRIME"]):
+    if (
+        registry["scope"] != "partial_seed"
+        or registry["control_plane"] != OWNER + "orqevia"
+        or registry["retired_systems"] != ["JARVIS PRIME"]
+    ):
         raise ValueError("invalid v1 scope or authority")
     rows = registry["repositories"]
     if not isinstance(rows, list) or len(rows) != len(REPOSITORIES):
@@ -91,16 +107,25 @@ def assess(registry):
                 raise ValueError("invalid priority")
             if entry["maturity"] != "A0" or entry["qualification"] != "unverified":
                 raise ValueError("v1 cannot attest qualification")
-    return {"registry_valid": True, "repositories": len(repos), "registered_components": len(ids),
-            "inventory_complete": False, "production_authorized": False,
-            "qualification": "BLOCKED", "reason": "partial seed; no independent evidence verifier"}
+    return {
+        "registry_valid": True,
+        "repositories": len(repos),
+        "registered_components": len(ids),
+        "inventory_complete": False,
+        "production_authorized": False,
+        "qualification": "BLOCKED",
+        "reason": "partial seed; no independent evidence verifier",
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", type=Path, default=DEFAULT)
-    parser.add_argument("--require-qualified", action="store_true",
-                        help="fail closed until an independent qualification verifier exists")
+    parser.add_argument(
+        "--require-qualified",
+        action="store_true",
+        help="fail closed until an independent qualification verifier exists",
+    )
     args = parser.parse_args()
     try:
         result = assess(load_registry(args.registry))
