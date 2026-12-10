@@ -20,7 +20,9 @@ class CollectiveContractDiagnosticTests(unittest.TestCase):
                     self.assertTrue(expected["cases"][0]["contract_met"])
                     self.assertFalse(expected["cases"][1]["contract_met"])
                     self.assertFalse(expected["live_execution_verified"])
-                    self.assertEqual(review_contract_diagnostic(agent["id"], capability, json.dumps(expected)), (True, ()))
+                    self.assertEqual(
+                        review_contract_diagnostic(agent["id"], capability, json.dumps(expected)), (True, ())
+                    )
                     count += 1
         self.assertEqual(count, 29)
 
