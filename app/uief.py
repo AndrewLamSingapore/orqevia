@@ -91,10 +91,10 @@ def _validate_measurements(samples: list[dict[str, Any]]) -> dict[str, list[dict
         score = sample.get("score")
         if dim_id not in grouped:
             raise UiefError(f"unknown dimension: {dim_id}")
-        if not isinstance(score, (int, float)) or not 0.0 <= float(score) <= 1.0:
+        if type(score) not in (int, float) or not 0.0 <= float(score) <= 1.0:
             raise UiefError(f"score out of range for {dim_id}")
         confidence = sample.get("confidence", 0.5)
-        if not isinstance(confidence, (int, float)) or not 0.0 <= float(confidence) <= 1.0:
+        if type(confidence) not in (int, float) or not 0.0 <= float(confidence) <= 1.0:
             raise UiefError(f"confidence out of range for {dim_id}")
         grouped[dim_id].append(
             {"score": float(score), "confidence": float(confidence)}
