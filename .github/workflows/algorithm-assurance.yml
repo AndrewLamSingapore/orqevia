@@ -5,14 +5,18 @@ on:
     paths:
       - 'governance/algorithm-assurance/**'
       - 'scripts/algorithm_assurance.py'
+      - 'scripts/algorithm_discovery.py'
       - 'tests/test_algorithm_assurance.py'
+      - 'tests/test_algorithm_discovery.py'
       - '.github/workflows/algorithm-assurance.yml'
   push:
     branches: [main, 'oaf/algorithm-assurance-v0.1']
     paths:
       - 'governance/algorithm-assurance/**'
       - 'scripts/algorithm_assurance.py'
+      - 'scripts/algorithm_discovery.py'
       - 'tests/test_algorithm_assurance.py'
+      - 'tests/test_algorithm_discovery.py'
       - '.github/workflows/algorithm-assurance.yml'
   workflow_dispatch:
 permissions:
@@ -30,3 +34,5 @@ jobs:
           python-version: '3.12'
       - run: python -B scripts/algorithm_assurance.py
       - run: python -B -m unittest discover -s tests -p test_algorithm_assurance.py -v
+      - run: python -B scripts/algorithm_discovery.py
+      - run: python -B -m unittest discover -s tests -p test_algorithm_discovery.py -v

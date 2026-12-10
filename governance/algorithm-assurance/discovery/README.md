@@ -1,0 +1,7 @@
+# Pinned ecosystem discovery — 2026-12-10
+
+This inventory covers every non-directory Git tree entry in all ten visible active public repositories at observed default-branch commits. JARVIS PRIME is retired. Repository tree completeness does not imply function-level or algorithm completeness. Every entry carries its path, object SHA, size (if available), mode and heuristic classification. No repository code was executed or inspected by tree enumeration.
+
+Run `python -B scripts/algorithm_discovery.py` to validate the snapshot. For a local clone containing the pinned commit, run `python -B scripts/algorithm_discovery.py --repository AndrewLamSingapore/velyqua --checkout /path/to/velyqua > symbols.json`. The scanner reads pinned Git objects, not the working tree, does not execute repository source, extracts Python function definitions with AST and provides lexical candidates for JS/TS/SQL/shell. Other categories, languages, large files, parsing failures, generated code and top-level logic require manual review. The output is not a certification receipt. Repeat for all ten clones; review each candidate and classify actual algorithm, ownership, invariants and verification obligations. No claim of complete symbol discovery or qualified algorithms is made.
+
+The 19-entry seed registry remains the manually identified subset; this is its exhaustive tree-level discovery input, not a replacement for the independent qualification gate.

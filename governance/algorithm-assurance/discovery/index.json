@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "observed_date": "2026-12-10",
+  "scope": "all visible active public default branches at observed revisions; recursive tree inventory only",
+  "control_plane": "AndrewLamSingapore/orqevia",
+  "retired_systems": [
+    "JARVIS PRIME"
+  ],
+  "symbol_discovery_complete": false,
+  "algorithm_certification_complete": false,
+  "classification_note": "Extension and path heuristics; candidate files are not individual algorithms. Other categories may contain logic.",
+  "repositories": [
+    {
+      "repository": "AndrewLamSingapore/orqevia",
+      "commit": "26990d0d1ebd3b8f899fdd4987803935044639a7",
+      "tree": "e8ae8b9a319882002e2d52cd5cd39c0c16c87d10",
+      "inventory_path": "governance/algorithm-assurance/discovery/orqevia.json",
+      "entries": 2152,
+      "counts": {
+        "candidate_code": 544,
+        "test_code": 421,
+        "configuration": 645,
+        "generated_or_vendor_code": 4,
+        "other": 538
+      }
+    },
+    {
+      "repository": "AndrewLamSingapore/authority-engine",
+      "commit": "6d8a646971dc7aa7a4b37895a49b1125a20916e2",
+      "tree": "232912eed27266c045619544b3716f39ba4c0048",
+      "inventory_path": "governance/algorithm-assurance/discovery/authority-engine.json",
+      "entries": 324,
+      "counts": {
+        "candidate_code": 142,
+        "test_code": 43,
+        "configuration": 43,
+        "generated_or_vendor_code": 1,
+        "other": 95
+      }
+    },
+    {
+      "repository": "AndrewLamSingapore/velyqua",
+      "commit": "cde5deb5177dca40784e3c69d48b3cce8c930015",
+      "tree": "796cc53fb16290221c79fc2a4bafa6845699b3f9",
+      "inventory_path": "governance/algorithm-assurance/discovery/velyqua.json",
+      "entries": 242,
+      "counts": {
+        "candidate_code": 94,
+        "test_code": 33,
+        "configuration": 33,
+        "generated_or_vendor_code": 1,
+        "other": 81
+      }
+    },
+    {
+      "repository": "AndrewLamSingapore/the-portal",
+      "commit": "ddfeb37b92b604df0d42c8bdb0d8b5a3ea8405b8",
+      "tree": "7528f7601c3345f69754f3cb8f41cbe6b362c938",
+      "inventory_path": "governance/algorithm-assurance/discovery/the-portal.json",
+      "entries": 282,
+      "counts": {
+        "candidate_code": 159,
+        "test_code": 33,
+        "configuration": 27,
+        "generated_or_vendor_code": 1,
+        "other": 62
+      }
+    },
+    {
+      "repository": "AndrewLamSingapore/living-worlds",
+      "commit": "cedc750b9ff199bbd6a6675cdc4329b5b5d6be62",
+      "tree": "292712c7abd7ec7253e3f483df36d393b474d486",
+      "inventory_path": "governance/algorithm-assurance/discovery/living-worlds.json",
+      "entries": 255,
+      "counts": {
+        "candidate_code": 124,
+        "test_code": 43,
+        "configuration": 18,
+        "generated_or_vendor_code": 1,
+        "other": 69
+      }
+    },
+    {
+      "repository": "AndrewLamSingapore/sky-tablet",
+      "commit": "eded3e39783fc83516d88bacb1449a01eab3d042",
+      "tree": "35b8ef59e52fb8c6ded32171997b84fca436c214",
+      "inventory_path": "governance/algorithm-assurance/discovery/sky-tablet.json",
+      "entries": 154,
+      "counts": {
+        "candidate_code": 42,
+        "test_code": 25,
+        "configuration": 20,
+        "other": 67
+      }
+    },
+    {
+      "repository": "AndrewLamSingapore/maxwell-operations-toolkit",
+      "commit": "e096aef5232240dc96f6da90c7ae2557fc1c439e",
+      "tree": "c059dcdec45a71b94dd29120a59a561381682db4",
+      "inventory_path": "governance/algorithm-assurance/discovery/maxwell-operations-toolkit.json",
+      "entries": 39,
+      "counts": {
+        "candidate_code": 11,
+        "test_code": 7,
+        "configuration": 10,
+        "other": 11
+      }
+    },
+    {
+      "repository": "AndrewLamSingapore/velyqua-website",
+      "commit": "d9eb7f0e42f690d43c84b9e74866f9704db40656",
+      "tree": "3ec51c3a3ca5c9b7bbc3cf645876caa6c34ed13e",
+      "inventory_path": "governance/algorithm-assurance/discovery/velyqua-website.json",
+      "entries": 66,
+      "counts": {
+        "candidate_code": 32,
+        "test_code": 5,
+        "configuration": 11,
+        "other": 18
+      }
+    },
+    {
+      "repository": "AndrewLamSingapore/lam-flask-portfolio",
+      "commit": "590c1fb0ff8f8e6db7743691196faeef64b545aa",
+      "tree": "aaa34e5b02021bd74f380aff6d9f538aea712ac6",
+      "inventory_path": "governance/algorithm-assurance/discovery/lam-flask-portfolio.json",
+      "entries": 38,
+      "counts": {
+        "candidate_code": 13,
+        "test_code": 3,
+        "configuration": 9,
+        "other": 13
+      }
+    },
+    {
+      "repository": "AndrewLamSingapore/AndrewLamSingapore",
+      "commit": "23bd4ed679650a1fb9e9d9d4aa8c48eb2b679edb",
+      "tree": "2259af75a9d827d068cfc102f067a8c4604e3036",
+      "inventory_path": "governance/algorithm-assurance/discovery/AndrewLamSingapore.json",
+      "entries": 144,
+      "counts": {
+        "candidate_code": 31,
+        "test_code": 1,
+        "configuration": 60,
+        "generated_or_vendor_code": 4,
+        "other": 48
+      }
+    }
+  ],
+  "totals": {
+    "candidate_code": 1192,
+    "test_code": 614,
+    "configuration": 876,
+    "generated_or_vendor_code": 12,
+    "other": 1002
+  }
+}
