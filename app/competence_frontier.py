@@ -31,8 +31,13 @@ class CapabilityEvidence:
     source_sha: str
 
     def __post_init__(self):
-        if not 0 <= self.transfer_level <= 7: raise ValueError("transfer level must be T0-T7")
-        if len(self.source_sha) != 40 or any(c not in "0123456789abcdef" for c in self.source_sha):
+        if not isinstance(self.evidence_id, str) or not self.evidence_id.strip():
+            raise ValueError("evidence requires a nonblank identity")
+        if any(type(value) is not bool for value in (self.independent, self.held_out, self.retained, self.current)):
+            raise ValueError("evidence flags must be literal booleans")
+        if type(self.transfer_level) is not int or not 0 <= self.transfer_level <= 7:
+            raise ValueError("transfer level must be T0-T7")
+        if not isinstance(self.source_sha, str) or len(self.source_sha) != 40 or any(c not in "0123456789abcdef" for c in self.source_sha):
             raise ValueError("evidence requires lowercase full source SHA")
 
 
@@ -54,12 +59,21 @@ def classify_capability(record: CapabilityRecord, *, now: int) -> CompetenceStat
     if record.state == CompetenceState.CONTRADICTED: return CompetenceState.CONTRADICTED
     if record.last_verified is None or record.last_verified > now or (record.freshness_seconds is not None and now-record.last_verified > record.freshness_seconds):
         return CompetenceState.NEEDS_REVALIDATION if record.evidence else CompetenceState.UNKNOWN
-    valid=[e for e in record.evidence if e.current]
-    if not valid: return CompetenceState.UNKNOWN
-    independent=any(e.independent for e in valid);held_out=any(e.held_out for e in valid)
-    transfer=max((e.transfer_level for e in valid),default=0);retained=any(e.retained for e in valid)
-    if independent and held_out and transfer>=5 and retained:return CompetenceState.MASTERED
-    if independent and transfer>=1:return CompetenceState.CAPABLE
+    unique = {}
+    for evidence in record.evidence:
+        previous = unique.get(evidence.evidence_id)
+        if previous is not None and previous != evidence:
+            return CompetenceState.NEEDS_REVALIDATION
+        unique[evidence.evidence_id] = evidence
+    valid = [evidence for evidence in unique.values() if evidence.current]
+    if not valid:
+        return CompetenceState.UNKNOWN
+    # Require the relevant conditions on the same evidence record. Independent
+    # low-transfer evidence cannot validate another record's transfer claims.
+    if any(e.independent and e.held_out and e.transfer_level >= 5 and e.retained for e in valid):
+        return CompetenceState.MASTERED
+    if any(e.independent and e.transfer_level >= 1 for e in valid):
+        return CompetenceState.CAPABLE
     return CompetenceState.LEARNING
 
 
@@ -100,10 +114,24 @@ class TransferResult:
 
 
 def evaluate_transfer(results: Iterable[tuple[int,bool]]) -> TransferResult:
-    rows=sorted(results);expected=0;passed=[];failed=None
-    for level,ok in rows:
-        if level!=expected or not ok:failed=expected;break
-        passed.append(level);expected+=1
+    from itertools import islice
+
+    rows = list(islice(results, 9))
+    if len(rows) > 8:
+        raise ValueError("transfer ladder has at most eight levels")
+    if any(type(level) is not int or not 0 <= level <= 7 or type(ok) is not bool for level, ok in rows):
+        raise ValueError("transfer requires literal T0-T7 integer levels and boolean outcomes")
+    if len({level for level, _ in rows}) != len(rows):
+        raise ValueError("duplicate transfer level")
+    expected = 0
+    passed = []
+    failed = None
+    for level, ok in sorted(rows):
+        if level != expected or not ok:
+            failed = expected
+            break
+        passed.append(level)
+        expected += 1
     ceiling=max(passed,default=-1)
     state=CompetenceState.CAPABLE if ceiling>=5 else CompetenceState.LEARNING if ceiling>=0 else CompetenceState.UNKNOWN
     return TransferResult(ceiling,tuple(passed),failed,state)
