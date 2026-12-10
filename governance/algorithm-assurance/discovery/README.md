@@ -9,3 +9,7 @@ The 19-entry seed registry remains the manually identified subset; this is its e
 ## CI execution
 
 The assurance workflow validates the inventory then runs a ten-repository matrix in isolated runners. Each target is fetched as a bare Git repository at the pinned commit; no product checkout, dependency installation, source execution, credentials or deployment is needed. Results are per-repository JSON symbol-candidate and summary artifacts with SHA-256 report digests. The scanner is best-effort and intentionally never claims complete algorithm discovery. Artifact retention is 30 days; durable qualification evidence is a separate future step.
+
+## Structural graph candidate
+
+The next workflow increment parses Python with AST and JS/TS with TypeScript 5.9.3 (version and integrity taken from the existing VELYQUA lockfile). It produces revision-bound symbol-candidate passports and file-to-symbol containment and unresolved import/call-reference edges. No target code or target dependencies are executed. This is not a resolved cross-repository dependency graph, an algorithm classification, or a certification. SQL and shell remain lexical; other categories require review. All passports begin unverified, and purpose, complexity and criticality require adjudication.
