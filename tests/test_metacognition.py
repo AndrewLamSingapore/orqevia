@@ -113,7 +113,11 @@ def test_uncertainty_decomposition_is_explicit_and_sparse():
 
 
 def test_hypotheses_compete_without_winner_becoming_fact():
-    evidence = [ev("supports-a"), ev("against-a", False), ev("supports-b", kind="primary_record")]
+    evidence = [
+        Evidence("supports-a", "cause a", True, "deterministic_tool", 1),
+        Evidence("against-a", "cause a", False, "deterministic_tool", 1),
+        Evidence("supports-b", "cause b", True, "primary_record", 1),
+    ]
     ranked = compete_hypotheses([
         Hypothesis("a", "cause a", .7, ("supports-a",), ("against-a",)),
         Hypothesis("b", "cause b", .4, ("supports-b",)),
@@ -127,3 +131,39 @@ def test_hypotheses_compete_without_winner_becoming_fact():
 def test_hypothesis_prior_rejects_false_precision():
     with pytest.raises(ValueError):
         compete_hypotheses([Hypothesis("x", "x", float("nan"))], [])
+
+
+def test_hypothesis_rejects_unrelated_proposition():
+    with pytest.raises(ValueError, match="proposition and polarity"):
+        compete_hypotheses([Hypothesis("h", "other", .5, ("e",))], [ev("e")])
+
+
+def test_hypothesis_rejects_counterevidence_as_support():
+    with pytest.raises(ValueError, match="proposition and polarity"):
+        compete_hypotheses([Hypothesis("h", "p", .5, ("e",))], [ev("e", False)])
+
+
+def test_hypothesis_rejects_support_as_counterevidence():
+    with pytest.raises(ValueError, match="proposition and polarity"):
+        compete_hypotheses([Hypothesis("h", "p", .5, (), ("e",))], [ev("e")])
+
+
+def test_counterevidence_only_is_contradicted():
+    row = compete_hypotheses([Hypothesis("h", "p", .5, (), ("e",))], [ev("e", False)])[0]
+    assert row.status == "CONTRADICTED"
+    assert row.discriminating_evidence_required
+
+
+def test_missing_reference_requires_discriminating_evidence():
+    row = compete_hypotheses([Hypothesis("h", "p", .5, ("e", "missing"))], [ev("e")])[0]
+    assert row.discriminating_evidence_required
+
+
+def test_duplicate_hypothesis_identity_rejected():
+    with pytest.raises(ValueError, match="identity"):
+        compete_hypotheses([Hypothesis("h", "p", .5), Hypothesis("h", "q", .5)], [])
+
+
+def test_boolean_hypothesis_prior_rejected():
+    with pytest.raises(ValueError, match="prior"):
+        compete_hypotheses([Hypothesis("h", "p", True)], [])
