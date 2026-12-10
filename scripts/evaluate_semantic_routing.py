@@ -85,7 +85,9 @@ def evaluate(classifier=None, *, limit: int = len(CASES)) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live-local", action="store_true", help="Explicitly authorize bounded local fixture inference")
+    parser.add_argument(
+        "--live-local", action="store_true", help="Explicitly authorize bounded local fixture inference"
+    )
     parser.add_argument("--limit", type=int, default=4, choices=range(1, len(CASES) + 1))
     args = parser.parse_args()
     classifier = None
