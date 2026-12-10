@@ -1,0 +1,214 @@
+{
+  "schema_version": 1,
+  "observed_date": "2026-12-10",
+  "scope": "partial_seed",
+  "control_plane": "AndrewLamSingapore/orqevia",
+  "retired_systems": [
+    "JARVIS PRIME"
+  ],
+  "repositories": [
+    {
+      "repository": "AndrewLamSingapore/orqevia",
+      "observed_commit": "26990d0d1ebd3b8f899fdd4987803935044639a7",
+      "inventory_complete": false,
+      "algorithms": [
+        {
+          "id": "OQ-EVIDENCE",
+          "path": "app/evidence_product.py",
+          "priority": "P0",
+          "maturity": "A0",
+          "qualification": "unverified"
+        },
+        {
+          "id": "OQ-ROUTING",
+          "path": "app/routing_policy.py",
+          "priority": "P0",
+          "maturity": "A0",
+          "qualification": "unverified"
+        },
+        {
+          "id": "OQ-BUDGET",
+          "path": "app/reasoning_budgets.py",
+          "priority": "P0",
+          "maturity": "A0",
+          "qualification": "unverified"
+        },
+        {
+          "id": "OQ-KEYS",
+          "path": "app/agent_cert_ed25519.py",
+          "priority": "P0",
+          "maturity": "A0",
+          "qualification": "unverified"
+        }
+      ]
+    },
+    {
+      "repository": "AndrewLamSingapore/velyqua",
+      "observed_commit": "cde5deb5177dca40784e3c69d48b3cce8c930015",
+      "inventory_complete": false,
+      "algorithms": [
+        {
+          "id": "VQ-DECISION",
+          "path": "src/domain/decisionEngine.ts",
+          "priority": "P0",
+          "maturity": "A0",
+          "qualification": "unverified"
+        },
+        {
+          "id": "VQ-MERGE",
+          "path": "src/sync/merge.ts",
+          "priority": "P1",
+          "maturity": "A0",
+          "qualification": "unverified"
+        }
+      ]
+    },
+    {
+      "repository": "AndrewLamSingapore/the-portal",
+      "observed_commit": "ddfeb37b92b604df0d42c8bdb0d8b5a3ea8405b8",
+      "inventory_complete": false,
+      "algorithms": [
+        {
+          "id": "TP-EVIDENCE",
+          "path": "lib/ethereum-evidence.js",
+          "priority": "P0",
+          "maturity": "A0",
+          "qualification": "unverified"
+        },
+        {
+          "id": "TP-BUDGET",
+          "path": "lib/living-budget.js",
+          "priority": "P2",
+          "maturity": "A0",
+          "qualification": "unverified"
+        }
+      ]
+    },
+    {
+      "repository": "AndrewLamSingapore/living-worlds",
+      "observed_commit": "cedc750b9ff199bbd6a6675cdc4329b5b5d6be62",
+      "inventory_complete": false,
+      "algorithms": [
+        {
+          "id": "LW-REPLAY",
+          "path": "src/tabletop/saved-practice-controller.js",
+          "priority": "P1",
+          "maturity": "A0",
+          "qualification": "unverified"
+        },
+        {
+          "id": "LW-DECISION",
+          "path": "src/character-decisions.js",
+          "priority": "P1",
+          "maturity": "A0",
+          "qualification": "unverified"
+        }
+      ]
+    },
+    {
+      "repository": "AndrewLamSingapore/sky-tablet",
+      "observed_commit": "eded3e39783fc83516d88bacb1449a01eab3d042",
+      "inventory_complete": false,
+      "algorithms": [
+        {
+          "id": "ST-BAYES",
+          "path": "labs/observatory/cosmic_address.py",
+          "priority": "P1",
+          "maturity": "A0",
+          "qualification": "unverified"
+        },
+        {
+          "id": "ST-INTAKE",
+          "path": "labs/evidence/intelligence.py",
+          "priority": "P1",
+          "maturity": "A0",
+          "qualification": "unverified"
+        }
+      ]
+    },
+    {
+      "repository": "AndrewLamSingapore/authority-engine",
+      "observed_commit": "6d8a646971dc7aa7a4b37895a49b1125a20916e2",
+      "inventory_complete": false,
+      "algorithms": [
+        {
+          "id": "AE-KERNEL",
+          "path": "experiments/deterministic-policy/kernel.mjs",
+          "priority": "P2",
+          "maturity": "A0",
+          "qualification": "unverified"
+        },
+        {
+          "id": "AE-POLICY",
+          "path": "api/_authority-policy.js",
+          "priority": "P0",
+          "maturity": "A0",
+          "qualification": "unverified"
+        }
+      ]
+    },
+    {
+      "repository": "AndrewLamSingapore/maxwell-operations-toolkit",
+      "observed_commit": "e096aef5232240dc96f6da90c7ae2557fc1c439e",
+      "inventory_complete": false,
+      "algorithms": [
+        {
+          "id": "MX-ESTIMATE",
+          "path": "maxwell_toolkit/estimator.py",
+          "priority": "P1",
+          "maturity": "A0",
+          "qualification": "unverified"
+        }
+      ]
+    },
+    {
+      "repository": "AndrewLamSingapore/velyqua-website",
+      "observed_commit": "d9eb7f0e42f690d43c84b9e74866f9704db40656",
+      "inventory_complete": false,
+      "algorithms": [
+        {
+          "id": "VW-COVERAGE",
+          "path": "components/EvidenceCoverage.tsx",
+          "priority": "P2",
+          "maturity": "A0",
+          "qualification": "unverified"
+        }
+      ]
+    },
+    {
+      "repository": "AndrewLamSingapore/lam-flask-portfolio",
+      "observed_commit": "590c1fb0ff8f8e6db7743691196faeef64b545aa",
+      "inventory_complete": false,
+      "algorithms": [
+        {
+          "id": "LF-AUTH",
+          "path": "flask_app.py",
+          "priority": "P1",
+          "maturity": "A0",
+          "qualification": "unverified"
+        },
+        {
+          "id": "LF-SQLITE",
+          "path": "sqlite_lab.py",
+          "priority": "P2",
+          "maturity": "A0",
+          "qualification": "unverified"
+        }
+      ]
+    },
+    {
+      "repository": "AndrewLamSingapore/AndrewLamSingapore",
+      "observed_commit": "23bd4ed679650a1fb9e9d9d4aa8c48eb2b679edb",
+      "inventory_complete": false,
+      "algorithms": [
+        {
+          "id": "GP-PROVENANCE",
+          "path": "scripts/consolidated-release-evidence.py",
+          "priority": "P1",
+          "maturity": "A0",
+          "qualification": "unverified"
+        }
+      ]
+    }
+  ]
+}
