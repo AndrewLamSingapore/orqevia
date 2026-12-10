@@ -238,3 +238,29 @@ def test_nonfinite_canonical_json_rejected_and_receipt_invalid(tmp_path):
     receipt = make_receipt(item.envelope)
     receipt["envelope"]["observations"][0]["value"] = float("inf")
     assert validate_receipt(receipt)["verdict"] == "INVALID"
+
+
+def test_creation_idempotency_is_bound_to_request_and_namespace(tmp_path):
+    ledger = EvidenceLedger(tmp_path / "request.db")
+    request = dict(namespace="demo", objective="first", actor={"type":"SERVICE","id":"x"},
+                   authority={"scope":"test","source":"iam"}, inputs=[{"value":1}], idempotency_key="create:req")
+    first = ledger.create(**request)
+    assert ledger.create(**request)["action_id"] == first["action_id"]
+    for changed in ({"objective":"second"}, {"inputs":[{"value":2}]},
+                    {"actor":{"type":"SERVICE","id":"other"}},
+                    {"authority":{"scope":"other","source":"iam"}}, {"action_id":"other"}):
+        with pytest.raises(ValueError, match="idempotency_collision"):
+            ledger.create(**{**request, **changed})
+    with pytest.raises(KeyError, match="UNKNOWN_ACTION"):
+        ledger.create(**{**request, "namespace":"other"})
+    assert len(ledger.events(first["action_id"], namespace="demo")) == 1
+    assert ledger.verify_chain(first["action_id"], namespace="demo")["verdict"] == "VALID"
+
+
+def test_creation_key_cannot_replay_mutation(tmp_path):
+    ledger, item, _ = build(tmp_path)
+    with pytest.raises(ValueError, match="idempotency_collision"):
+        ledger.create(namespace="demo", objective="Deploy build 17",
+                      actor={"type":"SERVICE","id":"deploy-bot"},
+                      authority={"scope":"staging.deploy","source":"iam:role/deployer"},
+                      idempotency_key="invoke:17")

@@ -243,7 +243,12 @@ class EvidenceLedger:
     def create(self, *, namespace: str, objective: str, actor: dict[str, str], authority: dict[str, str],
                inputs: list[Any] | None = None, action_id: str | None = None,
                idempotency_key: str | None = None) -> dict[str, Any]:
+        requested_action_id = action_id
         action_id = action_id or _id("act")
+        request_digest = content_digest(canonical_bytes({
+            "namespace": namespace, "objective": objective, "actor": dict(actor),
+            "authority": dict(authority), "inputs": inputs or [],
+        }))["value"]
         envelope = {"schema_version": SCHEMA, "action_id": action_id, "objective": objective,
                     "actor": dict(actor), "authority": dict(authority), "started_at": _now(),
                     "completed_at": None, "status": "REQUESTED", "inputs": inputs or [],
@@ -254,15 +259,32 @@ class EvidenceLedger:
             # The lock is per instance; SQLite must serialize duplicate requests
             # arriving through distinct API workers before the idempotency read.
             db.execute("begin immediate")
-            existing = db.execute("select action_id from evidence_events where idempotency_key=?",
+            existing = db.execute("select action_id,event_type,payload_json from evidence_events where idempotency_key=?",
                                   (idempotency_key or f"create:{action_id}",)).fetchone()
-            if existing: return self.get(existing["action_id"], namespace=namespace)
+            if existing:
+                previous = db.execute("select envelope_json from evidence_actions where action_id=? and namespace=?",
+                                      (existing["action_id"], namespace)).fetchone()
+                if previous is None:
+                    raise KeyError("UNKNOWN_ACTION")
+                if existing["event_type"] != "ACTION_CREATED" or (
+                    requested_action_id is not None and requested_action_id != existing["action_id"]
+                ):
+                    raise ValueError("INVALID_REFERENCE:idempotency_collision")
+                stored_digest = json.loads(existing["payload_json"]).get("creation_request_digest")
+                if stored_digest is None:
+                    # Legacy creation events cannot prove the original request.
+                    # Keep their records readable; do not silently replay them.
+                    raise ValueError("LEDGER_INTEGRITY:legacy_creation_replay_unverified")
+                if stored_digest != request_digest:
+                    raise ValueError("INVALID_REFERENCE:idempotency_collision")
+                return json.loads(previous["envelope_json"])
             if db.execute("select 1 from evidence_actions where action_id=?", (action_id,)).fetchone():
                 raise ValueError("LEDGER_INTEGRITY:missing_creation_event")
             envelope_digest=content_digest(canonical_bytes(envelope))["value"]
             db.execute("insert into evidence_actions values(?,?,?,?,?,?,?)",
                        (action_id, namespace, canonical_bytes(envelope).decode(), envelope_digest, 1, envelope["started_at"], envelope["started_at"]))
-            self._append(db, action_id, idempotency_key or f"create:{action_id}", "ACTION_CREATED", envelope["started_at"], {"objective": objective,"envelope_digest":envelope_digest,"revision":1})
+            self._append(db, action_id, idempotency_key or f"create:{action_id}", "ACTION_CREATED", envelope["started_at"], {"objective": objective,"envelope_digest":envelope_digest,"revision":1,
+                            "creation_request_digest":request_digest})
         return envelope
 
     def _append(self, db: sqlite3.Connection, action_id: str, key: str, event_type: str,
