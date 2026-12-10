@@ -13,6 +13,7 @@ import math
 import threading
 import time
 import uuid
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -68,7 +69,7 @@ class ModelProxyRegistry:
     """Model routing with fallback, quotas, cost accounting and receipts."""
 
     def __init__(self, providers: list[ProviderSpec] | None = None) -> None:
-        self.providers = {p.provider_id: p for p in (_default_providers() if providers is None else providers)}
+        self.providers = {p.provider_id: deepcopy(p) for p in (_default_providers() if providers is None else providers)}
         self._quota: dict[str, int] = {}
         self._used: dict[str, int] = {}
         self._spend: dict[str, float] = {}
@@ -77,7 +78,7 @@ class ModelProxyRegistry:
     def register(self, spec: ProviderSpec) -> None:
         if spec.provider_id in self.providers:
             raise ProxyError(f"duplicate provider: {spec.provider_id}")
-        self.providers[spec.provider_id] = spec
+        self.providers[spec.provider_id] = deepcopy(spec)
 
     def set_quota(self, agent_id: str, tokens: int) -> None:
         if type(tokens) is not int or tokens < 0:
@@ -103,7 +104,7 @@ class ModelProxyRegistry:
                     continue
                 if not set(model.get("permissions", ())) <= agent_permissions:
                     continue
-                return {"provider_id": provider_id, "model_id": model_id, "model": dict(model)}
+                return {"provider_id": provider_id, "model_id": model_id, "model": deepcopy(model)}
         raise ProxyError("no authorized model route satisfies the required capabilities")
 
     def fallback(self, route: dict[str, Any], *, required_capabilities: set[str],
@@ -119,7 +120,7 @@ class ModelProxyRegistry:
                 continue
             for model_id, model in provider.models.items():
                 if self._matches(model, required_capabilities) and set(model.get("permissions", ())) <= agent_permissions:
-                    return {"provider_id": provider_id, "model_id": model_id, "model": dict(model)}
+                    return {"provider_id": provider_id, "model_id": model_id, "model": deepcopy(model)}
         raise ProxyError("no fallback model route is available")
 
     def invoke(self, *, agent_id: str, prompt: str, route: dict[str, Any],
