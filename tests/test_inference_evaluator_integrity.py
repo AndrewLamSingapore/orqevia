@@ -18,18 +18,53 @@ class EvaluatorIntegrityTests(unittest.TestCase):
             "rationale": "Fixture judgment.",
         }
 
-    def evaluate(self, text):
+    def evaluate(self, text, **overrides):
         raw = SimpleNamespace(text=text, as_dict=lambda: {"provider": "fixture"})
         gateway = SimpleNamespace(local=lambda **kwargs: raw)
+        arguments = {
+            "gateway": gateway,
+            "task_id": "fixture",
+            "intent": "Evaluate candidate",
+            "answer": "Bounded candidate answer.",
+            "memory_context": [],
+            "portal_context": [],
+        }
+        arguments.update(overrides)
         with patch("app.answer_evaluator.release_gates.record"):
-            return evaluate_generated_answer(
-                gateway=gateway,
-                task_id="fixture",
-                intent="Evaluate candidate",
-                answer="Bounded candidate answer.",
-                memory_context=[],
-                portal_context=[],
-            )
+            return evaluate_generated_answer(**arguments)
+
+    def test_oversized_answer_is_withheld_without_model_call(self):
+        with patch("app.answer_evaluator.release_gates.record"):
+            from unittest.mock import Mock
+
+            gateway = Mock()
+            result = self.evaluate(json.dumps(self.payload()), answer="x" * 14001, gateway=gateway)
+            gateway.local.assert_not_called()
+        self.assertFalse(result["released"])
+        self.assertFalse(result["complete_input_within_budget"])
+        self.assertEqual(result["evaluation_error"], "evaluation_input_budget_exceeded")
+
+    def test_oversized_intent_and_evidence_are_not_silently_truncated(self):
+        for changes in (
+            {"intent": "x" * 4001},
+            {"memory_context": [{}] * 9},
+            {"portal_context": [{"text": "x" * 18001}]},
+        ):
+            with self.subTest(changes=list(changes)):
+                result = self.evaluate(json.dumps(self.payload()), **changes)
+                self.assertFalse(result["released"])
+                self.assertEqual(result["evaluation_error"], "evaluation_input_budget_exceeded")
+
+    def test_evaluator_outage_is_explicitly_withheld(self):
+        from unittest.mock import Mock
+
+        gateway = Mock()
+        gateway.local.side_effect = RuntimeError("fixture failure")
+        result = self.evaluate("", gateway=gateway)
+        self.assertFalse(result["released"])
+        self.assertEqual(result["score"], 0.0)
+        self.assertEqual(result["evaluation_error"], "evaluator_unavailable")
+        self.assertEqual(result["evaluation_compute"], {})
 
     def test_unsupported_claims_override_high_scores(self):
         payload = self.payload()
