@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import unittest
 
-from app.hyper_inference.channels import CHANNEL_SPECS, run_channel
+from app.hyper_inference.channels import CHANNEL_SPECS, ChannelResult, run_channel
 from app.hyper_inference.academy_exercises import (
     SECTION77_EXERCISES,
     academy_qualification,
@@ -293,6 +293,35 @@ class AdaptiveRouterTests(unittest.TestCase):
         )
         self.assertEqual(result.task_class, "deduction")
         self.assertFalse(result.executed_external_action)
+
+
+class RouterResultScopeTests(unittest.TestCase):
+    def test_zero_confidence_is_not_a_contradiction(self):
+        result = ChannelResult("channel.direct", True, {"planning_only": True}, 0.0)
+        self.assertEqual(AdaptiveInferenceRouter._detect_contradictions([result]), [])
+
+    def test_review_does_not_outscore_answer(self):
+        answer = ChannelResult("channel.direct", True, {"proposition": "candidate"}, 0.6)
+        review = ChannelResult("channel.independent-critique", True, {"objections": []}, 0.99)
+        self.assertEqual(AdaptiveInferenceRouter._best_result([answer, review]), answer.result)
+        self.assertEqual(AdaptiveInferenceRouter._best_confidence([answer, review]), 0.6)
+
+    def test_planning_only_has_no_answer(self):
+        plan = ChannelResult("channel.direct", True, {"planning_only": True}, 0.9)
+        self.assertEqual(AdaptiveInferenceRouter._best_result([plan]), {})
+        self.assertEqual(AdaptiveInferenceRouter._best_confidence([plan]), 0.0)
+
+    def test_synthetic_critique_is_not_independent_verification(self):
+        result = run_channel("channel.independent-critique", {"candidate": {"proposition": "p", "confidence": 0.5}})
+        self.assertTrue(result.result["diagnostic_only"])
+        self.assertFalse(result.result["independent_review_verified"])
+        self.assertEqual(result.confidence, 0.0)
+
+    def test_unverified_route_escalates(self):
+        result = AdaptiveInferenceRouter().route(objective="Deduce the conclusion", agent_id="a01")
+        self.assertFalse(result.conclusion["verified"])
+        self.assertIn("verification_not_established", result.escalation["reasons"])
+        self.assertTrue(result.escalation["required"])
 
 
 class AcademyExerciseTests(unittest.TestCase):
