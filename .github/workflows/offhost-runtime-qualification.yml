@@ -32,8 +32,8 @@ jobs:
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
           git -c credential.helper= clone --no-checkout https://github.com/AndrewLamSingapore/orqevia.git "$RUNNER_TEMP/runtime-source"
-          git -C "$RUNNER_TEMP/runtime-source" checkout --detach 9081df8b6accf54d70759e6cd89a46980977d963
-          test "$(git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD)" = 9081df8b6accf54d70759e6cd89a46980977d963
+          git -C "$RUNNER_TEMP/runtime-source" checkout --detach 094906ccd78c5164c0953d6064662802df89d673
+          test "$(git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD)" = 094906ccd78c5164c0953d6064662802df89d673
           mkdir -p evidence
           test "$(uname -m)" = "$EXPECTED_MACHINE"
           printf 'native_runner_architecture=%s\n' "$(uname -m)" > evidence/platform.txt
@@ -41,7 +41,7 @@ jobs:
             echo 'runtime_limit=2 CPUs, 10 GiB (qualification headroom, not an OCI measurement)' >> evidence/platform.txt
           fi
           git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD > evidence/source.txt
-          docker build --build-arg ORQEVIA_RUNTIME_REVISION=9081df8b6accf54d70759e6cd89a46980977d963 -t orqevia:offhost "$RUNNER_TEMP/runtime-source"
+          docker build --build-arg ORQEVIA_RUNTIME_REVISION=094906ccd78c5164c0953d6064662802df89d673 -t orqevia:offhost "$RUNNER_TEMP/runtime-source"
           docker image inspect orqevia:offhost --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' >> evidence/source.txt
           test "$(docker image inspect orqevia:offhost --format '{{.Architecture}}')" = "$EXPECTED_ARCH"
           docker image inspect orqevia:offhost --format '{{.Os}}/{{.Architecture}}' >> evidence/platform.txt
@@ -144,6 +144,49 @@ jobs:
           docker exec -i orqevia-qualification-restored python -c 'import sys,json,hashlib,urllib.request; receipt=json.load(sys.stdin); base="http://127.0.0.1:8000"; task=json.load(urllib.request.urlopen(base+"/control/api/objectives/"+receipt["task"],timeout=10)); assert task["state"]=="COMPLETED"; raw=urllib.request.urlopen(base+"/control/api/artifacts/"+receipt["artifact"],timeout=10).read(); assert hashlib.sha256(raw).hexdigest()==receipt["artifact_sha256"]; print("PASS: completed task and exact artifact recovered from independent backup volume")' < evidence/recovery-receipt.json | tee evidence/backup-restore.txt
           docker exec orqevia-qualification-restored python /qualification/run_production_entrypoint.py --cases 5 | tee evidence/post-restore-benchmark.json
           printf 'backup_sha256=%s\ncorruption_rejected=true\nseparate_volume=true\n' "$digest" >> evidence/backup-restore.txt
+      - name: Qualify disposable least-privilege backend candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker volume create orqevia-qualification-nonroot-data
+          # Initialize only this newly created synthetic volume; never use owner data.
+          docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --mount type=volume,source=orqevia-qualification-nonroot-data,target=/data --entrypoint chown orqevia:offhost 10001:10001 /data
+          docker run -d --name orqevia-qualification-nonroot --network none --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=128m --cpus=2 --memory=10g --memory-swap=10g --mount type=volume,source=orqevia-qualification-nonroot-data,target=/data --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly" -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0 -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 orqevia:offhost
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' orqevia-qualification-nonroot)" = true
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' orqevia-qualification-nonroot)" = none
+          docker exec -i orqevia-qualification-nonroot python - <<'PY' | tee evidence/nonroot-boundary.json
+          import errno, json, os, pathlib, socket, time, urllib.request
+          assert os.getuid() == os.getgid() == 10001
+          status = dict(line.split(':', 1) for line in pathlib.Path('/proc/1/status').read_text().splitlines() if ':' in line)
+          assert status['NoNewPrivs'].strip() == '1'
+          assert all(int(status[key].strip(), 16) == 0 for key in ('CapEff', 'CapPrm', 'CapBnd'))
+          assert all(int(value) == 10001 for value in status['Uid'].split())
+          assert {name for _, name in socket.if_nameindex()} == {'lo'}
+          assert not pathlib.Path('/var/run/docker.sock').exists()
+          assert not pathlib.Path('/run/docker.sock').exists()
+          assert os.statvfs('/app').f_flag & os.ST_RDONLY
+          try:
+              pathlib.Path('/app/.qualification-write-probe').write_text('unexpected')
+          except OSError as exc:
+              assert exc.errno == errno.EROFS
+          else:
+              raise AssertionError('application root is writable')
+          probe = pathlib.Path('/data/.qualification-write-probe')
+          probe.write_text('synthetic')
+          assert probe.read_text() == 'synthetic'
+          probe.unlink()
+          for _ in range(60):
+              try:
+                  with urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2) as response:
+                      assert response.status == 200 and json.load(response) == {'ok': True}
+                      break
+              except (OSError, ValueError):
+                  time.sleep(1)
+          else:
+              raise SystemExit('least-privilege gateway not ready')
+          print(json.dumps({'uid':10001,'gid':10001,'capabilities':0,'no_new_privileges':True,'read_only_application':True,'synthetic_data_writable':True,'loopback_only':True,'scope':'disposable backend candidate; not production, TLS or tenant acceptance'}))
+          PY
+          docker exec orqevia-qualification-nonroot python /qualification/run_production_entrypoint.py --cases 5 | tee evidence/nonroot-benchmark.json
       - name: Preserve scoped evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -154,6 +197,8 @@ jobs:
       - name: Remove only disposable test resources
         if: always()
         run: |
+          docker rm -f orqevia-qualification-nonroot 2>/dev/null || true
+          docker volume rm orqevia-qualification-nonroot-data 2>/dev/null || true
           docker rm -f orqevia-qualification 2>/dev/null || true
           docker rm -f orqevia-qualification-restored 2>/dev/null || true
           docker volume rm orqevia-qualification-restored-data 2>/dev/null || true
