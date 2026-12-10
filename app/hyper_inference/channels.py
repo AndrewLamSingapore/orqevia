@@ -278,14 +278,21 @@ def _graph_search(task: dict[str, Any]) -> ChannelResult:
     goal = task.get("goal")
     if start is None or goal is None:
         raise ValueError("graph search requires start and goal")
+    if len(graph) > 10000:
+        raise ValueError("graph node limit exceeded")
     queue = [(start, [start])]
     seen = {start}
+    inspected_edges = 0
     while queue:
         node, path = queue.pop(0)
         if node == goal:
             return ChannelResult("channel.graph-search", True, {"path": path}, 1.0,
                                  trace=("bfs_shortest_path",))
         for neighbor in graph.get(node, []):
+            inspected_edges += 1
+            if inspected_edges > 100000 or len(seen) >= 10000 and neighbor not in seen:
+                return ChannelResult("channel.graph-search", False, {}, 0.0,
+                                     contradictions=("search_budget_exhausted",))
             if neighbor not in seen:
                 seen.add(neighbor)
                 queue.append((neighbor, path + [neighbor]))
@@ -337,17 +344,27 @@ def _simulation_driven(task: dict[str, Any]) -> ChannelResult:
     if not scenarios:
         return ChannelResult("channel.simulation-driven", False, {}, 0.0,
                              contradictions=("no_scenarios",))
+    if len(scenarios) > 64:
+        raise ValueError("simulation scenario limit exceeded")
     rng = random.Random(int(task.get("seed", 0)))
     outcomes: list[dict[str, Any]] = []
+    total_trials = 0
     for scenario in scenarios:
-        base = float(scenario.get("base_probability", 0.5))
-        count = sum(1 for _ in range(int(scenario.get("trials", 20)))
-                    if rng.random() < base)
+        base = scenario.get("base_probability", 0.5)
+        trials = scenario.get("trials", 20)
+        if type(base) not in (int, float) or not math.isfinite(base) or not 0 <= base <= 1:
+            raise ValueError("simulation probability must be finite within [0,1]")
+        if type(trials) is not int or not 1 <= trials <= 10000:
+            raise ValueError("simulation trials must be in [1,10000]")
+        total_trials += trials
+        if total_trials > 100000:
+            raise ValueError("total simulation trial limit exceeded")
+        count = sum(1 for _ in range(trials) if rng.random() < base)
         outcomes.append({"scenario": scenario.get("id"), "successes": count,
-                         "trials": scenario.get("trials", 20),
-                         "rate": round(count / max(1, int(scenario.get("trials", 20))), 4)})
-    confidence = min(1.0, len(outcomes) / max(1, len(scenarios)))
-    return ChannelResult("channel.simulation-driven", True, {"outcomes": outcomes}, confidence,
+                         "trials": trials, "rate": round(count / trials, 4)})
+    # Synthetic completion is not empirical confidence in a real-world claim.
+    return ChannelResult("channel.simulation-driven", True,
+                         {"outcomes": outcomes, "synthetic_only": True}, 0.0,
                          trace=(f"scenarios={len(scenarios)}",))
 
 
