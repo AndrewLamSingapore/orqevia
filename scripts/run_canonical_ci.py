@@ -39,6 +39,7 @@ def main():
     names.append('structured_output')
     names.append('structured_output_verifier')
     names.append('semantic_evidence_adversarial')
+    names.append('retrieval_qualification')
     names.extend(['exposure_intelligence', 'exposure_api'])
     names.append('authoritative_result_metadata')
     names.append('supreme_integration')
