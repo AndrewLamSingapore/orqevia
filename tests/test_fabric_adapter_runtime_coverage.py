@@ -86,11 +86,16 @@ def assert_receipt(tmp_path, identifier, operation, value, *, identity=None):
     assert value == before
     assert receipt["status"] == "COMPLETED"
     assert receipt["fabric_id"] == identifier and receipt["operation"] == operation
-    assert receipt["result_sha256"] == hashlib.sha256(
-        json.dumps(receipt["result"], sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    ).hexdigest()
+    assert (
+        receipt["result_sha256"]
+        == hashlib.sha256(
+            json.dumps(receipt["result"], sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+    )
     assert fabric_runtime.read_execution(tmp_path, receipt["execution_id"], identity) == receipt
-    assert run(tmp_path, identifier, operation, value, identity=identity, execution_id=receipt["execution_id"]) == receipt
+    assert (
+        run(tmp_path, identifier, operation, value, identity=identity, execution_id=receipt["execution_id"]) == receipt
+    )
     return receipt["result"]
 
 
