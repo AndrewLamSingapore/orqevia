@@ -9,7 +9,6 @@ necessary, apply independent verification, and produce a traceable result.
 from __future__ import annotations
 
 import json
-import hashlib
 import math
 import re
 import unicodedata
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .channels import CHANNEL_SPECS, ChannelResult, run_channel
+from .constraint_contract import validate_integer_problem, validate_assignment
 from .engines import ENGINE_SPECS, InferenceEngineRegistry
 from .matrices import CapabilityMatrix, VectorStore
 from .proxies import ModelProxyRegistry, ProxyError, ToolProxyRegistry
@@ -189,14 +189,25 @@ class AdaptiveInferenceRouter:
               evidence: list[dict[str, Any]] | None = None,
               hypotheses: list[dict[str, Any]] | None = None,
               agent_permissions: set[str] | None = None,
-              complexity: str = "low") -> RouterResult:
-        if not objective or not objective.strip():
+              complexity: str = "low",
+              constraint_problem: dict[str, Any] | None = None,
+              candidate_assignment: dict[str, int] | None = None) -> RouterResult:
+        if not isinstance(objective, str) or not objective.strip():
             raise ValueError("objective is required")
+        if not isinstance(agent_id, str):
+            raise ValueError("agent_id must be a string")
         agent_id = agent_id.strip()
         if not agent_id:
             raise ValueError("agent_id is required")
         if complexity not in {"low", "medium", "high", "critical"}:
             raise ValueError("unsupported complexity")
+        if constraint_problem is not None:
+            if evidence or hypotheses:
+                raise ValueError("structured constraint mode does not accept evidence or hypotheses")
+            return self._route_integer_constraints(objective, agent_id, complexity,
+                                                   constraint_problem, candidate_assignment)
+        if candidate_assignment is not None:
+            raise ValueError("candidate_assignment requires constraint_problem")
         permissions = {"reason.advisory"} if agent_permissions is None else set(agent_permissions)
         trace_id = str(uuid.uuid4())
         trace: list[str] = []
@@ -226,12 +237,8 @@ class AdaptiveInferenceRouter:
         # 3. Retrieve relevant evidence.
         evidence_rows = list(evidence or [])
         if not evidence_rows and self.vector_store.vectors:
-            query = [int.from_bytes(hashlib.sha256(word.encode("utf-8")).digest()[:8], "big") % 7
-                     for word in objective.split()] or [0]
-            evidence_rows = [
-                {"proposition": key, "score": score}
-                for key, score in self.vector_store.search(query, top_k=3)
-            ]
+            # Reference vector keys have no qualified evidence binding.
+            trace.append("retrieval=unqualified_vector_store_not_used")
         trace.append(f"evidence={len(evidence_rows)}")
 
         # 4. Select appropriate inference channels.
@@ -251,9 +258,11 @@ class AdaptiveInferenceRouter:
             "observations": evidence_rows,
         }
         channel_results: list[ChannelResult] = []
-        with ThreadPoolExecutor(max_workers=len(selected) or 1) as pool:
+        deferred = {"channel.independent-critique", "channel.verifier-guided"}
+        generators = [channel_id for channel_id in selected if channel_id not in deferred]
+        with ThreadPoolExecutor(max_workers=len(generators) or 1) as pool:
             futures = {pool.submit(run_channel, channel_id, task): channel_id
-                       for channel_id in selected}
+                       for channel_id in generators}
             for future in futures:
                 try:
                     channel_results.append(future.result())
@@ -284,7 +293,17 @@ class AdaptiveInferenceRouter:
                     agent_permissions=permissions,
                 ).as_dict())
 
-        # 7. Detect contradictory results.
+        # 7. Freeze the candidate before review; review outputs cannot replace it.
+        candidate = self._best_result(channel_results)
+        candidate_confidence = self._best_confidence(channel_results)
+        if "channel.independent-critique" in selected:
+            critique_task = {**task, "candidate": candidate, "candidate_confidence": candidate_confidence}
+            try:
+                channel_results.append(run_channel("channel.independent-critique", critique_task))
+            except Exception as exc:
+                channel_results.append(ChannelResult("channel.independent-critique", False,
+                                                     {"error": type(exc).__name__}, 0.0,
+                                                     contradictions=("critique_failed",)))
         contradictions = self._detect_contradictions(channel_results)
         trace.append(f"contradictions={len(contradictions)}")
 
@@ -304,16 +323,18 @@ class AdaptiveInferenceRouter:
 
         # 9. Apply independent verification.
         verification_task = dict(task)
-        verification_task["candidate"] = self._best_result(channel_results)
+        verification_task["candidate"] = candidate
         verification_run = run_channel("channel.verifier-guided", verification_task)
         verification = verification_run.result
         verified = verification_run.ok and verification.get("candidate_verified") is True
-        trace.append("independent_verification=complete")
+        if "channel.verifier-guided" in selected:
+            channel_results.append(verification_run)
+        trace.append("candidate_verification=passed" if verified else "candidate_verification=not_established")
 
         # 10. Produce a traceable result.
         escalation = self._escalation(
             task_class=task_class, complexity=complexity,
-            contradictions=contradictions, confidence=self._best_confidence(channel_results),
+            contradictions=contradictions, confidence=candidate_confidence,
         )
         if task_class == "unknown" or len(task_classes) > 1:
             escalation["required"] = True
@@ -325,8 +346,10 @@ class AdaptiveInferenceRouter:
             "task_class": task_class,
             "task_classes": list(task_classes),
             "classification_method": "lexical_multilingual_v1",
-            "best_result": self._best_result(channel_results),
-            "confidence": self._best_confidence(channel_results),
+            "best_result": candidate,
+            "confidence": candidate_confidence,
+            "confidence_kind": "heuristic_uncalibrated",
+            "candidate_selection": "ordered_advisory_channels",
             "verified": verified and not contradictions,
         }
         if semantic_shadow is not None:
@@ -346,6 +369,52 @@ class AdaptiveInferenceRouter:
             escalation=escalation,
             conclusion=conclusion,
             receipts=tuple(receipts),
+        )
+
+    @staticmethod
+    def _route_integer_constraints(objective: str, agent_id: str, complexity: str,
+                                   problem: dict[str, Any],
+                                   assignment: dict[str, int] | None) -> RouterResult:
+        # Explicit finite-integer contract; no semantic or external proxy dispatch.
+        problem = validate_integer_problem(problem)
+        if assignment is not None:
+            assignment = validate_assignment(problem, assignment)
+        task = {"constraint_problem": problem}
+        results: list[ChannelResult] = []
+        selected = []
+        if assignment is None:
+            direct = run_channel("channel.direct", task)
+            selected.append(direct.channel_id)
+            results.append(direct)
+            assignment = direct.result.get("assignment")
+        candidate = {"assignment": assignment} if assignment is not None else {}
+        verification_run = run_channel("channel.verifier-guided", {**task, "candidate": candidate})
+        selected.append(verification_run.channel_id)
+        results.append(verification_run)
+        verified = verification_run.ok and verification_run.result.get("candidate_verified") is True
+        contradictions = list(verification_run.contradictions)
+        high_complexity = complexity in {"high", "critical"}
+        reasons = []
+        if not verified:
+            reasons.append("constraint_assignment_not_verified")
+        if high_complexity:
+            reasons.append(f"task_complexity={complexity}")
+        return RouterResult(
+            trace_id=str(uuid.uuid4()), objective=objective, task_class="constraint",
+            required_capabilities=("constraint_satisfaction", "unsat_detection"),
+            evidence_retrieved=0, channels_selected=tuple(selected),
+            channel_results=tuple(result.as_dict() for result in results),
+            contradictions=tuple(contradictions),
+            evidence_requests=() if verified else ("valid assignment or additional constraint evidence",),
+            verification=verification_run.result,
+            escalation={"required": bool(reasons), "reasons": reasons,
+                        "channel": "owner_or_independent_review" if reasons else "none"},
+            conclusion={"objective": objective, "agent_id": agent_id, "task_class": "constraint",
+                        "task_classes": ["constraint"], "classification_method": "explicit_typed_contract",
+                        "best_result": candidate, "confidence": 0.0,
+                        "confidence_kind": "not_applicable_formal_check",
+                        "verified": verified, "verification_scope": "supplied_integer_constraints_only",
+                        "external_truth_verified": False},
         )
 
     @staticmethod
@@ -372,18 +441,26 @@ class AdaptiveInferenceRouter:
         return sorted(set(contradictions))
 
     @staticmethod
+    def _candidate(results: list[ChannelResult]) -> ChannelResult | None:
+        non_candidates = {"channel.independent-critique", "channel.verifier-guided",
+                          "channel.multi-agent-debate", "channel.retrieval-grounded",
+                          "channel.simulation-driven", "channel.sequential-refinement"}
+        # Use declared channel order, not incomparable heuristic scores.
+        return next((result for result in results
+                     if result.channel_id not in non_candidates
+                     and result.ok and not result.contradictions and result.result
+                     and not result.result.get("planning_only")
+                     and math.isfinite(result.confidence) and 0.0 < result.confidence <= 1.0), None)
+
+    @staticmethod
     def _best_result(results: list[ChannelResult]) -> dict[str, Any]:
-        eligible = [result for result in results if result.ok and not result.contradictions
-                    and math.isfinite(result.confidence) and 0.0 <= result.confidence <= 1.0]
-        if not eligible:
-            return {}
-        return max(eligible, key=lambda result: result.confidence).result
+        candidate = AdaptiveInferenceRouter._candidate(results)
+        return candidate.result if candidate is not None else {}
 
     @staticmethod
     def _best_confidence(results: list[ChannelResult]) -> float:
-        eligible = [result.confidence for result in results if result.ok and not result.contradictions
-                    and math.isfinite(result.confidence) and 0.0 <= result.confidence <= 1.0]
-        return max(eligible, default=0.0)
+        candidate = AdaptiveInferenceRouter._candidate(results)
+        return candidate.confidence if candidate is not None else 0.0
 
     @staticmethod
     def _escalation(*, task_class: str, complexity: str,
