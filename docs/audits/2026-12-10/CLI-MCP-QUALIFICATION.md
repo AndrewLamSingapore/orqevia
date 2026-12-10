@@ -101,3 +101,24 @@ and four removals. Do not infer unnecessary status from filenames, old names,
 or low reference counts; inspect dependencies and host use before further
 removal. Never prune Docker, delete private data, or revoke credentials based
 only on this inventory.
+
+
+## Phase 3 — retire superseded endpoint benchmark
+
+Remove `benchmarks/run_endpoint.py` from candidate source. Its direct legacy
+cognitive HTTP routes are not mounted by the canonical production/direct
+entrypoints; it also accepted a bearer token on the command line and wrote
+benchmark memory/events. The current release acceptance and off-host workflows
+use `benchmarks/run_production_entrypoint.py`, a bounded disposable deterministic
+objective/artifact benchmark. The old v1/v2 case data and generator remain
+available as historical benchmark evidence. The retirement is not a claim
+that the current benchmark measures all of the old benchmark's dimensions.
+
+Align the release-acceptance workflow with the current 307 console redirect
+instead of the retired HTML identity, and remove obsolete registry-enablement
+flags from its two disposable launches. Preserve same-origin checks, artifact
+persistence, the 50-case current benchmark, and all unrelated CI jobs.
+The additional removal is outside `scripts/`; the expected candidate count
+within `scripts/` remains 142. Five executable files are retired in total.
+No production mutation or runtime deletion is implied. Current test and
+deployment acceptance remain pending.
