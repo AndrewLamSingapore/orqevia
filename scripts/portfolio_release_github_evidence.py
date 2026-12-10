@@ -125,9 +125,7 @@ def observe_branch(token, repository, branch):
             matches = [
                 run
                 for run in runs
-                if run.get("name") == name
-                and isinstance(run.get("app"), dict)
-                and run["app"].get("id") == app
+                if run.get("name") == name and isinstance(run.get("app"), dict) and run["app"].get("id") == app
             ]
             if len(matches) != 1:
                 reasons.append("required_check_missing_or_ambiguous")
