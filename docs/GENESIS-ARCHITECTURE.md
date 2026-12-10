@@ -31,9 +31,13 @@ Observe → interpret → predict (optional) → verify → decide → authorize
 
 Reuse existing authentication, local-only precedence, reviewed model policy, credential isolation, spending caps, evidence receipts, durable task state and authorized execution interfaces. No new external network, model, host, wallet, sensor actuator, production or financial authority. Domain adapters are deny-by-default and read-only initially. No raw private domain data moves across boundaries by default. Signed receipts and public anchoring require separate qualification; never expose secrets or private evidence.
 
-## Candidate contract (design; isolated observation fixture only)
+## Candidate contract (design; isolated observation and prediction fixtures)
 
 A versioned observation envelope carries domain and schema identity, opaque observation ID, observed and ingested timestamps, units, source reference and content hash, quality flags, classification and permitted scope. A separate prediction envelope references the input snapshot, model/algorithm version, horizon, assumptions, uncertainty and validation evidence. A decision record binds the objective, full evaluated scope, evidence references, conflicts, verification status, policy decision and terminal outcome. IDs and hashes support integrity, not truth or authorization. Authenticate provenance at ingress; reject unknown schemas, expired scope, unsupported units and missing mandatory fields. Keep data minimization, retention and redaction domain-owned. Specify size/time budgets and fail closed when exceeded. No action endpoint in the initial candidate.
+
+## Offline predictive comparison candidate
+
+Reuse `app/predictive_intelligence.py` persistence baseline in `scripts/civilian_predictive_benchmark.py`. Four explicitly invented, equally spaced temperature families (constant, linear, reversal, oscillation) each have six training values and four chronological one-step held-out targets. Compare a fixed two-point trend against persistence, report MAE in integer centidegrees, per-case input-prefix SHA-256 and dataset identity, and retain every family. The trend interval radius is the maximum absolute training residual; report held-out empirical coverage, not calibrated probability. Predictions may use previously observed held-out values but never the current or later target. No model selection, real sensor data, physical model, safety threshold, scientific validation or action authority. These hand-designed cases are not independent evidence of forecasting competence. The isolated fixture does not authenticate provenance or implement the full prediction/decision contract. Run `python -m scripts.civilian_predictive_benchmark` and `python -m pytest -q tests/test_civilian_predictive_benchmark.py` in a disposable checkout.
 
 ## Delivery order and gates
 
@@ -52,7 +56,7 @@ A versioned observation envelope carries domain and schema identity, opaque obse
 | G1 doctrine | Review of boundaries, domain ownership and implementation plan | Proposed |
 | G2 contract | Versioned schema, invalid-input tests, no-authority regression, canonical CI | Partial candidate: synthetic observation only; CI and prediction/decision contracts pending |
 | G3 cognitive competence | Held-out tasks, contradiction adjudication and independent verifier | Unverified |
-| G4 predictive pilot | Predeclared metrics and baseline, held-out measured data, uncertainty | Not implemented |
+| G4 predictive pilot | Predeclared metrics and baseline, held-out measured data, uncertainty | Synthetic comparison candidate; measured pilot and calibration unverified |
 | G5 resilience | Failure injection, recovery receipts, measured resource limits | Unverified |
 | G6 integration | Domain consent, scoped interfaces, provenance, isolation and security tests | Not implemented |
 | G7 deployment | Exact runtime revision, observed health, rollback and independent acceptance | Unverified |
