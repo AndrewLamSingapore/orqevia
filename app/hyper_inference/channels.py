@@ -325,9 +325,9 @@ def _multi_agent_debate(task: dict[str, Any]) -> ChannelResult:
         if hypothesis.get("prior", 0.5) < 0.5:
             objections.append(f"{hypothesis.get('id', '?')} has low prior support")
     disposition = "CONTESTED" if objections else "SUPPORTED"
-    confidence = 0.5 if objections else max((h.get("prior", 0.0) for h in hypotheses), default=0.0)
     return ChannelResult("channel.multi-agent-debate", True, {"disposition": disposition,
-                                                              "objections": objections}, confidence,
+                         "objections": objections, "diagnostic_only": True,
+                         "independent_review_verified": False}, 0.0,
                          contradictions=tuple(objections), trace=("adversarial_review",))
 
 
@@ -338,9 +338,10 @@ def _independent_critique(task: dict[str, Any]) -> ChannelResult:
         objections.append("candidate lacks a proposition")
     if candidate.get("confidence", 0.0) > 0.99:
         objections.append("candidate confidence is implausibly certain")
-    confidence = max(0.0, 1.0 - 0.2 * len(objections))
-    return ChannelResult("channel.independent-critique", True, {"objections": objections},
-                         confidence, contradictions=tuple(objections), trace=("critique",))
+    return ChannelResult("channel.independent-critique", True,
+                         {"objections": objections, "diagnostic_only": True,
+                          "independent_review_verified": False},
+                         0.0, contradictions=tuple(objections), trace=("critique",))
 
 
 def _retrieval_grounded(task: dict[str, Any]) -> ChannelResult:
