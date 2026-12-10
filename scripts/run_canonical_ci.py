@@ -23,6 +23,7 @@ def main():
            'direct_execution','connector_sdk']
     names.extend(['agent_coaching','coaching_observation','autonomy_sync_receipts'])
     names.extend(['academy', 'academy_api', 'probability_curriculum'])
+    names.append('academy_heldout_integrity')
     names.extend(['activity_pockets', 'pif_acceleration', 'docker_storage'])
     names.append('docker_model_init')
     names.extend(['pif', 'pif_validation_performance', 'mel', 'intelligence_capabilities_api'])

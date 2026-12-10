@@ -1,4 +1,5 @@
 """Offline regression checks for Academy held-out and snapshot boundaries."""
+
 import pytest
 
 from app.academy import Academy, AcademyError
