@@ -8,7 +8,11 @@ import pytest
 
 from app.trust_fabric_knowledge import admit, initialize_ledger, request_bytes
 from app.trust_fabric_v1 import canonical, verify_wire
-from tests.test_trust_fabric_v1 import ARTIFACT, NOW, fixture, signed
+from tests.test_trust_fabric_v1 import ARTIFACT, NOW, signed
+from tests.test_trust_fabric_v1 import fixture as legacy_fixture
+
+# Register the shared pytest fixture explicitly rather than shadowing an import.
+fixture = legacy_fixture
 
 
 def bound(fixture, request):
