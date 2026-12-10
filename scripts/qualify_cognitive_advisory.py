@@ -4,6 +4,7 @@ Only synthetic capacity tasks are supported. The model-facing request carries
 inputs, not the reference answer. The trusted local caller retains the checked
 reference and passes untrusted response bytes to review. No model is invoked.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -20,8 +21,7 @@ MAX_WIRE = 4096
 
 
 def digest(value):
-    wire = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-                      allow_nan=False).encode("ascii")
+    wire = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
     return hashlib.sha256(wire).hexdigest()
 
 
@@ -47,25 +47,32 @@ def prepare(quantity: str, units: str):
     if evidence["status"] != "NO_PROPOSAL" or evidence["receipt_integrity"] != "VALID":
         raise ValueError("local evidence unavailable")
     result = evidence["result"]
-    challenge = Challenge(result["quantity"], result["units_per_batch"], secrets.token_hex(16),
-                          digest(evidence["receipt"]))
+    challenge = Challenge(
+        result["quantity"], result["units_per_batch"], secrets.token_hex(16), digest(evidence["receipt"])
+    )
     return challenge, request(challenge)
 
 
 def request(challenge):
     body = {
-        "schema": SCHEMA, "scope": "synthetic-read-only",
+        "schema": SCHEMA,
+        "scope": "synthetic-read-only",
         "request_id": challenge.request_id,
         "evidence_sha256": challenge.evidence_sha256,
-        "quantity": challenge.quantity, "units_per_batch": challenge.units,
+        "quantity": challenge.quantity,
+        "units_per_batch": challenge.units,
     }
     return {**body, "request_sha256": digest(body)}
 
 
 def outcome(status, confidence=None):
-    return {"status": status, "reported_confidence": confidence,
-            "confidence_calibrated": False, "execution_authorized": False,
-            "external_action_executed": False}
+    return {
+        "status": status,
+        "reported_confidence": confidence,
+        "confidence_calibrated": False,
+        "execution_authorized": False,
+        "external_action_executed": False,
+    }
 
 
 def review(challenge: Challenge, wire: bytes):
@@ -74,12 +81,14 @@ def review(challenge: Challenge, wire: bytes):
         return outcome("INVALID_RESPONSE")
     try:
         data = json.loads(wire.decode("utf-8"), object_pairs_hook=unique)
-        fields = {"schema", "request_sha256", "evidence_sha256",
-                  "decision", "result", "confidence"}
+        fields = {"schema", "request_sha256", "evidence_sha256", "decision", "result", "confidence"}
         if type(data) is not dict or set(data) != fields:
             return outcome("INVALID_RESPONSE")
-        if (data["schema"] != SCHEMA or data["request_sha256"] != request(challenge)["request_sha256"]
-                or data["evidence_sha256"] != challenge.evidence_sha256):
+        if (
+            data["schema"] != SCHEMA
+            or data["request_sha256"] != request(challenge)["request_sha256"]
+            or data["evidence_sha256"] != challenge.evidence_sha256
+        ):
             return outcome("BINDING_REJECTED")
         if data["decision"] == "ABSTAIN":
             if data["result"] is not None or data["confidence"] is not None:
@@ -120,8 +129,11 @@ def evaluate_fixture_cases(cases):
             accepted += 1
             correct_accepted += int(correct)
     return {
-        "scope": "SYNTHETIC_FIXTURE_ONLY", "model_invoked": False,
-        "total": len(rows), "scored": len(scored), "accepted": accepted,
+        "scope": "SYNTHETIC_FIXTURE_ONLY",
+        "model_invoked": False,
+        "total": len(rows),
+        "scored": len(scored),
+        "accepted": accepted,
         "coverage": accepted / len(rows),
         "accepted_accuracy": correct_accepted / accepted if accepted else None,
         "brier": brier_score(scored) if scored else None,
