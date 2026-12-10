@@ -433,3 +433,71 @@ def test_non_boolean_acceptance_cannot_mark_completed(tmp_path):
     )
     assert result[0].state is QueueState.FAILED
     assert survival.get(operation.id).receipt is None
+
+
+@pytest.mark.parametrize(
+    "defect",
+    ["authority", "active_dispatcher", "missing", "wrong_key", "wrong_digest", "wrong_type", "truthy", "outage"],
+)
+def test_interrupted_recovery_requires_bound_positive_receipt(tmp_path, defect):
+    survival = build(tmp_path)
+    operation = queue_one(survival, now=100.0)
+    assert survival._claim(operation, now=100.0)
+    receipt = {
+        "accepted": True,
+        "idempotency_key": operation.idempotency_key,
+        "operation_type": operation.operation_type,
+        "payload_digest": operation.payload_digest,
+        "receipt_id": "remote-verified-1",
+    }
+    if defect == "wrong_key":
+        receipt["idempotency_key"] = "different"
+    elif defect == "wrong_digest":
+        receipt["payload_digest"] = "0" * 64
+    elif defect == "wrong_type":
+        receipt["operation_type"] = "github.push"
+    elif defect == "truthy":
+        receipt["accepted"] = 1
+
+    def lookup(op):
+        if defect == "outage":
+            raise TimeoutError("read-only lookup unavailable")
+        return None if defect == "missing" else receipt
+
+    result = survival.reconcile_interrupted(
+        operation.id,
+        authority_valid=lambda op: defect != "authority",
+        dispatch_quiescent=lambda op: defect != "active_dispatcher",
+        remote_receipt=lookup,
+        now=500.0,
+    )
+    assert result.state is QueueState.RECONCILING
+    assert result.executed is False
+    assert survival.get(operation.id).receipt is None
+
+
+def test_interrupted_recovery_records_confirmed_receipt_without_replay(tmp_path):
+    survival = build(tmp_path)
+    operation = queue_one(survival, now=100.0)
+    assert survival._claim(operation, now=100.0)
+    receipt = {
+        "accepted": True,
+        "idempotency_key": operation.idempotency_key,
+        "operation_type": operation.operation_type,
+        "payload_digest": operation.payload_digest,
+        "receipt_id": "remote-verified-1",
+        "access_token": "not-retained",
+    }
+    args = {
+        "authority_valid": lambda op: True,
+        "dispatch_quiescent": lambda op: True,
+        "remote_receipt": lambda op: receipt,
+    }
+    assert survival.reconcile_interrupted(operation.id, now=200.0, **args).state is QueueState.RECONCILING
+    result = survival.reconcile_interrupted(operation.id, now=500.0, **args)
+    assert result.state is QueueState.RECONCILED
+    assert result.executed is False
+    assert result.receipt["receipt_id"] == "remote-verified-1"
+    assert "access_token" not in survival.get(operation.id).receipt
+    with pytest.raises(OperationRejected):
+        survival.reconcile_interrupted(operation.id, now=501.0, **args)

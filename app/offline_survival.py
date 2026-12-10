@@ -584,6 +584,73 @@ class OfflineSurvival:
             results.append(ReconcileResult(operation.id, QueueState.RECONCILED, True, "executed", receipt))
         return results
 
+    def reconcile_interrupted(
+        self,
+        operation_id: str,
+        *,
+        authority_valid: Callable[[DeferredOperation], bool],
+        dispatch_quiescent: Callable[[DeferredOperation], bool],
+        remote_receipt: Callable[[DeferredOperation], dict[str, Any] | None],
+        now: float | None = None,
+    ) -> ReconcileResult:
+        """Read-only recovery via trusted, server-supplied verification adapters.
+
+        Quiescence must establish the original dispatcher has stopped, not
+        merely that a lease expired. This method never invokes an executor or
+        authorizes a retry. Callers must authenticate the operator and adapters;
+        receipt fields alone do not authenticate the remote source.
+        """
+        moment = time.time() if now is None else float(now)
+        operation = self.get(operation_id)
+        if operation.state is not QueueState.RECONCILING:
+            raise OperationRejected("only interrupted claims can be recovered here")
+        if self._state is not CapabilityState.ONLINE or moment < operation.next_retry_at:
+            return ReconcileResult(operation.id, operation.state, False, "recovery_not_ready")
+        try:
+            if authority_valid(operation) is not True or dispatch_quiescent(operation) is not True:
+                return ReconcileResult(operation.id, operation.state, False, "recovery_not_authorized")
+            proof = remote_receipt(operation)
+        except Exception:
+            return ReconcileResult(operation.id, operation.state, False, "recovery_verifier_unavailable")
+        if (
+            type(proof) is not dict
+            or proof.get("accepted") is not True
+            or proof.get("idempotency_key") != operation.idempotency_key
+            or proof.get("operation_type") != operation.operation_type
+            or proof.get("payload_digest") != operation.payload_digest
+            or not isinstance(proof.get("receipt_id"), str)
+            or not 1 <= len(proof["receipt_id"].strip()) <= 200
+            or len(proof["receipt_id"]) > 200
+        ):
+            return ReconcileResult(operation.id, operation.state, False, "remote_confirmation_missing")
+        # Store only bounded identity fields, never arbitrary remote response data.
+        receipt = {
+            "already_applied": True,
+            "idempotency_key": operation.idempotency_key,
+            "operation_type": operation.operation_type,
+            "payload_digest": operation.payload_digest,
+            "receipt_id": proof["receipt_id"],
+            "recovery": "interrupted_dispatch",
+        }
+        with closing(self.connect()) as db, db:
+            cursor = db.execute(
+                "UPDATE deferred_operations SET state=?, receipt_json=?, reconciled_at=?, reason=? "
+                "WHERE id=? AND state=? AND next_retry_at=?",
+                (
+                    QueueState.RECONCILED.value,
+                    json.dumps(receipt, sort_keys=True),
+                    moment,
+                    "interrupted dispatch independently confirmed; no replay",
+                    operation.id,
+                    QueueState.RECONCILING.value,
+                    operation.next_retry_at,
+                ),
+            )
+        if cursor.rowcount != 1:
+            current = self.get(operation.id)
+            return ReconcileResult(current.id, current.state, False, "recovery_state_changed", current.receipt)
+        return ReconcileResult(operation.id, QueueState.RECONCILED, False, "already_applied", receipt)
+
     def _fail(self, operation: DeferredOperation, moment: float, error: str, *, terminal: bool = False) -> None:
         attempts = operation.attempt_count + 1
         if terminal:
