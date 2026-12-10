@@ -36,7 +36,9 @@ class TestPreflight(unittest.TestCase):
                 side_effect=EvidenceUnavailable("missing") if failure else None,
             ),
         ):
-            return preflight("fixture", "fixture", owner="owner", team="team_fixture", inventory=inventory, repository=_REPO)
+            return preflight(
+                "fixture", "fixture", owner="owner", team="team_fixture", inventory=inventory, repository=_REPO
+            )
 
     def test_successful_reads_are_still_hold(self):
         result = self.observe()
