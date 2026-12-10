@@ -167,3 +167,15 @@ def test_duplicate_hypothesis_identity_rejected():
 def test_boolean_hypothesis_prior_rejected():
     with pytest.raises(ValueError, match="prior"):
         compete_hypotheses([Hypothesis("h", "p", True)], [])
+
+
+@pytest.mark.parametrize("flag", ["authoritative", "independently_verified"])
+@pytest.mark.parametrize("value", ["false", 1, None])
+def test_evidence_attestation_requires_literal_boolean(flag, value):
+    flags = {"authoritative": True, "independently_verified": True}
+    flags[flag] = value
+    evidence = ev("malformed", **flags)
+    with pytest.raises(ValueError, match="flags must be boolean"):
+        assess("p", [evidence])
+    with pytest.raises(ValueError, match="flags must be boolean"):
+        compete_hypotheses([Hypothesis("h", "p", .5, ("malformed",))], [evidence])
