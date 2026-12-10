@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import hashlib
 import math
+import re
+import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
@@ -72,12 +74,46 @@ _TASK_CAPABILITIES: dict[str, tuple[str, ...]] = {
 }
 
 
-def classify_task(objective: str) -> str:
-    text = objective.casefold()
+_TASK_CHINESE: dict[str, tuple[str, ...]] = {
+    "deduction": ("演绎", "证明", "逻辑推理"),
+    "induction": ("归纳", "样本", "概括"),
+    "abduction": ("诊断", "根本原因", "最佳解释"),
+    "causal": ("因果", "导致", "因果关系"),
+    "forecast": ("预测", "概率", "贝叶斯"),
+    "spatial": ("距离", "空间", "地图"),
+    "constraint": ("约束", "排程", "分配"),
+    "comparison": ("比较", "类比", "相似"),
+    "risk": ("风险", "故障", "恢复"),
+    "temporal": ("时间顺序", "时间线", "时序"),
+    "counterfactual": ("反事实", "假如"),
+}
+
+_TASK_KEYWORDS.update({
+    "temporal": ("timeline", "chronology", "temporal", "sequence of events"),
+    "counterfactual": ("counterfactual", "what if", "intervention"),
+})
+_TASK_CAPABILITIES.update({
+    "temporal": ("ordering", "interval_consistency"),
+    "counterfactual": ("minimal_edit", "intervention"),
+})
+
+
+def classify_tasks(objective: str) -> tuple[str, ...]:
+    """Deterministic multilingual lexical routing hints, not a semantic model."""
+    text = unicodedata.normalize("NFKC", objective).casefold()
+    tokens = " ".join(re.findall(r"[a-z0-9]+", text))
+    scores = {}
     for task_class, keywords in _TASK_KEYWORDS.items():
-        if any(keyword in text for keyword in keywords):
-            return task_class
-    return "deduction"
+        english = sum(bool(re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", tokens))
+                      for term in keywords)
+        chinese = sum(term in text for term in _TASK_CHINESE.get(task_class, ()))
+        if english or chinese:
+            scores[task_class] = english + chinese
+    return tuple(sorted(scores, key=lambda key: -scores[key])) or ("unknown",)
+
+
+def classify_task(objective: str) -> str:
+    return classify_tasks(objective)[0]
 
 
 def _load_agent_registry(path: Path | None = None) -> dict[str, Any]:
@@ -142,7 +178,9 @@ class AdaptiveInferenceRouter:
         self.vector_store = vector_store or VectorStore()
         self.model_proxy = model_proxy or ModelProxyRegistry()
         self.tool_proxy = tool_proxy or ToolProxyRegistry()
-        self.max_parallel = max(1, max_parallel)
+        if type(max_parallel) is not int or not 1 <= max_parallel <= 8:
+            raise ValueError("max_parallel must be in [1,8]")
+        self.max_parallel = max_parallel
 
     def route(self, *, objective: str, agent_id: str,
               evidence: list[dict[str, Any]] | None = None,
@@ -154,16 +192,22 @@ class AdaptiveInferenceRouter:
         agent_id = agent_id.strip()
         if not agent_id:
             raise ValueError("agent_id is required")
-        permissions = set(agent_permissions or {"reason.advisory"})
+        if complexity not in {"low", "medium", "high", "critical"}:
+            raise ValueError("unsupported complexity")
+        permissions = {"reason.advisory"} if agent_permissions is None else set(agent_permissions)
         trace_id = str(uuid.uuid4())
         trace: list[str] = []
 
         # 1. Classify the task.
-        task_class = classify_task(objective)
-        trace.append(f"classify={task_class}")
+        task_classes = classify_tasks(objective)
+        task_class = task_classes[0]
+        trace.append(f"classify={','.join(task_classes)}")
 
         # 2. Identify required reasoning capabilities.
-        required_capabilities = _TASK_CAPABILITIES.get(task_class, ("logical_validity",))
+        required_capabilities = tuple(dict.fromkeys(
+            capability for label in task_classes
+            for capability in _TASK_CAPABILITIES.get(label, ())
+        ))
         trace.append(f"capabilities={','.join(required_capabilities)}")
 
         # 3. Retrieve relevant evidence.
@@ -178,7 +222,10 @@ class AdaptiveInferenceRouter:
         trace.append(f"evidence={len(evidence_rows)}")
 
         # 4. Select appropriate inference channels.
-        channels = self._select_channels(task_class, complexity, hypotheses)
+        channels = list(dict.fromkeys(
+            channel for label in task_classes
+            for channel in self._select_channels(label, complexity, hypotheses)
+        ))
         trace.append(f"channels={','.join(channels)}")
 
         # 5. Allocate bounded parallel execution.
@@ -233,6 +280,10 @@ class AdaptiveInferenceRouter:
             evidence_requests.append("discriminating evidence for contradictory results")
         if not evidence_rows:
             evidence_requests.append("grounding evidence for objective")
+        if task_class == "unknown":
+            evidence_requests.append("task capability classification evidence")
+        elif len(task_classes) > 1:
+            evidence_requests.append("confirm combined capability requirements")
         if complexity in {"high", "critical"}:
             evidence_requests.append("independent verification evidence")
         trace.append(f"evidence_requests={len(evidence_requests)}")
@@ -250,10 +301,16 @@ class AdaptiveInferenceRouter:
             task_class=task_class, complexity=complexity,
             contradictions=contradictions, confidence=self._best_confidence(channel_results),
         )
+        if task_class == "unknown" or len(task_classes) > 1:
+            escalation["required"] = True
+            escalation["channel"] = "owner_or_independent_review"
+            escalation["reasons"].append("unknown_task_class" if task_class == "unknown" else "multi_capability_task")
         conclusion = {
             "objective": objective,
             "agent_id": agent_id,
             "task_class": task_class,
+            "task_classes": list(task_classes),
+            "classification_method": "lexical_multilingual_v1",
             "best_result": self._best_result(channel_results),
             "confidence": self._best_confidence(channel_results),
             "verified": verified and not contradictions,
