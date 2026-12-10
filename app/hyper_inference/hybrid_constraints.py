@@ -3,6 +3,7 @@
 Opt-in advisory path using the existing local model gateway and constraint engine.
 A model may propose a witness, never certify UNSAT or grant authority.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -27,16 +28,22 @@ def normalize_problem(problem: dict[str, Any]) -> dict[str, Any]:
     if type(problem) is not dict or set(problem) != {"variables", "domains", "constraints"}:
         raise ValueError("invalid problem fields")
     variables, domains, constraints = (problem[k] for k in ("variables", "domains", "constraints"))
-    if (type(variables) is not list or not 1 <= len(variables) <= 16
-            or any(type(v) is not str or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,31}", v)
-                   for v in variables) or len(set(variables)) != len(variables)):
+    if (
+        type(variables) is not list
+        or not 1 <= len(variables) <= 16
+        or any(type(v) is not str or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,31}", v) for v in variables)
+        or len(set(variables)) != len(variables)
+    ):
         raise ValueError("invalid variables")
     if type(domains) is not dict or set(domains) != set(variables):
         raise ValueError("invalid domains")
     for values in domains.values():
-        if (type(values) is not list or len(values) > 32
-                or any(type(v) is not int or abs(v) > 1000000 for v in values)
-                or len(set(values)) != len(values)):
+        if (
+            type(values) is not list
+            or len(values) > 32
+            or any(type(v) is not int or abs(v) > 1000000 for v in values)
+            or len(set(values)) != len(values)
+        ):
             raise ValueError("invalid integer domain")
     if type(constraints) is not list or len(constraints) > 32:
         raise ValueError("invalid constraints")
@@ -44,9 +51,14 @@ def normalize_problem(problem: dict[str, Any]) -> dict[str, Any]:
         if type(item) is not dict or set(item) != {"type", "vars"}:
             raise ValueError("invalid constraint fields")
         op, refs = item["type"], item["vars"]
-        if (op not in ("eq", "neq", "lt") or type(refs) is not list or len(refs) < 2
-                or any(type(v) is not str or v not in variables for v in refs)
-                or len(set(refs)) != len(refs) or (op == "lt" and len(refs) != 2)):
+        if (
+            op not in ("eq", "neq", "lt")
+            or type(refs) is not list
+            or len(refs) < 2
+            or any(type(v) is not str or v not in variables for v in refs)
+            or len(set(refs)) != len(refs)
+            or (op == "lt" and len(refs) != 2)
+        ):
             raise ValueError("invalid constraint")
     normalized = json.loads(json.dumps(problem, allow_nan=False))
     if len(json.dumps(normalized)) > 8192:
@@ -57,14 +69,13 @@ def normalize_problem(problem: dict[str, Any]) -> dict[str, Any]:
 def _witness(problem, assignment):
     if type(assignment) is not dict or set(assignment) != set(problem["variables"]):
         return False
-    if any(type(assignment[v]) is not int or assignment[v] not in problem["domains"][v]
-           for v in problem["variables"]):
+    if any(type(assignment[v]) is not int or assignment[v] not in problem["domains"][v] for v in problem["variables"]):
         return False
     for c in problem["constraints"]:
         values = [assignment[v] for v in c["vars"]]
         if c["type"] == "eq" and any(a != b for a, b in zip(values, values[1:])):
             return False
-        if c["type"] == "neq" and any(a == b for i, a in enumerate(values) for b in values[i + 1:]):
+        if c["type"] == "neq" and any(a == b for i, a in enumerate(values) for b in values[i + 1 :]):
             return False
         if c["type"] == "lt" and not values[0] < values[1]:
             return False
@@ -74,14 +85,14 @@ def _witness(problem, assignment):
 def propose(problem, *, gateway, task_id: str) -> dict[str, Any]:
     problem = normalize_problem(problem)
     serialized = json.dumps(problem, sort_keys=True, separators=(",", ":"))
-    prompt = ('Find a satisfying assignment for the following integer constraint problem. '
-              'eq means all equal, neq means all different, lt means strictly increasing. '
-              'Return only JSON with exactly one key "assignment": an object mapping all variables '
-              'to integers, or null if you cannot find a witness. Never claim proof of impossibility.\n'
-              + serialized)
+    prompt = (
+        "Find a satisfying assignment for the following integer constraint problem. "
+        "eq means all equal, neq means all different, lt means strictly increasing. "
+        'Return only JSON with exactly one key "assignment": an object mapping all variables '
+        "to integers, or null if you cannot find a witness. Never claim proof of impossibility.\n" + serialized
+    )
     try:
-        response = gateway.local(prompt=prompt, task_id=task_id,
-                                 stage="hybrid_constraint_proposal", timeout=20.0)
+        response = gateway.local(prompt=prompt, task_id=task_id, stage="hybrid_constraint_proposal", timeout=20.0)
         raw = response.text
         if type(raw) is not str or len(raw) > 4096:
             raise ValueError("invalid model response size")
@@ -91,14 +102,18 @@ def propose(problem, *, gateway, task_id: str) -> dict[str, Any]:
         assignment = obj["assignment"]
         if assignment is not None and type(assignment) is not dict:
             raise ValueError("invalid assignment schema")
-        return {"status": "proposed" if assignment is not None else "abstained",
-                "assignment": assignment, "response_sha256": hashlib.sha256(raw.encode()).hexdigest()}
+        return {
+            "status": "proposed" if assignment is not None else "abstained",
+            "assignment": assignment,
+            "response_sha256": hashlib.sha256(raw.encode()).hexdigest(),
+        }
     except Exception as exc:
         return {"status": "failed", "assignment": None, "reason": type(exc).__name__}
 
 
-def solve(problem, *, gateway=None, task_id: str, agent_permissions: set[str],
-          max_nodes: int = 10000, proposal=None) -> dict[str, Any]:
+def solve(
+    problem, *, gateway=None, task_id: str, agent_permissions: set[str], max_nodes: int = 10000, proposal=None
+) -> dict[str, Any]:
     """Verify one proposed witness or fall back to bounded symbolic search.
 
     An optional precomputed proposal supports paired evaluation without repeated
@@ -118,12 +133,20 @@ def solve(problem, *, gateway=None, task_id: str, agent_permissions: set[str],
     proposal = proposal or {}
     assignment = proposal.get("assignment")
     valid = proposal.get("status") == "proposed" and _witness(problem, assignment)
-    result = {"proposal_status": proposal.get("status", "not_requested"),
-              "proposal_witness_valid": valid, "grants_authority": False,
-              "production_verified": False}
+    result = {
+        "proposal_status": proposal.get("status", "not_requested"),
+        "proposal_witness_valid": valid,
+        "grants_authority": False,
+        "production_verified": False,
+    }
     if valid:
-        return {**result, "status": "SAT", "assignment": dict(assignment),
-                "verification": "deterministic_witness", "symbolic_search_used": False}
+        return {
+            **result,
+            "status": "SAT",
+            "assignment": dict(assignment),
+            "verification": "deterministic_witness",
+            "symbolic_search_used": False,
+        }
     symbolic = run_engine("reasoning.constraint", {**problem, "max_nodes": max_nodes})
     satisfiable = symbolic.conclusion["satisfiable"]
     witness = symbolic.conclusion["assignment"]
@@ -133,5 +156,11 @@ def solve(problem, *, gateway=None, task_id: str, agent_permissions: set[str],
         status, verification = "UNSAT", "bounded_search_completed"
     else:
         status, verification = "UNKNOWN", "not_established"
-    return {**result, "status": status, "assignment": witness if status == "SAT" else None,
-            "verification": verification, "symbolic_search_used": True, "trace": list(symbolic.trace)}
+    return {
+        **result,
+        "status": status,
+        "assignment": witness if status == "SAT" else None,
+        "verification": verification,
+        "symbolic_search_used": True,
+        "trace": list(symbolic.trace),
+    }

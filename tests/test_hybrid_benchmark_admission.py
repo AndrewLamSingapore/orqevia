@@ -9,8 +9,9 @@ from scripts.evaluate_hybrid_constraints import run_live
 
 
 def test_live_admission_requires_explicit_isolation():
-    with patch.dict(os.environ, {}, clear=True), patch(
-        "socket.socket", side_effect=AssertionError("network forbidden")
+    with (
+        patch.dict(os.environ, {}, clear=True),
+        patch("socket.socket", side_effect=AssertionError("network forbidden")),
     ):
         with pytest.raises(PermissionError, match="Explicit isolated"):
             run_live(limit=1)
