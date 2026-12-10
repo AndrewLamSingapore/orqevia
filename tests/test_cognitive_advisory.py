@@ -3,17 +3,24 @@ import unittest
 from unittest.mock import patch
 
 from scripts.qualify_cognitive_advisory import (
-    SCHEMA, evaluate_fixture_cases, prepare, review,
+    SCHEMA,
+    evaluate_fixture_cases,
+    prepare,
+    review,
 )
 
 
 class CognitiveAdvisoryTests(unittest.TestCase):
     def setUp(self):
         self.challenge, self.request = prepare("800", "70")
-        self.good = {"schema": SCHEMA, "request_sha256": self.request["request_sha256"],
-                     "evidence_sha256": self.request["evidence_sha256"], "decision": "PROPOSE",
-                     "result": {"quantity": 800, "units_per_batch": 70,
-                                "batches": 12, "unused_capacity": 40}, "confidence": 0.8}
+        self.good = {
+            "schema": SCHEMA,
+            "request_sha256": self.request["request_sha256"],
+            "evidence_sha256": self.request["evidence_sha256"],
+            "decision": "PROPOSE",
+            "result": {"quantity": 800, "units_per_batch": 70, "batches": 12, "unused_capacity": 40},
+            "confidence": 0.8,
+        }
 
     def check(self, proposal):
         result = review(self.challenge, json.dumps(proposal).encode())
@@ -37,11 +44,13 @@ class CognitiveAdvisoryTests(unittest.TestCase):
         self.assertEqual(self.check({**self.good, "evidence_sha256": "0" * 64})["status"], "BINDING_REJECTED")
 
     def test_malformed_and_authority_escalation(self):
-        for data in ({**self.good, "execution_authorized": True},
-                     {**self.good, "confidence": True},
-                     {**self.good, "confidence": float("nan")},
-                     {**self.good, "confidence": 1.1},
-                     {**self.good, "decision": "ABSTAIN"}):
+        for data in (
+            {**self.good, "execution_authorized": True},
+            {**self.good, "confidence": True},
+            {**self.good, "confidence": float("nan")},
+            {**self.good, "confidence": 1.1},
+            {**self.good, "decision": "ABSTAIN"},
+        ):
             with self.subTest(data=data):
                 self.assertEqual(self.check(data)["status"], "INVALID_RESPONSE")
         for wire in (b'{"schema":1,"schema":2}', b" " * 4097, b"\xff"):
