@@ -5,7 +5,6 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
-import sys
 from algorithm_discovery import INDEX, MAX_FILE, git, read_json, require, scan, validate
 
 PARSER = Path(__file__).resolve().parents[1] / "tools/assurance-parser/parse.mjs"
