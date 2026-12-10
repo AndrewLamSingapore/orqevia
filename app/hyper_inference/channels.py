@@ -344,6 +344,15 @@ def _independent_critique(task: dict[str, Any]) -> ChannelResult:
     has_proposition = bool(candidate.get("proposition") or candidate.get("conclusion"))
     if isinstance(explanation, dict):
         has_proposition = has_proposition or bool(explanation.get("proposition"))
+        observations = task.get("observations") or task.get("evidence") or []
+        if observations:
+            explained = explanation.get("explains", ())
+            if not isinstance(explained, (list, tuple, set)) or any(
+                type(index) is not int or not 0 <= index < len(observations) for index in explained
+            ):
+                objections.append("candidate has invalid observation references")
+            elif set(explained) != set(range(len(observations))):
+                objections.append("candidate leaves observations unexplained")
     if not has_proposition:
         objections.append("candidate lacks a proposition")
     if task.get("candidate_confidence", candidate.get("confidence", 0.0)) > 0.99:
