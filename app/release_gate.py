@@ -8,6 +8,7 @@ ledger so evaluation observability cannot mutate authorization decisions.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -45,14 +46,16 @@ def _bounded_count(value: Any) -> int:
         value = len(value)
     try:
         return max(0, min(int(value), 999))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
 def _bounded_score(value: Any) -> float:
+    if type(value) not in (int, float):
+        return 0.0
     try:
-        return round(max(0.0, min(float(value), 1.0)), 4)
-    except (TypeError, ValueError):
+        return round(value, 4) if math.isfinite(value) and 0 <= value <= 1 else 0.0
+    except (TypeError, ValueError, OverflowError):
         return 0.0
 
 
