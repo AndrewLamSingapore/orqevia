@@ -5,6 +5,7 @@ The owning execution lab produces an evidence receipt. A separate symbolic
 checker verifies integer capacity constraints and challenges the proposal.
 No operational authority is created, and no external data is accepted.
 """
+
 from __future__ import annotations
 
 import copy
