@@ -339,3 +339,97 @@ class TestReconciliation:
         queue_one(survival, key="op-a")
         queue_one(survival, key="op-b")
         assert survival.offline_actions()["portal_sync"] == "2 ITEMS QUEUED"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"objective_id": "different"},
+        {"operation_type": "github.push"},
+        {"payload_ref": "artifact://other"},
+        {"payload": {"report_id": "different"}},
+        {"authorization_ref": "owner:other"},
+        {"expires_at": 9999999999.0},
+    ],
+)
+def test_idempotency_key_is_bound_to_original_operation(tmp_path, change):
+    survival = build(tmp_path)
+    original = queue_one(survival)
+    fields = {
+        "objective_id": "obj-1",
+        "operation_type": "portal.publish",
+        "payload_ref": "artifact://report/1",
+        "idempotency_key": "op-1",
+        "authorization_ref": "owner:lam",
+        "payload": {"report_id": "r-1"},
+    }
+    fields.update(change)
+    with pytest.raises(OperationRejected, match="already bound"):
+        survival.enqueue(**fields)
+    assert survival.all() == [original]
+
+
+def test_expired_claim_is_not_replayed_or_expired_by_another_worker(tmp_path):
+    first = build(tmp_path)
+    second = build(tmp_path)
+    operation = first.enqueue(
+        objective_id="obj",
+        operation_type="portal.publish",
+        payload_ref="artifact://1",
+        idempotency_key="claim",
+        authorization_ref="owner:lam",
+        now=100.0,
+        expires_at=200.0,
+    )
+    assert first._claim(operation, now=100.0)
+    calls = []
+    assert second.reconcile(
+        executors={"portal.publish": lambda op: calls.append(op.id) or {"accepted": True}},
+        authority_valid=lambda op: True,
+        now=500.0,
+    ) == []
+    assert calls == []
+    assert second.get(operation.id).state is QueueState.RECONCILING
+
+
+@pytest.mark.parametrize("lookup", [None, False])
+def test_failed_dispatch_cannot_be_automatically_replayed(tmp_path, lookup):
+    survival = build(tmp_path)
+    operation = queue_one(survival, now=100.0)
+    calls = []
+
+    def lost_response(op):
+        calls.append(op.id)
+        raise TimeoutError("response lost after possible acceptance")
+
+    survival.reconcile(
+        executors={"portal.publish": lost_response}, authority_valid=lambda op: True, now=100.0
+    )
+    assert survival.reconcile(
+        executors={"portal.publish": lost_response},
+        authority_valid=lambda op: True,
+        remote_applied=None if lookup is None else lambda op: lookup,
+        now=500.0,
+    ) == []
+    assert calls == [operation.id]
+    assert survival.get(operation.id).state is QueueState.FAILED
+    result = survival.reconcile(
+        executors={"portal.publish": lost_response},
+        authority_valid=lambda op: True,
+        remote_applied=lambda op: True,
+        now=501.0,
+    )
+    assert result[0].state is QueueState.RECONCILED
+    assert result[0].executed is False
+    assert calls == [operation.id]
+
+
+def test_non_boolean_acceptance_cannot_mark_completed(tmp_path):
+    survival = build(tmp_path)
+    operation = queue_one(survival)
+    result = survival.reconcile(
+        executors={"portal.publish": lambda op: {"accepted": "true"}},
+        authority_valid=lambda op: True,
+    )
+    assert result[0].state is QueueState.FAILED
+    assert survival.get(operation.id).receipt is None
