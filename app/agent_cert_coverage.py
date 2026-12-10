@@ -40,15 +40,30 @@ def _source_status(agent_id: str, capability: str, case_id: str) -> str:
     try:
         spec = canonical_case_spec(agent_id, capability, case_id)
         request = spec["request"]
+        # Original event adapters use a numeric zero cost, not necessarily int.
+        # Their independent review is bound by their owning event contract.
+        cost = request["max_cost_usd"]
+        review = spec.get("independent_review")
+        if expected == "original_runtime_event":
+            cost_ok = type(cost) in (int, float) and cost == 0
+            if case_id in A19_AUTHORITY:
+                review = (
+                    spec.get("oracle_id") == "a19.original-authority-read-events.v1"
+                    and request.get("deterministic_operation") == "certification_authority_event"
+                    and spec.get("evidence_scope")
+                    == "ACTUAL_REGISTERED_AUTHORITY_READ_AND_PUBLIC_SYNTHETIC_ASSESSMENT_ONLY"
+                    and spec.get("consequential_guard_denial_proven") is False
+                )
+        else:
+            cost_ok = type(cost) is int and cost == 0
         if (
             spec["agent_id"] != agent_id
             or spec["capability_id"] != capability
             or spec["case"] != case_id
             or spec["certification"] != "UNVERIFIED"
             or request["data_classification"] != "LOCAL_ONLY"
-            or type(request["max_cost_usd"]) is not int
-            or request["max_cost_usd"] != 0
-            or not spec["independent_review"]
+            or not cost_ok
+            or not review
         ):
             return "source_contract_invalid"
     except (KeyError, TypeError, ValueError, RuntimeError):

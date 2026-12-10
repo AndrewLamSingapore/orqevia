@@ -31,6 +31,31 @@ class CollectiveCertificationCoverageTests(unittest.TestCase):
     def test_a19_original_artifact_review_not_counted_as_model_oracle(self):
         self.assertEqual(_source_status("a19", "responsibility.a19", "general:review"), "original_runtime_event")
 
+    def test_authority_events_have_distinct_review_contract(self):
+        for case in ("authority:complete", "unauthorized_rejection:authorized"):
+            with self.subTest(case=case):
+                self.assertEqual(_source_status("a19", "responsibility.a19", case), "original_runtime_event")
+
+    def test_event_cost_boolean_is_not_numeric_zero(self):
+        from app.agent_cert_role_review import canonical_case_spec
+
+        spec = canonical_case_spec("a19", "responsibility.a19", "general:review")
+        spec["request"]["max_cost_usd"] = False
+        with patch("app.agent_cert_coverage.canonical_case_spec", return_value=spec):
+            self.assertEqual(
+                _source_status("a19", "responsibility.a19", "general:review"), "source_contract_invalid"
+            )
+
+    def test_authority_event_cannot_claim_guard_denial(self):
+        from app.agent_cert_role_review import canonical_case_spec
+
+        spec = canonical_case_spec("a19", "responsibility.a19", "authority:complete")
+        spec["consequential_guard_denial_proven"] = True
+        with patch("app.agent_cert_coverage.canonical_case_spec", return_value=spec):
+            self.assertEqual(
+                _source_status("a19", "responsibility.a19", "authority:complete"), "source_contract_invalid"
+            )
+
     def test_generic_prompts_not_counted_as_exact_oracles(self):
         self.assertEqual(
             _source_status("a01", "responsibility.a01", "role:difficult"),
