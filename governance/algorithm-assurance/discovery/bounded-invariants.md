@@ -1,3 +1,5 @@
 # Bounded invariant probes
 
 Separate from source-only discovery, this CI job explicitly executes three inspected standalone baseline modules pinned by repository commit and Git blob. It checks the full finite experimental verdict domain against an explicit rule oracle, the valid-input routing truth table, and isolated SQLite teaching transaction outcomes. It does not execute product services, install target dependencies, access customer data or certify malformed routing inputs, complete production-policy equivalence, live systems, or independent approval. No credentials are passed to the probe subprocesses. New source revisions require explicit reviewed pin updates.
+
+Benchmark protocol: same pinned kernel, seeded full-domain and low-seven-bit workloads, 262144 lookups per sample, three warmup rounds and nine interleaved timed rounds per implementation. Checksums must agree with branch results. Report raw samples, median and range in ns/lookup with runtime and architecture. Single-runner timings are indicative only; no speed threshold or performance certification. The 32-byte representation reduces table storage, not necessarily total process memory.
