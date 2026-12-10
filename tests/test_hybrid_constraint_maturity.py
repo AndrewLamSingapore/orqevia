@@ -90,3 +90,25 @@ def test_proposal_contains_digest_not_raw_response():
     result = propose(PROBLEM, gateway=gateway('{"assignment":null}'), task_id="fixture")
     assert result["status"] == "abstained"
     assert len(result["response_sha256"]) == 64
+
+
+def test_ablation_without_gateway_never_invents_neural_measurements():
+    from scripts.evaluate_hybrid_constraints import evaluate
+
+    report = evaluate(limit=27)
+    assert report["sample_count"] == 27
+    assert report["neural_only"] is None and report["hybrid"] is None
+    assert report["symbolic_only"]["correct"] <= 27
+    assert not report["production_verified"]
+
+
+def test_paired_ablation_uses_one_model_call_per_case():
+    from scripts.evaluate_hybrid_constraints import evaluate
+
+    model = gateway('{"assignment":{"x":0,"y":0}}')
+    report = evaluate(model, limit=3)
+    assert model.local.call_count == 3
+    assert report["neural_only"]["correct"] == 1
+    assert report["hybrid"]["correct"] == 3
+    assert report["model_source"] == "caller_supplied_gateway"
+    assert not report["independent_external_validation"]
