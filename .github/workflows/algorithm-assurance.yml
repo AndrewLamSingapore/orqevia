@@ -141,3 +141,27 @@ jobs:
           path: discovery-output/
           if-no-files-found: error
           retention-days: 30
+
+  verify-contract-parity:
+    needs: validate-seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - run: node --test tools/assurance-parser/contracts.test.mjs
+      - name: Verify canonical contract bytes against pinned consumer copies
+        run: |
+          mkdir -p contract-output
+          node tools/assurance-parser/contracts.mjs governance/algorithm-assurance/discovery/index.json "$RUNNER_TEMP/oaaf-contract-sources" > contract-output/parity.json
+          node --input-type=module -e 'import fs from "node:fs"; import crypto from "node:crypto"; const bytes=fs.readFileSync("contract-output/parity.json"); const r=JSON.parse(bytes); console.log("OAAF_CONTRACT_SUMMARY "+JSON.stringify({contract_version:r.contract_version,canonical_files:r.canonical_files,consumer_repositories:r.consumer_repositories,matching_copies:r.edges.length,shared_blob_groups:r.shared_blob_groups.length,runtime_verified:r.runtime_verified,sha256:crypto.createHash("sha256").update(bytes).digest("hex")}));'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: oaaf-contract-parity
+          path: contract-output/
+          if-no-files-found: error
+          retention-days: 30

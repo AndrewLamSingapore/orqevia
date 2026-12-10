@@ -1,0 +1,3 @@
+# Cross-repository contract parity
+
+Source-only candidate check for the canonical portfolio-contracts bundle 3.0.0. Six pinned Git trees are fetched as bare repositories without target source execution. The canonical manifest binds six schema and four generated validator digests; five consumer repositories are checked against their explicitly mapped schema, manifest and generated-validator paths. Contract version, missing files and copy drift fail closed. The report lists exact-copy edges and all shared non-empty regular Git blob groups from the ten validated inventories. Byte identity does not prove runtime usage or authorize deduplication, deployment or qualification. Any contract version or mapping change requires reviewed updates. Artifacts have 30-day retention.
