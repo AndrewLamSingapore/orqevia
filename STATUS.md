@@ -19,3 +19,7 @@ It is dated evidence, not current architecture or a pause instruction.
 ## Public profile maintenance · 26 November 2026
 
 The public README now follows the current source-state pointer and links the VELYQUA product website and current Portal experience. This is documentation maintenance; private runtime identity and acceptance were not reverified.
+
+## Symbolic search maturity candidate · 10 December 2026
+
+Candidate branch `maturity/bounded-symbolic-search-20261210` from `51003e0bcd961e7cfbe2892185ad8ff37e1661b1` adds monotone partial-assignment pruning and visited-node receipts to the existing bounded constraint engine. The added finite-domain exhaustive oracle covers 2,000 synthetic problem combinations plus resource-budget regressions. This is source-only work pending CI, merge and ABEX acceptance. No neural-model benchmark, external validation, or deployment claim is made. Existing authorization and search ceilings are unchanged.
