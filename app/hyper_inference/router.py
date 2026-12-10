@@ -308,13 +308,23 @@ class AdaptiveInferenceRouter:
         verification_run = run_channel("channel.verifier-guided", verification_task)
         verification = verification_run.result
         verified = verification_run.ok and verification.get("candidate_verified") is True
-        trace.append("independent_verification=complete")
+        trace.append("independent_verification=" + ("verified" if verified else "not_established"))
+        if not verified and "independent verification evidence" not in evidence_requests:
+            evidence_requests.append("independent verification evidence")
 
         # 10. Produce a traceable result.
         escalation = self._escalation(
             task_class=task_class, complexity=complexity,
             contradictions=contradictions, confidence=self._best_confidence(channel_results),
         )
+        if not verified:
+            escalation["required"] = True
+            escalation["channel"] = "owner_or_independent_review"
+            escalation["reasons"].append("verification_not_established")
+        if any(not result.ok for result in channel_results):
+            escalation["required"] = True
+            escalation["channel"] = "owner_or_independent_review"
+            escalation["reasons"].append("channel_incomplete")
         if task_class == "unknown" or len(task_classes) > 1:
             escalation["required"] = True
             escalation["channel"] = "owner_or_independent_review"
@@ -367,22 +377,35 @@ class AdaptiveInferenceRouter:
         contradictions: list[str] = []
         for result in results:
             contradictions.extend(result.contradictions)
-            if result.confidence == 0.0:
-                contradictions.append(f"{result.channel_id} produced zero-confidence result")
         return sorted(set(contradictions))
 
     @staticmethod
+    def _answer_candidates(results: list[ChannelResult]) -> list[ChannelResult]:
+        # A review or diagnostic is not an answer, regardless of its score.
+        return [
+            result for result in results
+            if result.ok and not result.contradictions
+            and result.channel_id not in {
+                "channel.independent-critique", "channel.multi-agent-debate",
+                "channel.verifier-guided", "channel.retrieval-grounded",
+                "channel.sequential-refinement", "channel.simulation-driven",
+            }
+            and not result.result.get("planning_only")
+            and not result.result.get("diagnostic_only")
+            and not result.result.get("synthetic_only")
+            and math.isfinite(result.confidence) and 0.0 < result.confidence <= 1.0
+        ]
+
+    @staticmethod
     def _best_result(results: list[ChannelResult]) -> dict[str, Any]:
-        eligible = [result for result in results if result.ok and not result.contradictions
-                    and math.isfinite(result.confidence) and 0.0 <= result.confidence <= 1.0]
+        eligible = AdaptiveInferenceRouter._answer_candidates(results)
         if not eligible:
             return {}
         return max(eligible, key=lambda result: result.confidence).result
 
     @staticmethod
     def _best_confidence(results: list[ChannelResult]) -> float:
-        eligible = [result.confidence for result in results if result.ok and not result.contradictions
-                    and math.isfinite(result.confidence) and 0.0 <= result.confidence <= 1.0]
+        eligible = [result.confidence for result in AdaptiveInferenceRouter._answer_candidates(results)]
         return max(eligible, default=0.0)
 
     @staticmethod
