@@ -205,7 +205,7 @@ def _direct(task: dict[str, Any]) -> ChannelResult:
                 {"name": "bounded_default", "expected_information_gain": 1.0, "cost": 1.0},
             ],
         })
-    return ChannelResult("channel.direct", True, result.conclusion, result.confidence,
+    return ChannelResult("channel.direct", result.ok, result.conclusion, result.confidence,
                          evidence_ids=result.evidence_ids, trace=result.trace)
 
 
@@ -242,18 +242,28 @@ def _tree_search(task: dict[str, Any]) -> ChannelResult:
     children = task.get("children") or {}
     start = task.get("root", "root")
     goal = task.get("goal", "goal")
-    beam = int(task.get("beam_width", 3))
+    beam = max(1, min(64, int(task.get("beam_width", 3))))
+    max_depth = max(1, min(64, int(task.get("max_depth", 32))))
+    max_nodes = max(1, min(10000, int(task.get("max_nodes", 10000))))
+    expanded = 0
     best: tuple[float, list[str]] | None = None
     frontier = [(0.0, [start])]
     while frontier:
+        if expanded >= max_nodes:
+            return ChannelResult("channel.tree-search", False, {}, 0.0,
+                                 contradictions=("search_budget_exhausted",))
+        expanded += 1
         score, path = frontier.pop(0)
         node = path[-1]
         if node == goal:
             if best is None or score > best[0]:
                 best = (score, path)
             continue
+        if len(path) >= max_depth + 1:
+            continue
         for child in children.get(node, []):
-            frontier.append((score + child.get("score", 0.0), path + [child["id"]]))
+            if child["id"] not in path:
+                frontier.append((score + child.get("score", 0.0), path + [child["id"]]))
         frontier.sort(key=lambda item: -item[0])
         frontier = frontier[:beam]
     if best is None:
@@ -351,14 +361,22 @@ def _verifier_guided(task: dict[str, Any]) -> ChannelResult:
             "constraints": constraints["constraints"],
         })
         ok = bool(result.conclusion.get("satisfiable"))
-        return ChannelResult("channel.verifier-guided", ok,
-                             {"verified_result": candidate, "constraint_check": result.conclusion},
-                             float(ok), trace=("constraint_verification",))
-    if candidate.get("confidence", 0.0) >= 0.5:
-        return ChannelResult("channel.verifier-guided", True, {"verified_result": candidate},
-                             candidate.get("confidence", 0.5), trace=("threshold_verification",))
-    return ChannelResult("channel.verifier-guided", False, {}, 0.0,
-                         contradictions=("candidate_below_confidence_threshold",))
+        # Satisfiability alone does not prove that a particular candidate is valid.
+        payload = {"constraint_check": result.conclusion, "candidate_verified": False}
+        assignment = candidate.get("assignment")
+        if ok and isinstance(assignment, dict) and set(assignment) == set(constraints["variables"]):
+            if all(assignment[var] in constraints["domains"][var] for var in constraints["variables"]):
+                check = run_engine("reasoning.constraint", {
+                    "variables": constraints["variables"],
+                    "domains": {var: [assignment[var]] for var in constraints["variables"]},
+                    "constraints": constraints["constraints"],
+                })
+                if check.ok and check.conclusion.get("satisfiable") is True:
+                    payload.update(candidate_verified=True, verified_result=candidate)
+        return ChannelResult("channel.verifier-guided", ok, payload,
+                             float(payload["candidate_verified"]), trace=("constraint_verification",))
+    return ChannelResult("channel.verifier-guided", False, {"candidate_verified": False}, 0.0,
+                         contradictions=("independent_evidence_required",))
 
 
 _CHANNEL_DISPATCH = {

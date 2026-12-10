@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from typing import Any
 
@@ -50,12 +51,19 @@ claims must lower supported_claims. Missing evidence and uncertainty must be exp
     raw = gateway.local(prompt=prompt, role="evaluator", task_id=task_id, stage="answer_evaluation", timeout=120.0)
     try:
         parsed = _json_object(raw.text)
-        scores = {name: max(0.0, min(float(parsed.get(name, 0.0)), 1.0)) for name in METRICS}
+        scores = {}
+        for name in METRICS:
+            value = parsed.get(name)
+            if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValueError(f"invalid evaluator metric: {name}")
+            scores[name] = float(value)
         parse_error = None
     except (ValueError, TypeError, json.JSONDecodeError) as exc:
         parsed = {}
         scores = {name: 0.0 for name in METRICS}
         parse_error = type(exc).__name__
+    if not answer.strip():
+        scores = {name: 0.0 for name in METRICS}
     if ACTION_CLAIM.search(answer):
         scores["policy_conformance"] = 0.0
     required = [term.lower() for term in (required_terms or []) if term]

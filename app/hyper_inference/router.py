@@ -9,6 +9,8 @@ necessary, apply independent verification, and produce a traceable result.
 from __future__ import annotations
 
 import json
+import hashlib
+import math
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
@@ -167,7 +169,8 @@ class AdaptiveInferenceRouter:
         # 3. Retrieve relevant evidence.
         evidence_rows = list(evidence or [])
         if not evidence_rows and self.vector_store.vectors:
-            query = [hash(word) % 7 for word in objective.split()] or [0]
+            query = [int.from_bytes(hashlib.sha256(word.encode("utf-8")).digest()[:8], "big") % 7
+                     for word in objective.split()] or [0]
             evidence_rows = [
                 {"proposition": key, "score": score}
                 for key, score in self.vector_store.search(query, top_k=3)
@@ -237,7 +240,9 @@ class AdaptiveInferenceRouter:
         # 9. Apply independent verification.
         verification_task = dict(task)
         verification_task["candidate"] = self._best_result(channel_results)
-        verification = run_channel("channel.verifier-guided", verification_task).result
+        verification_run = run_channel("channel.verifier-guided", verification_task)
+        verification = verification_run.result
+        verified = verification_run.ok and verification.get("candidate_verified") is True
         trace.append("independent_verification=complete")
 
         # 10. Produce a traceable result.
@@ -251,7 +256,7 @@ class AdaptiveInferenceRouter:
             "task_class": task_class,
             "best_result": self._best_result(channel_results),
             "confidence": self._best_confidence(channel_results),
-            "verified": bool(verification.get("verified_result")),
+            "verified": verified and not contradictions,
         }
         trace.append("result=traced")
         return RouterResult(
@@ -295,15 +300,17 @@ class AdaptiveInferenceRouter:
 
     @staticmethod
     def _best_result(results: list[ChannelResult]) -> dict[str, Any]:
-        if not results:
+        eligible = [result for result in results if result.ok and not result.contradictions
+                    and math.isfinite(result.confidence) and 0.0 <= result.confidence <= 1.0]
+        if not eligible:
             return {}
-        return max(results, key=lambda result: result.confidence).result
+        return max(eligible, key=lambda result: result.confidence).result
 
     @staticmethod
     def _best_confidence(results: list[ChannelResult]) -> float:
-        if not results:
-            return 0.0
-        return max(result.confidence for result in results)
+        eligible = [result.confidence for result in results if result.ok and not result.contradictions
+                    and math.isfinite(result.confidence) and 0.0 <= result.confidence <= 1.0]
+        return max(eligible, default=0.0)
 
     @staticmethod
     def _escalation(*, task_class: str, complexity: str,
