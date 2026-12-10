@@ -172,3 +172,30 @@ jobs:
           path: contract-output/
           if-no-files-found: error
           retention-days: 30
+
+  bounded-invariant-probes:
+    needs: validate-seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Execute explicitly pinned standalone baseline kernels
+        run: |
+          mkdir -p invariant-output
+          node tools/assurance-parser/invariants.mjs "$RUNNER_TEMP/oaaf-invariant-sources" | tee invariant-output/results.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: oaaf-bounded-invariants
+          path: invariant-output/
+          if-no-files-found: error
+          retention-days: 30

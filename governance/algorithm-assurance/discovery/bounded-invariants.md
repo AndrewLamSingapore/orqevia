@@ -1,0 +1,3 @@
+# Bounded invariant probes
+
+Separate from source-only discovery, this CI job explicitly executes three inspected standalone baseline modules pinned by repository commit and Git blob. It checks the full finite experimental verdict domain against an explicit rule oracle, the valid-input routing truth table, and isolated SQLite teaching transaction outcomes. It does not execute product services, install target dependencies, access customer data or certify malformed routing inputs, complete production-policy equivalence, live systems, or independent approval. No credentials are passed to the probe subprocesses. New source revisions require explicit reviewed pin updates.
