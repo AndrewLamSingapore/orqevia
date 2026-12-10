@@ -271,8 +271,11 @@ def _deduce(payload: dict[str, Any]) -> EngineResult:
         valid = False  # formal fallacy; always invalid as a rule
     else:
         raise ValueError(f"unsupported deductive rule: {rule}")
+    proposition = None
+    if valid:
+        proposition = payload["consequent"] if rule == "modus_ponens" else f"not ({payload['antecedent']})"
     conclusion = {
-        "conclusion": payload["consequent"] if valid else None,
+        "conclusion": proposition,
         "valid": valid,
         "premise_verified": bool(payload.get("premise_evidence", False)),
         "rule": rule,
@@ -353,21 +356,29 @@ def _causal(payload: dict[str, Any]) -> EngineResult:
     for source, target in edges:
         adjacency[source].append(target)
 
-    def reaches(start: str, goal: str, seen: set[str]) -> bool:
-        if start == goal:
-            return True
-        for nxt in adjacency.get(start, ()):
-            if nxt not in seen:
-                if reaches(nxt, goal, seen | {nxt}):
+    def reaches(start: str, goal: str) -> bool:
+        # A global visited set bounds traversal to the supplied graph.
+        seen = {start}
+        pending = [start]
+        while pending:
+            for nxt in adjacency[pending.pop()]:
+                if nxt == goal:
                     return True
+                if nxt not in seen:
+                    seen.add(nxt)
+                    pending.append(nxt)
         return False
 
     cause = payload["claim"].get("cause")
     effect = payload["claim"].get("effect")
     relation = None
-    if cause and effect:
+    if cause not in nodes or effect not in nodes:
+        raise ValueError("causal claim references an unknown node")
+    if cause == effect:
+        relation = "absent"
+    else:
         direct = (cause, effect) in [tuple(edge) for edge in edges]
-        indirect = reaches(cause, effect, {cause}) and not direct
+        indirect = not direct and reaches(cause, effect)
         if direct:
             relation = "direct"
         elif indirect:
@@ -508,8 +519,29 @@ def _spatial(payload: dict[str, Any]) -> EngineResult:
 def _constraint(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "variables", "domains", "constraints")
     variables = list(payload["variables"])
+    if len(variables) > 64 or len(set(variables)) != len(variables):
+        raise ValueError("constraint variables must be unique and limited to 64")
+    if set(payload["domains"]) != set(variables):
+        raise ValueError("constraint domains must match declared variables")
     domains = {var: list(payload["domains"][var]) for var in variables}
     constraints = list(payload["constraints"])
+    if len(constraints) > 256 or any(len(domain) > 256 for domain in domains.values()):
+        raise ValueError("constraint input exceeds bounded solver limits")
+    declared = set(variables)
+    for constraint in constraints:
+        refs = constraint["vars"]
+        op = constraint["type"]
+        if op not in {"eq", "neq", "lt"} or len(refs) < 2 or not set(refs) <= declared:
+            raise ValueError("invalid constraint operation or variable reference")
+        if op == "lt" and len(refs) != 2:
+            raise ValueError("lt requires exactly two variables")
+    requested_budget = payload.get("max_nodes", 10000)
+    if type(requested_budget) is not int or not 1 <= requested_budget <= 10000:
+        raise ValueError("constraint max_nodes must be in [1,10000]")
+    visited = 0
+
+    class SearchBudgetExhausted(Exception):
+        pass
 
     def satisfied(assignment: dict[str, Any], constraint: dict[str, Any]) -> bool:
         values = [assignment[var] for var in constraint["vars"]]
@@ -524,10 +556,14 @@ def _constraint(payload: dict[str, Any]) -> EngineResult:
 
     assignment: dict[str, Any] = {}
     def backtrack(index: int) -> bool:
+        nonlocal visited
         if index == len(variables):
             return True
         var = variables[index]
         for value in domains[var]:
+            if visited >= requested_budget:
+                raise SearchBudgetExhausted
+            visited += 1
             candidate = {**assignment, var: value}
             if all(satisfied(candidate, c) for c in constraints if all(v in candidate for v in c["vars"])):
                 assignment[var] = value
@@ -536,7 +572,11 @@ def _constraint(payload: dict[str, Any]) -> EngineResult:
                 del assignment[var]
         return False
 
-    satisfiable = backtrack(0)
+    try:
+        satisfiable = backtrack(0)
+    except SearchBudgetExhausted:
+        return EngineResult("reasoning.constraint", False, {"satisfiable": None, "assignment": None}, 0.0,
+                            uncertainties=("search_budget_exhausted",), trace=(f"visited={visited}",))
     conclusion = {"satisfiable": satisfiable, "assignment": assignment if satisfiable else None}
     return EngineResult("reasoning.constraint", True, conclusion, float(satisfiable),
                         trace=("backtracking_search",))
