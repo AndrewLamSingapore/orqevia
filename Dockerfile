@@ -1,4 +1,5 @@
-FROM python:3.12-slim
+ARG ORQEVIA_BASE_IMAGE=python:3.12-slim
+FROM ${ORQEVIA_BASE_IMAGE}
 
 # Refresh installed Debian packages from the image's configured signed repositories.
 # The independent package advisory gate still decides acceptance after the build.

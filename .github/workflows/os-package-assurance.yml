@@ -16,8 +16,20 @@ jobs:
         include:
           - runner: ubuntu-24.04
             arch: amd64
+            candidate: default
+            base: python:3.12-slim
           - runner: ubuntu-24.04-arm
             arch: arm64
+            candidate: default
+            base: python:3.12-slim
+          - runner: ubuntu-24.04
+            arch: amd64
+            candidate: bookworm
+            base: python:3.12-slim-bookworm
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            candidate: bookworm
+            base: python:3.12-slim-bookworm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -29,11 +41,25 @@ jobs:
           set -euo pipefail
           mkdir -p evidence
           git rev-parse HEAD > evidence/source.txt
-          docker build --build-arg ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)" -t orqevia:os-assurance .
+          # Resolve the candidate base once and build against its immutable digest.
+          base="${{ matrix.base }}"
+          docker pull "$base"
+          pinned="$(docker image inspect "$base" --format '{{index .RepoDigests 0}}')"
+          [[ "$pinned" =~ @sha256:[0-9a-f]{64}$ ]]
+          test "$(docker image inspect "$base" --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+          printf 'candidate=%s\nbase_requested=%s\nbase_resolved=%s\n' "${{ matrix.candidate }}" "$base" "$pinned" >> evidence/source.txt
+          docker build --build-arg ORQEVIA_BASE_IMAGE="$pinned" --build-arg ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)" -t orqevia:os-assurance .
           test "$(docker image inspect orqevia:os-assurance --format '{{.Architecture}}')" = "${{ matrix.arch }}"
           docker image inspect orqevia:os-assurance --format '{{.Id}} {{.Architecture}}' >> evidence/source.txt
           docker run --rm --network none --entrypoint cat orqevia:os-assurance /etc/os-release > evidence/os-release.txt
           docker run --rm --network none --entrypoint dpkg-query orqevia:os-assurance -W -f='${db:Status-Status}\t${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' > evidence/debian-packages.tsv
+      - name: Verify candidate Python version and distribution
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint python orqevia:os-assurance -c 'import sys; assert sys.version_info[:2] == (3, 12); print(sys.version)' | tee evidence/python-version.txt
+          if [ "${{ matrix.candidate }}" = bookworm ]; then
+            grep -Eq '^VERSION_ID="?12"?$' evidence/os-release.txt
+          fi
       - name: Match installed Debian source versions against OSV
         run: |
           set -euo pipefail
@@ -73,7 +99,7 @@ jobs:
                       raise SystemExit("Unexpected advisory response")
                   for advisory in entry.get("vulns",[]):
                       findings.append({"source":name,"version":version,"advisory":advisory["id"]})
-          report = {"scope":"OSV-known Debian source package advisories for the default built image, not host kernel, unmanaged binaries, Python interpreter builds, vendored code or runtime privileges","ecosystem":ecosystem,"installed_binary_packages":installed,"queried_source_versions":len(pairs),"matches":findings}
+          report = {"scope":"OSV-known Debian source package advisories for the candidate built image, not host kernel, unmanaged binaries, Python interpreter builds, vendored code or runtime privileges","ecosystem":ecosystem,"installed_binary_packages":installed,"queried_source_versions":len(pairs),"matches":findings}
           Path("evidence/os-advisories.json").write_text(json.dumps(report,indent=2)+"\n")
           print(json.dumps(report))
           if findings:
@@ -136,6 +162,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: debian-package-assurance-${{ matrix.arch }}
+          name: debian-package-assurance-${{ matrix.candidate }}-${{ matrix.arch }}
           path: evidence/
           retention-days: 14
