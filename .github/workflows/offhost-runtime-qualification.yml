@@ -187,6 +187,59 @@ jobs:
           print(json.dumps({'uid':10001,'gid':10001,'capabilities':0,'no_new_privileges':True,'read_only_application':True,'synthetic_data_writable':True,'loopback_only':True,'scope':'disposable backend candidate; not production, TLS or tenant acceptance'}))
           PY
           docker exec orqevia-qualification-nonroot python /qualification/run_production_entrypoint.py --cases 5 | tee evidence/nonroot-benchmark.json
+      - name: Qualify non-root HTTPS thin-client interface
+        shell: bash
+        run: |
+          set -euo pipefail
+          tls="$RUNNER_TEMP/orqevia-qualification-tls"
+          mkdir -m 755 "$tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 -keyout "$tls/server.key" -out "$tls/server.crt"
+          sudo chown 10001:10001 "$tls/server.key"
+          sudo chmod 400 "$tls/server.key"
+          chmod 644 "$tls/server.crt"
+          docker volume create orqevia-qualification-interface-data
+          docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --mount type=volume,source=orqevia-qualification-interface-data,target=/data --entrypoint chown orqevia:offhost 10001:10001 /data
+          docker run -d --name orqevia-qualification-interface --network none --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=128m --cpus=2 --memory=10g --memory-swap=10g --mount type=volume,source=orqevia-qualification-interface-data,target=/data --mount "type=bind,source=$tls,target=/run/orqevia-tls,readonly" -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_PWA_ORIGIN=https://127.0.0.1:8443 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only -e ORQEVIA_PWA_MAX_COST_USD=0 orqevia:offhost python -m uvicorn app.interface_server:app --host 127.0.0.1 --port 8443 --no-proxy-headers --ssl-keyfile /run/orqevia-tls/server.key --ssl-certfile /run/orqevia-tls/server.crt
+          docker exec -i orqevia-qualification-interface python - <<'PY' | tee evidence/nonroot-interface.json
+          import json, os, pathlib, socket, ssl, time, urllib.error, urllib.request
+          status = dict(line.split(':', 1) for line in pathlib.Path('/proc/1/status').read_text().splitlines() if ':' in line)
+          assert os.getuid() == os.getgid() == 10001
+          assert all(int(value) == 10001 for value in status['Uid'].split())
+          assert status['NoNewPrivs'].strip() == '1'
+          assert all(int(status[key].strip(), 16) == 0 for key in ('CapEff','CapPrm','CapBnd'))
+          assert {name for _, name in socket.if_nameindex()} == {'lo'}
+          assert os.statvfs('/app').f_flag & os.ST_RDONLY
+          assert os.statvfs('/run/orqevia-tls').f_flag & os.ST_RDONLY
+          assert not pathlib.Path('/var/run/docker.sock').exists()
+          base = 'https://127.0.0.1:8443'
+          trusted = ssl.create_default_context(cafile='/run/orqevia-tls/server.crt')
+          for _ in range(60):
+              try:
+                  with urllib.request.urlopen(base + '/pwa/', context=trusted, timeout=2) as response:
+                      assert response.status == 200
+                      assert response.headers['Strict-Transport-Security'].startswith('max-age=')
+                      assert response.headers['X-ORQEVIA-Protocol'] == 'orqevia.interface.v1'
+                      assert b'Command Center' in response.read()
+                      break
+              except (OSError, ValueError):
+                  time.sleep(1)
+          else:
+              raise SystemExit('HTTPS interface not ready')
+          try:
+              urllib.request.urlopen(base + '/pwa/', context=ssl.create_default_context(), timeout=5)
+          except urllib.error.URLError as exc:
+              assert isinstance(exc.reason, ssl.SSLCertVerificationError)
+          else:
+              raise AssertionError('untrusted certificate accepted')
+          try:
+              urllib.request.urlopen(base + '/interface/v1/identity', context=trusted, timeout=5)
+          except urllib.error.HTTPError as exc:
+              assert exc.code == 401
+              assert json.load(exc)['error']['code'] == 'AUTHENTICATION_REQUIRED'
+          else:
+              raise AssertionError('unauthenticated identity accepted')
+          print(json.dumps({'uid':10001,'tls_certificate_verified':True,'untrusted_certificate_denied':True,'unauthenticated_identity_denied':True,'scope':'synthetic HTTPS fixture; no production identity, tenant or CA qualification'}))
+          PY
       - name: Preserve scoped evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -197,6 +250,9 @@ jobs:
       - name: Remove only disposable test resources
         if: always()
         run: |
+          docker rm -f orqevia-qualification-interface 2>/dev/null || true
+          docker volume rm orqevia-qualification-interface-data 2>/dev/null || true
+          sudo rm -rf "$RUNNER_TEMP/orqevia-qualification-tls"
           docker rm -f orqevia-qualification-nonroot 2>/dev/null || true
           docker volume rm orqevia-qualification-nonroot-data 2>/dev/null || true
           docker rm -f orqevia-qualification 2>/dev/null || true
