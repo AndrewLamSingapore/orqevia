@@ -134,6 +134,12 @@ jobs:
           r=json.loads(p.read_text())
           print("OAAF_DEPENDENCY_SUMMARY "+json.dumps({"repository":r["repository"],"commit":r["commit"],"classification_counts":r["classification_counts"],"reference_status_counts":r["reference_status_counts"],"candidate_links":len(r["candidate_links"]),"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"dependency_resolution_complete":False},sort_keys=True))
           PY
+      - name: Verify adjudication and language-model candidates
+        run: node --test assurance/tools/assurance-parser/adjudicate.test.mjs
+      - name: Build prioritized adjudication queue
+        run: |
+          node assurance/tools/assurance-parser/adjudicate.mjs discovery-output/semantic-graph.json assurance/governance/algorithm-assurance/registry.json > discovery-output/adjudication.json
+          node --input-type=module -e 'import fs from "node:fs"; import crypto from "node:crypto"; const bytes=fs.readFileSync("discovery-output/adjudication.json"); const r=JSON.parse(bytes); console.log("OAAF_ADJUDICATION_SUMMARY "+JSON.stringify({repository:r.repository,commit:r.commit,seed_paths_validated:r.seed_paths_validated,lane_counts:r.lane_counts,reference_model_counts:r.reference_model_counts,candidate_links:r.links.length,sha256:crypto.createHash("sha256").update(bytes).digest("hex"),qualification:r.qualification}));'
       - name: Retain source-only discovery evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
