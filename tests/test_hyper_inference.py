@@ -252,7 +252,8 @@ class AdaptiveRouterTests(unittest.TestCase):
         self.assertTrue(result.channels_selected)
         self.assertFalse(result.executed_external_action)
         self.assertIn("grounding evidence for objective", result.evidence_requests)
-        self.assertFalse(result.escalation["required"])
+        # Planning without premises is not a solved inference.
+        self.assertTrue(result.escalation["required"])
 
     def test_router_escalates_on_high_complexity(self):
         router = AdaptiveInferenceRouter()
