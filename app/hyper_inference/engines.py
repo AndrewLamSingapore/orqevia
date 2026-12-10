@@ -575,14 +575,16 @@ def _constraint(payload: dict[str, Any]) -> EngineResult:
         pass
 
     def satisfied(assignment: dict[str, Any], constraint: dict[str, Any]) -> bool:
-        values = [assignment[var] for var in constraint["vars"]]
+        # Equality and all-different are monotone under partial assignment:
+        # a violation cannot be repaired by assigning more variables.
+        values = [assignment[var] for var in constraint["vars"] if var in assignment]
         op = constraint["type"]
         if op == "neq":
             return len(set(values)) == len(values)
         if op == "eq":
-            return len(set(values)) == 1
+            return len(set(values)) <= 1
         if op == "lt":
-            return values[0] < values[1]
+            return len(values) < 2 or values[0] < values[1]
         raise ValueError(f"unsupported constraint type: {op}")
 
     assignment: dict[str, Any] = {}
@@ -596,7 +598,7 @@ def _constraint(payload: dict[str, Any]) -> EngineResult:
                 raise SearchBudgetExhausted
             visited += 1
             candidate = {**assignment, var: value}
-            if all(satisfied(candidate, c) for c in constraints if all(v in candidate for v in c["vars"])):
+            if all(satisfied(candidate, c) for c in constraints):
                 assignment[var] = value
                 if backtrack(index + 1):
                     return True
@@ -610,7 +612,7 @@ def _constraint(payload: dict[str, Any]) -> EngineResult:
                             uncertainties=("search_budget_exhausted",), trace=(f"visited={visited}",))
     conclusion = {"satisfiable": satisfiable, "assignment": assignment if satisfiable else None}
     return EngineResult("reasoning.constraint", True, conclusion, float(satisfiable),
-                        trace=("backtracking_search",))
+                        trace=("backtracking_search", f"visited={visited}"),)
 
 
 def _meta(payload: dict[str, Any]) -> EngineResult:
