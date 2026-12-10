@@ -271,8 +271,11 @@ def _deduce(payload: dict[str, Any]) -> EngineResult:
         valid = False  # formal fallacy; always invalid as a rule
     else:
         raise ValueError(f"unsupported deductive rule: {rule}")
+    proposition = None
+    if valid:
+        proposition = payload["consequent"] if rule == "modus_ponens" else f"not ({payload['antecedent']})"
     conclusion = {
-        "conclusion": payload["consequent"] if valid else None,
+        "conclusion": proposition,
         "valid": valid,
         "premise_verified": bool(payload.get("premise_evidence", False)),
         "rule": rule,
@@ -353,21 +356,29 @@ def _causal(payload: dict[str, Any]) -> EngineResult:
     for source, target in edges:
         adjacency[source].append(target)
 
-    def reaches(start: str, goal: str, seen: set[str]) -> bool:
-        if start == goal:
-            return True
-        for nxt in adjacency.get(start, ()):
-            if nxt not in seen:
-                if reaches(nxt, goal, seen | {nxt}):
+    def reaches(start: str, goal: str) -> bool:
+        # A global visited set bounds traversal to the supplied graph.
+        seen = {start}
+        pending = [start]
+        while pending:
+            for nxt in adjacency[pending.pop()]:
+                if nxt == goal:
                     return True
+                if nxt not in seen:
+                    seen.add(nxt)
+                    pending.append(nxt)
         return False
 
     cause = payload["claim"].get("cause")
     effect = payload["claim"].get("effect")
     relation = None
-    if cause and effect:
+    if cause not in nodes or effect not in nodes:
+        raise ValueError("causal claim references an unknown node")
+    if cause == effect:
+        relation = "absent"
+    else:
         direct = (cause, effect) in [tuple(edge) for edge in edges]
-        indirect = reaches(cause, effect, {cause}) and not direct
+        indirect = not direct and reaches(cause, effect)
         if direct:
             relation = "direct"
         elif indirect:
@@ -386,18 +397,23 @@ def _bayesian(payload: dict[str, Any]) -> EngineResult:
     prior = float(payload["prior"])
     lik_pos = float(payload["likelihood_positive"])
     lik_neg = float(payload["likelihood_negative"])
-    observed = bool(payload["evidence_observed"])
+    observed = payload["evidence_observed"]
+    if type(observed) is not bool:
+        raise ValueError("evidence_observed must be boolean")
     for value in (prior, lik_pos, lik_neg):
         if not 0.0 <= value <= 1.0:
             raise ValueError("bayesian probabilities must be within [0,1]")
     if observed:
         numerator = prior * lik_pos
         denominator = numerator + (1.0 - prior) * lik_neg
-        posterior = numerator / denominator if denominator else prior
+        posterior = numerator / denominator if denominator else None
     else:
         numerator = prior * (1.0 - lik_pos)
         denominator = numerator + (1.0 - prior) * (1.0 - lik_neg)
-        posterior = numerator / denominator if denominator else prior
+        posterior = numerator / denominator if denominator else None
+    if posterior is None:
+        return EngineResult("reasoning.bayesian", False, {"posterior": None, "evidence_observed": observed}, 0.0,
+                            uncertainties=("zero_probability_evidence",), trace=("undefined_bayes_update",))
     conclusion = {"posterior": round(posterior, 4), "evidence_observed": observed}
     return EngineResult("reasoning.bayesian", True, conclusion, round(posterior, 4),
                         trace=("bayes_update",))
@@ -406,10 +422,12 @@ def _bayesian(payload: dict[str, Any]) -> EngineResult:
 def _probabilistic(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "values")
     values = [float(value) for value in payload["values"]]
-    if not values:
-        raise ValueError("probabilistic reasoning requires values")
+    if not values or any(not math.isfinite(value) for value in values):
+        raise ValueError("probabilistic reasoning requires finite values")
     mean = sum(values) / len(values)
     variance = sum((value - mean) ** 2 for value in values) / len(values)
+    if not math.isfinite(mean) or not math.isfinite(variance):
+        raise ValueError("summary statistics exceed finite range")
     entropy = 0.0
     if min(values) >= 0.0 and abs(sum(values) - 1.0) < 1e-6:
         entropy = -sum(value * math.log(value) for value in values if value > 0)
@@ -487,9 +505,13 @@ def _spatial(payload: dict[str, Any]) -> EngineResult:
     left, right = relation["a"], relation["b"]
     if left not in points or right not in points:
         raise ValueError("spatial relation references an unknown point")
+    if any(not point or any(not math.isfinite(value) for value in point) for point in points.values()):
+        raise ValueError("spatial coordinates must be finite and nonempty")
     distance = math.dist(points[left], points[right])
     kind = relation.get("kind", "near")
     threshold = float(relation.get("threshold", 10.0))
+    if not math.isfinite(distance) or not math.isfinite(threshold) or threshold < 0:
+        raise ValueError("spatial distance and threshold must be finite and nonnegative")
     satisfied = False
     if kind == "near":
         satisfied = distance <= threshold
@@ -508,8 +530,29 @@ def _spatial(payload: dict[str, Any]) -> EngineResult:
 def _constraint(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "variables", "domains", "constraints")
     variables = list(payload["variables"])
+    if len(variables) > 64 or len(set(variables)) != len(variables):
+        raise ValueError("constraint variables must be unique and limited to 64")
+    if set(payload["domains"]) != set(variables):
+        raise ValueError("constraint domains must match declared variables")
     domains = {var: list(payload["domains"][var]) for var in variables}
     constraints = list(payload["constraints"])
+    if len(constraints) > 256 or any(len(domain) > 256 for domain in domains.values()):
+        raise ValueError("constraint input exceeds bounded solver limits")
+    declared = set(variables)
+    for constraint in constraints:
+        refs = constraint["vars"]
+        op = constraint["type"]
+        if op not in {"eq", "neq", "lt"} or len(refs) < 2 or not set(refs) <= declared:
+            raise ValueError("invalid constraint operation or variable reference")
+        if op == "lt" and len(refs) != 2:
+            raise ValueError("lt requires exactly two variables")
+    requested_budget = payload.get("max_nodes", 10000)
+    if type(requested_budget) is not int or not 1 <= requested_budget <= 10000:
+        raise ValueError("constraint max_nodes must be in [1,10000]")
+    visited = 0
+
+    class SearchBudgetExhausted(Exception):
+        pass
 
     def satisfied(assignment: dict[str, Any], constraint: dict[str, Any]) -> bool:
         values = [assignment[var] for var in constraint["vars"]]
@@ -524,10 +567,14 @@ def _constraint(payload: dict[str, Any]) -> EngineResult:
 
     assignment: dict[str, Any] = {}
     def backtrack(index: int) -> bool:
+        nonlocal visited
         if index == len(variables):
             return True
         var = variables[index]
         for value in domains[var]:
+            if visited >= requested_budget:
+                raise SearchBudgetExhausted
+            visited += 1
             candidate = {**assignment, var: value}
             if all(satisfied(candidate, c) for c in constraints if all(v in candidate for v in c["vars"])):
                 assignment[var] = value
@@ -536,7 +583,11 @@ def _constraint(payload: dict[str, Any]) -> EngineResult:
                 del assignment[var]
         return False
 
-    satisfiable = backtrack(0)
+    try:
+        satisfiable = backtrack(0)
+    except SearchBudgetExhausted:
+        return EngineResult("reasoning.constraint", False, {"satisfiable": None, "assignment": None}, 0.0,
+                            uncertainties=("search_budget_exhausted",), trace=(f"visited={visited}",))
     conclusion = {"satisfiable": satisfiable, "assignment": assignment if satisfiable else None}
     return EngineResult("reasoning.constraint", True, conclusion, float(satisfiable),
                         trace=("backtracking_search",))
@@ -553,8 +604,8 @@ def _meta(payload: dict[str, Any]) -> EngineResult:
             continue
         gain = float(strategy.get("expected_information_gain", 0.0))
         cost = float(strategy.get("cost", 1.0))
-        if cost <= 0:
-            raise ValueError("strategy cost must be positive")
+        if not math.isfinite(cost) or cost <= 0 or not math.isfinite(gain) or not 0 <= gain <= 1:
+            raise ValueError("strategy cost must be positive and gain finite within [0,1]")
         score = gain / cost
         alternatives.append({"name": strategy["name"], "score": round(score, 4),
                              "requires": strategy.get("requires", ())})
