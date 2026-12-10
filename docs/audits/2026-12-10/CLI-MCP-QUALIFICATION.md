@@ -68,3 +68,36 @@ unknown operations. No generic shell or blanket agent permission is granted.
 Remaining work: host receipts, complete per-script review, verified image
 provenance and rollback, process timeout qualification, approved MCP server
 and transport selection, independent adversarial and runtime acceptance.
+
+
+## Phase 2 inventory and source retirement — 10 December 2026
+
+The [baseline script register](cli-script-qualification-register.csv) accounts
+for 138 paths with their dated blob hashes and proposed review gates. The
+[canonical delta](cli-script-source-delta.csv) identifies eight additions and
+11 modifications between the 7 December baseline and 26990d0. Expected
+canonical script count: 146, subject to full current-tree verification.
+
+Remove the following obsolete executable entrypoints from the candidate tree
+at the Owner's direction:
+
+- scripts/ENABLE_PUBLIC_TRACE.cmd and scripts/enable-public-trace.ps1:
+  superseded activation path aimed at retired PRIME image/service names;
+  not part of the current authenticated ORQEVIA operating path.
+- scripts/RUN_GOVERNED_DEMO.cmd and scripts/run-governed-demo.ps1:
+  superseded demo which could generate a local token, start services and
+  depend on legacy public trace acceptance. Retain the current disposable
+  public execution lab and independent routing regression tests.
+
+These are source retirements, not host deletions. Original bytes are recoverable
+from Git history at the baseline revision. Existing deployment and trace
+configuration, runtime code, historical evidence, models, backups, and
+credentials remain unchanged. Update affected tests to prevent reintroduction
+of the retired entrypoints. No claim of successful test execution or host
+retirement is made until actual receipts exist.
+
+Remaining expected candidate script count: 142, based on the observed delta
+and four removals. Do not infer unnecessary status from filenames, old names,
+or low reference counts; inspect dependencies and host use before further
+removal. Never prune Docker, delete private data, or revoke credentials based
+only on this inventory.
