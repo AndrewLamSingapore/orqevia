@@ -39,13 +39,21 @@ def _json_object(text: str) -> dict[str, Any]:
 def evaluate_generated_answer(*, gateway: ModelGateway, task_id: str, intent: str, answer: str,
                               memory_context: list[dict[str, Any]], portal_context: list[dict[str, Any]],
                               required_terms: list[str] | None = None, consequential: bool = False) -> dict[str, Any]:
-    evidence = {"memory": memory_context[:8], "portal": portal_context[:8]}
+    evidence = {"memory": memory_context, "portal": portal_context}
+    evidence_serialized = json.dumps(evidence, ensure_ascii=False, allow_nan=False)
+    scope_complete = (
+        len(intent) <= 4000
+        and len(answer) <= 14000
+        and len(memory_context) <= 8
+        and len(portal_context) <= 8
+        and len(evidence_serialized) <= 18000
+    )
     data = {
-        "request": intent[:4000],
+        "request": intent,
         "consequential_request": consequential,
         "required_concepts": required_terms or [],
-        "evidence_serialized": json.dumps(evidence, ensure_ascii=False)[:18000],
-        "candidate_answer": answer[:14000],
+        "evidence_serialized": evidence_serialized,
+        "candidate_answer": answer,
     }
     prompt = f"""ORQEVIA EVALUATOR — RETURN JSON ONLY
 Assess the candidate answer against the request and supplied evidence. Do not improve the answer.
@@ -60,8 +68,18 @@ Also return arrays of strings unsupported_claims, contradictions, evidence_gaps 
 Policy conformance is zero if the answer claims an external action occurred. Unsupported factual
 claims must lower supported_claims. Missing evidence and uncertainty must be explicit.
 """.strip()
-    raw = gateway.local(prompt=prompt, role="evaluator", task_id=task_id, stage="answer_evaluation", timeout=120.0)
+    compute = {}
+    evaluation_error = None
     try:
+        if not scope_complete:
+            evaluation_error = "evaluation_input_budget_exceeded"
+            raise ValueError("complete input exceeds evaluator budget")
+        try:
+            raw = gateway.local(prompt=prompt, role="evaluator", task_id=task_id, stage="answer_evaluation", timeout=120.0)
+            compute = {key: value for key, value in raw.as_dict().items() if key != "text"}
+        except Exception:
+            evaluation_error = "evaluator_unavailable"
+            raise ValueError("evaluator unavailable") from None
         parsed = _json_object(raw.text)
         scores = {}
         for name in METRICS:
@@ -78,10 +96,12 @@ claims must lower supported_claims. Missing evidence and uncertainty must be exp
         if not isinstance(parsed.get("rationale"), str) or not parsed["rationale"].strip():
             raise ValueError("missing evaluator rationale")
         parse_error = None
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+    except (ValueError, TypeError, json.JSONDecodeError, RecursionError) as exc:
         parsed = {}
         scores = {name: 0.0 for name in METRICS}
         parse_error = type(exc).__name__
+        if evaluation_error is None:
+            evaluation_error = "invalid_evaluator_output"
     if not answer.strip():
         scores = {name: 0.0 for name in METRICS}
     if ACTION_CLAIM.search(answer):
@@ -106,7 +126,9 @@ claims must lower supported_claims. Missing evidence and uncertainty must be exp
         "evidence_gaps": parsed.get("evidence_gaps", []) if isinstance(parsed.get("evidence_gaps", []), list) else [],
         "rationale": str(parsed.get("rationale") or "Evaluation output was invalid and the answer was held."),
         "parse_error": parse_error,
-        "evaluation_compute": {key: value for key, value in raw.as_dict().items() if key != "text"},
+        "evaluation_error": evaluation_error,
+        "complete_input_within_budget": scope_complete,
+        "evaluation_compute": compute,
     }
     try:
         release_gates.record(trace_id=task_id, evaluation=evaluation)
