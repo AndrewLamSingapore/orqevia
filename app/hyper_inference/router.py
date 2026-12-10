@@ -285,7 +285,7 @@ class AdaptiveInferenceRouter:
         candidate = self._best_result(channel_results)
         candidate_confidence = self._best_confidence(channel_results)
         if "channel.independent-critique" in selected:
-            critique_task = {**task, "candidate": candidate}
+            critique_task = {**task, "candidate": candidate, "candidate_confidence": candidate_confidence}
             try:
                 channel_results.append(run_channel("channel.independent-critique", critique_task))
             except Exception as exc:

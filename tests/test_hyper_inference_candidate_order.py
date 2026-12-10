@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 
-from app.hyper_inference.channels import ChannelResult
+from app.hyper_inference.channels import ChannelResult, run_channel
 from app.hyper_inference.router import AdaptiveInferenceRouter
 
 
@@ -16,6 +16,7 @@ def test_critique_and_verifier_review_the_same_candidate():
             return ChannelResult(channel_id, True, candidate, 0.6)
         if channel_id == "channel.independent-critique":
             assert task["candidate"] == candidate
+            assert task["candidate_confidence"] == 0.6
             return ChannelResult(channel_id, True, {"objections": []}, 1.0)
         if channel_id == "channel.verifier-guided":
             assert task["candidate"] == candidate
@@ -53,3 +54,20 @@ def test_planning_and_review_only_results_cannot_become_answers():
     ]
     assert AdaptiveInferenceRouter._best_result(rows) == {}
     assert AdaptiveInferenceRouter._best_confidence(rows) == 0.0
+
+
+def test_structured_hypothesis_is_reviewed_as_a_proposition():
+    result = run_channel(
+        "channel.independent-critique",
+        {"candidate": {"best_explanation": {"proposition": "test hypothesis"}}, "candidate_confidence": 0.6},
+    )
+    assert result.result["rule_based_only"] is True
+    assert result.contradictions == ()
+
+
+def test_critique_does_not_ignore_candidate_score():
+    result = run_channel(
+        "channel.independent-critique",
+        {"candidate": {"proposition": "test hypothesis"}, "candidate_confidence": 1.0},
+    )
+    assert "candidate confidence is implausibly certain" in result.contradictions

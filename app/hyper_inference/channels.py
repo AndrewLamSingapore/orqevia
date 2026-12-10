@@ -334,12 +334,17 @@ def _multi_agent_debate(task: dict[str, Any]) -> ChannelResult:
 def _independent_critique(task: dict[str, Any]) -> ChannelResult:
     candidate = task.get("candidate") or {}
     objections: list[str] = []
-    if not candidate.get("proposition"):
+    explanation = candidate.get("best_explanation")
+    has_proposition = bool(candidate.get("proposition") or candidate.get("conclusion"))
+    if isinstance(explanation, dict):
+        has_proposition = has_proposition or bool(explanation.get("proposition"))
+    if not has_proposition:
         objections.append("candidate lacks a proposition")
-    if candidate.get("confidence", 0.0) > 0.99:
+    if task.get("candidate_confidence", candidate.get("confidence", 0.0)) > 0.99:
         objections.append("candidate confidence is implausibly certain")
     confidence = max(0.0, 1.0 - 0.2 * len(objections))
-    return ChannelResult("channel.independent-critique", True, {"objections": objections},
+    return ChannelResult("channel.independent-critique", True,
+                         {"objections": objections, "rule_based_only": True},
                          confidence, contradictions=tuple(objections), trace=("critique",))
 
 
