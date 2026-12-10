@@ -9,6 +9,8 @@ invoked from this module.
 from __future__ import annotations
 
 import hashlib
+import math
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -47,6 +49,8 @@ class ExecutionReceipt:
     started_at_utc: str
     prompt_sha256: str
     note: str = ""
+    evidence_kind: str = "synthetic_proxy"
+    external_execution_verified: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -64,9 +68,11 @@ class ModelProxyRegistry:
     """Model routing with fallback, quotas, cost accounting and receipts."""
 
     def __init__(self, providers: list[ProviderSpec] | None = None) -> None:
-        self.providers = {p.provider_id: p for p in (providers or _default_providers())}
+        self.providers = {p.provider_id: p for p in (_default_providers() if providers is None else providers)}
         self._quota: dict[str, int] = {}
+        self._used: dict[str, int] = {}
         self._spend: dict[str, float] = {}
+        self._lock = threading.RLock()
 
     def register(self, spec: ProviderSpec) -> None:
         if spec.provider_id in self.providers:
@@ -74,9 +80,10 @@ class ModelProxyRegistry:
         self.providers[spec.provider_id] = spec
 
     def set_quota(self, agent_id: str, tokens: int) -> None:
-        if tokens < 0:
-            raise ProxyError("quota must be non-negative")
-        self._quota[agent_id] = tokens
+        if type(tokens) is not int or tokens < 0:
+            raise ProxyError("quota must be a non-negative integer")
+        with self._lock:
+            self._quota[agent_id] = tokens
 
     def _matches(self, model: dict[str, Any], required: set[str]) -> bool:
         return required <= set(model.get("capabilities", ()))
@@ -84,6 +91,8 @@ class ModelProxyRegistry:
     def route(self, *, required_capabilities: set[str], agent_permissions: set[str],
               preferred_provider: str | None = None) -> dict[str, Any]:
         """Select an authorized, capable, healthy model route."""
+        if not required_capabilities:
+            raise ProxyError("model route requires explicit capabilities")
         order = sorted(self.providers, key=lambda pid: (pid != preferred_provider, pid))
         for provider_id in order:
             provider = self.providers[provider_id]
@@ -99,6 +108,8 @@ class ModelProxyRegistry:
 
     def fallback(self, route: dict[str, Any], *, required_capabilities: set[str],
                  agent_permissions: set[str]) -> dict[str, Any]:
+        if not required_capabilities:
+            raise ProxyError("model fallback requires explicit capabilities")
         blocked = route["provider_id"]
         for provider_id in sorted(self.providers):
             if provider_id == blocked:
@@ -118,21 +129,39 @@ class ModelProxyRegistry:
             raise ProxyError("agent_id is required")
         if not prompt:
             raise ProxyError("prompt is required")
-        model = route["model"]
+        provider = self.providers.get(route.get("provider_id"))
+        model = provider.models.get(route.get("model_id")) if provider and provider.health else None
+        if model is None or route.get("model") != model:
+            raise ProxyError("stale, unknown or altered model route")
         required = set(model.get("permissions", ()))
         if not required <= set(agent_permissions):
             raise ProxyError("agent is not authorized for the selected model")
-        used = self._quota.get(agent_id, 0) + tokens
-        if used > self._quota.get(agent_id, float("inf")):
-            raise ProxyError("usage quota exceeded")
+        if type(tokens) is not int or not 1 <= tokens <= 1000000:
+            raise ProxyError("tokens must be a positive bounded integer")
+        if type(timeout_ms) is not int or not 0 <= timeout_ms <= 120000:
+            raise ProxyError("invalid timeout budget")
+        if type(max_retries) is not int or not 0 <= max_retries <= 5:
+            raise ProxyError("invalid retry budget")
+        rate = model.get("cost_per_token", 0.0)
+        if type(rate) not in (int, float) or not math.isfinite(rate) or rate < 0:
+            raise ProxyError("invalid simulated token rate")
         started = _now()
         status = "completed"
         retries = 0
         if timeout_ms <= 0:
             status = "timed_out"
-        cost = round(float(model.get("cost_per_token", 0.0)) * tokens, 6)
-        self._quota[agent_id] = used
-        self._spend[agent_id] = round(self._spend.get(agent_id, 0.0) + cost, 6)
+        cost = round(rate * tokens, 6)
+        if not math.isfinite(cost):
+            raise ProxyError("nonfinite simulated cost")
+        with self._lock:
+            used = self._used.get(agent_id, 0) + tokens
+            if used > self._quota.get(agent_id, float("inf")):
+                raise ProxyError("usage quota exceeded")
+            spend = self._spend.get(agent_id, 0.0) + cost
+            if not math.isfinite(spend):
+                raise ProxyError("nonfinite cumulative simulated cost")
+            self._used[agent_id] = used
+            self._spend[agent_id] = round(spend, 6)
         receipt = ExecutionReceipt(
             receipt_id=str(uuid.uuid4()),
             provider_id=route["provider_id"],
@@ -147,7 +176,8 @@ class ModelProxyRegistry:
         return receipt
 
     def usage(self, agent_id: str) -> dict[str, Any]:
-        return {"tokens": self._quota.get(agent_id, 0), "spend": self._spend.get(agent_id, 0.0)}
+        with self._lock:
+            return {"tokens": self._used.get(agent_id, 0), "spend": self._spend.get(agent_id, 0.0)}
 
 
 class ToolProxyRegistry:
@@ -163,6 +193,8 @@ class ToolProxyRegistry:
         self.tools[spec.tool_id] = spec
 
     def discover(self, *, capabilities: set[str], agent_permissions: set[str]) -> list[str]:
+        if not capabilities:
+            return []
         matches = []
         for tool in self.tools.values():
             if tool.health and capabilities <= set(tool.capabilities) and set(tool.permissions) <= agent_permissions:
@@ -185,6 +217,8 @@ class ToolProxyRegistry:
         started = _now()
         status = "completed" if tool.timeout_ms > 0 else "timed_out"
         cost = tool.cost
+        if type(cost) not in (int, float) or not math.isfinite(cost) or cost < 0:
+            raise ProxyError("invalid simulated tool cost")
         self._spend[agent_id] = round(self._spend.get(agent_id, 0.0) + cost, 6)
         return ExecutionReceipt(
             receipt_id=str(uuid.uuid4()),
