@@ -129,5 +129,44 @@ def retrieve_candidate(store, context, record_id):
     return record
 
 
+def evaluate_retained_candidate(store, context, record_id):
+    """Use the retrieved, revalidated policy on a third fixed synthetic cycle."""
+    record = retrieve_candidate(store, context, record_id)
+    candidate = record["value"]
+    # New synthetic series, distinct from both prior sets. Family labels are given.
+    followup = (
+        ("constant", (2800,)*10),
+        ("linear", (2800, 2820, 2840, 2860, 2880, 2900, 2920, 2940, 2960, 2980)),
+        ("reversal", (2800, 2820, 2840, 2860, 2880, 2900, 2880, 2860, 2840, 2820)),
+        ("oscillation", (2800, 2840, 2800, 2840, 2800, 2840, 2800, 2840, 2800, 2840)),
+    )
+    families = {}
+    for name, values in followup:
+        lesson = candidate["lessons"][name]
+        evidence = compare_series(values)
+        if evidence["dataset_sha256"] in (lesson["training_family_sha256"],
+                                          candidate["evaluation"][name]["dataset_sha256"]):
+            raise ValueError("evaluation overlap")
+        cases = evidence["cases"]
+        families[name] = {
+            "dataset_sha256": evidence["dataset_sha256"],
+            "count": len(cases), "selected": lesson["selected"], "cases": cases,
+            "prior_error": sum(abs(c["trend"]-c["actual"]) for c in cases),
+            "learned_error": sum(abs(c[lesson["selected"]]-c["actual"]) for c in cases),
+            "persistence_error": sum(abs(c["persistence"]-c["actual"]) for c in cases),
+        }
+    totals = {k: sum(f[k] for f in families.values())
+              for k in ("count", "prior_error", "learned_error", "persistence_error")}
+    result = {"schema": SCHEMA, "scope": "synthetic_followup_only",
+              "parent_receipt_sha256": candidate["receipt_sha256"],
+              "policy_sha256": candidate["policy_sha256"],
+              "families": families, "totals": totals,
+              "improved_over_trend": totals["learned_error"] < totals["prior_error"],
+              "improved_over_persistence": totals["learned_error"] < totals["persistence_error"],
+              "action_authorized": False, "publication_authorized": False}
+    result["receipt_sha256"] = fingerprint(result)
+    return result
+
+
 if __name__ == "__main__":
     print(json.dumps(_expected(), sort_keys=True, indent=2, allow_nan=False))
