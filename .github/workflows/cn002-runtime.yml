@@ -1,0 +1,133 @@
+name: CN-002 sovereign reference runtime
+on:
+  pull_request:
+    paths:
+      - 'qualification/cn002/**'
+      - '.github/workflows/cn002-runtime.yml'
+      - 'scripts/cn001_maxwell_reference.py'
+      - 'qualification/cn001/**'
+      - 'app/evidence_product.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/maxwell-operations-toolkit
+          ref: 37363050ad74db0e2b6929efc45291bfb04bb084
+          path: .cn002-maxwell
+          persist-credentials: false
+      - name: Acquire and inventory candidate artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          test "$(git -C .cn002-maxwell rev-parse HEAD)" = 37363050ad74db0e2b6929efc45291bfb04bb084
+          git rev-parse HEAD > evidence/orqevia-revision.txt
+          git -C .cn002-maxwell rev-parse HEAD > evidence/maxwell-revision.txt
+          mkdir -p context/{app,scripts,maxwell_toolkit,config,qualification}
+          cp app/evidence_product.py context/app/
+          cp scripts/cn001_maxwell_reference.py context/scripts/
+          cp .cn002-maxwell/maxwell_toolkit/{__init__,estimator}.py context/maxwell_toolkit/
+          cp .cn002-maxwell/config/demo_policy.json context/config/
+          cp qualification/cn001/test_reference.py context/qualification/
+          cp qualification/cn002/Dockerfile context/
+          (cd context && find . -type f -print0 | sort -z | xargs -0 sha256sum) > evidence/source-sha256.txt
+          docker pull python:3.12-slim
+          docker image inspect python:3.12-slim --format '{{index .RepoDigests 0}}' > evidence/base-digest.txt
+          grep -Eq '@sha256:[a-f0-9]{64}$' evidence/base-digest.txt
+          test "$(docker image inspect python:3.12-slim --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+          docker image inspect python:3.12-slim --format '{{.Id}} {{.Architecture}}' > evidence/base-image.txt
+      - name: Build minimal image without package installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --network none --pull=false --build-arg BASE_IMAGE="$(cat evidence/base-digest.txt)" -t cn002:reference context
+          docker image inspect cn002:reference --format '{{.Id}} {{.Architecture}}' > evidence/candidate-image.txt
+          test "$(docker image inspect cn002:reference --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+          docker save cn002:reference -o /tmp/cn002-image.tar
+          sha256sum /tmp/cn002-image.tar > evidence/archive-sha256.txt
+          docker image rm cn002:reference
+          docker load -i /tmp/cn002-image.tar
+          test "$(docker image inspect cn002:reference --format '{{.Id}} {{.Architecture}}')" = "$(cat evidence/candidate-image.txt)"
+      - name: Verify kernel restrictions and synthetic workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(--network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --pids-limit 64 --memory 256m --cpus 1)
+          docker run --rm -i "${flags[@]}" --entrypoint python cn002:reference - <<'PY' | tee evidence/runtime.txt
+          import os, socket, tempfile, errno
+          assert os.getuid() == os.getgid() == 10001
+          with open('/proc/self/status') as f:
+              status = dict(line.rstrip().split(':', 1) for line in f if ':' in line)
+          for key in ('CapEff', 'CapBnd', 'CapPrm', 'CapAmb'):
+              assert int(status[key].strip(), 16) == 0
+          assert status['NoNewPrivs'].strip() == '1'
+          assert {name for _, name in socket.if_nameindex()} == {'lo'}
+          for family, address in ((socket.AF_INET, ('192.0.2.1', 443)), (socket.AF_INET6, ('2001:db8::1', 443, 0, 0))):
+              try:
+                  with socket.socket(family, socket.SOCK_STREAM) as s:
+                      s.settimeout(2)
+                      s.connect(address)
+              except OSError:
+                  pass
+              else:
+                  raise AssertionError('unexpected external connection')
+          try:
+              with open('/opt/reference/write-probe', 'w') as f:
+                  f.write('invalid')
+          except OSError as exc:
+              assert exc.errno in (errno.EROFS, errno.EACCES)
+          else:
+              raise AssertionError('source writable')
+          with tempfile.TemporaryDirectory() as root:
+              assert root.startswith('/tmp/')
+          assert not os.path.exists('/var/run/docker.sock')
+          print('PASS: non-root, no capabilities, no-new-privileges, loopback only, no external IPv4/IPv6 connection, source not writable, disposable tmp')
+          PY
+          docker run --rm "${flags[@]}" --entrypoint python cn002:reference -m unittest discover -s qualification -v 2>&1 | tee evidence/tests.txt
+          printf '%s' '{"operation":"unstuff","container_size":"40ft","cartons":800,"skus":20,"crew_size":4,"special_handling":true}' > /tmp/cn002-fixture.json
+          for i in 1 2; do
+            docker run --rm -i "${flags[@]}" cn002:reference < /tmp/cn002-fixture.json > "evidence/receipt-$i.json"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          a,b = [json.loads(Path(f'evidence/receipt-{i}.json').read_text()) for i in (1,2)]
+          assert a['result'] == b['result']
+          assert a['receipt']['envelope']['action_id'] != b['receipt']['envelope']['action_id']
+          for r in (a,b):
+              assert r['checks']['receipt']['verdict'] == 'VALID'
+              assert r['checks']['tampered']['verdict'] == 'INVALID'
+              assert r['receipt']['signature'] is None
+          PY
+          set +e
+          printf '%s' '{"operation":"shell"}' | docker run --rm -i "${flags[@]}" cn002:reference > evidence/rejected.json
+          code=$?
+          set -e
+          test "$code" = 2
+      - name: Preserve scoped synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cn002-runtime-evidence-${{ matrix.arch }}
+          path: evidence/
+          retention-days: 14
+      - name: Clean up disposable artifact
+        if: always()
+        run: rm -f /tmp/cn002-image.tar /tmp/cn002-fixture.json
