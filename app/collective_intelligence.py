@@ -1108,9 +1108,10 @@ class CollectiveStore:
             if not any(
                 e["data"].get("attested")
                 and e["data"]["kind"] == "VERIFICATION"
-                and e["creator"] != item["creator"]
+                and e["creator"] not in {item["creator"], target["creator"]}
                 and e["data"].get("subject_id") in {item["id"], target["id"]}
                 and e["data"]["content"].get("target_id") == target["id"]
+                and type(e["data"]["content"].get("target_version")) is int
                 and e["data"]["content"].get("target_version") == target["version"]
                 and e["data"]["content"].get("challenge_outcome") == outcome
                 and (not target["data"].get("environment") or e["data"]["environment"] == target["data"]["environment"])
