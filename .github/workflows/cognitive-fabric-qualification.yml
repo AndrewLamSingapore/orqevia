@@ -5,6 +5,11 @@ on:
     paths:
       - 'scripts/cognitive_fabric_lab.py'
       - 'scripts/qualify_cognitive_advisory.py'
+      - 'scripts/qualify_local_neural_benchmark.py'
+      - 'tests/test_local_neural_benchmark.py'
+      - 'app/model_gateway.py'
+      - 'app/local_inference_policy.py'
+      - 'app/compute_profile.py'
       - 'tests/test_cognitive_advisory.py'
       - 'app/metacognition.py'
       - 'scripts/qualify_maxwell_cognitive_adapter.py'
@@ -36,6 +41,8 @@ jobs:
         run: |
           python -B -m unittest discover -s tests -p test_cognitive_fabric_lab.py -v
           python -B -m unittest discover -s tests -p test_cognitive_advisory.py -v
+          python -B -m unittest discover -s tests -p test_local_neural_benchmark.py -v
+          python -B -m scripts.qualify_local_neural_benchmark --seed 17 --count 4
           python -B -m unittest discover -s tests -p test_public_execution_lab.py -v
       - name: Pinned Python domain parity and negative control
         run: |
