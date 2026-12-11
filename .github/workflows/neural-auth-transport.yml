@@ -1,0 +1,22 @@
+name: Authenticated neural transport research
+on:
+  pull_request:
+    paths:
+      - 'scripts/neural_auth_transport.py'
+      - '.github/workflows/neural-auth-transport.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/neural_auth_transport.py'
+      - '.github/workflows/neural-auth-transport.yml'
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: python3 -I -B scripts/neural_auth_transport.py
