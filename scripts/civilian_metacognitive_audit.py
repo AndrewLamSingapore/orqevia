@@ -23,10 +23,10 @@ SHIFT = (
 
 def arithmetic(values):
     """Separate integer implementation, sharing only source-visible fixture inputs."""
-    return [
-        (abs(values[i] - values[i - 1]), abs(values[i] - 2 * values[i - 1] + values[i - 2]))
-        for i in range(6, len(values))
-    ]
+    errors = []
+    for i in range(6, len(values)):
+        errors.append((abs(values[i] - values[i - 1]), abs(values[i] - 2 * values[i - 1] + values[i - 2])))
+    return errors
 
 
 def _policy():
@@ -83,17 +83,11 @@ def audit_learning(raw):
     families, shifted = _evaluate(SHIFT, policy)
     regressions = sorted(name for name, row in families.items() if row["learned_error"] > row["persistence_error"])
     claim = "learned policy improves on persistence across evaluated conditions"
+    prior_improved = previous["learned_error"] < previous["persistence_error"]
+    shift_improved = shifted["learned_error"] < shifted["persistence_error"]
     evidence = (
-        Evidence(
-            "prior-evaluation",
-            claim,
-            previous["learned_error"] < previous["persistence_error"],
-            "deterministic_tool",
-            1,
-        ),
-        Evidence(
-            "shift-evaluation", claim, shifted["learned_error"] < shifted["persistence_error"], "deterministic_tool", 2
-        ),
+        Evidence("prior-evaluation", claim, prior_improved, "deterministic_tool", 1),
+        Evidence("shift-evaluation", claim, shift_improved, "deterministic_tool", 2),
     )
     belief = assess(claim, evidence)
     alternatives = compete_hypotheses(
