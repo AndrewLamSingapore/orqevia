@@ -117,3 +117,45 @@ def collect(github_token, vercel_token, *, owner, team, inventory):
                         "no public alias, artifact digest, billing or health verification",
                         "unmapped targets require independent qualification"],
     }
+
+
+def main(argv=None):
+    """Explicit operator invocation. Credentials come only from process environment."""
+    import argparse
+    import json
+    import os
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--owner", required=True)
+    parser.add_argument("--team", required=True)
+    parser.add_argument("--inventory", required=True, type=Path,
+                        help="JSON object mapping full repository names to project IDs or null")
+    args = parser.parse_args(argv)
+    try:
+        with args.inventory.open("rb") as handle:
+            raw = handle.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("inventory file exceeds bound")
+        def unique_pairs(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError("duplicate inventory key")
+                value[key] = item
+            return value
+        inventory = json.loads(raw, object_pairs_hook=unique_pairs)
+        github_token = os.environ.get("ORQEVIA_ESTATE_GITHUB_READ_TOKEN")
+        vercel_token = os.environ.get("ORQEVIA_ESTATE_VERCEL_READ_TOKEN")
+        if not github_token or not vercel_token:
+            raise ValueError("read credentials unavailable")
+        report = collect(github_token, vercel_token, owner=args.owner,
+                         team=args.team, inventory=inventory)
+    except (ValueError, OSError, EvidenceUnavailable):
+        parser.exit(2, "Estate observation unavailable: check inventory and read-only credentials.\n")
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["collection_status"] == "OBSERVED" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
