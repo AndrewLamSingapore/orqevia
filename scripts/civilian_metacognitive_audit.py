@@ -1,6 +1,13 @@
 """Offline GENESIS metacognitive audit; no deployment or publication authority."""
 
-from app.metacognition import Evidence, Hypothesis, assess, brier_score, compete_hypotheses, expected_calibration_error
+from app.metacognition import (
+    Evidence,
+    Hypothesis,
+    assess,
+    brier_score,
+    compete_hypotheses,
+    expected_calibration_error,
+)
 from scripts.civilian_institutional_learning import EVALUATION, learning_report
 from scripts.civilian_predictive_benchmark import FIXTURES, fingerprint
 
@@ -77,14 +84,23 @@ def audit_learning(raw):
     regressions = sorted(name for name, row in families.items() if row["learned_error"] > row["persistence_error"])
     claim = "learned policy improves on persistence across evaluated conditions"
     evidence = (
-        Evidence("prior-evaluation", claim, previous["learned_error"] < previous["persistence_error"], "deterministic_tool", 1),
-        Evidence("shift-evaluation", claim, shifted["learned_error"] < shifted["persistence_error"], "deterministic_tool", 2),
+        Evidence(
+            "prior-evaluation", claim, previous["learned_error"] < previous["persistence_error"], "deterministic_tool", 1
+        ),
+        Evidence(
+            "shift-evaluation", claim, shifted["learned_error"] < shifted["persistence_error"], "deterministic_tool", 2
+        ),
     )
     belief = assess(claim, evidence)
     alternatives = compete_hypotheses(
         (
-            Hypothesis("improvement", claim, 0.5, tuple(e.evidence_id for e in evidence if e.supports),
-                       tuple(e.evidence_id for e in evidence if not e.supports)),
+            Hypothesis(
+                "improvement",
+                claim,
+                0.5,
+                tuple(e.evidence_id for e in evidence if e.supports),
+                tuple(e.evidence_id for e in evidence if not e.supports),
+            ),
             Hypothesis("shift", "policy may regress under distribution shift", 0.5),
         ),
         evidence,
@@ -107,9 +123,7 @@ def audit_learning(raw):
         "belief_state": belief.state.value,
         "supporting_evidence": list(belief.evidence_ids),
         "counterevidence": list(belief.counterevidence_ids),
-        "hypotheses": [
-            {"id": item.hypothesis_id, "score": item.score, "status": item.status} for item in alternatives
-        ],
+        "hypotheses": [{"id": item.hypothesis_id, "score": item.score, "status": item.status} for item in alternatives],
         "calibration": {
             "count": len(predictions),
             "brier": brier_score(predictions),
