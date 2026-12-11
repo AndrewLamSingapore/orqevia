@@ -25,13 +25,13 @@ def collect(github_token, vercel_token, *, owner, team, inventory):
     Each observation retains its source timestamp. Missing coverage never passes.
     """
     if (
-        not isinstance(owner, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", owner)
-        or not isinstance(inventory, dict) or not 0 < len(inventory) <= _MAX_REPOSITORIES
-        or any(not isinstance(k, str) or not _REPO.fullmatch(k)
-               or k.split("/")[0] != owner for k in inventory)
+        not isinstance(owner, str)
+        or not re.fullmatch(r"[A-Za-z0-9_.-]+", owner)
+        or not isinstance(inventory, dict)
+        or not 0 < len(inventory) <= _MAX_REPOSITORIES
+        or any(not isinstance(k, str) or not _REPO.fullmatch(k) or k.split("/")[0] != owner for k in inventory)
         or len({k.casefold() for k in inventory}) != len(inventory)
-        or any(v is not None and (not isinstance(v, str) or not _PROJECT.fullmatch(v))
-               for v in inventory.values())
+        or any(v is not None and (not isinstance(v, str) or not _PROJECT.fullmatch(v)) for v in inventory.values())
     ):
         raise ValueError("invalid estate inventory")
     targets = [v for v in inventory.values() if v is not None]
@@ -58,11 +58,17 @@ def collect(github_token, vercel_token, *, owner, team, inventory):
     rows = []
     for repo, project in sorted(inventory.items()):
         row = {
-            "repository": repo, "project": project, "source_sha": None,
-            "source_observed_at": None, "required_checks_observed": None,
-            "deployment": None, "deployed_source_sha": None,
-            "deployment_observed_at": None, "alignment": "UNAVAILABLE",
-            "runtime_status": "UNVERIFIED", "reasons": [],
+            "repository": repo,
+            "project": project,
+            "source_sha": None,
+            "source_observed_at": None,
+            "required_checks_observed": None,
+            "deployment": None,
+            "deployed_source_sha": None,
+            "deployment_observed_at": None,
+            "alignment": "UNAVAILABLE",
+            "runtime_status": "UNVERIFIED",
+            "reasons": [],
         }
         if visible_repos is None or repo not in visible_repos:
             row["reasons"].append("repository_not_observed")
@@ -73,14 +79,19 @@ def collect(github_token, vercel_token, *, owner, team, inventory):
             row["branch"] = branch
             try:
                 source = github.observe_branch(github_token, repo, branch)
-                if (source.get("repository") != repo or source.get("branch") != branch
+                if (
+                    source.get("repository") != repo
+                    or source.get("branch") != branch
                     or not isinstance(source.get("source_sha"), str)
                     or not _SHA.fullmatch(source["source_sha"])
-                    or "branch_or_policy_changed_during_read" in source.get("reasons", [])):
+                    or "branch_or_policy_changed_during_read" in source.get("reasons", [])
+                ):
                     raise EvidenceUnavailable("source identity or stability unverified")
-                row.update(source_sha=source["source_sha"],
-                           source_observed_at=source["observed_at"],
-                           required_checks_observed=source["required_checks_observed"] is True)
+                row.update(
+                    source_sha=source["source_sha"],
+                    source_observed_at=source["observed_at"],
+                    required_checks_observed=source["required_checks_observed"] is True,
+                )
                 if not row["required_checks_observed"]:
                     row["reasons"].append("required_checks_unverified")
             except EvidenceUnavailable:
@@ -92,30 +103,42 @@ def collect(github_token, vercel_token, *, owner, team, inventory):
         else:
             try:
                 deployed = vercel.observe_production(vercel_token, team, project, repo)
-                if (deployed.get("repository") != repo or deployed.get("project") != project
+                if (
+                    deployed.get("repository") != repo
+                    or deployed.get("project") != project
                     or not isinstance(deployed.get("source_sha"), str)
-                    or not _SHA.fullmatch(deployed["source_sha"])):
+                    or not _SHA.fullmatch(deployed["source_sha"])
+                ):
                     raise EvidenceUnavailable("deployment identity unverified")
-                row.update(deployment=deployed["deployment"],
-                           deployed_source_sha=deployed["source_sha"],
-                           deployment_observed_at=deployed["observed_at"])
+                row.update(
+                    deployment=deployed["deployment"],
+                    deployed_source_sha=deployed["source_sha"],
+                    deployment_observed_at=deployed["observed_at"],
+                )
                 if row["source_sha"] is not None:
-                    row["alignment"] = ("MATCHED" if row["source_sha"] == row["deployed_source_sha"]
-                                        else "DIFFERENT_REVISIONS")
+                    row["alignment"] = (
+                        "MATCHED" if row["source_sha"] == row["deployed_source_sha"] else "DIFFERENT_REVISIONS"
+                    )
             except EvidenceUnavailable:
                 row["reasons"].append("production_pointer_evidence_unavailable")
         rows.append(row)
     return {
         "schema": "orqevia.estate-cloud-observation.v1",
-        "started_at": started, "completed_at": _stamp(),
+        "started_at": started,
+        "completed_at": _stamp(),
         "collection_status": "PARTIAL" if reasons or any(r["reasons"] for r in rows) else "OBSERVED",
         "inventory_match": None if visible_repos is None or visible_projects is None else not reasons,
-        "coverage_certified": False, "runtime_verified": False,
-        "publication_authorized": False, "execution_authorized": False,
-        "reasons": reasons, "repositories": rows,
-        "limitations": ["sequential observations, not an atomic estate snapshot",
-                        "no public alias, artifact digest, billing or health verification",
-                        "unmapped targets require independent qualification"],
+        "coverage_certified": False,
+        "runtime_verified": False,
+        "publication_authorized": False,
+        "execution_authorized": False,
+        "reasons": reasons,
+        "repositories": rows,
+        "limitations": [
+            "sequential observations, not an atomic estate snapshot",
+            "no public alias, artifact digest, billing or health verification",
+            "unmapped targets require independent qualification",
+        ],
     }
 
 
@@ -129,14 +152,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--owner", required=True)
     parser.add_argument("--team", required=True)
-    parser.add_argument("--inventory", required=True, type=Path,
-                        help="JSON object mapping full repository names to project IDs or null")
+    parser.add_argument(
+        "--inventory", required=True, type=Path, help="JSON object mapping full repository names to project IDs or null"
+    )
     args = parser.parse_args(argv)
     try:
         with args.inventory.open("rb") as handle:
             raw = handle.read(65537)
         if len(raw) > 65536:
             raise ValueError("inventory file exceeds bound")
+
         def unique_pairs(pairs):
             value = {}
             for key, item in pairs:
@@ -144,13 +169,13 @@ def main(argv=None):
                     raise ValueError("duplicate inventory key")
                 value[key] = item
             return value
+
         inventory = json.loads(raw, object_pairs_hook=unique_pairs)
         github_token = os.environ.get("ORQEVIA_ESTATE_GITHUB_READ_TOKEN")
         vercel_token = os.environ.get("ORQEVIA_ESTATE_VERCEL_READ_TOKEN")
         if not github_token or not vercel_token:
             raise ValueError("read credentials unavailable")
-        report = collect(github_token, vercel_token, owner=args.owner,
-                         team=args.team, inventory=inventory)
+        report = collect(github_token, vercel_token, owner=args.owner, team=args.team, inventory=inventory)
     except (ValueError, OSError, EvidenceUnavailable):
         parser.exit(2, "Estate observation unavailable: check inventory and read-only credentials.\n")
     print(json.dumps(report, indent=2, sort_keys=True))
