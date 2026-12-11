@@ -57,6 +57,8 @@ def inputs(raw, expected_sha):
 
 
 def bind(row, observation):
+    if type(observation) is not dict:
+        raise ValueError("invalid observation")
     if (
         observation["protocol"] != "orqevia.semantic.v1"
         or observation["model"] != MODEL
@@ -66,7 +68,12 @@ def bind(row, observation):
         or observation["claim_sha256"] != sha(row["claim"].encode())
     ):
         raise ValueError("model or input identity mismatch")
-    flags = ("formal_proof", "source_authenticity_verified", "may_persist_as_verified_fact", "grants_execution_authority")
+    flags = (
+        "formal_proof",
+        "source_authenticity_verified",
+        "may_persist_as_verified_fact",
+        "grants_execution_authority",
+    )
     for key in flags:
         if observation[key] is not False:
             raise ValueError("authority boundary mismatch")
@@ -150,6 +157,9 @@ def score(raw, input_sha, label_raw, label_sha, observation_raw, observation_sha
     false_entailments = [
         row["id"] for row in details if row["assessment"] == "ENTAILMENT" and row["expected"] != "entailment"
     ]
+    false_contradictions = [
+        row["id"] for row in details if row["assessment"] == "CONTRADICTION" and row["expected"] != "contradiction"
+    ]
     return {
         "schema": SCHEMA,
         "input_sha256": input_sha,
@@ -160,6 +170,7 @@ def score(raw, input_sha, label_raw, label_sha, observation_raw, observation_sha
         "decided": decided,
         "decided_correct": decided_correct,
         "false_confident_entailments": false_entailments,
+        "false_confident_contradictions": false_contradictions,
         "confusion": confusion,
         "median_seconds": statistics.median(latencies),
         "cases": details,
