@@ -39,6 +39,15 @@ def decode(raw, expected_sha):
     return json.loads(raw, object_pairs_hook=unique, parse_constant=reject_constant)
 
 
+def read_manifest(path):
+    """Bound allocation before parsing an operator-supplied manifest."""
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_BYTES + 1)
+    if not 0 < len(raw) <= MAX_BYTES:
+        raise ValueError("manifest size mismatch")
+    return raw
+
+
 def inputs(raw, expected_sha):
     rows = decode(raw, expected_sha)
     if type(rows) is not list or not 1 <= len(rows) <= MAX_CASES:
@@ -183,6 +192,15 @@ def score(raw, input_sha, label_raw, label_sha, observation_raw, observation_sha
     false_contradictions = [
         row["id"] for row in details if row["assessment"] == "CONTRADICTION" and row["expected"] != "contradiction"
     ]
+    by_class = {}
+    for label in RELATIONS:
+        group = [row for row in details if row["expected"] == label]
+        by_class[label] = {
+            "count": len(group),
+            "top_correct": sum(row["relation"] == label for row in group),
+            "decided": sum(row["assessment"] != "UNCERTAIN" for row in group),
+            "decided_correct": sum(row["assessment"] == label.upper() for row in group),
+        }
     return {
         "schema": SCHEMA,
         "input_sha256": input_sha,
@@ -195,6 +213,7 @@ def score(raw, input_sha, label_raw, label_sha, observation_raw, observation_sha
         "false_confident_entailments": false_entailments,
         "false_confident_contradictions": false_contradictions,
         "confusion": confusion,
+        "by_class": by_class,
         "median_seconds": statistics.median(latencies),
         "cases": details,
         "runtime_authenticity_verified": False,
@@ -218,16 +237,16 @@ def main():
             command.add_argument("observations", type=Path)
             command.add_argument("observation_sha")
     args = parser.parse_args()
-    raw = args.inputs.read_bytes()
+    raw = read_manifest(args.inputs)
     if args.command == "observe":
         result = observe(raw, args.input_sha)
     else:
         result = score(
             raw,
             args.input_sha,
-            args.labels.read_bytes(),
+            read_manifest(args.labels),
             args.label_sha,
-            args.observations.read_bytes(),
+            read_manifest(args.observations),
             args.observation_sha,
         )
     print(json.dumps(result, indent=2, allow_nan=False))
