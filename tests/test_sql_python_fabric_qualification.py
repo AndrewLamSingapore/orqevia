@@ -4,7 +4,9 @@ Synthetic local databases only; no transport, live data, or execution authority.
 """
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from threading import Barrier
 
 import pytest
 
@@ -69,8 +71,14 @@ def test_existing_sources_durable_replay_and_governance(tmp_path):
 
 @pytest.mark.parametrize(
     "source",
-    ("sky-tablet", "maxwell-operations-toolkit", "living-worlds", "velyqua-website", "AndrewLamSingapore",
-     "lam-flask-portfolio"),
+    (
+        "sky-tablet",
+        "maxwell-operations-toolkit",
+        "living-worlds",
+        "velyqua-website",
+        "AndrewLamSingapore",
+        "lam-flask-portfolio",
+    ),
 )
 def test_unregistered_repository_identity_is_not_silently_admitted(tmp_path, source):
     fabric = EventFabric(str(tmp_path / "events.db"))
@@ -104,3 +112,78 @@ def test_failed_projector_retries_without_replaying_successful_projectors(tmp_pa
     assert not second["inserted"] and second["projected"]
     with closing(fabric.memory.connect()) as db:
         assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
+
+
+def test_memory_write_before_receipt_failure_is_replay_safe(tmp_path, monkeypatch):
+    path = str(tmp_path / "events.db")
+    fabric = EventFabric(path)
+    event = fixture("velyqua", "E2")
+    original = fabric._memory
+
+    def interrupted(value):
+        original(value)
+        raise RuntimeError("synthetic interruption after committed memory write")
+
+    monkeypatch.setattr(fabric, "_memory", interrupted)
+    assert not fabric.ingest(event)["projected"]
+    reopened = EventFabric(path)
+    assert reopened.ingest(event)["projected"]
+    with closing(reopened.memory.connect()) as db:
+        assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
+
+
+def test_concurrent_memory_projection_has_single_episode(tmp_path, monkeypatch):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    event = fixture("the-portal", "E2")
+    barrier = Barrier(2, timeout=5)
+    original = fabric._memory
+
+    def overlapping(value):
+        barrier.wait()
+        return original(value)
+
+    monkeypatch.setattr(fabric, "_memory", overlapping)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(fabric.ingest, (event, event)))
+    assert all(result["projected"] for result in results)
+    with closing(fabric.memory.connect()) as db:
+        assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
+    with closing(fabric.connect()) as db:
+        assert db.execute("SELECT count(*) FROM event_projections").fetchone()[0] == 4
+
+
+def test_memory_id_conflict_preserves_original(tmp_path):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    event = fixture("orqevia", "E2")
+    first = fabric._memory(event)
+    with pytest.raises(ValueError, match="different canonical content"):
+        fabric._memory({**event, "payload": {"synthetic": True, "value": 99}})
+    assert fabric._memory(event) == first
+
+
+def test_late_failure_cannot_overwrite_success_receipt(tmp_path):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    barrier = Barrier(2, timeout=5)
+    from threading import Event
+
+    successful = Event()
+
+    def failing():
+        barrier.wait()
+        assert successful.wait(timeout=5)
+        raise RuntimeError("late synthetic failure")
+
+    def succeeding():
+        barrier.wait()
+        return {"verified": True}
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        late = pool.submit(fabric._once, "receipt-fixture", "fixture", failing)
+        try:
+            good = pool.submit(fabric._once, "receipt-fixture", "fixture", succeeding).result(timeout=10)
+            assert good["status"] == "projected"
+        finally:
+            successful.set()
+        result = late.result(timeout=10)
+    assert result["status"] == "projected"
+    assert result["details"] == {"verified": True}
