@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "observed_date": "2026-12-11",
+  "scope": "Connected GitHub main heads and latest Vercel production-target deployment records; separate sequential reads, not atomic or live alias verification",
+  "status": "HISTORICAL_OBSERVATION_ONLY",
+  "github_source": "https://github.com/AndrewLamSingapore",
+  "vercel_source": "authenticated Vercel team deployment listing",
+  "runtime_verified": false,
+  "publication_authorized": false,
+  "limitations": [
+    "Project connector omitted explicit production pointer and Git link; mapping from existing portfolio release governance record",
+    "No independent alias, artifact digest, runtime, billing, quota or health verification",
+    "Non-Vercel targets not qualified",
+    "Do not use this receipt as current telemetry"
+  ],
+  "repositories": [
+    {
+      "repository": "AndrewLamSingapore/authority-engine",
+      "source_sha": "6d8a646971dc7aa7a4b37895a49b1125a20916e2",
+      "source_url": "https://github.com/AndrewLamSingapore/authority-engine/commit/6d8a646971dc7aa7a4b37895a49b1125a20916e2",
+      "vercel_project": "authority-engine-app",
+      "latest_production_target": {
+        "deployment_id": "dpl_3z2vERNW4vsZufyomhw2bTkQiyaS",
+        "source_sha": "6d8a646971dc7aa7a4b37895a49b1125a20916e2",
+        "branch": "main",
+        "state": "READY",
+        "created_at": "2026-12-10T11:35:22.542Z"
+      },
+      "source_comparison": "MATCHED_LATEST_RECORD",
+      "runtime_status": "UNVERIFIED"
+    },
+    {
+      "repository": "AndrewLamSingapore/velyqua",
+      "source_sha": "cde5deb5177dca40784e3c69d48b3cce8c930015",
+      "source_url": "https://github.com/AndrewLamSingapore/velyqua/commit/cde5deb5177dca40784e3c69d48b3cce8c930015",
+      "vercel_project": "velyqua",
+      "latest_production_target": {
+        "deployment_id": "dpl_WFUSb9Z1AhresxDFuacsoHKhiX42",
+        "source_sha": "cde5deb5177dca40784e3c69d48b3cce8c930015",
+        "branch": "main",
+        "state": "READY",
+        "created_at": "2026-12-10T11:35:26.294Z"
+      },
+      "source_comparison": "MATCHED_LATEST_RECORD",
+      "runtime_status": "UNVERIFIED"
+    },
+    {
+      "repository": "AndrewLamSingapore/velyqua-website",
+      "source_sha": "d9eb7f0e42f690d43c84b9e74866f9704db40656",
+      "source_url": "https://github.com/AndrewLamSingapore/velyqua-website/commit/d9eb7f0e42f690d43c84b9e74866f9704db40656",
+      "vercel_project": "velyqua-website",
+      "latest_production_target": {
+        "deployment_id": "dpl_6we5xp5333ugAfwSJ6DPgEoLC9Na",
+        "source_sha": "d9eb7f0e42f690d43c84b9e74866f9704db40656",
+        "branch": "main",
+        "state": "READY",
+        "created_at": "2026-12-10T10:49:17.384Z"
+      },
+      "source_comparison": "MATCHED_LATEST_RECORD",
+      "runtime_status": "UNVERIFIED"
+    },
+    {
+      "repository": "AndrewLamSingapore/the-portal",
+      "source_sha": "ddfeb37b92b604df0d42c8bdb0d8b5a3ea8405b8",
+      "source_url": "https://github.com/AndrewLamSingapore/the-portal/commit/ddfeb37b92b604df0d42c8bdb0d8b5a3ea8405b8",
+      "vercel_project": "the-portal",
+      "latest_production_target": {
+        "deployment_id": "dpl_FdC1d4BgQuBf99ShTdDX5Lryr6tn",
+        "source_sha": "ddfeb37b92b604df0d42c8bdb0d8b5a3ea8405b8",
+        "branch": "main",
+        "state": "READY",
+        "created_at": "2026-12-10T10:48:47.712Z"
+      },
+      "source_comparison": "MATCHED_LATEST_RECORD",
+      "runtime_status": "UNVERIFIED"
+    },
+    {
+      "repository": "AndrewLamSingapore/living-worlds",
+      "source_sha": "cedc750b9ff199bbd6a6675cdc4329b5b5d6be62",
+      "source_url": "https://github.com/AndrewLamSingapore/living-worlds/commit/cedc750b9ff199bbd6a6675cdc4329b5b5d6be62",
+      "vercel_project": "living-worlds",
+      "latest_production_target": {
+        "deployment_id": "dpl_FNpo9iXzG5DtE9PpuK9VosCwwJpw",
+        "source_sha": "cedc750b9ff199bbd6a6675cdc4329b5b5d6be62",
+        "branch": "main",
+        "state": "READY",
+        "created_at": "2026-12-10T10:58:48.006Z"
+      },
+      "source_comparison": "MATCHED_LATEST_RECORD",
+      "runtime_status": "UNVERIFIED"
+    },
+    {
+      "repository": "AndrewLamSingapore/sky-tablet",
+      "source_sha": "eded3e39783fc83516d88bacb1449a01eab3d042",
+      "source_url": "https://github.com/AndrewLamSingapore/sky-tablet/commit/eded3e39783fc83516d88bacb1449a01eab3d042",
+      "vercel_project": "sky-tablet",
+      "latest_production_target": {
+        "deployment_id": "dpl_4vWcNF7CQAeu2PDLBiRMuUjQN46J",
+        "source_sha": "eded3e39783fc83516d88bacb1449a01eab3d042",
+        "branch": "main",
+        "state": "READY",
+        "created_at": "2026-12-10T10:58:52.150Z"
+      },
+      "source_comparison": "MATCHED_LATEST_RECORD",
+      "runtime_status": "UNVERIFIED"
+    },
+    {
+      "repository": "AndrewLamSingapore/maxwell-operations-toolkit",
+      "source_sha": "e096aef5232240dc96f6da90c7ae2557fc1c439e",
+      "source_url": "https://github.com/AndrewLamSingapore/maxwell-operations-toolkit/commit/e096aef5232240dc96f6da90c7ae2557fc1c439e",
+      "vercel_project": "maxwell-operations-toolkit",
+      "latest_production_target": {
+        "deployment_id": "dpl_KtDvHenhkumt997k545j5PcwH2TY",
+        "source_sha": "e096aef5232240dc96f6da90c7ae2557fc1c439e",
+        "branch": "main",
+        "state": "READY",
+        "created_at": "2026-12-10T10:49:20.523Z"
+      },
+      "source_comparison": "MATCHED_LATEST_RECORD",
+      "runtime_status": "UNVERIFIED"
+    },
+    {
+      "repository": "AndrewLamSingapore/orqevia",
+      "source_sha": "efba570137afadf5338a3a1e3bb6fb7629d0ba19",
+      "source_url": "https://github.com/AndrewLamSingapore/orqevia/commit/efba570137afadf5338a3a1e3bb6fb7629d0ba19",
+      "vercel_project": null,
+      "latest_production_target": null,
+      "source_comparison": "NO_VERCEL_MAPPING_IN_SCOPE",
+      "runtime_status": "UNVERIFIED"
+    },
+    {
+      "repository": "AndrewLamSingapore/AndrewLamSingapore",
+      "source_sha": "23bd4ed679650a1fb9e9d9d4aa8c48eb2b679edb",
+      "source_url": "https://github.com/AndrewLamSingapore/AndrewLamSingapore/commit/23bd4ed679650a1fb9e9d9d4aa8c48eb2b679edb",
+      "vercel_project": null,
+      "latest_production_target": null,
+      "source_comparison": "NO_VERCEL_MAPPING_IN_SCOPE",
+      "runtime_status": "UNVERIFIED"
+    },
+    {
+      "repository": "AndrewLamSingapore/lam-flask-portfolio",
+      "source_sha": "590c1fb0ff8f8e6db7743691196faeef64b545aa",
+      "source_url": "https://github.com/AndrewLamSingapore/lam-flask-portfolio/commit/590c1fb0ff8f8e6db7743691196faeef64b545aa",
+      "vercel_project": null,
+      "latest_production_target": null,
+      "source_comparison": "NO_VERCEL_MAPPING_IN_SCOPE",
+      "runtime_status": "UNVERIFIED"
+    }
+  ]
+}
