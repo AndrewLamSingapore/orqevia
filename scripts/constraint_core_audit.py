@@ -3,11 +3,13 @@
 Offline qualification only; never a dispatcher, runtime authority or replacement
 for the existing symbolic engine. Reuses the owning typed predicate contract.
 """
+
 from itertools import product
 from math import prod
 
 from app.hyper_inference.constraint_contract import (
-    validate_integer_problem, verify_integer_assignment,
+    validate_integer_problem,
+    verify_integer_assignment,
 )
 
 
@@ -68,6 +70,6 @@ def audit_core(problem, *, max_evaluations=10000):
         "grants_authority": False,
         "production_verified": False,
         "limitations": "Bounded exhaustive typed-predicate audit only; "
-                       "core indices refer to the supplied constraint order. "
-                       "No minimum-cardinality, external truth or runtime claim.",
+        "core indices refer to the supplied constraint order. "
+        "No minimum-cardinality, external truth or runtime claim.",
     }
