@@ -144,7 +144,8 @@ class ConnectorRegistry:
             _, (connector_id, action_id) = binding
             return self.execute(connector_id, action_id, payload,
                                 task_id=task_id, agent_id=agent_id,
-                                _tool_binding={'tool_id': tool_id, 'tool_version': version})
+                                _tool_binding={'tool_id': tool_id, 'tool_version': version,
+                                               'catalog_sha256': self.discover_for_agent(agent_id)['catalog_sha256']})
         agent = self._registered_agent(agent_id)
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 512:
             raise ValueError('Bounded task identity required')
