@@ -55,6 +55,31 @@ class EvaluatorIntegrityTests(unittest.TestCase):
                 self.assertFalse(result["released"])
                 self.assertEqual(result["evaluation_error"], "evaluation_input_budget_exceeded")
 
+    def test_malformed_inputs_are_withheld_without_model_call(self):
+        from unittest.mock import Mock
+
+        cyclic = {}
+        cyclic["self"] = cyclic
+        for changes in (
+            {"memory_context": [{"value": float("nan")}]},
+            {"portal_context": [{"value": object()}]},
+            {"memory_context": [cyclic]},
+            {"memory_context": [None]},
+            {"portal_context": "not evidence"},
+            {"required_terms": [1]},
+            {"answer": None},
+            {"consequential": "false"},
+        ):
+            with self.subTest(fields=list(changes)):
+                gateway = Mock()
+                result = self.evaluate(json.dumps(self.payload()), gateway=gateway, **changes)
+                gateway.local.assert_not_called()
+                self.assertFalse(result["released"])
+                self.assertFalse(result["complete_input_within_budget"])
+                self.assertEqual(result["evaluation_error"], "invalid_evaluation_input")
+                self.assertEqual(result["score"], 0.0)
+                self.assertEqual(result["evaluation_compute"], {})
+
     def test_evaluator_outage_is_explicitly_withheld(self):
         from unittest.mock import Mock
 
