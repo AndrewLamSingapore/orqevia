@@ -8,6 +8,16 @@
 
 > 简体中文：[README.zh-CN.md](README.zh-CN.md)
 
+## First-time visitor
+
+ORQEVIA helps people coordinate AI-assisted work while keeping permissions, decisions and evidence separate. For example, a reviewer can inspect a bounded calculation and check whether its receipt has been altered.
+
+[See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
+
+**What is established:** The public walkthrough is illustrative; the local synthetic lab is independently runnable. Private execution requires authorization; independent cloud acceptance is not established.
+
+[Browse the complete portfolio](https://github.com/AndrewLamSingapore#selected-projects).
+
 ### Local intelligence, useful tools and recoverable missions
 
 [Public walkthrough](https://authority-engine-app.vercel.app/orqevia) ·
