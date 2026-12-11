@@ -182,6 +182,21 @@ export function normalLatestLines(value, now=Date.now()) {
     `Assessment runtime ${value.assessment_runtime_revision.slice(0,7)}; observer ${value.observer_runtime_revision.slice(0,7)}. Historical waves and failures remain retained.`];
 }
 
+// Estate support is a projection of existing authenticated health, not a new collector.
+export function estateSupportFacts(value, now=Date.now()) {
+  const parent=telemetryFreshness(value,now);
+  const health=healthFacts(value,now);
+  const observed=parent==='OBSERVED';
+  const monitoring=observed&&health.monitoring?.complete===true;
+  return {
+    state: observed ? (monitoring?'OBSERVED':'PARTIAL') : parent,
+    local: observed ? String(health.core.status)+' · '+String(health.core.reason) : 'No current authenticated observation.',
+    cloud: 'UNQUALIFIED',
+    repositoryRuntime: 'UNVERIFIED',
+    monitoringComplete: monitoring
+  };
+}
+
 if(typeof document!=='undefined') {
   const api=new InterfaceAPI(), $=id=>document.getElementById(id);
   let latest=null, pending=null, events=new Map(), sessionEpoch=0, authenticated=false, clientId=null, interfaceClientId=null, generation=null;
@@ -273,6 +288,9 @@ if(typeof document!=='undefined') {
   const bytes=value=>Number.isSafeInteger(value)&&value>=0?`${(value/1073741824).toFixed(2)} GiB`:'unavailable';
   function renderHealth(value){
     const health=healthFacts(value);
+    const estate=estateSupportFacts(value);
+    text('estate-evidence-state',estate.state);
+    text('estate-local-state',estate.local);
     const details=$('health-observations');details?.replaceChildren();
     const line=(target,message)=>{if(target){const row=document.createElement('small');row.textContent=message;target.append(row);}};
     for(const name of ['cpu','memory','disk','network_latency']){
