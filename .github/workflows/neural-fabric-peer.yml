@@ -1,0 +1,65 @@
+name: Neural Fabric peer compatibility
+on:
+  pull_request:
+    paths:
+      - 'research/neural_fabric_peer.py'
+      - '.github/workflows/neural-fabric-peer.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'research/neural_fabric_peer.py'
+      - '.github/workflows/neural-fabric-peer.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-peer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: e710100f57f2f316e7960772d3f5215a9f4b6845
+          path: .neural-peer
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - name: Verify frozen model and both independently checked-out peers
+        run: |
+          python3 research/neural_fabric_peer.py
+          python3 .neural-peer/research/neural_fabric_peer.py
+      - name: Exchange learned activation fixtures in both directions
+        env:
+          THIS_REPO: orqevia
+          OTHER_REPO: the-portal
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          local = "research/neural_fabric_peer.py"
+          peer = ".neural-peer/research/neural_fabric_peer.py"
+          for sender, receiver, target in (
+              (local, peer, os.environ["OTHER_REPO"]),
+              (peer, local, os.environ["THIS_REPO"]),
+          ):
+              correct = 0
+              for q in (1, 8, 16, 24, 32):
+                  envelope = subprocess.check_output(
+                      ["python3", sender, "--send", str(q), "--target", target],
+                      text=True,
+                  ).strip()
+                  for c in (3, 11, 19, 27, 31):
+                      result = json.loads(subprocess.check_output(
+                          ["python3", receiver, "--receive", envelope, "--capacity", str(c)],
+                          text=True,
+                      ))
+                      assert result["production_qualified"] is False
+                      correct += int(result["prediction"] == (q <= c))
+              assert correct >= 23, correct
+              print(f"{target}: {correct}/25 synthetic fixture predictions")
+          PY
