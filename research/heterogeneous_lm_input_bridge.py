@@ -7,9 +7,7 @@ from pathlib import Path
 
 import torch
 
-spec = importlib.util.spec_from_file_location(
-    "bridge_v1", Path(__file__).with_name("heterogeneous_lm_bridge.py")
-)
+spec = importlib.util.spec_from_file_location("bridge_v1", Path(__file__).with_name("heterogeneous_lm_bridge.py"))
 if spec is None or spec.loader is None:
     raise RuntimeError("missing frozen model loader")
 v1 = importlib.util.module_from_spec(spec)
@@ -96,9 +94,7 @@ def main():
         for a, b in ((0, 1), (1, 0)):
             train_x = v1.states(models[a][0], models[a][1], train)
             test_x = v1.states(models[a][0], models[a][1], test)
-            directions.append(
-                evaluate(models[a], models[b], train_x, test_x, labels, train_labels, test)
-            )
+            directions.append(evaluate(models[a], models[b], train_x, test_x, labels, train_labels, test))
     print(
         json.dumps(
             {
