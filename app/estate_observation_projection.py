@@ -3,6 +3,7 @@
 The configured file is a deployment trust boundary, not a signature or live
 provider connection. Never use the report to grant authority or certify health.
 """
+
 from datetime import datetime, timezone
 import json
 import os
@@ -31,10 +32,16 @@ def _fresh(value, now):
 
 
 def unavailable(state="UNAVAILABLE"):
-    return {"schema": _SCHEMA, "state": state, "repositories": [],
-            "runtime_verified": False, "publication_authorized": False,
-            "execution_authorized": False, "coverage_certified": False,
-            "provenance": "OPERATOR_CONFIGURED_FILE_NOT_INDEPENDENTLY_AUTHENTICATED"}
+    return {
+        "schema": _SCHEMA,
+        "state": state,
+        "repositories": [],
+        "runtime_verified": False,
+        "publication_authorized": False,
+        "execution_authorized": False,
+        "coverage_certified": False,
+        "provenance": "OPERATOR_CONFIGURED_FILE_NOT_INDEPENDENTLY_AUTHENTICATED",
+    }
 
 
 def project(report, now=None):
@@ -43,8 +50,10 @@ def project(report, now=None):
     try:
         if not isinstance(report, dict) or report.get("schema") != _SCHEMA:
             return unavailable()
-        if any(report.get(k) is not False for k in
-               ("runtime_verified", "publication_authorized", "execution_authorized", "coverage_certified")):
+        if any(
+            report.get(k) is not False
+            for k in ("runtime_verified", "publication_authorized", "execution_authorized", "coverage_certified")
+        ):
             return unavailable()
         if report.get("collection_status") not in ("OBSERVED", "PARTIAL"):
             return unavailable()
@@ -77,13 +86,19 @@ def project(report, now=None):
                 state = "MATCHED" if source == deployed else "DIFFERENT_REVISIONS"
             elif source is not None or deployed is not None:
                 state = "PARTIAL_OR_STALE"
-            result["repositories"].append({
-                "repository": name, "source_sha": source if source_fresh else None,
-                "deployed_source_sha": deployed if deployment_fresh else None,
-                "source_observed_at": _time(row["source_observed_at"]).isoformat() if source_fresh else None,
-                "deployment_observed_at": _time(row["deployment_observed_at"]).isoformat() if deployment_fresh else None,
-                "alignment": state, "runtime_status": "UNVERIFIED",
-            })
+            result["repositories"].append(
+                {
+                    "repository": name,
+                    "source_sha": source if source_fresh else None,
+                    "deployed_source_sha": deployed if deployment_fresh else None,
+                    "source_observed_at": _time(row["source_observed_at"]).isoformat() if source_fresh else None,
+                    "deployment_observed_at": _time(row["deployment_observed_at"]).isoformat()
+                    if deployment_fresh
+                    else None,
+                    "alignment": state,
+                    "runtime_status": "UNVERIFIED",
+                }
+            )
         return result
     except (ValueError, TypeError, OverflowError):
         return unavailable()
@@ -101,6 +116,7 @@ def read_configured():
             raw = handle.read(_MAX_BYTES + 1)
         if len(raw) > _MAX_BYTES:
             return unavailable()
+
         def pairs(items):
             result = {}
             for key, value in items:
@@ -108,6 +124,7 @@ def read_configured():
                     raise ValueError("duplicate key")
                 result[key] = value
             return result
+
         return project(json.loads(raw, object_pairs_hook=pairs))
     except (OSError, ValueError, RecursionError):
         return unavailable()
