@@ -1,0 +1,183 @@
+name: Independent Debian package advisory assurance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/os-package-assurance.yml'
+      - 'Dockerfile'
+      - 'requirements*.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  debian-inventory:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            candidate: baseline
+            base: python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+          - runner: ubuntu-24.04
+            arch: amd64
+            candidate: upgraded
+            base: python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            candidate: baseline
+            base: python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            candidate: upgraded
+            base: python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Inspect installed Debian source and binary package versions
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git rev-parse HEAD > evidence/source.txt
+          # Resolve the candidate base once and build against its immutable digest.
+          base="${{ matrix.base }}"
+          docker pull "$base"
+          pinned="$(docker image inspect "$base" --format '{{index .RepoDigests 0}}')"
+          [[ "$pinned" =~ @sha256:[0-9a-f]{64}$ ]]
+          test "$(docker image inspect "$base" --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+          printf 'candidate=%s\nbase_requested=%s\nbase_resolved=%s\n' "${{ matrix.candidate }}" "$base" "$pinned" >> evidence/source.txt
+          # Derive a disposable build recipe without changing the canonical Dockerfile.
+          test "$(head -n 1 Dockerfile)" = 'FROM python:3.12-slim'
+          test "${pinned##*@}" = "${base##*@}"
+          recipe="$RUNNER_TEMP/Dockerfile.os-assurance"
+          {
+            printf 'FROM %s\n' "$pinned"
+            case "${{ matrix.candidate }}" in
+              baseline) ;;
+              upgraded)
+                printf '%s\n' 'RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*'
+                ;;
+              *) exit 1 ;;
+            esac
+            tail -n +2 Dockerfile
+          } > "$recipe"
+          cp "$recipe" evidence/Dockerfile.candidate
+          sha256sum Dockerfile "$recipe" > evidence/recipe-digests.txt
+          docker run --rm --network none --entrypoint dpkg-query "$pinned" -W -f='${db:Status-Status}\t${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' > evidence/base-debian-packages.tsv
+          docker build --file "$recipe" --build-arg ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)" -t orqevia:os-assurance .
+          test "$(docker image inspect orqevia:os-assurance --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+          docker image inspect orqevia:os-assurance --format '{{.Id}} {{.Architecture}}' >> evidence/source.txt
+          docker run --rm --network none --entrypoint cat orqevia:os-assurance /etc/os-release > evidence/os-release.txt
+          docker run --rm --network none --entrypoint dpkg-query orqevia:os-assurance -W -f='${db:Status-Status}\t${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' > evidence/debian-packages.tsv
+      - name: Verify candidate Python version and distribution
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint python orqevia:os-assurance -c 'import sys; assert sys.version_info[:2] == (3, 12); print(sys.version)' | tee evidence/python-version.txt
+          grep -Eq '^VERSION_ID="?13"?$' evidence/os-release.txt
+      - name: Match installed Debian source versions against OSV
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import urllib.request
+          from pathlib import Path
+          release = dict(line.split("=", 1) for line in Path("evidence/os-release.txt").read_text().splitlines() if "=" in line)
+          release = {key:value.strip('"') for key,value in release.items()}
+          if release.get("ID") != "debian" or release.get("VERSION_ID") not in {"12","13"}:
+              raise SystemExit("Unqualified distribution: review advisory coverage")
+          ecosystem = "Debian:" + release["VERSION_ID"]
+          pairs = set()
+          installed = 0
+          for line in Path("evidence/debian-packages.tsv").read_text().splitlines():
+              status, binary, binary_version, source, version = line.split("\t")
+              if status != "installed":
+                  continue
+              if not all((binary, binary_version, source, version)):
+                  raise SystemExit("Incomplete installed package metadata")
+              installed += 1
+              pairs.add((source, version))
+          pairs = sorted(pairs)
+          if not pairs:
+              raise SystemExit("Empty Debian source inventory")
+          findings = []
+          for offset in range(0, len(pairs), 50):
+              batch = pairs[offset:offset+50]
+              payload = {"queries":[{"package":{"name":name,"ecosystem":ecosystem},"version":version} for name,version in batch]}
+              req = urllib.request.Request("https://api.osv.dev/v1/querybatch", data=json.dumps(payload).encode(), headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req, timeout=45) as response:
+                  results = json.load(response)["results"]
+              if not isinstance(results,list) or len(results) != len(batch):
+                  raise SystemExit("Incomplete advisory response")
+              for (name,version),entry in zip(batch,results,strict=True):
+                  if not isinstance(entry,dict) or set(entry) - {"vulns"}:
+                      raise SystemExit("Unexpected advisory response")
+                  for advisory in entry.get("vulns",[]):
+                      findings.append({"source":name,"version":version,"advisory":advisory["id"]})
+          report = {"scope":"OSV-known Debian source package advisories for the candidate built image, not host kernel, unmanaged binaries, Python interpreter builds, vendored code or runtime privileges","ecosystem":ecosystem,"installed_binary_packages":installed,"queried_source_versions":len(pairs),"matches":findings}
+          Path("evidence/os-advisories.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report))
+          if findings:
+              raise SystemExit("Known Debian advisory matches require review")
+          PY
+      - name: Reconcile OSV matches with Debian Security Tracker
+        if: ${{ always() && hashFiles('evidence/os-advisories.json') != '' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections
+          import datetime
+          import hashlib
+          import json
+          import re
+          import subprocess
+          import urllib.request
+          from pathlib import Path
+
+          report = json.loads(Path("evidence/os-advisories.json").read_text())
+          suite = {"Debian:12": "bookworm", "Debian:13": "trixie"}[report["ecosystem"]]
+          url = "https://security-tracker.debian.org/tracker/data/json"
+          with urllib.request.urlopen(url, timeout=90) as response:
+              raw = response.read()
+          tracker = json.loads(raw)
+          if not isinstance(tracker, dict) or not tracker:
+              raise SystemExit("Missing Debian tracker data")
+          rows = []
+          for item in report["matches"]:
+              advisory = item["advisory"]
+              cve = re.fullmatch(r"(?:DEBIAN-)?(CVE-\d{4}-\d+)", advisory)
+              entry = tracker.get(item["source"], {}).get(cve.group(1), {}) if cve else {}
+              release = entry.get("releases", {}).get(suite, {})
+              status = release.get("status")
+              fixed = release.get("fixed_version")
+              comparison = None
+              if status == "resolved" and isinstance(fixed, str) and fixed:
+                  if fixed == "0":
+                      comparison = "tracker_reports_not_affected"
+                  else:
+                      result = subprocess.run(["dpkg", "--compare-versions", item["version"], "ge", fixed], check=False)
+                      if result.returncode not in (0, 1):
+                          raise SystemExit("Invalid Debian package version comparison")
+                      comparison = "at_or_above_fixed_version" if result.returncode == 0 else "below_fixed_version"
+              rows.append({**item, "tracker_status": status, "fixed_version": fixed,
+                           "urgency": release.get("urgency"), "repositories": release.get("repositories"),
+                           "nodsa": release.get("nodsa"), "nodsa_reason": release.get("nodsa_reason"),
+                           "version_comparison": comparison,
+                           "disposition": "requires_review"})
+          counts = collections.Counter((r["tracker_status"] or "unmapped") for r in rows)
+          output = {"source": url, "retrieved_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    "tracker_sha256": hashlib.sha256(raw).hexdigest(), "suite": suite,
+                    "count": len(rows), "status_counts": dict(counts), "matches": rows,
+                    "scope": "Triage evidence only. All OSV matches remain blocked by the original gate."}
+          Path("evidence/debian-triage.json").write_text(json.dumps(output, indent=2) + "\n")
+          print(json.dumps({"count": len(rows), "status_counts": dict(counts)}))
+          PY
+
+      - name: Preserve OS inventory and advisory findings
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: debian-package-assurance-${{ matrix.candidate }}-${{ matrix.arch }}
+          path: evidence/
+          retention-days: 14
