@@ -85,7 +85,11 @@ def audit_learning(raw):
     claim = "learned policy improves on persistence across evaluated conditions"
     evidence = (
         Evidence(
-            "prior-evaluation", claim, previous["learned_error"] < previous["persistence_error"], "deterministic_tool", 1
+            "prior-evaluation",
+            claim,
+            previous["learned_error"] < previous["persistence_error"],
+            "deterministic_tool",
+            1,
         ),
         Evidence(
             "shift-evaluation", claim, shifted["learned_error"] < shifted["persistence_error"], "deterministic_tool", 2
