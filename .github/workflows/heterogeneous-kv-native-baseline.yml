@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'research/heterogeneous_kv_native_baseline.py'
+      - 'research/heterogeneous_kv_mapped_bridge.py'
       - 'research/heterogeneous_lm_bridge.py'
       - '.github/workflows/heterogeneous-kv-native-baseline.yml'
 permissions:
@@ -10,7 +11,7 @@ permissions:
 jobs:
   native-cache-research:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
       HF_HUB_DISABLE_TELEMETRY: '1'
@@ -32,9 +33,15 @@ jobs:
         run: |
           set -euo pipefail
           python -I -B research/heterogeneous_kv_native_baseline.py | tee "$RUNNER_TEMP/native-kv-evidence.json"
+      - name: Evaluate supervised heterogeneous cache synthesis
+        run: |
+          set -euo pipefail
+          python -I -B research/heterogeneous_kv_mapped_bridge.py | tee "$RUNNER_TEMP/mapped-kv-evidence.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: native-kv-baseline-evidence
-          path: ${{ runner.temp }}/native-kv-evidence.json
+          path: |
+            ${{ runner.temp }}/native-kv-evidence.json
+            ${{ runner.temp }}/mapped-kv-evidence.json
           retention-days: 14
