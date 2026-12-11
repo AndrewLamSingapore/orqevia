@@ -81,9 +81,10 @@ def audit(events_path, memory_path, *, cap=10000):
             if set(PROJECTORS) <= successes:
                 counts["complete_projections"] += 1
                 continue
-            if marked and events.execute(
-                "SELECT 1 FROM portfolio_recovery_v1 WHERE event_id=?", (event_id,)
-            ).fetchone():
+            if (
+                marked
+                and events.execute("SELECT 1 FROM portfolio_recovery_v1 WHERE event_id=?", (event_id,)).fetchone()
+            ):
                 counts["marked_incomplete"] += 1
                 continue
             counts["historical_incomplete"] += 1
