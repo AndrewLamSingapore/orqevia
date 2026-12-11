@@ -59,3 +59,23 @@ process crashes, concurrent projection, PostgreSQL transport or live systems.
 Evidence: app/event_fabric.py, app/memory.py, app/portfolio_relay.py,
 contracts/portfolio-event-v1.schema.json, docs/GEOSPATIAL-VECTOR-VERIFICATION.md,
 and the owning repositories' current source and dated CI evidence.
+
+
+## Candidate implementation update
+
+The candidate now uses deterministic portfolio episode UUIDs, canonical conflict
+checks, and monotonic success receipts. Relay acknowledgement requires complete
+projection. New inbox rows receive a recovery marker in the same transaction.
+`EventFabric.recover_pending(limit=20, after_event_id="")` explicitly retries
+marked incomplete events, at most 100 per call, and reports a continuation
+cursor. No automatic scheduler or public recovery endpoint is introduced.
+Unmarked historical rows are deliberately excluded from the recovery sweep:
+old random episode identifiers require a separate read-only reconciliation.
+This is not a guarantee of exactly-once graph effects or cross-database atomicity.
+
+Qualification includes concurrent thread replay, an actual child-process exit
+after the memory write, explicit recovery, bounded paging, and historical
+exclusion. The existing MVE-001 workflow is enabled for this candidate to test
+pinned VELYQUA, Portal and Authority Engine source fixtures against ORQEVIA.
+All results require current-head CI evidence; synthetic fixtures do not prove
+live service interoperability, production recovery or hardware acceptance.
