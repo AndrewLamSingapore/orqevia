@@ -1,0 +1,38 @@
+name: Pretrained transformer state qualification
+on:
+  pull_request:
+    paths:
+      - research/pretrained_transformer_state.py
+      - .github/workflows/pretrained-transformer-state.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HUB_DISABLE_XET: "1"
+      TOKENIZERS_PARALLELISM: "false"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Install isolated CPU research dependencies
+        run: |
+          python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install transformers==4.57.1 safetensors==0.6.2 huggingface-hub==0.35.3
+      - name: Run genuine pretrained transfer and controls
+        run: python research/pretrained_transformer_state.py run pretrained-state-report.json
+      - name: Upload synthetic metrics (no tensors or private data)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pretrained-state-report
+          path: pretrained-state-report.json
+          if-no-files-found: warn
+          retention-days: 30
