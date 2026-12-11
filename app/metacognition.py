@@ -122,6 +122,8 @@ def _unique_evidence(evidence: Iterable[Evidence]) -> dict[str, Evidence]:
     for row in evidence:
         if not row.evidence_id or type(row.supports) is not bool:
             raise ValueError("evidence requires an identity and boolean polarity")
+        if type(row.independently_verified) is not bool or type(row.authoritative) is not bool:
+            raise ValueError("evidence verification and authority flags must be boolean")
         if row.evidence_id in result and result[row.evidence_id] != row:
             raise ValueError("conflicting records share an evidence identity")
         result[row.evidence_id] = row
