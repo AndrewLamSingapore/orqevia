@@ -12,12 +12,15 @@ def test_reproducible_evidence_and_all_families():
     assert sum(f["holdout_count"] for f in first["families"].values()) == 16
 
 
-@pytest.mark.parametrize("name,base,trend,covered", [
-    ("constant", 0, 0, 4),
-    ("linear", 10, 0, 4),
-    ("reversal", 10, 5, 3),
-    ("oscillation", 20, 40, 4),
-])
+@pytest.mark.parametrize(
+    "name,base,trend,covered",
+    [
+        ("constant", 0, 0, 4),
+        ("linear", 10, 0, 4),
+        ("reversal", 10, 5, 3),
+        ("oscillation", 20, 40, 4),
+    ],
+)
 def test_predeclared_case_outcomes(name, base, trend, covered):
     result = run_benchmark()["families"][name]
     assert result["baseline_mae"] == base
@@ -40,10 +43,17 @@ def test_future_target_change_cannot_change_prior_forecast_or_interval():
     assert a["interval_radius"] == b["interval_radius"]
 
 
-@pytest.mark.parametrize("values", [
-    [2500] * 9, [2500] * 129, [True] * 10,
-    [2500.0] * 10, [10001] * 10, ["2500"] * 10,
-])
+@pytest.mark.parametrize(
+    "values",
+    [
+        [2500] * 9,
+        [2500] * 129,
+        [True] * 10,
+        [2500.0] * 10,
+        [10001] * 10,
+        ["2500"] * 10,
+    ],
+)
 def test_invalid_fixture_rejected(values):
     with pytest.raises(ValueError):
         compare_series(values)
