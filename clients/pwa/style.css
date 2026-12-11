@@ -206,3 +206,16 @@ body:not([data-view=home]) .mobile-account-button { display: none; }
 #mission-plan { display: flex; flex-direction: column; gap: 6px; }
 .plan-step { font-size: .8rem; line-height: 1.4; color: var(--oq-text); background: var(--oq-card, #fff); border: 1px solid var(--oq-border, #ddd); border-radius: 8px; padding: 6px 10px; overflow-wrap: anywhere; }
 .plan-failed { border-color: var(--oq-danger, #b3261e); color: var(--oq-danger, #b3261e); }
+
+
+/* Estate operations: scoped to the existing Live systems view. */
+.estate-support { margin-block: 0 18px; min-width: 0; }
+.estate-support .card-heading { flex-wrap: wrap; gap: 8px; }
+.estate-support .card-heading h2 { min-width: 0; overflow-wrap: anywhere; }
+#estate-evidence-state { font-size: .75rem; font-weight: 700; letter-spacing: .035em; overflow-wrap: anywhere; }
+#estate-support-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; margin-block: 16px; }
+#estate-support-cards > section { min-width: 0; overflow-wrap: anywhere; }
+.estate-support button, .estate-crosslink button { min-height: 44px; max-width: 100%; white-space: normal; }
+.estate-support summary { cursor: pointer; padding-block: 8px; }
+.estate-support li { margin-block: 6px; }
+.estate-crosslink { margin-block: 8px 12px; }
