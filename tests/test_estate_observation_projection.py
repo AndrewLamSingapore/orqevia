@@ -1,4 +1,5 @@
 """Synthetic estate projection tests; no host or provider access."""
+
 from datetime import datetime, timedelta, timezone
 import unittest
 from unittest.mock import patch
@@ -12,14 +13,24 @@ SHA = "a" * 40
 def fixture():
     return {
         "schema": "orqevia.estate-cloud-observation.v1",
-        "collection_status": "OBSERVED", "completed_at": NOW.isoformat(),
-        "runtime_verified": False, "publication_authorized": False,
-        "execution_authorized": False, "coverage_certified": False,
-        "repositories": [{"repository": "owner/repo", "project": "prj_test",
-                          "source_sha": SHA, "deployed_source_sha": SHA,
-                          "source_observed_at": NOW.isoformat(),
-                          "deployment_observed_at": NOW.isoformat(),
-                          "alignment": "MATCHED", "private": "do not expose"}],
+        "collection_status": "OBSERVED",
+        "completed_at": NOW.isoformat(),
+        "runtime_verified": False,
+        "publication_authorized": False,
+        "execution_authorized": False,
+        "coverage_certified": False,
+        "repositories": [
+            {
+                "repository": "owner/repo",
+                "project": "prj_test",
+                "source_sha": SHA,
+                "deployed_source_sha": SHA,
+                "source_observed_at": NOW.isoformat(),
+                "deployment_observed_at": NOW.isoformat(),
+                "alignment": "MATCHED",
+                "private": "do not expose",
+            }
+        ],
         "private": "do not expose",
     }
 
