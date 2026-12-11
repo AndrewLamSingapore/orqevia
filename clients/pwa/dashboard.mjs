@@ -293,6 +293,25 @@ if(typeof document!=='undefined') {
     const estate=estateSupportFacts(value);
     text('estate-evidence-state',estate.state);
     text('estate-local-state',estate.local);
+    const receipt=value?.estate_observation, receiptRoot=$('estate-receipt-rows');
+    receiptRoot?.replaceChildren();
+    const receiptValid=telemetryFreshness(value)==='OBSERVED'&&receipt?.schema==='orqevia.estate-cloud-observation.v1'
+      &&receipt.state==='REPORTED'&&receipt.provenance==='OPERATOR_CONFIGURED_FILE_NOT_INDEPENDENTLY_AUTHENTICATED'
+      &&receipt.runtime_verified===false&&receipt.publication_authorized===false&&receipt.execution_authorized===false
+      &&receipt.coverage_certified===false&&sampleFreshness(receipt.completed_at,900)==='OBSERVED'
+      &&Array.isArray(receipt.repositories)&&receipt.repositories.length>0&&receipt.repositories.length<=20;
+    text('estate-receipt-state',receiptValid?'Reported by configured receipt; collector provenance and runtime remain unverified.'
+      :receipt?.state==='STALE'?'Estate receipt expired.':receipt?.state==='NOT_CONFIGURED'?'Estate receipt is not configured.':'No current owner-scoped estate receipt.');
+    if(receiptValid&&receiptRoot)for(const row of receipt.repositories){
+      if(typeof row?.repository!=='string'||! /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(row.repository)||row.repository.length>200)continue;
+      const box=document.createElement('details'),title=document.createElement('summary'),info=document.createElement('p');
+      const source=typeof row.source_sha==='string'&&/^[a-f0-9]{40}$/.test(row.source_sha)&&sampleFreshness(row.source_observed_at,900)==='OBSERVED'?row.source_sha:null;
+      const deployed=typeof row.deployed_source_sha==='string'&&/^[a-f0-9]{40}$/.test(row.deployed_source_sha)&&sampleFreshness(row.deployment_observed_at,900)==='OBSERVED'?row.deployed_source_sha:null;
+      const alignment=row.alignment==='NO_MAPPED_VERCEL_TARGET'?'No mapped Vercel target':source&&deployed?(source===deployed?'Reported revisions match':'Reported revisions differ'):'Partial or unavailable evidence';
+      title.textContent=row.repository+' · '+alignment;
+      info.textContent='Source: '+(source||'unavailable')+' · Deployment: '+(deployed||'unavailable')+' · Runtime: unverified.';
+      box.append(title,info);receiptRoot.append(box);
+    }
     const details=$('health-observations');details?.replaceChildren();
     const line=(target,message)=>{if(target){const row=document.createElement('small');row.textContent=message;target.append(row);}};
     for(const name of ['cpu','memory','disk','network_latency']){
