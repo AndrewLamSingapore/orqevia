@@ -5,6 +5,8 @@ on:
     paths:
       - 'app/trust_fabric_v1.py'
       - 'tests/test_trust_fabric_v1.py'
+      - 'app/trust_fabric_knowledge.py'
+      - 'tests/test_trust_fabric_knowledge.py'
       - 'scripts/check_trust_fabric_cross_language.py'
       - 'scripts/verify_trust_fabric_v1.mjs'
       - 'scripts/trust_fabric_v1_fixture_runner.mjs'
@@ -14,6 +16,8 @@ on:
     paths:
       - 'app/trust_fabric_v1.py'
       - 'tests/test_trust_fabric_v1.py'
+      - 'app/trust_fabric_knowledge.py'
+      - 'tests/test_trust_fabric_knowledge.py'
       - 'scripts/check_trust_fabric_cross_language.py'
       - 'scripts/verify_trust_fabric_v1.mjs'
       - 'scripts/trust_fabric_v1_fixture_runner.mjs'
@@ -35,5 +39,5 @@ jobs:
         with:
           node-version: '26'
       - run: python -m pip install cryptography==50.0.2 pytest==9.2.0
-      - run: python -B -m pytest -q tests/test_trust_fabric_v1.py
+      - run: python -B -m pytest -q tests/test_trust_fabric_v1.py tests/test_trust_fabric_knowledge.py
       - run: python -B -m scripts.check_trust_fabric_cross_language
