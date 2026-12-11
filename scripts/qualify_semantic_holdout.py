@@ -29,10 +29,14 @@ def unique(pairs):
     return result
 
 
+def reject_constant(value):
+    raise ValueError(f"nonfinite JSON constant: {value}")
+
+
 def decode(raw, expected_sha):
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_BYTES or sha(raw) != expected_sha:
         raise ValueError("manifest digest or size mismatch")
-    return json.loads(raw, object_pairs_hook=unique, parse_constant=lambda _: None)
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=reject_constant)
 
 
 def inputs(raw, expected_sha):
@@ -62,7 +66,8 @@ def bind(row, observation):
         or observation["claim_sha256"] != sha(row["claim"].encode())
     ):
         raise ValueError("model or input identity mismatch")
-    for key in ("formal_proof", "source_authenticity_verified", "may_persist_as_verified_fact", "grants_execution_authority"):
+    flags = ("formal_proof", "source_authenticity_verified", "may_persist_as_verified_fact", "grants_execution_authority")
+    for key in flags:
         if observation[key] is not False:
             raise ValueError("authority boundary mismatch")
     scores = observation["uncalibrated_model_scores"]
@@ -184,8 +189,12 @@ def main():
         result = observe(raw, args.input_sha)
     else:
         result = score(
-            raw, args.input_sha, args.labels.read_bytes(), args.label_sha,
-            args.observations.read_bytes(), args.observation_sha,
+            raw,
+            args.input_sha,
+            args.labels.read_bytes(),
+            args.label_sha,
+            args.observations.read_bytes(),
+            args.observation_sha,
         )
     print(json.dumps(result, indent=2, allow_nan=False))
 
