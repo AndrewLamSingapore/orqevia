@@ -281,6 +281,8 @@ if(typeof document!=='undefined') {
     latest=null;$('coaching-roles').replaceChildren();$('coaching-summary').replaceChildren();text('coaching-state',state);text('coaching-source','No current authenticated coaching observation');$('agent-provenance-list').replaceChildren();text('telemetry-state',state);
     for(const id of ['registered-count','ready-agent-count','active-count','critical-count','core-services-count','metric-cpu','metric-memory','metric-disk','metric-network_latency']){text(id,'UNKNOWN');$(id)?.setAttribute('data-collection-status','UNAVAILABLE');}
     renderHealth(null);
+    text('estate-evidence-state',state);
+    text('estate-local-state',state==='OFFLINE'?'Connection offline; no current authenticated observation.':state==='UNAUTHORIZED'?'Restore authorized access to inspect current observations.':state==='STALE'?'Observation expired; refresh before relying on it.':'No current authenticated observation.');
     text('telemetry-source','No current authenticated measurement');
     const facts=operationalFacts(null);facts.status=state;bindSnapshot(facts);renderWork(facts);
   }
