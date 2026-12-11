@@ -23,20 +23,37 @@ PROMPTS = (
 
 def model(path):
     return AutoModelForCausalLM.from_pretrained(
-        path, local_files_only=True, trust_remote_code=False, use_safetensors=True,
-        torch_dtype=torch.float32, attn_implementation="eager"
+        path,
+        local_files_only=True,
+        trust_remote_code=False,
+        use_safetensors=True,
+        torch_dtype=torch.float32,
+        attn_implementation="eager",
     ).eval()
 
 
 def main():
     torch.set_num_threads(2)
     torch.manual_seed(123)
-    path = Path(snapshot_download(
-        MODEL, revision=REV, token=False,
-        allow_patterns=["config.json", "generation_config.json", "tokenizer.json",
-                        "tokenizer_config.json", "special_tokens_map.json", "model.safetensors",
-                        "vocab.json", "merges.txt", "LICENSE", "README.md"],
-    ))
+    path = Path(
+        snapshot_download(
+            MODEL,
+            revision=REV,
+            token=False,
+            allow_patterns=[
+                "config.json",
+                "generation_config.json",
+                "tokenizer.json",
+                "tokenizer_config.json",
+                "special_tokens_map.json",
+                "model.safetensors",
+                "vocab.json",
+                "merges.txt",
+                "LICENSE",
+                "README.md",
+            ],
+        )
+    )
     with (path / "model.safetensors").open("rb") as handle:
         if hashlib.file_digest(handle, "sha256").hexdigest() != WEIGHT_SHA:
             raise ValueError("weight digest mismatch")
@@ -66,25 +83,42 @@ def main():
                     raise ValueError("cache layout mismatch")
                 if not torch.isfinite(value).all():
                     raise ValueError("nonfinite cache")
-            restored = DynamicCache.from_legacy_cache(tuple(
-                (received[f"k{i}"], received[f"v{i}"]) for i in range(len(legacy))
-            ))
+            restored = DynamicCache.from_legacy_cache(
+                tuple((received[f"k{i}"], received[f"v{i}"]) for i in range(len(legacy)))
+            )
             transferred = receiver(suffix, past_key_values=restored, use_cache=True).logits[:, -1, :]
-            zero = DynamicCache.from_legacy_cache(tuple(
-                (torch.zeros_like(key), torch.zeros_like(value)) for key, value in legacy
-            ))
+            zero = DynamicCache.from_legacy_cache(
+                tuple((torch.zeros_like(key), torch.zeros_like(value)) for key, value in legacy)
+            )
             control = receiver(suffix, past_key_values=zero, use_cache=True).logits[:, -1, :]
             diff = (baseline - transferred).abs().max().item()
             control_diff = (baseline - control).abs().max().item()
             same_top = bool(baseline.argmax(-1).eq(transferred.argmax(-1)).all())
             if not same_top or diff > 0.005 or control_diff <= 0.005:
                 raise AssertionError((index, same_top, diff, control_diff))
-            rows.append({"fixture": index, "prefix_tokens": prefix.numel(),
-                         "cache_file_bytes": wire.stat().st_size, "max_logit_error": diff,
-                         "zero_cache_max_logit_error": control_diff, "same_top_token": same_top})
-    print(json.dumps({"model": MODEL, "revision": REV, "weight_sha256": WEIGHT_SHA,
-                      "scope": "two same-checkpoint model instances; serialized KV cache; one CPU process",
-                      "production_qualified": False, "cross_model_qualified": False, "rows": rows}))
+            rows.append(
+                {
+                    "fixture": index,
+                    "prefix_tokens": prefix.numel(),
+                    "cache_file_bytes": wire.stat().st_size,
+                    "max_logit_error": diff,
+                    "zero_cache_max_logit_error": control_diff,
+                    "same_top_token": same_top,
+                }
+            )
+    print(
+        json.dumps(
+            {
+                "model": MODEL,
+                "revision": REV,
+                "weight_sha256": WEIGHT_SHA,
+                "scope": "two same-checkpoint model instances; serialized KV cache; one CPU process",
+                "production_qualified": False,
+                "cross_model_qualified": False,
+                "rows": rows,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":
