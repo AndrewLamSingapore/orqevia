@@ -23,8 +23,18 @@ MODELS = (
 )
 COLORS = ("red", "blue", "green", "yellow", "black", "white", "orange", "purple")
 TRAIN_OBJECTS = (
-    "box", "chair", "label", "book", "bag", "cup", "door", "hat",
-    "bottle", "card", "table", "pencil",
+    "box",
+    "chair",
+    "label",
+    "book",
+    "bag",
+    "cup",
+    "door",
+    "hat",
+    "bottle",
+    "card",
+    "table",
+    "pencil",
 )
 TEST_OBJECTS = ("lantern", "helmet", "bucket", "flag")
 TRAIN_TEMPLATES = (
@@ -117,7 +127,9 @@ def transfer(sender, receiver, train_x, train_y, test_x, test_y, labels, test_pr
     controls = {
         "text": text_logits,
         "latent": latent_logits,
-        "shuffled_latent": head(projected.reshape(-1, len(COLORS), projected.shape[-1]).roll(1, 1).reshape_as(projected)),
+        "shuffled_latent": head(
+            projected.reshape(-1, len(COLORS), projected.shape[-1]).roll(1, 1).reshape_as(projected)
+        ),
         "mean_state": head(my.expand_as(projected)),
         "no_message": head(no_context.expand_as(projected)),
     }
