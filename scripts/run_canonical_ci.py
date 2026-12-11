@@ -183,6 +183,7 @@ def main():
         'shared_inference_primitives',
         'inference_proxy_integrity',
         'inference_evaluator_integrity',
+        'multi_specialist_evidence',
         'collective_certification_coverage',
         'collective_contract_diagnostics',
         'competence_evidence_integrity',
