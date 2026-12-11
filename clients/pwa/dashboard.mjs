@@ -182,6 +182,21 @@ export function normalLatestLines(value, now=Date.now()) {
     `Assessment runtime ${value.assessment_runtime_revision.slice(0,7)}; observer ${value.observer_runtime_revision.slice(0,7)}. Historical waves and failures remain retained.`];
 }
 
+// Estate support is a projection of existing authenticated health, not a new collector.
+export function estateSupportFacts(value, now=Date.now()) {
+  const parent=telemetryFreshness(value,now);
+  const health=healthFacts(value,now);
+  const observed=parent==='OBSERVED';
+  const monitoring=observed&&health.monitoring?.complete===true;
+  return {
+    state: observed ? (monitoring?'OBSERVED':'PARTIAL') : parent,
+    local: observed ? String(health.core.status)+' · '+String(health.core.reason) : 'No current authenticated observation.',
+    cloud: 'UNQUALIFIED',
+    repositoryRuntime: 'UNVERIFIED',
+    monitoringComplete: monitoring
+  };
+}
+
 if(typeof document!=='undefined') {
   const api=new InterfaceAPI(), $=id=>document.getElementById(id);
   let latest=null, pending=null, events=new Map(), sessionEpoch=0, authenticated=false, clientId=null, interfaceClientId=null, generation=null;
@@ -266,6 +281,8 @@ if(typeof document!=='undefined') {
     latest=null;$('coaching-roles').replaceChildren();$('coaching-summary').replaceChildren();text('coaching-state',state);text('coaching-source','No current authenticated coaching observation');$('agent-provenance-list').replaceChildren();text('telemetry-state',state);
     for(const id of ['registered-count','ready-agent-count','active-count','critical-count','core-services-count','metric-cpu','metric-memory','metric-disk','metric-network_latency']){text(id,'UNKNOWN');$(id)?.setAttribute('data-collection-status','UNAVAILABLE');}
     renderHealth(null);
+    text('estate-evidence-state',state);
+    text('estate-local-state',state==='OFFLINE'?'Connection offline; no current authenticated observation.':state==='UNAUTHORIZED'?'Restore authorized access to inspect current observations.':state==='STALE'?'Observation expired; refresh before relying on it.':'No current authenticated observation.');
     text('telemetry-source','No current authenticated measurement');
     const facts=operationalFacts(null);facts.status=state;bindSnapshot(facts);renderWork(facts);
   }
@@ -273,6 +290,28 @@ if(typeof document!=='undefined') {
   const bytes=value=>Number.isSafeInteger(value)&&value>=0?`${(value/1073741824).toFixed(2)} GiB`:'unavailable';
   function renderHealth(value){
     const health=healthFacts(value);
+    const estate=estateSupportFacts(value);
+    text('estate-evidence-state',estate.state);
+    text('estate-local-state',estate.local);
+    const receipt=value?.estate_observation, receiptRoot=$('estate-receipt-rows');
+    receiptRoot?.replaceChildren();
+    const receiptValid=telemetryFreshness(value)==='OBSERVED'&&receipt?.schema==='orqevia.estate-cloud-observation.v1'
+      &&receipt.state==='REPORTED'&&receipt.provenance==='OPERATOR_CONFIGURED_FILE_NOT_INDEPENDENTLY_AUTHENTICATED'
+      &&receipt.runtime_verified===false&&receipt.publication_authorized===false&&receipt.execution_authorized===false
+      &&receipt.coverage_certified===false&&sampleFreshness(receipt.completed_at,900)==='OBSERVED'
+      &&Array.isArray(receipt.repositories)&&receipt.repositories.length>0&&receipt.repositories.length<=20;
+    text('estate-receipt-state',receiptValid?'Reported by configured receipt; collector provenance and runtime remain unverified.'
+      :receipt?.state==='STALE'?'Estate receipt expired.':receipt?.state==='NOT_CONFIGURED'?'Estate receipt is not configured.':'No current owner-scoped estate receipt.');
+    if(receiptValid&&receiptRoot)for(const row of receipt.repositories){
+      if(typeof row?.repository!=='string'||! /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(row.repository)||row.repository.length>200)continue;
+      const box=document.createElement('details'),title=document.createElement('summary'),info=document.createElement('p');
+      const source=typeof row.source_sha==='string'&&/^[a-f0-9]{40}$/.test(row.source_sha)&&sampleFreshness(row.source_observed_at,900)==='OBSERVED'?row.source_sha:null;
+      const deployed=typeof row.deployed_source_sha==='string'&&/^[a-f0-9]{40}$/.test(row.deployed_source_sha)&&sampleFreshness(row.deployment_observed_at,900)==='OBSERVED'?row.deployed_source_sha:null;
+      const alignment=row.alignment==='NO_MAPPED_VERCEL_TARGET'?'No mapped Vercel target':source&&deployed?(source===deployed?'Reported revisions match':'Reported revisions differ'):'Partial or unavailable evidence';
+      title.textContent=row.repository+' · '+alignment;
+      info.textContent='Source: '+(source||'unavailable')+' · Deployment: '+(deployed||'unavailable')+' · Runtime: unverified.';
+      box.append(title,info);receiptRoot.append(box);
+    }
     const details=$('health-observations');details?.replaceChildren();
     const line=(target,message)=>{if(target){const row=document.createElement('small');row.textContent=message;target.append(row);}};
     for(const name of ['cpu','memory','disk','network_latency']){

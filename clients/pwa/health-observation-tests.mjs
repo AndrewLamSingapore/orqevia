@@ -1,7 +1,7 @@
 // Deterministic failure/recovery contract fixtures; never live health evidence.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {healthFacts,operationalFacts,sampleFreshness} from './dashboard.mjs';
+import {healthFacts,operationalFacts,sampleFreshness,estateSupportFacts} from './dashboard.mjs';
 
 const now=Date.parse('2026-10-27T05:00:00Z'),iso=delta=>new Date(now+delta*1000).toISOString();
 const canaryNames=['docker-engine','persistent-containers','backend-health','cloud-inference-configuration','interface-local','cloudflare-tunnel','auth-boundary','host-telemetry-freshness','model-runtime','fabrics-and-ai-scaffold-imports','agent-liveness-receipt','deployment-identity','queue-runtime-and-cost','workflow-and-notebook-persistence','rollback-readiness','permanent-supervision-tasks','disaster-recovery-backup'];
@@ -104,4 +104,18 @@ test('validated execution growth retains its conservative clock and unavailable 
   facts=healthFacts(value,now);assert.equal(facts.core.status,'UNKNOWN');assert.equal(facts.critical.count,null);assert.equal(facts.services[0].checks[0].reason,check.reason);
   Object.assign(check,{status:'PASS',fresh:true,scope:'PERSISTENCE_AND_NATIVE_WORKER_HEARTBEAT',reason:'PERSISTENCE_AND_NATIVE_WORKER_HEARTBEAT_OBSERVED',observed_at:iso(-60)});backend.status='HEALTHY';value.service_health.functionality.status='HEALTHY';
   facts=healthFacts(value,now);assert.equal(facts.core.status,'HEALTHY');assert.equal(facts.services[0].checks[0].reason,'PERSISTENCE_AND_NATIVE_WORKER_HEARTBEAT_OBSERVED');
+});
+
+test('estate coverage does not promote fresh local health to cloud or repository readiness',()=>{
+ const result=estateSupportFacts(snapshot(),now);
+ assert.equal(result.cloud,'UNQUALIFIED');
+ assert.equal(result.repositoryRuntime,'UNVERIFIED');
+ assert.equal(result.monitoringComplete,healthFacts(snapshot(),now).monitoring.complete);
+});
+test('estate coverage clears stale and missing observations and preserves partial coverage',()=>{
+ const missing=estateSupportFacts(null,now);assert.equal(missing.state,'UNKNOWN');assert.equal(missing.monitoringComplete,false);
+ assert.equal(estateSupportFacts(snapshot(),now+61000).state,'STALE');
+ const value=snapshot();value.service_health.coverage.complete=false;value.service_health.canary_checks.pop();
+ assert.equal(estateSupportFacts(value,now).state,'PARTIAL');
+ assert.equal(estateSupportFacts(value,now).monitoringComplete,false);
 });

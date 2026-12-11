@@ -125,9 +125,12 @@ def telemetry(request: Request):
     from .interface_telemetry import snapshot
     from .workspace_observation import owned_work_snapshot
     policy = node.client_policy(client)
-    return JSONResponse(snapshot(client, policy.get('role', 'UNKNOWN'),
-                                 work_observation=owned_work_snapshot(client, policy)),
-                        headers={'Cache-Control': 'private, no-store'})
+    result = snapshot(client, policy.get('role', 'UNKNOWN'),
+                      work_observation=owned_work_snapshot(client, policy))
+    if policy.get('role') == 'OWNER':
+        from .estate_observation_projection import read_configured
+        result['estate_observation'] = read_configured()
+    return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
 
 
 def task_wire(value, request, task_id=None):
