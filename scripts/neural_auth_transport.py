@@ -82,8 +82,7 @@ class Channel:
         expected = hmac.new(self.key, canonical(body), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(mac.encode("utf-8"), expected.encode("ascii")):
             raise ValueError("authentication failed")
-        fixed = {**self.binding, "schema": SCHEMA, "scope": SCOPE, "model": MODEL,
-                 "dtype": "float32-le", "shape": [2]}
+        fixed = {**self.binding, "schema": SCHEMA, "scope": SCOPE, "model": MODEL, "dtype": "float32-le", "shape": [2]}
         if set(body) != set(fixed) | {"issued", "expires", "nonce", "activation"}:
             raise ValueError("invalid schema")
         if any(body[k] != v for k, v in fixed.items()):
@@ -102,8 +101,13 @@ class Channel:
         if nonce in self.seen or len(self.seen) >= MAX_REPLAY:
             raise ValueError("replay or capacity exceeded")
         self.seen[nonce] = expires
-        return {"schema": "orqevia.synthetic-latent.v1", "model": MODEL,
-                "source": body["source"], "target": body["target"], "activation": body["activation"]}
+        return {
+            "schema": "orqevia.synthetic-latent.v1",
+            "model": MODEL,
+            "source": body["source"],
+            "target": body["target"],
+            "activation": body["activation"],
+        }
 
 
 def main():
@@ -133,8 +137,16 @@ def main():
             rejected += 1
         else:
             raise AssertionError("invalid packet accepted")
-    print(json.dumps({"valid": 1, "rejected": rejected, "production_qualified": False,
-                      "scope": "single-process ephemeral HMAC authentication, no TLS or key distribution"}))
+    print(
+        json.dumps(
+            {
+                "valid": 1,
+                "rejected": rejected,
+                "production_qualified": False,
+                "scope": "single-process ephemeral HMAC authentication, no TLS or key distribution",
+            }
+        )
+    )
 
 
 if __name__ == "__main__":
