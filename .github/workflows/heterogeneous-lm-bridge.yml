@@ -5,6 +5,7 @@ on:
       - 'research/heterogeneous_lm_bridge.py'
       - 'research/heterogeneous_lm_input_bridge.py'
       - 'research/heterogeneous_lm_nonlinear_bridge.py'
+      - 'research/heterogeneous_lm_receiver_bridge.py'
       - '.github/workflows/heterogeneous-lm-bridge.yml'
   workflow_dispatch:
 permissions:
@@ -12,7 +13,7 @@ permissions:
 jobs:
   cpu-research:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
       HF_HUB_DISABLE_TELEMETRY: '1'
@@ -42,6 +43,10 @@ jobs:
         run: |
           set -euo pipefail
           python -I -B research/heterogeneous_lm_nonlinear_bridge.py | tee "$RUNNER_TEMP/heterogeneous-nonlinear-bridge.json"
+      - name: Evaluate receiver-aware and serialized INT8 bridges
+        run: |
+          set -euo pipefail
+          python -I -B research/heterogeneous_lm_receiver_bridge.py | tee "$RUNNER_TEMP/heterogeneous-receiver-bridge.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: heterogeneous-lm-bridge-evidence
@@ -49,4 +54,5 @@ jobs:
             ${{ runner.temp }}/heterogeneous-lm-bridge.json
             ${{ runner.temp }}/heterogeneous-input-bridge.json
             ${{ runner.temp }}/heterogeneous-nonlinear-bridge.json
+            ${{ runner.temp }}/heterogeneous-receiver-bridge.json
           retention-days: 14
