@@ -44,6 +44,7 @@ def inputs(raw, expected_sha):
     if type(rows) is not list or not 1 <= len(rows) <= MAX_CASES:
         raise ValueError("case budget")
     seen = set()
+    seen_pairs = set()
     for row in rows:
         if type(row) is not dict or set(row) != {"id", "premise", "claim"}:
             raise ValueError("input fields")
@@ -53,11 +54,31 @@ def inputs(raw, expected_sha):
         if row["id"] in seen:
             raise ValueError("duplicate case")
         seen.add(row["id"])
+        pair = (row["premise"], row["claim"])
+        if pair in seen_pairs:
+            raise ValueError("duplicate premise and claim")
+        seen_pairs.add(pair)
     return rows
 
 
 def bind(row, observation):
-    if type(observation) is not dict:
+    required = {
+        "protocol",
+        "model",
+        "revision",
+        "model_sha256",
+        "premise_sha256",
+        "claim_sha256",
+        "formal_proof",
+        "source_authenticity_verified",
+        "may_persist_as_verified_fact",
+        "grants_execution_authority",
+        "uncalibrated_model_scores",
+        "elapsed_seconds",
+        "relation",
+        "assessment",
+    }
+    if type(observation) is not dict or not required <= set(observation):
         raise ValueError("invalid observation")
     if (
         observation["protocol"] != "orqevia.semantic.v1"
@@ -88,16 +109,18 @@ def bind(row, observation):
     if type(elapsed) not in (float, int) or not math.isfinite(elapsed) or elapsed < 0:
         raise ValueError("invalid elapsed time")
     order = sorted(RELATIONS, key=lambda label: scores[label], reverse=True)
-    top = order[0]
-    if scores[top] - scores[order[1]] <= 0.000001:
-        raise ValueError("rounded top label ambiguous")
-    if observation["relation"] != top:
+    top = observation["relation"]
+    if type(top) is not str or top not in scores or scores[order[0]] - scores[top] > 0.000001:
         raise ValueError("top label mismatch")
-    margin = scores[top] - scores[order[1]]
+    margin = scores[top] - max(scores[label] for label in RELATIONS if label != top)
     # Rounded boundary values are treated conservatively, not as exact logits.
     assessment = top.upper() if scores[top] > 0.800001 and margin > 0.150001 else "UNCERTAIN"
     supplied = observation["assessment"]
-    near_boundary = abs(scores[top] - 0.8) <= 0.000001 or abs(margin - 0.15) <= 0.000001
+    near_boundary = (
+        scores[top] >= 0.799999
+        and margin >= 0.149999
+        and (abs(scores[top] - 0.8) <= 0.000001 or abs(margin - 0.15) <= 0.000001)
+    )
     if supplied != assessment and not (near_boundary and supplied in ("UNCERTAIN", top.upper())):
         raise ValueError("assessment mismatch")
     return top, assessment, scores, elapsed
