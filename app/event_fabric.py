@@ -31,10 +31,12 @@ class EventFabric:
         if existing and existing["status"]=="projected":return {"projector":projector,"status":existing["status"],"details":json.loads(existing["details_json"]),"replayed":True}
         try:details=action() or {};status="projected"
         except Exception as exc:details={"error":type(exc).__name__,"message":str(exc)[:500]};status="failed"
-        with self.connect() as db:db.execute("insert into event_projections(event_id,projector,status,details_json,projected_at) values(?,?,?,?,?) on conflict(event_id,projector) do update set status=excluded.status,details_json=excluded.details_json,projected_at=excluded.projected_at",(event_id,projector,status,json.dumps(details,sort_keys=True),now()))
-        return {"projector":projector,"status":status,"details":details,"replayed":bool(existing)}
+        with self.connect() as db:
+            db.execute("insert into event_projections(event_id,projector,status,details_json,projected_at) values(?,?,?,?,?) on conflict(event_id,projector) do update set status=excluded.status,details_json=excluded.details_json,projected_at=excluded.projected_at where event_projections.status!='projected'",(event_id,projector,status,json.dumps(details,sort_keys=True),now()))
+            stored=db.execute("select status,details_json from event_projections where event_id=? and projector=?",(event_id,projector)).fetchone()
+        return {"projector":projector,"status":stored["status"],"details":json.loads(stored["details_json"]),"replayed":bool(existing)}
     def _memory(self,event:Mapping[str,Any])->dict[str,Any]:
-        episode=self.memory.record_episode(event_type=f"portfolio.{event['event_type']}",content={"event_id":event["event_id"],"payload":dict(event["payload"]),"provenance":list(event.get("provenance") or []),"evidence_level":event["evidence_level"]},source=f"portfolio:{event['source']}",salience=SALIENCE[event["evidence_level"]])
+        episode=self.memory.record_episode(event_type=f"portfolio.{event['event_type']}",content={"event_id":event["event_id"],"payload":dict(event["payload"]),"provenance":list(event.get("provenance") or []),"evidence_level":event["evidence_level"]},source=f"portfolio:{event['source']}",salience=SALIENCE[event["evidence_level"]],episode_id=str(uuid.uuid5(uuid.NAMESPACE_URL,f"orqevia:portfolio-episode:v1:{event['event_id']}")))
         return {"episode_id":episode["episode_id"],"authority":"candidate-only","auto_promoted":False}
     def _graph(self,event:Mapping[str,Any])->dict[str,Any]:
         payload=event["payload"];node_id=str(event.get("subject_id") or payload.get("entity_id") or payload.get("hypothesis_id") or payload.get("simulation_id") or f"event:{event['event_id']}");node_type=str(payload.get("entity_type") or event["event_type"].split(".",1)[0]);label=str(payload.get("title") or payload.get("name") or payload.get("label") or node_id);attributes={"source":event["source"],"event_type":event["event_type"],"evidence_level":event["evidence_level"],"payload":payload}
