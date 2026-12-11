@@ -1,4 +1,5 @@
 """Independent bounded audit checks; no gateway or host access."""
+
 import itertools
 import random
 
@@ -8,10 +9,12 @@ from scripts.constraint_core_audit import audit_core
 
 
 def problem(constraints, budget=10000):
-    return {"variables": ["x", "y", "z"],
-            "domains": {v: [0, 1] for v in ("x", "y", "z")},
-            "constraints": [{"type": op, "vars": list(refs)} for op, refs in constraints],
-            "max_nodes": budget}
+    return {
+        "variables": ["x", "y", "z"],
+        "domains": {v: [0, 1] for v in ("x", "y", "z")},
+        "constraints": [{"type": op, "vars": list(refs)} for op, refs in constraints],
+        "max_nodes": budget,
+    }
 
 
 def oracle(p, indices):
@@ -21,7 +24,7 @@ def oracle(p, indices):
         for i in indices:
             c = p["constraints"][i]
             x, y = (a[v] for v in c["vars"])
-            ok &= (x == y if c["type"] == "eq" else x != y if c["type"] == "neq" else x < y)
+            ok &= x == y if c["type"] == "eq" else x != y if c["type"] == "neq" else x < y
         if ok:
             return a
     return None
@@ -59,8 +62,7 @@ def test_fixed_seed_independent_oracle():
     rng = random.Random(20261211)
     pairs = list(itertools.permutations(("x", "y", "z"), 2))
     for _ in range(120):
-        p = problem([(rng.choice(("eq", "neq", "lt")), rng.choice(pairs))
-                     for _ in range(rng.randrange(1, 9))])
+        p = problem([(rng.choice(("eq", "neq", "lt")), rng.choice(pairs)) for _ in range(rng.randrange(1, 9))])
         row = audit_core(p)
         expected = oracle(p, range(len(p["constraints"])))
         assert row["status"] == ("SAT" if expected is not None else "UNSAT")
