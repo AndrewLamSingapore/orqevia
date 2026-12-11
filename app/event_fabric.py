@@ -16,6 +16,7 @@ class EventFabric:
         with self.connect() as db:
             db.executescript("""
         create table if not exists portfolio_events(event_id text primary key,schema_version text not null,event_type text not null,source text not null,occurred_at text not null,evidence_level text not null,correlation_id text not null,subject_id text,provenance_json text not null,payload_json text not null,received_at text not null);
+        create table if not exists portfolio_recovery_v1(event_id text primary key references portfolio_events(event_id));
         create table if not exists event_projections(event_id text not null,projector text not null,status text not null,details_json text not null,projected_at text not null,primary key(event_id,projector));
         create table if not exists semantic_graph_nodes(node_id text primary key,node_type text not null,label text not null,attributes_json text not null,last_event_id text not null,updated_at text not null);
         create table if not exists cognitive_review_queue(review_id text primary key,event_id text not null unique,status text not null,priority integer not null,reason text not null,created_at text not null,reviewed_at text);
@@ -58,12 +59,58 @@ class EventFabric:
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
         with self.connect() as db:
             inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
-            if not inserted:
+            if inserted:
+                db.execute("insert into portfolio_recovery_v1(event_id) values(?)",(value["event_id"],))
+            else:
                 existing=db.execute("select schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?",(value["event_id"],)).fetchone()
                 incoming=row[1:-1]
                 if not existing or tuple(existing)!=incoming:raise ValueError("event_id already exists with a different canonical event")
         projections=self.project(value)
         return {"accepted":True,"inserted":inserted,"event_id":value["event_id"],"projections":projections,"projected":all(item["status"]=="projected" for item in projections)}
+    def recover_pending(self, *, limit: int = 20, after_event_id: str = "") -> dict[str, Any]:
+        """Explicit, bounded local recovery of events admitted by this revision.
+
+        Historical unmarked events require separate reconciliation because an
+        older projector could have committed a randomly keyed memory episode.
+        No transport, authority grant, durable memory promotion or automatic scheduling.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("recovery limit must be an integer from 1 to 100")
+        if not isinstance(after_event_id, str):
+            raise ValueError("recovery cursor must be a string")
+        with self.connect() as db:
+            rows = db.execute("""
+                select e.* from portfolio_events e
+                join portfolio_recovery_v1 r on r.event_id=e.event_id
+                where e.event_id > ? and (
+                    select count(*) from event_projections p
+                    where p.event_id=e.event_id and p.status='projected'
+                    and p.projector in ('governed_memory_candidate','semantic_graph',
+                                        'bounded_cognitive_review','evaluation_record')
+                ) < 4
+                order by e.event_id limit ?
+            """, (after_event_id, limit)).fetchall()
+        results = []
+        for row in rows:
+            event_id = row["event_id"]
+            try:
+                event = {key: row[key] for key in (
+                    "schema_version", "event_id", "event_type", "source",
+                    "occurred_at", "correlation_id", "subject_id", "evidence_level"
+                )}
+                event["provenance"] = json.loads(row["provenance_json"])
+                event["payload"] = json.loads(row["payload_json"])
+                receipt = self.ingest(event)
+                results.append({"event_id": event_id, "projected": receipt["projected"]})
+            except Exception as exc:
+                results.append({"event_id": event_id, "projected": False, "error": type(exc).__name__})
+        return {
+            "attempted": len(results),
+            "projected": sum(item["projected"] for item in results),
+            "results": results,
+            "next_after_event_id": rows[-1]["event_id"] if len(rows) == limit else None,
+        }
+
     def recent(self,limit:int=50)->list[dict[str,Any]]:
         with self.connect() as db:rows=db.execute("select * from portfolio_events order by received_at desc limit ?",(max(1,min(limit,200)),)).fetchall()
         output=[]
