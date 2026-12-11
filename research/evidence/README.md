@@ -1,0 +1,58 @@
+# Heterogeneous pretrained-state bridge: evidence and next gates
+
+## Provenance
+
+The adjacent JSON contains the three result records parsed from the completed
+[hosted CPU run 48810396154](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48810396154)
+on head `c5be44fe85324449f1e510deca7a1af373a168c3`. The original artifact ID
+and reported archive digest are recorded for traceability, not asserted to
+match this reformatted JSON byte-for-byte. No model weights are included.
+
+## Interpretation
+
+| Experiment | Result |
+| --- | --- |
+| V1 output head | 0/2 directions qualified |
+| V2 input injection | 1/2 directions qualified |
+| V3 nonlinear | 0/4 combinations qualified |
+| V3 INT8 retention | 3/4 retention gates passed; accuracy remained inadequate |
+
+V3 used shared labels, task-specific supervision and authored held-out
+objects/templates. These are not externally blind tasks. Workflow success
+is not scientific qualification. The V3 INT8 payload of 580 or 772 bytes
+is larger than the 5–6 byte minimal text oracle. Neither latency savings
+nor semantic efficiency have been demonstrated.
+
+## Prospective acceptance protocol
+
+Before further claims of general interoperability:
+
+1. Retain all results, including failed experiments, exact model revisions,
+   seeds, fixture definitions, code heads, package versions and run IDs.
+2. Evaluate V4 using its previously committed gates. Never alter a gate
+   retrospectively; new hypotheses use new fixtures and explicit versions.
+3. Use an independently authored test set that the training author does not
+   inspect, with a frozen protocol and multiple prespecified training seeds.
+   Cluster uncertainty by semantic item/template family; repeated paraphrases
+   are not independent evidence. Report confidence intervals and all runs.
+4. Compare against sender-only probes, full text, a predicted minimal text
+   message (not only an oracle using gold labels), and a random/shuffled
+   representation. Compare total payload, accuracy, end-to-end CPU latency,
+   and calibration at equivalent task scope.
+5. Train a shared bridge across multiple tasks, holding out semantic
+   compositions and entire task families. Include free-form receiver decoding
+   beyond fixed candidate sets, with explicit abstention and error reporting.
+6. For KV transfer, start with same-model cache equivalence and mismatch
+   rejection. For heterogeneous architectures learn a target-specific cache
+   mapping and compare next-token distribution and continuation against native
+   prefills; never treat reshaping as interoperability.
+7. For a third architecture, pin model revisions and license metadata and
+   qualify all directed model pairs separately.
+8. Before any network deployment, test versioned schema, authentication,
+   message limits, persistent replay prevention, model/revision compatibility,
+   key rotation and failure isolation. Keep ordinary text fallback explicit.
+9. Qualify each ecosystem adapter independently. Research code and passing CI
+   are not production authorization.
+
+This is a prospective protocol, not evidence that the listed tests passed.
+V4 remains tracked in PR #679; no promotion or production deployment is implied.
