@@ -5,7 +5,18 @@ from pathlib import Path
 
 import pytest
 
-from scripts.qualify_semantic_holdout import FILES, MODEL, REVISION, SCHEMA, inputs, observe, score, sha
+from scripts.qualify_semantic_holdout import (
+    FILES,
+    MAX_BYTES,
+    MODEL,
+    REVISION,
+    SCHEMA,
+    inputs,
+    observe,
+    read_manifest,
+    score,
+    sha,
+)
 
 
 def encode(value):
@@ -154,3 +165,25 @@ def test_archived_model_receipt_recomputation():
     assert result["decided_correct"] == 13
     assert result["false_confident_entailments"] == []
     assert result["false_confident_contradictions"] == ["12", "13"]
+
+
+@pytest.mark.parametrize("size", [0, MAX_BYTES + 1])
+def test_manifest_file_size_rejected(tmp_path, size):
+    path = tmp_path / "manifest.json"
+    path.write_bytes(b"x" * size)
+    with pytest.raises(ValueError, match="size"):
+        read_manifest(path)
+
+
+def test_manifest_read_boundary(tmp_path):
+    path = tmp_path / "manifest.json"
+    raw = b"x" * MAX_BYTES
+    path.write_bytes(raw)
+    assert read_manifest(path) == raw
+
+
+def test_per_class_coverage_is_not_inferred_for_absent_classes():
+    result = evaluate(*fixture())
+    assert result["by_class"]["neutral"] == {"count": 1, "top_correct": 1, "decided": 1, "decided_correct": 1}
+    assert result["by_class"]["entailment"] == {"count": 0, "top_correct": 0, "decided": 0, "decided_correct": 0}
+    assert result["by_class"]["contradiction"] == result["by_class"]["entailment"]
