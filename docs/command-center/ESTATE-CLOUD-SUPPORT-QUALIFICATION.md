@@ -25,3 +25,16 @@ The Live systems workspace gains an estate and cloud support panel. It reuses th
 6. Host acceptance and cutover remain outstanding; preserve preimage and rollback path.
 
 No 10/10 UX, operational readiness, live provider connectivity, independent cloud execution or host acceptance is claimed by this source increment.
+
+
+## Off-host collector candidate
+Run explicitly from the repository root with Python and a locally supplied JSON mapping of full repository names to Vercel project IDs (or null for targets outside Vercel):
+
+```sh
+python -m scripts.estate_cloud_observation --owner OWNER --team TEAM_ID --inventory /path/to/inventory.json
+python -m unittest discover -s tests -p test_estate_cloud_observation.py -v
+```
+
+Supply ORQEVIA_ESTATE_GITHUB_READ_TOKEN and ORQEVIA_ESTATE_VERCEL_READ_TOKEN through the operator's approved secret mechanism, not command arguments, source files, screenshots or output. Qualify least-privilege credentials separately. Never commit private inventories or collected private data. No cloud resource creation, scheduling or provider mutation is performed. Exit code 0 means a bounded observed report (not certified coverage or operational success), 1 means partial observations, 2 means invalid configuration or unavailable credentials. The report can be generated off-host; it is not yet connected to a trusted PWA endpoint. A future authenticated, read-only projection must enforce audience, freshness, collector identity and schema, reject untrusted/expired reports, and preserve the existing session and mission authority. Until that gate passes, the dashboard must not present collector output as live telemetry.
+
+Synthetic tests cover source matching, drift, missing production pointer, unavailable inventory, racing source, unmapped targets and invalid configuration. Live adapter qualification and periodic operation remain outstanding.
