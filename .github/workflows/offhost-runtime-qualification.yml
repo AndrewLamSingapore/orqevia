@@ -32,8 +32,8 @@ jobs:
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
           git -c credential.helper= clone --no-checkout https://github.com/AndrewLamSingapore/orqevia.git "$RUNNER_TEMP/runtime-source"
-          git -C "$RUNNER_TEMP/runtime-source" checkout --detach 514742a4e1238284428107ceaa4bef2882140cf8
-          test "$(git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD)" = 514742a4e1238284428107ceaa4bef2882140cf8
+          git -C "$RUNNER_TEMP/runtime-source" checkout --detach 04edd64cd85d68ef21835b9f1f6f39ec7251ec66
+          test "$(git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD)" = 04edd64cd85d68ef21835b9f1f6f39ec7251ec66
           mkdir -p evidence
           test "$(uname -m)" = "$EXPECTED_MACHINE"
           printf 'native_runner_architecture=%s\n' "$(uname -m)" > evidence/platform.txt
@@ -41,7 +41,7 @@ jobs:
             echo 'runtime_limit=2 CPUs, 10 GiB (qualification headroom, not an OCI measurement)' >> evidence/platform.txt
           fi
           git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD > evidence/source.txt
-          docker build --build-arg ORQEVIA_RUNTIME_REVISION=514742a4e1238284428107ceaa4bef2882140cf8 -t orqevia:offhost "$RUNNER_TEMP/runtime-source"
+          docker build --build-arg ORQEVIA_RUNTIME_REVISION=04edd64cd85d68ef21835b9f1f6f39ec7251ec66 -t orqevia:offhost "$RUNNER_TEMP/runtime-source"
           docker image inspect orqevia:offhost --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' >> evidence/source.txt
           test "$(docker image inspect orqevia:offhost --format '{{.Architecture}}')" = "$EXPECTED_ARCH"
           docker image inspect orqevia:offhost --format '{{.Os}}/{{.Architecture}}' >> evidence/platform.txt
