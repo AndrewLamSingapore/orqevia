@@ -5,6 +5,7 @@ network, production execution, or automatic decisions. Run this file to
 check every incoming and outgoing ecosystem pair. The model is frozen
 from ORQEVIA PR #666; exact binary baseline remains authoritative.
 """
+
 from __future__ import annotations
 
 import argparse
