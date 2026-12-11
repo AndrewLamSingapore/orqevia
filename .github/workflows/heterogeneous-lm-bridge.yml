@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'research/heterogeneous_lm_bridge.py'
+      - 'research/heterogeneous_lm_input_bridge.py'
       - '.github/workflows/heterogeneous-lm-bridge.yml'
   workflow_dispatch:
 permissions:
@@ -32,8 +33,14 @@ jobs:
         run: |
           set -euo pipefail
           python -I -B research/heterogeneous_lm_bridge.py | tee "$RUNNER_TEMP/heterogeneous-lm-bridge.json"
+      - name: Evaluate new heldout task-supervised input bridge
+        run: |
+          set -euo pipefail
+          python -I -B research/heterogeneous_lm_input_bridge.py | tee "$RUNNER_TEMP/heterogeneous-input-bridge.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: heterogeneous-lm-bridge-evidence
-          path: ${{ runner.temp }}/heterogeneous-lm-bridge.json
+          path: |
+            ${{ runner.temp }}/heterogeneous-lm-bridge.json
+            ${{ runner.temp }}/heterogeneous-input-bridge.json
           retention-days: 14
