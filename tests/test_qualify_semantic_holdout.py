@@ -115,7 +115,7 @@ def test_incomplete_evidence_rejected(defect):
 @pytest.mark.parametrize(
     "raw",
     [
-        b'[]',
+        b"[]",
         b'[{"id":"a","id":"b","premise":"P","claim":"C"}]',
         b'[{"id":"a","premise":"P","claim":"C","expected":"neutral"}]',
         b'[{"id":"a","premise":"P","claim":"C"},{"id":"b","premise":"P","claim":"C"}]',
