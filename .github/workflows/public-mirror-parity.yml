@@ -1,0 +1,78 @@
+name: Public mirror main and tag parity
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/public-mirror-parity.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '23 3 * * *'
+permissions:
+  contents: read
+jobs:
+  public-refs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Compare anonymous main and tag refs without credentials
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          owner = "AndrewLamSingapore"
+          names = ["orqevia", "the-portal", "velyqua", "living-worlds",
+                   "sky-tablet", "maxwell-operations-toolkit", "authority-engine",
+                   "velyqua-website", "AndrewLamSingapore", "lam-flask-portfolio"]
+          def refs(host, name):
+              url = f"https://{host}/{owner}/{name}.git"
+              try:
+                  output = subprocess.check_output(
+                      ["git", "-c", "credential.helper=", "ls-remote", url,
+                       "refs/heads/main", "refs/tags/*"],
+                      text=True, timeout=35, stderr=subprocess.DEVNULL,
+                  )
+                  rows = dict((ref, sha) for sha, ref in
+                              (line.split() for line in output.splitlines()))
+                  if "refs/heads/main" not in rows:
+                      return None
+                  return rows
+              except (subprocess.SubprocessError, ValueError):
+                  return None
+          def compare(name):
+              source = refs("github.com", name)
+              rows = []
+              for host in ("gitee.com", "atomgit.com"):
+                  target = refs(host, name)
+                  row = {"repo": name, "forge": host, "accessible": target is not None,
+                         "github_main": source.get("refs/heads/main") if source else None,
+                         "mirror_main": target.get("refs/heads/main") if target else None,
+                         "main_equal": False, "tags_equal": False}
+                  if source and target:
+                      row["main_equal"] = source["refs/heads/main"] == target["refs/heads/main"]
+                      row["tags_equal"] = ({k:v for k,v in source.items() if k.startswith("refs/tags/")} ==
+                                           {k:v for k,v in target.items() if k.startswith("refs/tags/")})
+                  rows.append(row)
+              return rows
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+              rows = [row for group in pool.map(compare, names) for row in group]
+          data = {"scope": "anonymous main and tag refs only; no LFS or release binaries", "rows": rows}
+          path = Path(os.environ["RUNNER_TEMP"]) / "mirror-parity.json"
+          path.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+          print(json.dumps(data, sort_keys=True))
+          if not all(r["main_equal"] and r["tags_equal"] for r in rows):
+              raise SystemExit("Mirror parity mismatch or unavailable repository")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: public-mirror-parity
+          path: ${{ runner.temp }}/mirror-parity.json
+          retention-days: 14
