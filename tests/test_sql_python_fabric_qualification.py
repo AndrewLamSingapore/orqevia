@@ -4,9 +4,11 @@ Synthetic local databases only; no transport, live data, or execution authority.
 """
 
 import json
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 
@@ -164,8 +166,6 @@ def test_memory_id_conflict_preserves_original(tmp_path):
 def test_late_failure_cannot_overwrite_success_receipt(tmp_path):
     fabric = EventFabric(str(tmp_path / "events.db"))
     barrier = Barrier(2, timeout=5)
-    from threading import Event
-
     successful = Event()
 
     def failing():
@@ -187,3 +187,66 @@ def test_late_failure_cannot_overwrite_success_receipt(tmp_path):
         result = late.result(timeout=10)
     assert result["status"] == "projected"
     assert result["details"] == {"verified": True}
+
+
+def test_process_exit_after_memory_commit_recovers_from_durable_inbox(tmp_path):
+    path = str(tmp_path / "events.db")
+    event = fixture("velyqua", "E2")
+    child = """
+import json
+import os
+import sys
+from app.event_fabric import EventFabric
+
+fabric = EventFabric(sys.argv[1])
+original = fabric._memory
+
+def interrupted(value):
+    original(value)
+    os._exit(77)
+
+fabric._memory = interrupted
+fabric.ingest(json.loads(sys.argv[2]))
+"""
+    result = subprocess.run([sys.executable, "-c", child, path, json.dumps(event)], timeout=20, check=False)
+    assert result.returncode == 77
+    reopened = EventFabric(path)
+    with closing(reopened.memory.connect()) as db:
+        assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
+    assert reopened.recover_pending()["projected"] == 1
+    assert reopened.recover_pending()["attempted"] == 0
+    with closing(reopened.memory.connect()) as db:
+        assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
+    with closing(reopened.connect()) as db:
+        assert db.execute("SELECT count(*) FROM event_projections WHERE status='projected'").fetchone()[0] == 4
+
+
+def test_recovery_is_bounded_and_excludes_unmarked_history(tmp_path, monkeypatch):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    events = [fixture("velyqua", level) for level in LEVELS[:3]]
+    original = fabric.project
+
+    def interrupted(_event):
+        raise RuntimeError("synthetic interruption before projection")
+
+    monkeypatch.setattr(fabric, "project", interrupted)
+    for event in events:
+        with pytest.raises(RuntimeError):
+            fabric.ingest(event)
+    with closing(fabric.connect()) as db, db:
+        db.execute("DELETE FROM portfolio_recovery_v1 WHERE event_id=?", (events[0]["event_id"],))
+    monkeypatch.setattr(fabric, "project", original)
+    first = fabric.recover_pending(limit=1)
+    assert first["attempted"] == first["projected"] == 1
+    assert first["next_after_event_id"] == events[1]["event_id"]
+    second = fabric.recover_pending(limit=1, after_event_id=first["next_after_event_id"])
+    assert second["attempted"] == second["projected"] == 1
+    assert fabric.recover_pending()["attempted"] == 0
+    assert len(fabric.recent()) == 3
+
+
+@pytest.mark.parametrize("limit", [0, 101, True, 1.5])
+def test_recovery_rejects_unbounded_or_invalid_limits(tmp_path, limit):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    with pytest.raises(ValueError):
+        fabric.recover_pending(limit=limit)
