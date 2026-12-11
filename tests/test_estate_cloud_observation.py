@@ -1,4 +1,5 @@
 """Synthetic adapter composition tests; never contact external providers."""
+
 import unittest
 from unittest.mock import patch
 
@@ -15,10 +16,21 @@ MODULE = "scripts.estate_cloud_observation"
 class EstateObservationTests(unittest.TestCase):
     def setUp(self):
         self.inventory = {REPO: PROJECT}
-        self.source = {"repository": REPO, "branch": "main", "source_sha": SHA,
-                       "observed_at": STAMP, "required_checks_observed": True, "reasons": []}
-        self.deployed = {"repository": REPO, "project": PROJECT, "source_sha": SHA,
-                         "deployment": "dpl_test", "observed_at": STAMP}
+        self.source = {
+            "repository": REPO,
+            "branch": "main",
+            "source_sha": SHA,
+            "observed_at": STAMP,
+            "required_checks_observed": True,
+            "reasons": [],
+        }
+        self.deployed = {
+            "repository": REPO,
+            "project": PROJECT,
+            "source_sha": SHA,
+            "deployment": "dpl_test",
+            "observed_at": STAMP,
+        }
         for name, result in (
             ("github.discover", {"repositories": [{"repository": REPO, "archived": False, "default_branch": "main"}]}),
             ("vercel.discover_projects", {"projects": {PROJECT: "test"}}),
@@ -31,8 +43,7 @@ class EstateObservationTests(unittest.TestCase):
             setattr(self, name.replace(".", "_"), obj)
 
     def collect(self):
-        return collect("test-github", "test-vercel", owner="owner", team="team_test",
-                       inventory=self.inventory)
+        return collect("test-github", "test-vercel", owner="owner", team="team_test", inventory=self.inventory)
 
     def test_match_is_not_runtime_or_publication_authority(self):
         result = self.collect()
