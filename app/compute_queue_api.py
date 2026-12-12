@@ -170,7 +170,26 @@ def _publish_completed_job(job_id: str) -> None:
         publish_job(job_id)
 
 
-pool=WorkerPool(queue,providers(),_execute,on_complete=_publish_completed_job)
+_receipt_scan_cursor = 0
+_receipt_scan_next = 0.0
+
+
+def _reconcile_objective_receipts() -> None:
+    """Share the existing reaper; at most eight intents per minute per process."""
+    global _receipt_scan_cursor, _receipt_scan_next
+    now = time.monotonic()
+    if now < _receipt_scan_next:
+        return
+    _receipt_scan_next = now + 60
+    try:
+        from .objective_api import reconcile_interrupted_inference_batch
+        _receipt_scan_cursor = reconcile_interrupted_inference_batch(_receipt_scan_cursor)
+    except Exception:
+        record_counter('orqevia.objective.reconciliation_failures', 1, {'component': 'compute-queue'})
+
+
+pool=WorkerPool(queue,providers(),_execute,on_complete=_publish_completed_job,
+                on_reap=_reconcile_objective_receipts)
 
 # Direct mode remains compatible with the 26 October posture. The Owner's
 # 28 October patient-operation directive authorizes the explicit home_eco
@@ -309,6 +328,7 @@ def _direct_reap_loop() -> None:
                 dispatch(row["id"])
         except Exception:
             record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
+        _reconcile_objective_receipts()
         queue.wake.wait(15)
 
 
