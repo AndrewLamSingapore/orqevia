@@ -8,6 +8,12 @@ on:
       - 'app/memory.py'
       - 'tests/test_sql_python_fabric_qualification.py'
       - 'app/portfolio_relay.py'
+      - 'app/cognitive_api.py'
+      - 'app/portfolio_producer_policy.py'
+      - 'tests/test_portfolio_http_ingress_qualification.py'
+      - 'tests/test_scoped_portfolio_http_ingress.py'
+      - 'tests/test_portfolio_graph_integrity.py'
+      - 'tests/test_portfolio_producer_policy.py'
       - 'app/fabric_adapters.py'
       - 'app/collective_api.py'
       - 'tests/test_fabric_adapters.py'
@@ -19,7 +25,6 @@ permissions:
   contents: read
 jobs:
   synthetic:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'genesis/mve-001-contract-v3' || github.head_ref == 'maturity/sql-python-fabric-20261212'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
