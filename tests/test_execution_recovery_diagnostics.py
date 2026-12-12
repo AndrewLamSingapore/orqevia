@@ -141,3 +141,66 @@ def test_reason_codes_are_fixed_and_unknown_permission_messages_are_openly_recor
     assert private["reason_code"] == "UNCLASSIFIED_EXECUTION_FAILURE"
     assert private["message_recorded"] is True
     assert "fixture-secret" in private["message"]
+
+
+def test_direct_admission_executes_the_same_provider_snapshot(tmp_path):
+    queue = JobQueue(tmp_path / "queue.db", QueuePolicy())
+    job = queue.submit(agent="a17", prompt="fixture", model="fixture-model", max_retries=0)
+    reads, executed = [], []
+
+    def available():
+        reads.append(True)
+        if len(reads) != 1:
+            raise RuntimeError("catalogue changed")
+        return [MODEL]
+
+    def execute(current, provider):
+        executed.append((current["id"], provider))
+        return {"result": "fixture complete"}
+
+    source = Path(__file__).resolve().parents[1] / "app" / "compute_queue_api.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_run_direct")
+    namespace = {
+        "queue": queue, "providers": available, "_execute": execute,
+        "time": time, "span": span, "ThreadPoolExecutor": ThreadPoolExecutor,
+        "FutureTimeout": FutureTimeout, "CancelledError": CancelledError,
+        "record_counter": record_counter, "record_duration": record_duration,
+        "_publish_completed_job": None, "DATA": tmp_path, "os": os,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"), namespace)
+    namespace["_run_direct"](job["id"])
+    assert reads == [True]
+    assert executed == [(job["id"], MODEL)]
+    assert queue.get(job["id"])["status"] == "completed"
+
+
+def test_worker_recovers_automatically_after_transient_admission_error(tmp_path, monkeypatch):
+    queue = JobQueue(tmp_path / "queue.db", QueuePolicy())
+    job = queue.submit(agent="a17", prompt="fixture", model="fixture-model", max_retries=0)
+    original = queue.recover_expired
+    attempts, executed, observed = [], [], []
+
+    def recover():
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise OSError("private fixture diagnostic")
+        return original()
+
+    def execute(current, provider):
+        executed.append(current["id"])
+        pool.stop_event.set()
+        return {"result": "recovered automatically"}
+
+    def metric(name, count, attributes):
+        observed.append((name, count, attributes))
+
+    monkeypatch.setattr(queue, "recover_expired", recover)
+    monkeypatch.setattr("app.job_queue.record_counter", metric)
+    pool = WorkerPool(queue, [MODEL], execute)
+    pool._run("fixture-worker")
+    assert len(attempts) == 2
+    assert executed == [job["id"]]
+    assert queue.get(job["id"])["status"] == "completed"
+    assert queue.get(job["id"])["attempts"] == 1
+    assert ("orqevia.queue.admission_failures", 1, {"component": "compute-queue", "mode": "worker"}) in observed
