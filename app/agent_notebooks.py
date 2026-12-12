@@ -529,11 +529,18 @@ class AgentNotebookStore:
         return result
 
     def _default_embedder(self, text: str) -> list[float]:
-        base = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/")
-        model = os.getenv("ORQEVIA_EMBED_MODEL", "embeddinggemma:300m-qat-q4_0").strip()
+        from .compute_profile import require_compute_capacity
+        from .settings import PrimeSettings
+
+        settings = PrimeSettings.from_env()
+        base, model = settings.ollama_base_url, settings.embedding_model
+        require_compute_capacity(model, base, context_tokens=settings.context_tokens)
         request = Request(
             base + "/api/embed",
-            data=canonical_json({"model": model, "input": text}).encode("utf-8"),
+            data=canonical_json({
+                "model": model, "input": text, "keep_alive": settings.keep_alive,
+                "options": {"num_ctx": settings.context_tokens},
+            }).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
@@ -545,7 +552,7 @@ class AgentNotebookStore:
         return self._embedding_dimensions(embeddings[0])
 
     def _embedding_identity(self) -> str:
-        return os.getenv("ORQEVIA_EMBED_MODEL", "embeddinggemma:300m-qat-q4_0").strip()
+        return os.getenv("ORQEVIA_EMBED_MODEL", "embeddinggemma:300m-qat-q4_0").strip() or "embeddinggemma:300m-qat-q4_0"
 
     def _embed_record(
         self, content: Mapping[str, Any], section: str, record_type: str
