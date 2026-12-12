@@ -396,6 +396,7 @@ def connect(*, read_only=False, timeout=15):
     db.execute('CREATE TABLE IF NOT EXISTS objective_inference_intents (task TEXT NOT NULL, revision INTEGER NOT NULL, capability TEXT NOT NULL, agent TEXT NOT NULL, submission_key TEXT NOT NULL, request_sha256 TEXT NOT NULL, PRIMARY KEY(task,revision,capability))')
     db.execute('CREATE TABLE IF NOT EXISTS objective_inference_plans (task TEXT NOT NULL, revision INTEGER NOT NULL, capabilities_json TEXT NOT NULL, PRIMARY KEY(task,revision))')
     db.execute('CREATE TABLE IF NOT EXISTS objective_inference_receipts (task TEXT NOT NULL, revision INTEGER NOT NULL, capability TEXT NOT NULL, job_id TEXT NOT NULL UNIQUE, request_sha256 TEXT NOT NULL, PRIMARY KEY(task,revision,capability))')
+    db.execute('CREATE TABLE IF NOT EXISTS objective_receipt_scan (slot INTEGER PRIMARY KEY CHECK(slot=1), cursor INTEGER NOT NULL, ceiling INTEGER NOT NULL, generation INTEGER NOT NULL)')
     db.commit()
     return db
 
@@ -565,14 +566,15 @@ def _timestamp_provenance(recorded,jobs,*,created_at,started_at,completed_at,upd
     return label(sources),fields
 
 
-def reconcile_interrupted_inference_batch(after=0, *, limit=8):
+def reconcile_interrupted_inference_batch(after=0, *, limit=8, ceiling=None):
     """Bounded proactive receipt observation; never enqueue, retry or rewrite dispatch.
 
     Return a rowid cursor for the next cycle. A missing binding is revisited
     after wraparound. The original intent and plan remain the authority.
     """
     from .agent_dispatch_api import objective_inference_identity
-    if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 8:
+    if (type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 8
+            or (ceiling is not None and (type(ceiling) is not int or ceiling < after))):
         raise ValueError('Invalid receipt reconciliation batch')
     if not (Path(os.getenv('ORQEVIA_DATA_DIR','/data'))/'objectives.db').is_file():
         return 0
@@ -580,8 +582,8 @@ def reconcile_interrupted_inference_batch(after=0, *, limit=8):
     try:
         rows = db.execute(
             'SELECT rowid,task,revision,capability,agent,submission_key,request_sha256 '
-            'FROM objective_inference_intents WHERE rowid>? ORDER BY rowid LIMIT ?',
-            (after, limit)).fetchall()
+            'FROM objective_inference_intents WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT ?',
+            (after, ceiling if ceiling is not None else 2**63-1, limit)).fetchall()
         for _, task, revision, capability, agent, key, digest in rows:
             prior = db.execute(
                 'SELECT 1 FROM objective_inference_receipts WHERE task=? AND revision=? AND capability=?',
@@ -629,6 +631,50 @@ def reconcile_interrupted_inference_batch(after=0, *, limit=8):
             except (ValueError, RegistryError, KeyError, TypeError, AttributeError, OSError, sqlite3.Error):
                 db.rollback()
         return rows[-1][0] if rows else 0
+    finally:
+        db.close()
+
+
+def reconcile_persistent_receipt_batch(*, limit=8):
+    """Advance one durable bounded scan page, without holding a writer over queue reads.
+
+    Concurrent readers may examine the same page; the compare-and-swap checkpoint
+    cannot regress or skip a page. A fixed cycle ceiling prevents continuous new
+    arrivals from indefinitely postponing revisits of earlier missing receipts.
+    """
+    if type(limit) is not int or not 1 <= limit <= 8:
+        raise ValueError('Invalid receipt reconciliation batch')
+    if not (Path(os.getenv('ORQEVIA_DATA_DIR','/data'))/'objectives.db').is_file():
+        return False
+    db = connect(timeout=0.05)
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('INSERT OR IGNORE INTO objective_receipt_scan VALUES(1,0,0,0)')
+        cursor, ceiling, generation = db.execute(
+            'SELECT cursor,ceiling,generation FROM objective_receipt_scan WHERE slot=1').fetchone()
+        if ceiling == 0:
+            ceiling = db.execute('SELECT COALESCE(MAX(rowid),0) FROM objective_inference_intents').fetchone()[0]
+            db.execute('UPDATE objective_receipt_scan SET ceiling=? WHERE slot=1', (ceiling,))
+        db.commit()
+    finally:
+        db.close()
+    if not ceiling:
+        return False
+    next_cursor = reconcile_interrupted_inference_batch(cursor, limit=limit, ceiling=ceiling)
+    # Completion of this page precedes checkpoint persistence. A crash repeats
+    # only observations, never model calls or new job submissions.
+    if next_cursor == 0 or next_cursor >= ceiling:
+        new_cursor, new_ceiling = 0, 0
+    else:
+        new_cursor, new_ceiling = next_cursor, ceiling
+    db = connect(timeout=0.05)
+    try:
+        changed = db.execute(
+            'UPDATE objective_receipt_scan SET cursor=?,ceiling=?,generation=generation+1 '
+            'WHERE slot=1 AND cursor=? AND ceiling=? AND generation=?',
+            (new_cursor, new_ceiling, cursor, ceiling, generation)).rowcount
+        db.commit()
+        return changed == 1
     finally:
         db.close()
 
