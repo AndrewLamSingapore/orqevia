@@ -73,12 +73,44 @@ class ComputeLedger:
         return out
 
     def summary(self, limit: int = 500) -> dict[str, Any]:
-        events = self.recent(limit)
-        groups: dict[str, dict[str, Any]] = {}
+        return self._summarize(self.recent(limit))
+
+    @staticmethod
+    def _execution_class(event: dict[str, Any]) -> str:
+        if event["stage"] == "deterministic" and event["provider"] in {"python", "sqlite"} and event["model"] == "none":
+            return "deterministic"
+        if event["provider"] in {"ollama", "frontier"}:
+            return "model"
+        return "unclassified"
+
+    @staticmethod
+    def _valid_measurement(value: Any) -> bool:
+        if type(value) not in (int, float):
+            return False
+        try:
+            return math.isfinite(value) and value >= 0
+        except OverflowError:
+            return False
+
+    @classmethod
+    def _summarize(cls, events: list[dict[str, Any]]) -> dict[str, Any]:
+        groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+        counts = {"deterministic": 0, "model": 0, "unclassified": 0}
+        tasks = set()
+        known_costs = []
+        unknown_cost_count = 0
         for event in events:
-            key = f"{event['provider']}:{event['model']}"
+            execution_class = cls._execution_class(event)
+            counts[execution_class] += 1
+            tasks.add(event["task_id"])
+            cost = event["estimated_cost_usd"]
+            if cls._valid_measurement(cost):
+                known_costs.append(float(cost))
+            else:
+                unknown_cost_count += 1
+            key = (event["provider"], event["model"], execution_class)
             group = groups.setdefault(key, {
-                "provider": event["provider"], "model": event["model"], "calls": 0,
+                "provider": event["provider"], "model": event["model"], "execution_class": execution_class, "calls": 0,
                 "successful_calls": 0, "latency_ms": 0, "input_units": 0,
                 "output_units": 0, "output_tokens_per_second_samples": [],
                 "latency_samples": [], "stages": set(), "last_seen_at": "",
@@ -92,7 +124,7 @@ class ComputeLedger:
             group["input_units"] += int(event["input_units"] or 0)
             group["output_units"] += int(event["output_units"] or 0)
             rate = event.get("metadata", {}).get("output_tokens_per_second")
-            if isinstance(rate, (int, float)):
+            if execution_class == "model" and event["success"] and cls._valid_measurement(rate):
                 group["output_tokens_per_second_samples"].append(float(rate))
         output = []
         for group in groups.values():
@@ -107,13 +139,22 @@ class ComputeLedger:
             group["average_output_tokens_per_second"] = round(sum(samples) / len(samples), 3) if samples else None
             output.append(group)
         output.sort(key=lambda item: (item["provider"], item["model"]))
-        return {"window": len(events), "groups": output}
+        return {"window": len(events), "groups": output,
+                "execution_counts": counts, "distinct_task_count": len(tasks),
+                "known_estimated_cost_usd": round(sum(known_costs), 8) if known_costs else None,
+                "unknown_cost_event_count": unknown_cost_count,
+                "accounting_scope": "bounded_ledger_events_not_total_system_compute"}
 
     def scorecard(self, limit: int = 500) -> dict[str, Any]:
         """Rank measured model routes without granting execution authority."""
-        summary = self.summary(limit)
+        return self._rank(self.summary(limit))
+
+    @staticmethod
+    def _rank(summary: dict[str, Any]) -> dict[str, Any]:
         ranked = []
         for group in summary["groups"]:
+            if group["execution_class"] != "model":
+                continue
             throughput = group.get("average_output_tokens_per_second") or 0.0
             latency = group.get("average_latency_ms") or 0.0
             reliability = group.get("success_rate") or 0.0
@@ -124,5 +165,12 @@ class ComputeLedger:
             "window": summary["window"],
             "ranking": ranked,
             "selection_mode": "evidence_only",
+            "ranking_scope": "observed_model_calls_only_not_capability_qualification",
             "authority": "routing policy remains deterministic and approval-gated",
         }
+
+    def report(self, limit: int = 100) -> dict[str, Any]:
+        """Derive all views from one bounded SQLite read, without extra inference."""
+        events = self.recent(limit)
+        summary = self._summarize(events)
+        return {"events": events, "summary": summary, "scorecard": self._rank(summary)}
