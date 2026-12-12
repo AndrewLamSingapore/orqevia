@@ -31,12 +31,22 @@ def fixtures(base):
                 (f"{neutral} is the status of {left}", 2),
             ):
                 rows.append(("unseen_cue", text, role, i, j))
-    for left, right in zip(base.COLORS, base.COUNTS, strict=True):
+    missing_labels = (
+        "the entry was selected",
+        "the item was approved",
+        "the choice was accepted",
+        "the record was confirmed",
+        "the entry was rejected",
+        "the item was excluded",
+        "the choice was discarded",
+        "the record was denied",
+    )
+    for left, right, missing in zip(base.COLORS, base.COUNTS, missing_labels, strict=True):
         for text in (
             f"{left} is not not approved",
             f"{left} and {right} are confirmed",
             f"{left} is approved and rejected",
-            "the entry was selected",
+            missing,
             f"{left} approved rejected",
             f"{left} is not selected but approved",
             f"{left} is approved?",
