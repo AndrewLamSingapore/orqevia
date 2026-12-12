@@ -1,0 +1,64 @@
+name: Stage lossless historical autonomy receipt
+on:
+  push:
+    branches: [cleanup/lossless-autonomy-receipt-20261212]
+    paths:
+      - '.github/workflows/stage-autonomy-receipt.yml'
+permissions:
+  contents: write
+jobs:
+  stage:
+    if: github.repository == 'AndrewLamSingapore/orqevia' && github.ref == 'refs/heads/cleanup/lossless-autonomy-receipt-20261212'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Reproduce and verify archived bytes
+        run: |
+          python - <<'PY'
+          import gzip,hashlib,urllib.request
+          from pathlib import Path
+          path="docs/evidence/autonomy-20261013/SWEEP-20261013T012324Z.json"
+          url="https://raw.githubusercontent.com/AndrewLamSingapore/orqevia/655c5a89e2a582297c38581157e8df483a75e0e6/"+path
+          with urllib.request.urlopen(url,timeout=45) as response:
+              data=response.read(1671574)
+          assert len(data)==1671573
+          assert hashlib.sha256(data).hexdigest()=="5302dea2e7b19498a9df81c1cf99c50dea5aa375432edf9789d40ba844987cdd"
+          assert hashlib.sha1(f"blob {len(data)}\0".encode()+data).hexdigest()=="214cd7123ba37e76c4342acb6adbaec14f669f9b"
+          encoded=gzip.compress(data,compresslevel=9,mtime=0)
+          assert gzip.decompress(encoded)==data and len(encoded)<40000
+          print("Original bytes:",len(data),"Compressed bytes:",len(encoded),"SHA256:",hashlib.sha256(encoded).hexdigest())
+          Path("qualified.gz").write_bytes(encoded)
+          PY
+      - name: Atomically replace receipt on isolated branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          python - <<'PY'
+          import base64,gzip,hashlib,json,os,urllib.request
+          from pathlib import Path
+          repo="AndrewLamSingapore/orqevia"
+          branch="cleanup/lossless-autonomy-receipt-20261212"
+          path="docs/evidence/autonomy-20261013/SWEEP-20261013T012324Z.json"
+          assert os.environ["GITHUB_REPOSITORY"]==repo and os.environ["GITHUB_REF"]=="refs/heads/"+branch
+          api="https://api.github.com/repos/"+repo
+          def request(suffix,body=None,method="GET"):
+              req=urllib.request.Request(api+suffix,data=None if body is None else json.dumps(body).encode(),method=method,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"})
+              with urllib.request.urlopen(req,timeout=45) as response:
+                  return json.load(response)
+          parent=request("/git/ref/heads/"+branch)["object"]["sha"]
+          assert parent==os.environ["EXPECTED_HEAD"]
+          assert request("/contents/"+path+"?ref="+branch)["sha"]=="214cd7123ba37e76c4342acb6adbaec14f669f9b"
+          data=Path("qualified.gz").read_bytes()
+          assert len(data)<40000 and hashlib.sha256(gzip.decompress(data)).hexdigest()=="5302dea2e7b19498a9df81c1cf99c50dea5aa375432edf9789d40ba844987cdd"
+          blob=request("/git/blobs",{"content":base64.b64encode(data).decode(),"encoding":"base64"},"POST")["sha"]
+          tree=request("/git/commits/"+parent)["tree"]["sha"]
+          newtree=request("/git/trees",{"base_tree":tree,"tree":[{"path":path,"mode":"100644","type":"blob","sha":None},{"path":path+".gz","mode":"100644","type":"blob","sha":blob}]},"POST")["sha"]
+          commit=request("/git/commits",{"message":"Store historical autonomy sweep as lossless gzip","tree":newtree,"parents":[parent]},"POST")["sha"]
+          assert request("/git/ref/heads/"+branch)["object"]["sha"]==parent
+          request("/git/refs/heads/"+branch,{"sha":commit,"force":False},"PATCH")
+          print("Candidate commit:",commit,"Archive blob:",blob)
+          PY
