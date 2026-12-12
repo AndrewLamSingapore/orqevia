@@ -122,7 +122,9 @@ class ContinuationTests(WorkflowObjectiveIntegrationTests):
         with patch.dict(os.environ, {'ORQEVIA_DATA_DIR': str(Path(self.root) / 'native-data')}):
             for operation, context, expected in cases:
                 with self.subTest(operation=operation):
-                    task = self.start()
+                    response = self.submit(body={**self.body, 'idempotency_key': 'exact-' + operation})
+                    assert response.status_code == 202, response.text
+                    task = response.json()['task_id']
                     with patch('app.operational_workflows.from_objective',
                                side_effect=AssertionError('Explicit exact operation must bypass workflow selection')), \
                          patch.object(compute_queue_api.queue, 'submit',
