@@ -143,3 +143,52 @@ def test_project_and_organization_scopes_are_owner_governed_and_isolated(tmp_pat
             scope="organization",
             verification_status="unverified",
         )
+
+
+def test_notebook_search_never_indexes_unrelated_records_or_uses_wrong_model(tmp_path, monkeypatch):
+    calls = []
+
+    def observed_embed(text):
+        calls.append(text)
+        return [1.0, 2.0, 3.0]
+
+    monkeypatch.setenv("ORQEVIA_EMBED_MODEL", "fixture-old")
+    store = AgentNotebookStore(tmp_path / "memory.db", embedder=observed_embed)
+    a01 = NotebookPrincipal("a01", "AGENT", "a01")
+    a02 = NotebookPrincipal("a02", "AGENT", "a02")
+    record = store.add_record(
+        a01, agent_id="a01", section="lessons_learned",
+        content={"lesson": "Unique cobalt fixture"}, source="test",
+        verification_status="verified_execution", confidence=1.0,
+    )
+    calls.clear()
+    with pytest.raises(NotebookPermissionDenied):
+        store.search(a02, "cobalt", agent_id="a01")
+    assert calls == []
+    monkeypatch.setenv("ORQEVIA_EMBED_MODEL", "fixture-new")
+    result = store.search(a01, "cobalt", agent_id="a01")
+    assert calls == []
+    assert result["retrieval"]["mode"] == "lexical_fallback"
+    assert result["retrieval"]["indexing"]["pending"] is None
+    assert result["results"][0]["memory_id"] == record["memory_id"]
+    assert result["results"][0]["semantic_score"] == 0.0
+    monkeypatch.setenv("ORQEVIA_EMBED_MODEL", "fixture-old")
+    result = store.search(a01, "cobalt", agent_id="a01")
+    assert calls == ["cobalt"]
+    assert result["retrieval"]["compatible_vector_count"] >= 1
+    assert result["results"][0]["memory_id"] == record["memory_id"]
+
+
+@pytest.mark.parametrize("invalid", [[True, 1], ["1", 2], [0, 0], [float("inf"), 1]])
+def test_invalid_notebook_embeddings_remain_pending(tmp_path, invalid):
+    store = AgentNotebookStore(tmp_path / "memory.db", embedder=lambda _: invalid)
+    a01 = NotebookPrincipal("a01", "AGENT", "a01")
+    record = store.add_record(
+        a01, agent_id="a01", section="lessons_learned",
+        content={"lesson": "Fixture marker"}, source="test",
+        verification_status="verified_execution",
+    )
+    assert record["embedding_status"].startswith("pending")
+    result = store.search(a01, "marker")
+    assert result["retrieval"]["mode"] == "lexical_fallback"
+    assert result["results"][0]["memory_id"] == record["memory_id"]
