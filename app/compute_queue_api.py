@@ -147,9 +147,9 @@ def _execute(job: dict, provider: Provider) -> dict:
         answer=DirectExecutor(action_ledger()).execute(record,lambda:asyncio.run(infer(job,provider,
             settings=SETTINGS,capacity=capacity,
             options=generation_options,
-            cancelled=lambda:queue.get(job['id'])['status']=='cancelled',
-            progress=lambda text:queue.update_progress(job['id'],text),
-            stage=lambda phase:queue.transition(job['id'],phase))))
+            cancelled=lambda:(current := queue.get(job['id']))['status'] != 'running' or current['attempts'] != job['attempts'],
+            progress=lambda text:queue.update_progress(job['id'],text,expected_attempt=job['attempts']),
+            stage=lambda phase:queue.transition(job['id'],phase,expected_attempt=job['attempts']))))
         failure='STRICT_JSON_CONTRACT_FAILED' if answer.get('error')=='STRICT_JSON_CONTRACT_FAILED' else None
         return answer
     finally:
@@ -203,10 +203,20 @@ def _heartbeat_loop() -> None:
 
 
 def _run_direct(job_id: str) -> None:
-    claimed = queue.claim_direct(job_id, providers())
+    # Claim and execute against the same immutable provider snapshot. A
+    # refreshed catalogue can otherwise change identity after admission.
+    try:
+        available = providers()
+        if len({p.name for p in available}) != len(available):
+            raise ValueError("Duplicate provider identity")
+        claimed = queue.claim_direct(job_id, available)
+    except Exception:
+        record_counter('orqevia.queue.admission_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
+        return
     if not claimed:
         return
-    provider = next(p for p in providers() if p.name == claimed["provider"])
+    provider = next(p for p in available if p.name == claimed["provider"])
+    attempt = claimed['attempts']
     started = time.perf_counter()
     outcome = "ERROR"
     with span('agent.job.execute', {'component': 'compute-queue', 'provider': provider.name,
@@ -218,15 +228,16 @@ def _run_direct(job_id: str) -> None:
                 try:
                     result = future.result(timeout=deadline + 30)
                 except FutureTimeout as exc:
-                    queue.record_execution_failure(claimed['id'], exc, provider.kind)
-                    queue.abort(claimed["id"], "LOCAL_EXECUTION_TIMEOUT")
+                    queue.record_execution_failure(claimed['id'], exc, provider.kind, expected_attempt=attempt)
+                    queue.abort(claimed["id"], "EXTERNAL_EXECUTION_TIMEOUT" if provider.kind == "cloud" else "LOCAL_EXECUTION_TIMEOUT", expected_attempt=attempt)
                     outcome = "TIMEOUT"
                     current.set_attribute('status', 'TIMEOUT')
                     return
             try:
-                queue.finish(claimed["id"], **result)
+                queue.finish(claimed["id"], expected_attempt=attempt, **result)
             except ValueError:
-                if queue.get(claimed['id'])['status'] == 'running':
+                current_job = queue.get(claimed['id'])
+                if current_job['status'] == 'running' and current_job['attempts'] == attempt:
                     raise
                 outcome = 'ALREADY_TERMINAL'
             else:
@@ -234,23 +245,30 @@ def _run_direct(job_id: str) -> None:
             current.set_attribute('status', outcome)
         except (Exception, CancelledError) as exc:
             current.set_attribute('status', 'ERROR')
-            queue.record_execution_failure(claimed['id'], exc, provider.kind)
+            queue.record_execution_failure(claimed['id'], exc, provider.kind, expected_attempt=attempt)
             if provider.kind == 'cloud':
                 from .provider_runtime import ProviderFailure
                 code = exc.code if isinstance(exc, ProviderFailure) else 'EXTERNAL_EXECUTION_FAILED'
                 try:
-                    queue.finish(claimed['id'], error=code, retryable=False,
+                    queue.finish(claimed['id'], error=code, retryable=False, expected_attempt=attempt,
                                  actual_cost_usd=None, input_tokens=None, output_tokens=None)
                 except ValueError:
                     pass
             else:
                 try:
-                    queue.finish(claimed["id"],
+                    queue.finish(claimed["id"], expected_attempt=attempt,
                                  error='LOCAL_EXECUTION_TIMEOUT' if isinstance(exc, TimeoutError) else 'LOCAL_EXECUTION_FAILED',
                                  retryable=not isinstance(exc, (PermissionError, TimeoutError, CancelledError)))
                 except ValueError:
                     pass
         finally:
+            # The executor context has settled before releasing a timed-out
+            # external request. Billing remains unknown until reconciled.
+            if outcome == "TIMEOUT" and provider.kind == "cloud":
+                try:
+                    queue.finish(claimed['id'], expected_attempt=attempt, actual_cost_usd=None, input_tokens=None, output_tokens=None)
+                except Exception:
+                    record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
             attributes = {'component': 'compute-queue', 'provider': provider.name,
                           'job_type': claimed.get('task_class', 'auto'), 'status': outcome}
             record_counter('orqevia.agent.jobs', 1, attributes)
@@ -289,7 +307,7 @@ def _direct_reap_loop() -> None:
             for row in queue.list(status="queued", limit=500):
                 dispatch(row["id"])
         except Exception:
-            pass
+            record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
         queue.wake.wait(15)
 
 

@@ -162,8 +162,80 @@ Rules:
 - Give the most useful bounded answer and list material evidence gaps.
 """.strip()
 
+    def _execute_exact(self, *, intent: str, department: str, context: str, operation: str) -> dict[str, Any]:
+        """Explicit bounded read/compute contract; data is never interpreted as instructions."""
+        from .deterministic_ops import DeterministicOps
+
+        if operation not in {"sha256", "json_format", "json_validate", "memory_get"} or intent.strip() != operation:
+            raise ValueError("Exact execution requires a matching operation and intent")
+        raw = context.encode("utf-8")
+        if len(raw) > 2_000_000:
+            raise ValueError("Exact operation input exceeds byte budget")
+        route = self.routing.decide(deterministic_satisfied=True).as_dict()
+        if route["selected_stage"] != "deterministic":
+            raise RuntimeError("Canonical policy did not authorize deterministic routing")
+        started = time.perf_counter()
+        specialist = choose_specialist(department, intent, "")
+        agent_path = self.authority_runtime.resolve_path(specialist.specialist, intent)
+        trace_id = self.authority_runtime.begin_path(agent_path, consequential=False)
+        agent_id = agent_path[-1]
+        self.authority_runtime.stage(trace_id=trace_id, agent_id=agent_id, stage="deterministic",
+                                     status="started", consequential=False)
+        provider = "sqlite" if operation == "memory_get" else "python"
+        try:
+            ops = DeterministicOps(source_version="cognitive-exact-v1", max_entries=1)
+            if operation == "memory_get":
+                if len(raw) > 4096:
+                    raise ValueError("Exact memory selector exceeds byte budget")
+                selector = json.loads(ops.execute("json_format", raw))
+                if (not isinstance(selector, dict) or set(selector) != {"kind", "key"}
+                        or selector["kind"] not in ("semantic", "procedural", "protected")
+                        or not isinstance(selector["key"], str) or not selector["key"].strip()
+                        or len(selector["key"]) > 512):
+                    raise ValueError("Invalid exact memory selector")
+                record = self.memory.get(selector["kind"], selector["key"])
+                data = {"status": "found" if record is not None else "not_found", "record": record,
+                        "evidence_scope": "stored_record_not_independently_verified_fact"}
+            elif operation == "json_validate":
+                # Formatting also rejects non-finite numbers produced by exponent overflow.
+                ops.execute("json_format", raw)
+                data = True
+            else:
+                data = ops.execute(operation, raw)
+            text = json.dumps(data, ensure_ascii=True, allow_nan=False)
+            if len(text.encode("utf-8")) > 4_000_000:
+                raise ValueError("Exact operation result exceeds byte budget")
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            self.authority_runtime.stage(trace_id=trace_id, agent_id=agent_id, stage="deterministic",
+                                         status="failed", consequential=False)
+            raise ValueError("Invalid input or result for exact operation") from None
+        except Exception:
+            self.authority_runtime.stage(trace_id=trace_id, agent_id=agent_id, stage="deterministic",
+                                         status="failed", consequential=False)
+            raise
+        latency = int((time.perf_counter() - started) * 1000)
+        usage = {"model_calls": 0, "embedding_calls": 0, "evaluator_calls": 0, "frontier_calls": 0}
+        self.gateway.ledger.record(task_id=trace_id, stage="deterministic", provider=provider, model="none",
+                                   latency_ms=latency, success=True, verification="exact_operation",
+                                   metadata={"operation": operation, **usage})
+        self.authority_runtime.stage(trace_id=trace_id, agent_id=agent_id, stage="deterministic",
+                                     status="completed", latency_ms=latency, consequential=False)
+        plan = CognitivePlan(intent, specialist.specialist, specialist.reason, agent_path, [], [], False, None,
+                             "strong", [], route).as_dict()
+        plan["result_stage"] = "deterministic"
+        result = {"task_id": trace_id, "stage": "deterministic", "provider": provider, "model": "none",
+                  "text": text, "latency_ms": latency, "usage": usage, "data": data}
+        evaluation = {"verification_kind": "exact_operation", "independently_verified": False,
+                      "released": True, "score": None, "blocking_metrics": [], "evidence_gaps": []}
+        return {"trace_id": trace_id, "plan": plan, "result": result, "local_result": None,
+                "evaluation": evaluation, "confidence_hold": {"held": False}, "escalated": False,
+                "approval_required": False, "executed_external_action": False}
+
     def execute(self, *, intent: str, department: str = "", context: str = "", allow_frontier: bool = False,
-                deep: bool = False) -> dict[str, Any]:
+                deep: bool = False, deterministic_operation: str | None = None) -> dict[str, Any]:
+        if deterministic_operation is not None:
+            return self._execute_exact(intent=intent, department=department, context=context,
+                                       operation=deterministic_operation)
         plan = self.plan(intent=intent, department=department, context=context, allow_frontier=allow_frontier)
         trace_id = self.authority_runtime.begin_path(plan.agent_path, consequential=plan.needs_approval)
         agent_id = plan.agent_path[-1]
@@ -179,8 +251,13 @@ Rules:
             evaluation = evaluate_generated_answer(gateway=self.gateway, task_id=local.task_id, intent=intent,
                                                    answer=local.text, memory_context=plan.memory_context,
                                                    portal_context=plan.portal_context, consequential=plan.needs_approval)
+            local_confidence = "strong" if evaluation["released"] else "partial" if evaluation["score"] >= 0.55 else "limited"
+            escalation_route = self.routing.decide(
+                local_confidence=local_confidence, frontier_allowed=allow_frontier,
+                frontier_available=self.gateway.frontier_available, consequential=plan.needs_approval,
+            ).as_dict()
             escalated = False
-            if not evaluation["released"] and allow_frontier and self.gateway.frontier_available:
+            if escalation_route["selected_stage"] == "frontier_ai":
                 self.authority_runtime.stage(trace_id=trace_id, agent_id=agent_id, stage="frontier_escalation", status="started",
                                              consequential=plan.needs_approval)
                 frontier_started = time.perf_counter()
@@ -202,11 +279,17 @@ Rules:
             raise
 
         post_confidence = "strong" if evaluation["released"] else "partial" if evaluation["score"] >= 0.55 else "limited"
-        final_route = self.routing.decide(local_confidence=post_confidence, frontier_allowed=allow_frontier,
-                                          frontier_available=self.gateway.frontier_available,
-                                          consequential=plan.needs_approval).as_dict()
-        plan_dict = plan.as_dict(); plan_dict["pre_inference_confidence"] = plan.confidence
-        plan_dict["confidence"] = post_confidence; plan_dict["reasoning_route"] = final_route
+        # Retain the actual post-local decision, not a new route calculated
+        # from frontier confidence. Release is a separate terminal decision.
+        plan_dict = plan.as_dict()
+        plan_dict["pre_inference_confidence"] = plan.confidence
+        plan_dict["confidence"] = post_confidence
+        plan_dict["reasoning_route"] = escalation_route
+        plan_dict["result_stage"] = result.stage
+        hold_reason = (
+            "The frontier result did not pass the post-generation confidence gate; return evidence gaps."
+            if escalated else escalation_route["reason"]
+        )
         final_status = "completed" if evaluation["released"] else "withheld"
         self.authority_runtime.stage(
             trace_id=trace_id, agent_id=agent_id, stage="reasoning", status=final_status,
@@ -216,7 +299,7 @@ Rules:
             metadata = {key: value for key, value in result.as_dict().items() if key != "text"}
             return {"trace_id": trace_id, "plan": plan_dict, "result": None, "withheld_result": metadata,
                     "evaluation": evaluation,
-                    "confidence_hold": {"held": True, "reason": final_route["reason"], "blocking_metrics": evaluation["blocking_metrics"], "evidence_gaps": evaluation["evidence_gaps"]},
+                    "confidence_hold": {"held": True, "reason": hold_reason, "blocking_metrics": evaluation["blocking_metrics"], "evidence_gaps": evaluation["evidence_gaps"]},
                     "escalated": escalated, "approval_required": plan.needs_approval, "executed_external_action": False}
         return {"trace_id": trace_id, "plan": plan_dict, "result": result.as_dict(),
                 "local_result": local.as_dict() if escalated else None, "evaluation": evaluation,

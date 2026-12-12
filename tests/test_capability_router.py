@@ -95,3 +95,48 @@ def test_router_excludes_invalid_latency_without_cloud_fallback(latency):
     missing = select_capability_route((bad, cloud), capability="reasoning", classification="CLOUD_PERMITTED")
     assert missing.state == "UNAVAILABLE"
     assert missing.backend is None
+
+
+@pytest.mark.parametrize("configured,observed,deep,expected", [
+    (("gemma3:1b","gemma3:4b"), ("gemma3:1b","gemma3:4b"), False, "gemma3:1b"),
+    (("gemma3:1b","gemma3:4b"), ("gemma3:4b",), False, "gemma3:4b"),
+    (("gemma3:1b","gemma3:12b"), ("gemma3:1b","gemma3:12b"), True, None),
+    (("gemma3:1b","gemma3:12b"), ("gemma3:4b",), False, None),
+    (("gemma3:1b","gemma3:4b"), ("gemma3:1b","gemma3:4b"), True, "gemma3:4b"),
+])
+def test_gateway_candidate_respects_runtime_roles_and_observed_tags(configured, observed, deep, expected):
+    from types import SimpleNamespace
+    from app.model_gateway import ModelGateway
+    gateway = ModelGateway.__new__(ModelGateway)
+    gateway.local_fast, gateway.local_deep = configured
+    gateway.settings = SimpleNamespace(ollama_readiness=lambda: {"installed_models": list(observed), "error": None})
+    gateway.local = lambda **kwargs: pytest.fail("assessment must not call inference")
+    gateway.frontier = gateway.local
+    route = gateway.plan_local_capability(capability="coding", classification="LOCAL_ONLY", deep_required=deep)
+    assert route["state"] == ("READY" if expected else "UNAVAILABLE")
+    assert (route["backend"]["model"] if route["backend"] else None) == expected
+    assert route["assessment_only"] is True
+    assert route["current_model_digest_verified"] is False
+    assert route["grants_execution_authority"] is False
+    json.dumps(route)
+
+
+def test_runtime_readiness_failure_cannot_admit_historical_profile():
+    from types import SimpleNamespace
+    from app.model_gateway import ModelGateway
+    gateway = ModelGateway.__new__(ModelGateway)
+    gateway.local_fast, gateway.local_deep = "gemma3:1b", "gemma3:4b"
+    gateway.settings = SimpleNamespace(ollama_readiness=lambda: {"installed_models": ["gemma3:1b"], "error": "TimeoutError"})
+    route = gateway.plan_local_capability(capability="coding", classification="LOCAL_ONLY")
+    assert route["state"] == "UNAVAILABLE"
+    assert route["runtime_observation_error"] == "TimeoutError"
+
+
+def test_runtime_candidate_never_selects_unqualified_or_unobserved_model():
+    from app.capability_router import select_runtime_capability_candidate
+    route = select_runtime_capability_candidate(
+        profiles(), capability="tool_selection", classification="LOCAL_ONLY",
+        configured_models=("gemma3:1b",), observed_models=("gemma3:1b","gemma3:4b"),
+    )
+    assert route.state == "UNAVAILABLE"
+    assert route.backend is None

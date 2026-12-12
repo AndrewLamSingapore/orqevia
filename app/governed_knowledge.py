@@ -197,7 +197,14 @@ class GovernedKnowledgeStore:
         authority = source_authority.strip().upper()
         if not memory_key.strip() or not source.strip() or not source_version.strip():
             raise ValueError("memory key and provenance are required")
-        if memory_class is MemoryClass.FACT and (authority not in FACT_AUTHORITIES or not verification_ref):
+        # A claimed source label cannot elevate the authenticated writer's authority.
+        if authority == "OWNER" and context.actor_type.upper() != "OWNER":
+            raise PermissionError("OWNER source authority requires an owner actor")
+        if authority == "VERIFIED_POLICY" and context.actor_type.upper() not in {"OWNER", "SYSTEM"}:
+            raise PermissionError("VERIFIED_POLICY source authority requires an owner or system actor")
+        if memory_class is MemoryClass.FACT and (
+            authority not in FACT_AUTHORITIES or not isinstance(verification_ref, str) or not verification_ref.strip()
+        ):
             raise PermissionError("FACT requires owner/verified-policy authority and verification provenance")
         if memory_class is MemoryClass.PROCEDURE and authority not in FACT_AUTHORITIES:
             raise PermissionError("PROCEDURE requires owner or verified-policy authority")
@@ -206,7 +213,7 @@ class GovernedKnowledgeStore:
         if memory_class is not MemoryClass.INFERENCE and authority in MODEL_AUTHORITIES:
             raise PermissionError("model output may be stored only as INFERENCE")
         record_id, created = str(uuid.uuid4()), time.time()
-        payload = json.dumps(value, sort_keys=True, ensure_ascii=False)
+        payload = json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False)
         with closing(self.connect()) as db:
             db.execute("begin immediate")
             if write_request_id:
@@ -215,6 +222,16 @@ class GovernedKnowledgeStore:
                     self._verify_memory_row(duplicate)
                     db.rollback()
                     self._require_access(context, Scope(duplicate["scope"]), duplicate["scope_id"])
+                    identity = {
+                        "memory_key": memory_key.strip(), "memory_class": memory_class.value,
+                        "scope": scope.value, "scope_id": scope_id, "value_json": payload,
+                        "source": source.strip(), "source_version": source_version.strip(),
+                        "source_authority": authority, "verification_ref": verification_ref,
+                    }
+                    if any(duplicate[key] != value for key, value in identity.items()):
+                        raise ValueError("write_request_id already exists with different canonical content")
+                    if expected_current_id is not None and duplicate["supersedes_id"] != expected_current_id:
+                        raise RuntimeError("stale write rejected")
                     return self.get(duplicate["record_id"], context=context)
             previous = db.execute(
                 "select * from governed_memory where memory_key=? and memory_class=? and scope=? and scope_id=? and temporal_state='CURRENT'",

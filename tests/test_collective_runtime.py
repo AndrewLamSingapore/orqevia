@@ -176,3 +176,60 @@ def test_queue_callback_failure_never_changes_completed_result(tmp_path):
             (job["id"],),
         ).fetchone()
         assert row[0] == 1
+
+
+def test_reconciliation_checkpoint_reaches_old_completed_work_and_retries_failures(runtime, monkeypatch):
+    rt, queue, _, owner = runtime
+    # The old recent-50 scan never reached the first two completed jobs.
+    ids = [complete(queue, f"Fixture finding {i}")["id"] for i in range(52)]
+    ordered = sorted(ids)
+    attempts = []
+    failed_id = ordered[0]
+    actual_publish = rt.publish_job
+
+    def publish(job_id, principal):
+        attempts.append(job_id)
+        if job_id == failed_id:
+            if attempts.count(job_id) == 1:
+                raise OSError("synthetic publication outage")
+            return actual_publish(job_id, principal)
+        return {"state": "PUBLISHED", "notebook": {"state": "RECORDED"}}
+
+    monkeypatch.setattr(rt, "publish_job", publish)
+    monkeypatch.setattr(rt, "_probe_fabrics", lambda store: {"state": "FIXTURE"})
+    monkeypatch.setattr(rt, "_bounded_notebook_repair", lambda store: {"state": "FIXTURE"})
+    first = rt.reconcile_once(owner)
+    assert first["scanned_completed_jobs"] == 50
+    assert first["failures"] == 1 and first["state"] == "DEGRADED"
+    assert first["checkpoint_advanced"] and not first["sweep_wrapped"]
+    assert attempts == ordered[:50]
+
+    # Recreate the store object to prove scan progress is durable, not a global cursor.
+    from app.collective_intelligence import CollectiveStore
+    store = CollectiveStore(rt.get_store().path)
+    monkeypatch.setattr(rt, "get_store", lambda: store)
+    second = rt.reconcile_once(owner)
+    assert second["scanned_completed_jobs"] == 2 and second["sweep_wrapped"]
+    assert attempts == ordered
+    third = rt.reconcile_once(owner)
+    assert third["scanned_completed_jobs"] == 50 and third["failures"] == 0
+    assert attempts.count(failed_id) == 2
+    assert queue.get(failed_id)["status"] == "completed"
+    repeated = actual_publish(failed_id, owner)
+    assert repeated["classification"] == "HYPOTHESIS"
+    assert repeated["notebook"]["state"] == "RECORDED"
+    assert store.metrics(owner)["knowledge"]["verified_facts"] == 0
+    assert store.integrity(owner)["pass"]
+
+
+def test_reconciliation_checkpoint_compare_and_swap_does_not_regress(runtime):
+    rt, queue, _, owner = runtime
+    store = rt.get_store()
+    for i in range(51):
+        complete(queue, f"Fixture {i}")
+    scope, previous, ids = rt._completed_reconciliation_page(store, queue, owner)
+    assert len(ids) == 50
+    assert rt._advance_reconciliation_page(store, scope, previous, ids) == (True, False)
+    assert rt._advance_reconciliation_page(store, scope, previous, ids) == (False, False)
+    _, checkpoint, next_ids = rt._completed_reconciliation_page(store, queue, owner)
+    assert checkpoint == ids[-1] and len(next_ids) == 1

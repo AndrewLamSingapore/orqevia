@@ -18,3 +18,42 @@ def test_summary_and_scorecard_rank_measured_routes(tmp_path):
     assert scorecard["selection_mode"] == "evidence_only"
     assert scorecard["ranking"][0]["model"] == "gemma3:1b"
     assert scorecard["ranking"][-1]["failed_calls"] == 1
+
+
+def test_deterministic_and_unknown_events_do_not_enter_model_ranking(tmp_path):
+    ledger = ComputeLedger(str(tmp_path / "compute.db"))
+    ledger.record(task_id="a", stage="deterministic", provider="sqlite", model="none", latency_ms=1, success=True)
+    ledger.record(task_id="a", stage="deterministic", provider="python", model="none", latency_ms=2, success=True)
+    ledger.record(task_id="b", stage="answer", provider="ollama", model="local", latency_ms=1000, success=True, output_units=10, metadata={"output_tokens_per_second": 10})
+    ledger.record(task_id="b", stage="answer", provider="frontier", model="remote", latency_ms=2000, success=False, estimated_cost_usd=0.01, metadata={"output_tokens_per_second": 999})
+    ledger.record(task_id="c", stage="other", provider="unknown", model="x", latency_ms=1, success=True)
+    result = ledger.report(5)
+    assert result["summary"]["execution_counts"] == {"deterministic": 2, "model": 2, "unclassified": 1}
+    assert result["summary"]["distinct_task_count"] == 3
+    assert result["summary"]["unknown_cost_event_count"] == 4
+    assert result["summary"]["known_estimated_cost_usd"] == 0.01
+    assert {group["provider"] for group in result["scorecard"]["ranking"]} == {"ollama", "frontier"}
+    assert next(group for group in result["summary"]["groups"] if group["provider"] == "frontier")["average_output_tokens_per_second"] is None
+
+
+def test_report_reads_single_consistent_bounded_snapshot(tmp_path, monkeypatch):
+    ledger = ComputeLedger(str(tmp_path / "compute.db"))
+    for i in range(4):
+        ledger.record(task_id=str(i), stage="answer", provider="ollama", model="local", latency_ms=1, success=True)
+    original = ledger.recent
+    reads = []
+    def recent(limit):
+        reads.append(limit)
+        return original(limit)
+    monkeypatch.setattr(ledger, "recent", recent)
+    report = ledger.report(2)
+    assert reads == [2]
+    assert len(report["events"]) == report["summary"]["window"] == report["scorecard"]["window"] == 2
+    assert report["summary"]["known_estimated_cost_usd"] is None
+
+
+def test_invalid_throughput_not_used_for_model_ranking(tmp_path):
+    ledger = ComputeLedger(str(tmp_path / "compute.db"))
+    for value in (True, -1, float("nan"), float("inf"), "12", 12):
+        ledger.record(task_id="a", stage="answer", provider="ollama", model="local", latency_ms=1, success=True, metadata={"output_tokens_per_second": value})
+    assert ledger.summary()["groups"][0]["average_output_tokens_per_second"] == 12

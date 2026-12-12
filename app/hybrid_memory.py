@@ -11,6 +11,7 @@ import math
 import os
 import sqlite3
 import urllib.request
+from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any
 
@@ -26,7 +27,7 @@ class HybridMemory:
         self.embedding_model = self.settings.embedding_model
         self.index_batch = max(1, min(256, int(os.getenv("ORQEVIA_EMBED_INDEX_BATCH", "64"))))
         self.last_status: dict[str, Any] = {"mode": "not_run", "degraded": False, "reason": None}
-        with self.store.connect() as db:
+        with closing(self.store.connect()) as db, db:
             db.execute("""create table if not exists memory_embeddings(
                 memory_kind text not null, memory_key text not null, model text not null,
                 content_hash text not null, vector_json text not null, dimensions integer not null,
@@ -39,15 +40,26 @@ class HybridMemory:
         with urllib.request.urlopen(request, timeout=15) as response:
             data = json.loads(response.read().decode("utf-8"))
         embeddings = data.get("embeddings") or []
-        return [float(x) for x in embeddings[0]] if embeddings else []
+        return self._validate_vector(embeddings[0]) if embeddings else []
+
+    @staticmethod
+    def _validate_vector(value: Any) -> list[float]:
+        if type(value) is not list or not value or any(type(x) not in (int, float) for x in value):
+            raise ValueError("invalid embedding vector")
+        vector = [float(x) for x in value]
+        norm = math.hypot(*vector)
+        if not math.isfinite(norm) or norm <= 0:
+            raise ValueError("nonfinite or zero embedding vector")
+        return vector
 
     @staticmethod
     def _cosine(a: list[float], b: list[float]) -> float:
         if not a or not b or len(a) != len(b):
             return 0.0
-        dot = sum(x * y for x, y in zip(a, b))
-        na = math.sqrt(sum(x * x for x in a)); nb = math.sqrt(sum(y * y for y in b))
-        return dot / (na * nb) if na and nb else 0.0
+        na, nb = math.hypot(*a), math.hypot(*b)
+        if not (math.isfinite(na) and math.isfinite(nb) and na > 0 and nb > 0):
+            return 0.0
+        return max(-1.0, min(1.0, math.fsum((x / na) * (y / nb) for x, y in zip(a, b))))
 
     @staticmethod
     def _text(item: dict[str, Any]) -> str:
@@ -58,9 +70,18 @@ class HybridMemory:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     def _stored_vectors(self) -> dict[tuple[str, str], tuple[str, list[float]]]:
-        with self.store.connect() as db:
-            rows = db.execute("select memory_kind,memory_key,content_hash,vector_json from memory_embeddings where model=?", (self.embedding_model,)).fetchall()
-        return {(row["memory_kind"], row["memory_key"]): (row["content_hash"], json.loads(row["vector_json"])) for row in rows}
+        with closing(self.store.connect()) as db, db:
+            rows = db.execute("select memory_kind,memory_key,content_hash,vector_json,dimensions from memory_embeddings where model=?", (self.embedding_model,)).fetchall()
+        stored = {}
+        for row in rows:
+            try:
+                vector = self._validate_vector(json.loads(row["vector_json"]))
+                if row["dimensions"] != len(vector):
+                    continue
+            except (ValueError, TypeError, OverflowError, RecursionError):
+                continue
+            stored[(row["memory_kind"], row["memory_key"])] = (row["content_hash"], vector)
+        return stored
 
     def index_pending(self, *, limit: int | None = None) -> dict[str, Any]:
         candidates = self.store.all_durable(limit=2000)
@@ -72,10 +93,8 @@ class HybridMemory:
                 pending.append((item, text, digest))
         indexed = 0
         for item, text, digest in pending[: max(1, min(limit or self.index_batch, 256))]:
-            vector = self._embed(text)
-            if not vector:
-                raise RuntimeError("embedding model returned an empty vector")
-            with self.store.connect() as db:
+            vector = self._validate_vector(self._embed(text))
+            with closing(self.store.connect()) as db, db:
                 db.execute("""insert into memory_embeddings(memory_kind,memory_key,model,content_hash,vector_json,dimensions,updated_at)
                     values(?,?,?,?,?,?,?) on conflict(memory_kind,memory_key,model) do update set
                     content_hash=excluded.content_hash,vector_json=excluded.vector_json,dimensions=excluded.dimensions,updated_at=excluded.updated_at""",
@@ -87,25 +106,35 @@ class HybridMemory:
         lexical = self.store.search(query, limit=max(limit * 3, 20))
         try:
             indexing = self.index_pending()
-            qv = self._embed(query)
-            if not qv:
-                raise RuntimeError("embedding model returned an empty vector")
+            qv = self._validate_vector(self._embed(query))
             stored = self._stored_vectors()
             candidates = self.store.all_durable(limit=2000)
             lexical_by_key = {(x["memory_kind"], x["memory_key"]): x for x in lexical}
             reranked = []
+            unavailable = 0
             for item in candidates:
                 key = (item["memory_kind"], item["memory_key"])
-                vector = stored.get(key, ("", []))[1]
-                semantic = self._cosine(qv, vector)
-                lexical_item = lexical_by_key.get(key, {})
-                lexical_score = float(lexical_item.get("retrieval_score") or 0.0)
+                current_hash = self._hash(self._text(item))
+                digest, vector = stored.get(key, ("", []))
+                # Only the exact current SQL content can supply semantic evidence.
+                # Unindexed, changed, corrupt or dimension-mismatched records
+                # remain eligible for deterministic lexical retrieval.
+                compatible = digest == current_hash and len(vector) == len(qv)
+                if not compatible:
+                    unavailable += 1
+                semantic = self._cosine(qv, vector) if compatible else 0.0
+                lexical_item = lexical_by_key.get(key)
+                lexical_score = (
+                    float(lexical_item.get("retrieval_score") or 0.0)
+                    if lexical_item is not None and self._hash(self._text(lexical_item)) == current_hash
+                    else 0.0
+                )
                 confidence = float(item.get("confidence") or 0.0)
                 score = (0.55 * semantic) + (0.30 * min(lexical_score / 5.0, 1.0)) + (0.15 * confidence)
                 if semantic > 0 or lexical_score > 0:
-                    reranked.append((score, {**item, "retrieval_score": lexical_score, "semantic_score": round(semantic, 4), "hybrid_score": round(score, 4), "retrieval_mode": "persistent_hybrid"}))
+                    reranked.append((score, {**item, "retrieval_score": lexical_score, "semantic_score": round(semantic, 4), "hybrid_score": round(score, 4), "retrieval_mode": "persistent_hybrid" if compatible else "lexical_fallback"}))
             reranked.sort(key=lambda pair: pair[0], reverse=True)
-            self.last_status = {"mode": "persistent_hybrid", "degraded": False, "reason": None, **indexing, "indexed_vectors": len(stored)}
+            self.last_status = {"mode": "persistent_hybrid", "degraded": unavailable > 0, "reason": "content_or_vector_unavailable" if unavailable else None, **indexing, "indexed_vectors": len(stored), "unavailable_vectors": unavailable}
             return [item for _, item in reranked[:limit]]
         except Exception as exc:
             self.last_status = {"mode": "lexical_fallback", "degraded": True, "reason": type(exc).__name__, "model": self.embedding_model}

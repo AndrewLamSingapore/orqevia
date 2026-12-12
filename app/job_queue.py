@@ -193,13 +193,14 @@ class JobQueue:
         c.execute("INSERT INTO compute_events VALUES(?,?,?,?,?)",
                   (str(uuid.uuid4()), job_id, event, json.dumps(details, separators=(",", ":")), utcnow()))
 
-    def record_execution_failure(self, job_id: str, error: BaseException, provider_kind: str) -> None:
+    def record_execution_failure(self, job_id: str, error: BaseException, provider_kind: str, *, expected_attempt: int | None = None) -> None:
         """Record value-free provenance before terminal mapping changes the stage."""
         from .execution_diagnostics import failure_details
         try:
             with self.lock, self.connect() as c:
-                row = c.execute('SELECT lifecycle_state,status FROM compute_jobs WHERE id=?', (job_id,)).fetchone()
-                if row is None:
+                c.execute('BEGIN IMMEDIATE')
+                row = c.execute('SELECT lifecycle_state,status,attempts FROM compute_jobs WHERE id=?', (job_id,)).fetchone()
+                if row is None or (expected_attempt is not None and row['attempts'] != expected_attempt):
                     return
                 details = failure_details(error, stage=row['lifecycle_state'] or 'EXECUTING',
                                           provider_kind=provider_kind)
@@ -314,14 +315,17 @@ class JobQueue:
                 c.execute("UPDATE compute_jobs SET lifecycle_state='CANCELLED' WHERE id=?", (job_id,))
             self._event(c,job_id,'cancelled',{'reason':'client cancellation'})
 
-    def abort(self, job_id: str, error: str) -> dict:
-        """Mark a deadline-exceeded local job terminal without an executor claim."""
+    def abort(self, job_id: str, error: str, *, expected_attempt: int | None = None) -> dict:
+        """Mark a deadline-exceeded job terminal without claiming executor cleanup."""
         with self.lock, self.connect() as c:
-            row = c.execute("SELECT status FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT * FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
             if not row: raise KeyError(job_id)
+            if expected_attempt is not None and row["attempts"] != expected_attempt:
+                return dict(row)
             if row["status"] == "running":
                 ts = utcnow()
-                c.execute("UPDATE compute_jobs SET status='failed',error=?,lease_until=CASE WHEN local_inflight=1 THEN lease_until ELSE NULL END,cloud_inflight=0,updated_at=?,completed_at=? WHERE id=?",
+                c.execute("UPDATE compute_jobs SET status='failed',error=?,lease_until=CASE WHEN local_inflight=1 OR cloud_inflight=1 THEN lease_until ELSE NULL END,updated_at=?,completed_at=? WHERE id=?",
                           (error, ts, ts, job_id))
                 self._event(c, job_id, "aborted_deadline", {"error": error})
                 if self.policy.coordinated:
@@ -350,14 +354,14 @@ class JobQueue:
         if not row: raise KeyError(job_id)
         return dict(row)
 
-    def update_progress(self, job_id: str, result: str) -> bool:
+    def update_progress(self, job_id: str, result: str, *, expected_attempt: int | None = None) -> bool:
         """Expose bounded partial model output while a job remains running."""
         if not isinstance(result, str) or len(result) > 128000:
             return False
         with self.lock, self.connect() as c:
             changed=c.execute(
-                "UPDATE compute_jobs SET result=?,updated_at=? WHERE id=? AND status='running'",
-                (result,utcnow(),job_id),
+                "UPDATE compute_jobs SET result=?,updated_at=? WHERE id=? AND status='running' AND (? IS NULL OR attempts=?)",
+                (result,utcnow(),job_id,expected_attempt,expected_attempt),
             ).rowcount
         return changed==1
 
@@ -679,10 +683,14 @@ class JobQueue:
     def finish(self, job_id: str, *, result: str = "", error: str = "", input_tokens: int = 0,
                output_tokens: int = 0, actual_cost_usd: float = 0.0, retryable: bool = True,
                model_load_ns: int = 0, inference_ns: int = 0,
-                inference_receipt: dict | None = None, timing_metrics: dict | None = None) -> dict:
+                inference_receipt: dict | None = None, timing_metrics: dict | None = None,
+                expected_attempt: int | None = None) -> dict:
         with self.lock, self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
             row=c.execute("SELECT * FROM compute_jobs WHERE id=?",(job_id,)).fetchone()
             if not row: raise KeyError(job_id)
+            if expected_attempt is not None and row["attempts"] != expected_attempt:
+                raise ValueError("stale execution attempt")
             if row['status'] == 'cancelled' or (row['cloud_inflight'] and row['status'] in TERMINAL):
                 # Only the trusted worker/executor calls finish after its HTTP
                 # coroutine and cancellation cleanup have settled. Cancellation
@@ -741,6 +749,7 @@ class JobQueue:
 
     def recover_expired(self) -> int:
         with self.lock, self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
             if self.policy.coordinated:
                 # A dead executor may have persisted a terminal state before
                 # releasing ownership. Keep the lease until its finite cleanup
@@ -808,15 +817,17 @@ class JobQueue:
                 'inference_lifecycle': stages, 'actual_local_slot_owners': sum(r['local_inflight'] for r in stages),
                 'oldest_queued_at': oldest, 'resource_guardian': resource_guardian, 'resource_estimates': resource_estimates}
 
-    def transition(self, job_id: str, phase: str) -> None:
+    def transition(self, job_id: str, phase: str, *, expected_attempt: int | None = None) -> None:
         if not self.policy.coordinated:
             return
         allowed = {'MODEL_LOADING', 'INFERENCING', 'POSTPROCESSING', 'PERSISTING'}
         if phase not in allowed:
             raise ValueError('Invalid execution phase')
         with self.lock, self.connect() as c:
-            row = c.execute('SELECT status,lifecycle_state,timings_json FROM compute_jobs WHERE id=?', (job_id,)).fetchone()
-            if not row or row['status'] != 'running' or row['lifecycle_state'] == phase:
+            c.execute('BEGIN IMMEDIATE')
+            row = c.execute('SELECT status,lifecycle_state,timings_json,attempts FROM compute_jobs WHERE id=?', (job_id,)).fetchone()
+            if (not row or row['status'] != 'running' or row['lifecycle_state'] == phase or
+                    (expected_attempt is not None and row['attempts'] != expected_attempt)):
                 return
             timing = json.loads(row['timings_json'] or '{}')
             timing[phase.lower()+'_at'] = time.time()
@@ -824,12 +835,13 @@ class JobQueue:
                       (phase, json.dumps(timing), job_id))
             self._event(c, job_id, 'lifecycle', {'phase': phase})
 
-    def settle_local(self, job_id: str) -> None:
+    def settle_local(self, job_id: str, *, expected_attempt: int | None = None) -> None:
         """Release ownership only after the executing HTTP coroutine settled."""
         if not self.policy.coordinated:
             return
         with self.lock, self.connect() as c:
-            c.execute('UPDATE compute_jobs SET local_inflight=0 WHERE id=?', (job_id,))
+            c.execute('UPDATE compute_jobs SET local_inflight=0 WHERE id=? AND (? IS NULL OR attempts=?)',
+                      (job_id, expected_attempt, expected_attempt))
         self.wake.set()
 
 
@@ -847,12 +859,20 @@ class WorkerPool:
         except (TypeError,ValueError):
             self.deep_spacing=0.0
         self.stop_event=threading.Event(); self.threads:list[threading.Thread]=[]
+        self._lifecycle_lock = threading.Lock()
 
     def start(self) -> None:
-        if self.threads:return
-        for index in range(self.queue.policy.global_concurrency):
-            t=threading.Thread(target=self._run,args=(f"worker-{index+1}",),daemon=True);t.start();self.threads.append(t)
-        t=threading.Thread(target=self._reap_loop,args=("reaper",),daemon=True);t.start();self.threads.append(t)
+        with self._lifecycle_lock:
+            self.threads = [thread for thread in self.threads if thread.is_alive()]
+            if self.threads:
+                if self.stop_event.is_set():
+                    record_counter('orqevia.queue.restart_deferred', 1, {'component': 'compute-queue'})
+                return
+            # A stopped pool can restart only after all prior executors drain.
+            self.stop_event.clear()
+            for index in range(self.queue.policy.global_concurrency):
+                t=threading.Thread(target=self._run,args=(f"worker-{index+1}",),daemon=True);t.start();self.threads.append(t)
+            t=threading.Thread(target=self._reap_loop,args=("reaper",),daemon=True);t.start();self.threads.append(t)
 
     def _reap_loop(self, name: str) -> None:
         """Independent stale-job reaper: recovers wedged/dead workers even when
@@ -861,23 +881,38 @@ class WorkerPool:
             try:
                 self.queue.recover_expired()
             except Exception:
-                pass
+                record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
             self.stop_event.wait(15)
 
     def stop(self) -> None:
-        self.stop_event.set()
-        self.queue.wake.set()
-        for t in self.threads:t.join(timeout=3)
-        self.threads=[]
+        with self._lifecycle_lock:
+            self.stop_event.set()
+            self.queue.wake.set()
+            for t in self.threads:
+                if t is not threading.current_thread():
+                    t.join(timeout=3)
+            # A bounded join is not proof that a running executor stopped.
+            self.threads = [thread for thread in self.threads if thread.is_alive()]
+            if self.threads:
+                record_counter('orqevia.queue.shutdown_draining', 1, {'component': 'compute-queue'})
 
     def _run(self, worker_id: str) -> None:
         while not self.stop_event.is_set():
             self.queue.wake.clear()
-            self.queue.recover_expired();job=self.queue.claim(worker_id,self.providers)
+            try:
+                self.queue.recover_expired()
+                job=self.queue.claim(worker_id,self.providers)
+            except Exception:
+                # A transient admission/database error must not kill the only
+                # worker. Preserve queue state; retry after bounded backoff.
+                record_counter('orqevia.queue.admission_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
+                self.stop_event.wait(1)
+                continue
             if not job:
                 self.queue.wake.wait(5 if self.queue.policy.coordinated else .5)
                 continue
             provider=next(p for p in self.providers if p.name==job["provider"])
+            attempt = job['attempts']
             if self.deep_spacing>0 and job.get("model_role","") in {"deep","evaluator"}:
                 self.stop_event.wait(self.deep_spacing)
             started=time.perf_counter()
@@ -895,16 +930,17 @@ class WorkerPool:
                         try:
                             result=future.result(timeout=deadline+30)
                         except FutureTimeout as exc:
-                            self.queue.record_execution_failure(job['id'], exc, provider.kind)
-                            self.queue.abort(job["id"],'LOCAL_EXECUTION_TIMEOUT')
+                            self.queue.record_execution_failure(job['id'], exc, provider.kind, expected_attempt=attempt)
+                            self.queue.abort(job["id"], 'EXTERNAL_EXECUTION_TIMEOUT' if provider.kind == 'cloud' else 'LOCAL_EXECUTION_TIMEOUT', expected_attempt=attempt)
                             outcome='TIMEOUT'
                             current.set_attribute('status','TIMEOUT')
                             continue
-                    self.queue.transition(job['id'], 'PERSISTING')
+                    self.queue.transition(job['id'], 'PERSISTING', expected_attempt=attempt)
                     try:
-                        self.queue.finish(job["id"],**result)
+                        self.queue.finish(job["id"],expected_attempt=attempt,**result)
                     except ValueError:
-                        if self.queue.get(job['id'])['status'] == 'running':
+                        current_job = self.queue.get(job['id'])
+                        if current_job['status'] == 'running' and current_job['attempts'] == attempt:
                             raise
                         outcome='ALREADY_TERMINAL'
                     else:
@@ -912,25 +948,33 @@ class WorkerPool:
                     current.set_attribute('status',outcome)
                 except (Exception, CancelledError) as exc:
                     current.set_attribute('status','ERROR')
-                    self.queue.record_execution_failure(job['id'], exc, provider.kind)
+                    self.queue.record_execution_failure(job['id'], exc, provider.kind, expected_attempt=attempt)
                     if provider.kind=='cloud':
                         # Unknown billing remains reserved; no blind replay of an
                         # ambiguous external request, and no raw upstream error body.
                         from .provider_runtime import ProviderFailure
                         code=exc.code if isinstance(exc,ProviderFailure) else 'EXTERNAL_EXECUTION_FAILED'
                         try:
-                            self.queue.finish(job['id'],error=code,retryable=False,
+                            self.queue.finish(job['id'],error=code,retryable=False,expected_attempt=attempt,
                                 actual_cost_usd=None,input_tokens=None,output_tokens=None)
                         except ValueError:
                             pass
                     else:
                         try:
                             timeout = isinstance(exc, TimeoutError)
-                            self.queue.finish(job["id"],error='LOCAL_EXECUTION_TIMEOUT' if timeout else 'LOCAL_EXECUTION_FAILED',retryable=not isinstance(exc,(PermissionError, TimeoutError, CancelledError)))
+                            self.queue.finish(job["id"],expected_attempt=attempt,error='LOCAL_EXECUTION_TIMEOUT' if timeout else 'LOCAL_EXECUTION_FAILED',retryable=not isinstance(exc,(PermissionError, TimeoutError, CancelledError)))
                         except ValueError:
                             pass
                 finally:
-                    self.queue.settle_local(job['id'])
+                    # ThreadPoolExecutor shutdown has completed before this
+                    # finally block. A timed-out cloud call is not replayable;
+                    # its actual charge is unknown, not zero.
+                    if outcome == 'TIMEOUT' and provider.kind == 'cloud':
+                        try:
+                            self.queue.finish(job['id'], expected_attempt=attempt, actual_cost_usd=None, input_tokens=None, output_tokens=None)
+                        except Exception:
+                            record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
+                    self.queue.settle_local(job['id'], expected_attempt=attempt)
                     attributes={'component':'compute-queue','provider':provider.name,
                                 'job_type':job.get('task_class','auto'),'status':outcome}
                     record_counter('orqevia.agent.jobs',1,attributes)

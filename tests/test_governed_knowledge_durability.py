@@ -104,3 +104,52 @@ def test_recovery_after_rejected_write(tmp_path):
         db.write(context=MEMBER, memory_key="durability", memory_class=MemoryClass.FACT, scope=Scope.OWNER_PRIVATE, scope_id="lam", value={"value": "bad"}, source="bad", source_version="1", source_authority="OWNER", verification_ref="fake")
     second = write(db, value="v2", expected=first["record_id"])
     assert second["temporal_state"] == "CURRENT"
+
+
+@pytest.mark.parametrize("actor,scope,scope_id", [
+    (AccessContext("MEMBER", "member"), Scope.MEMBER_PRIVATE, "member"),
+    (AccessContext("APPLICATION", "app"), Scope.APPLICATION, "app"),
+    (AccessContext("MEMBER", "member", "household-1"), Scope.HOUSEHOLD_SHARED, "household-1"),
+])
+@pytest.mark.parametrize("authority", ["OWNER", "VERIFIED_POLICY"])
+@pytest.mark.parametrize("kind", [MemoryClass.FACT, MemoryClass.PROCEDURE])
+def test_unprivileged_writer_cannot_claim_privileged_learning_authority(tmp_path, actor, scope, scope_id, authority, kind):
+    db = GovernedKnowledgeStore(tmp_path / "memory.db")
+    with pytest.raises(PermissionError):
+        db.write(context=actor, memory_key="claim", memory_class=kind,
+                 scope=scope, scope_id=scope_id, value={"claim": "unverified"},
+                 source="fixture", source_version="1", source_authority=authority, verification_ref="claimed")
+    assert db.search("claim", context=actor, include_history=True) == []
+
+
+def test_duplicate_request_with_different_content_is_rejected(tmp_path):
+    db = GovernedKnowledgeStore(tmp_path / "memory.db")
+    first = write(db, request_id="request-1")
+    with pytest.raises(ValueError, match="different canonical content"):
+        write(db, value="changed", request_id="request-1")
+    assert db.get(first["record_id"], context=OWNER)["value"] == {"value": "v1"}
+
+
+def test_replay_cannot_ignore_conflicting_expected_revision(tmp_path):
+    db = GovernedKnowledgeStore(tmp_path / "memory.db")
+    first = write(db)
+    second = write(db, value="v2", expected=first["record_id"], request_id="request-2")
+    assert write(db, value="v2", expected=first["record_id"], request_id="request-2")["record_id"] == second["record_id"]
+    with pytest.raises(RuntimeError, match="stale write"):
+        write(db, value="v2", expected=second["record_id"], request_id="request-2")
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_learning_payload_fails_closed(tmp_path, value):
+    db = GovernedKnowledgeStore(tmp_path / "memory.db")
+    with pytest.raises(ValueError):
+        write(db, value=value)
+    assert db.search("durability", context=OWNER) == []
+
+
+def test_whitespace_verification_reference_cannot_admit_fact(tmp_path):
+    db = GovernedKnowledgeStore(tmp_path / "memory.db")
+    with pytest.raises(PermissionError):
+        db.write(context=OWNER, memory_key="claim", memory_class=MemoryClass.FACT,
+                 scope=Scope.OWNER_PRIVATE, scope_id="lam", value={"claim": "unknown"},
+                 source="fixture", source_version="1", source_authority="OWNER", verification_ref=" ")
