@@ -208,6 +208,10 @@ class CollectiveStore:
                     tenant_id TEXT NOT NULL,owner_id TEXT NOT NULL,actor_id TEXT NOT NULL,key TEXT NOT NULL,
                     request_sha256 TEXT NOT NULL,response_json TEXT NOT NULL CHECK(json_valid(response_json)),
                     PRIMARY KEY(tenant_id,owner_id,actor_id,key));
+                CREATE TABLE IF NOT EXISTS runtime_reconcile_cursor(
+                    tenant_id TEXT NOT NULL, owner_id TEXT NOT NULL, queue_identity TEXT NOT NULL,
+                    last_job_id TEXT NOT NULL,
+                    PRIMARY KEY(tenant_id,owner_id,queue_identity));
                 CREATE TABLE IF NOT EXISTS deduplication_keys(
                     tenant_id TEXT NOT NULL,owner_id TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,
                     subject_id TEXT NOT NULL,PRIMARY KEY(tenant_id,owner_id,kind,fingerprint),
