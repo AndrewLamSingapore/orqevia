@@ -17,7 +17,7 @@ import subprocess
 import time
 import uuid
 
-from .resource_guardian import Workload
+from .resource_guardian import Workload, active_queue_memory_bytes
 
 
 @contextmanager
@@ -143,10 +143,7 @@ def run_guarded(
         reserved = sum(row["memory_bytes"] for row in rows)
         # Existing inference ownership is shared with this adapter's memory
         # accounting. It is never enrolled as another tool worker.
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_jobs'").fetchone():
-            reserved += db.execute(
-                "SELECT coalesce(sum(ram_mb),0)*1048576 FROM compute_jobs WHERE status='running' OR local_inflight=1"
-            ).fetchone()[0]
+        reserved += active_queue_memory_bytes(db, guardian.profile.data.get("model_memory_bytes", {}))
         decision = guardian.profile.decide(
             guardian.observe(),
             workload,

@@ -750,3 +750,51 @@ def test_workflow_startup_preserves_live_execution_until_queue_lease_expires(tmp
     assert queue.get(job_id)["status"] == "queued"
     assert len(queue.list()) == 1
     assert store.tasks(run_id)[0]["queue_job_id"] == job_id
+
+
+@pytest.mark.parametrize("outcome", ["new_attempt", "cancelled", "duplicate", "missing", "budget_blocked"])
+def test_task_sync_fences_stale_observation_and_settles_integrity_failures(tmp_path, monkeypatch, outcome):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_AGENT_NOTEBOOKS_AUTO_WRITE", "0")
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(project_key="ORQ-FENCE",
+        title="Workflow observation fencing", idempotency_key="test-task-fence-01", inputs=INPUTS)
+    run_id = store.create(request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+    queue = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: queue)
+    monkeypatch.setattr(service, "_prompt_for_task", lambda *_: "fixture")
+    task = store.tasks(run_id)[0]
+    service._submit(run_id, task, task["attempt"])
+    snapshot = store.tasks(run_id)[0]
+    job_id = snapshot["queue_job_id"]
+    if outcome == "new_attempt":
+        with store.transaction() as db:
+            db.execute("UPDATE project_tasks SET attempt=attempt+1,status='submitted',queue_job_id='new-job' WHERE run_id=? AND task_id=?",
+                       (run_id, snapshot["task_id"]))
+        expected = store.tasks(run_id)[0]
+        assert service._sync_task(run_id, snapshot) == expected
+        assert store.tasks(run_id)[0] == expected
+    elif outcome == "cancelled":
+        service.cancel(run_id)
+        service._finish_cancelled(run_id)
+        expected = store.tasks(run_id)[0]
+        assert service._sync_task(run_id, snapshot) == expected
+        assert store.tasks(run_id)[0] == expected
+    elif outcome == "duplicate":
+        expected = service._sync_task(run_id, snapshot)
+        assert expected["status"] == "completed"
+        events = store.events(run_id)
+        assert service._sync_task(run_id, snapshot) == expected
+        assert store.events(run_id) == events
+    else:
+        if outcome == "missing":
+            del queue.jobs[job_id]
+        else:
+            queue.jobs[job_id]["status"] = "budget_blocked"
+        result = service._sync_task(run_id, snapshot)
+        assert result["status"] == "failed"
+        assert result["attempt"] == snapshot["attempt"]
+        assert result["queue_job_id"] == job_id
+        assert result["error"] == ("QUEUE_JOB_MISSING" if outcome == "missing" else "budget_blocked")

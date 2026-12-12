@@ -846,13 +846,29 @@ class ProjectWorkflowService:
         if not task.get("queue_job_id"):
             return task
         queue = _live_queue()
+
+        def current_if_stale(db):
+            current = db.execute(
+                "SELECT * FROM project_tasks WHERE run_id=? AND task_id=?", (run_id, task["task_id"])
+            ).fetchone()
+            run = db.execute("SELECT state,cancel_requested FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+            if (run["cancel_requested"] or run["state"] not in {"QUEUED", "RUNNING", "RETRYING"}
+                    or current["status"] not in {"submitted", "running"}
+                    or current["attempt"] != task["attempt"]
+                    or current["queue_job_id"] != task["queue_job_id"]):
+                return dict(current)
+            return None
+
         try:
             job = queue.get(task["queue_job_id"])
         except KeyError:
             with self.store.transaction() as db:
+                stale = current_if_stale(db)
+                if stale is not None:
+                    return stale
                 db.execute(
-                    "UPDATE project_tasks SET status='pending',queue_job_id=NULL,error='QUEUE_JOB_MISSING',updated_at=? WHERE run_id=? AND task_id=?",
-                    (utcnow(), run_id, task["task_id"]),
+                    "UPDATE project_tasks SET status='failed',error='QUEUE_JOB_MISSING',completed_at=?,updated_at=? WHERE run_id=? AND task_id=?",
+                    (utcnow(), utcnow(), run_id, task["task_id"]),
                 )
                 self.store.event(
                     db,
@@ -866,6 +882,9 @@ class ProjectWorkflowService:
         if status == "completed":
             result = job.get("result") or ""
             with self.store.transaction() as db:
+                stale = current_if_stale(db)
+                if stale is not None:
+                    return stale
                 db.execute(
                     """UPDATE project_tasks SET status='completed',result=?,result_sha256=?,
                     completed_at=?,updated_at=?,error=NULL WHERE run_id=? AND task_id=?""",
@@ -925,11 +944,14 @@ class ProjectWorkflowService:
                             agent_id=task["agent_id"],
                             details={"error": type(exc).__name__},
                         )
-        elif status in {"failed", "cancelled"}:
+        elif status in {"failed", "cancelled", "budget_blocked"}:
             if status == "failed" and task["attempt"] < task["max_attempts"]:
                 backoff = min(60, 5 * (2 ** (task["attempt"] - 1)))
                 retry_at = (datetime.now(timezone.utc) + timedelta(seconds=backoff)).isoformat()
                 with self.store.transaction() as db:
+                    stale = current_if_stale(db)
+                    if stale is not None:
+                        return stale
                     db.execute(
                         """UPDATE project_tasks SET status='retry_wait',attempt=?,retry_at=?,
                         queue_job_id=NULL,error=?,updated_at=? WHERE run_id=? AND task_id=?""",
@@ -957,10 +979,13 @@ class ProjectWorkflowService:
                     )
             else:
                 with self.store.transaction() as db:
+                    stale = current_if_stale(db)
+                    if stale is not None:
+                        return stale
                     db.execute(
                         "UPDATE project_tasks SET status=?,error=?,completed_at=?,updated_at=? WHERE run_id=? AND task_id=?",
                         (
-                            status,
+                            "failed" if status == "budget_blocked" else status,
                             job.get("error") or status,
                             job.get("completed_at") or utcnow(),
                             utcnow(),
@@ -978,6 +1003,9 @@ class ProjectWorkflowService:
                     )
         elif status == "running" and task["status"] != "running":
             with self.store.transaction() as db:
+                stale = current_if_stale(db)
+                if stale is not None:
+                    return stale
                 db.execute(
                     "UPDATE project_tasks SET status='running',started_at=COALESCE(started_at,?),updated_at=? WHERE run_id=? AND task_id=?",
                     (job.get("started_at") or utcnow(), utcnow(), run_id, task["task_id"]),
