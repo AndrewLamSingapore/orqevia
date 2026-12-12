@@ -1,0 +1,1350 @@
+{
+  "schema": "orqevia.heterogeneous-bridge-evidence.v1",
+  "repository": "AndrewLamSingapore/orqevia",
+  "extraction": "JSON result records parsed from hosted job logs; original archive bytes not independently verified",
+  "production_qualified": false,
+  "records": [
+    {
+      "version": "v4_receiver",
+      "source": {
+        "pull_request": 679,
+        "workflow_run_id": 48882622912,
+        "job_id": 150327903376,
+        "head_sha": "8a178a53359fe665d5292310c1fef072d4c93165"
+      },
+      "report": {
+        "all_compression_gates": false,
+        "all_receiver_gates": false,
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "beats_minimal_text_accuracy": true,
+            "cases": 96,
+            "compression_gate": false,
+            "correct": {
+              "mean": 12,
+              "minimal_text": 48,
+              "no_message": 12,
+              "original_text": 42,
+              "receiver_aware": 50,
+              "receiver_aware_int8": 49,
+              "ridge": 43,
+              "ridge_int8": 40,
+              "sender_only_probe": 60,
+              "shuffled": 7
+            },
+            "fp32_bytes": 2304,
+            "int8_bytes": 580,
+            "minimal_text_bytes_total": 576,
+            "paired_two_sided_p": 0.31050465907901525,
+            "receiver": "gpt2",
+            "receiver_gate": false,
+            "selected_step": 80,
+            "sender": "llama",
+            "task": "color",
+            "validation_cases": 32,
+            "validation_worst_mode_correct": 24
+          },
+          {
+            "beats_minimal_text_accuracy": false,
+            "cases": 96,
+            "compression_gate": false,
+            "correct": {
+              "mean": 12,
+              "minimal_text": 60,
+              "no_message": 12,
+              "original_text": 80,
+              "receiver_aware": 49,
+              "receiver_aware_int8": 38,
+              "ridge": 46,
+              "ridge_int8": 33,
+              "sender_only_probe": 46,
+              "shuffled": 6
+            },
+            "fp32_bytes": 3072,
+            "int8_bytes": 772,
+            "minimal_text_bytes_total": 576,
+            "paired_two_sided_p": 0.629058837890625,
+            "receiver": "llama",
+            "receiver_gate": false,
+            "selected_step": 80,
+            "sender": "gpt2",
+            "task": "color",
+            "validation_cases": 32,
+            "validation_worst_mode_correct": 16
+          },
+          {
+            "beats_minimal_text_accuracy": true,
+            "cases": 96,
+            "compression_gate": false,
+            "correct": {
+              "mean": 12,
+              "minimal_text": 24,
+              "no_message": 12,
+              "original_text": 70,
+              "receiver_aware": 43,
+              "receiver_aware_int8": 43,
+              "ridge": 13,
+              "ridge_int8": 14,
+              "sender_only_probe": 44,
+              "shuffled": 7
+            },
+            "fp32_bytes": 2304,
+            "int8_bytes": 580,
+            "minimal_text_bytes_total": 480,
+            "paired_two_sided_p": 0.0000028288777684792876,
+            "receiver": "gpt2",
+            "receiver_gate": false,
+            "selected_step": 80,
+            "sender": "llama",
+            "task": "count",
+            "validation_cases": 32,
+            "validation_worst_mode_correct": 23
+          },
+          {
+            "beats_minimal_text_accuracy": false,
+            "cases": 96,
+            "compression_gate": false,
+            "correct": {
+              "mean": 12,
+              "minimal_text": 48,
+              "no_message": 12,
+              "original_text": 58,
+              "receiver_aware": 39,
+              "receiver_aware_int8": 29,
+              "ridge": 22,
+              "ridge_int8": 17,
+              "sender_only_probe": 30,
+              "shuffled": 13
+            },
+            "fp32_bytes": 3072,
+            "int8_bytes": 772,
+            "minimal_text_bytes_total": 480,
+            "paired_two_sided_p": 0.003326892852783203,
+            "receiver": "llama",
+            "receiver_gate": false,
+            "selected_step": 40,
+            "sender": "gpt2",
+            "task": "count",
+            "validation_cases": 32,
+            "validation_worst_mode_correct": 7
+          }
+        ],
+        "scope": "task-specific receiver-loss training through frozen native transformer layers",
+        "test_design": "disjoint training, validation and new test objects/templates; not externally blind",
+        "wire_scope": "local serialized int8 payload; no network or authentication"
+      }
+    },
+    {
+      "version": "native_kv",
+      "source": {
+        "pull_request": 683,
+        "workflow_run_id": 48883247624,
+        "job_id": 150330089562,
+        "head_sha": "53bbc0824118c61e87f3ddd65b303b27a31d3803"
+      },
+      "report": {
+        "all_native_cache_gates": true,
+        "heterogeneous_cache_transfer": false,
+        "production_qualified": false,
+        "results": [
+          {
+            "identity": {
+              "architecture": "llama",
+              "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+              "revision": "1aa2c784701448c41116d0470738b551c29a99d2",
+              "weights_sha256": "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+            },
+            "native_cache_gate": true,
+            "records": [
+              {
+                "all_top1_equal": true,
+                "continuation_tokens": 3,
+                "corrupt_rejected": true,
+                "foreign_model_rejected": true,
+                "logits_equivalent": true,
+                "max_abs_logit_error": 0.0000171661376953125,
+                "prefix_tokens": 6,
+                "truncated_rejected": true,
+                "wire_bytes": 276833,
+                "wrong_revision_rejected": true
+              },
+              {
+                "all_top1_equal": true,
+                "continuation_tokens": 3,
+                "corrupt_rejected": true,
+                "foreign_model_rejected": true,
+                "logits_equivalent": true,
+                "max_abs_logit_error": 0.0000286102294921875,
+                "prefix_tokens": 6,
+                "truncated_rejected": true,
+                "wire_bytes": 276833,
+                "wrong_revision_rejected": true
+              },
+              {
+                "all_top1_equal": true,
+                "continuation_tokens": 3,
+                "corrupt_rejected": true,
+                "foreign_model_rejected": true,
+                "logits_equivalent": true,
+                "max_abs_logit_error": 0.000015735626220703125,
+                "prefix_tokens": 7,
+                "truncated_rejected": true,
+                "wire_bytes": 322913,
+                "wrong_revision_rejected": true
+              },
+              {
+                "all_top1_equal": true,
+                "continuation_tokens": 3,
+                "corrupt_rejected": true,
+                "foreign_model_rejected": true,
+                "logits_equivalent": true,
+                "max_abs_logit_error": 0.0000152587890625,
+                "prefix_tokens": 5,
+                "truncated_rejected": true,
+                "wire_bytes": 230753,
+                "wrong_revision_rejected": true
+              }
+            ]
+          },
+          {
+            "identity": {
+              "architecture": "gpt2",
+              "model": "distilbert/distilgpt2",
+              "revision": "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+              "weights_sha256": "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+            },
+            "native_cache_gate": true,
+            "records": [
+              {
+                "all_top1_equal": true,
+                "continuation_tokens": 3,
+                "corrupt_rejected": true,
+                "foreign_model_rejected": true,
+                "logits_equivalent": true,
+                "max_abs_logit_error": 0,
+                "prefix_tokens": 6,
+                "truncated_rejected": true,
+                "wire_bytes": 221522,
+                "wrong_revision_rejected": true
+              },
+              {
+                "all_top1_equal": true,
+                "continuation_tokens": 3,
+                "corrupt_rejected": true,
+                "foreign_model_rejected": true,
+                "logits_equivalent": true,
+                "max_abs_logit_error": 0,
+                "prefix_tokens": 6,
+                "truncated_rejected": true,
+                "wire_bytes": 221522,
+                "wrong_revision_rejected": true
+              },
+              {
+                "all_top1_equal": true,
+                "continuation_tokens": 3,
+                "corrupt_rejected": true,
+                "foreign_model_rejected": true,
+                "logits_equivalent": true,
+                "max_abs_logit_error": 0,
+                "prefix_tokens": 7,
+                "truncated_rejected": true,
+                "wire_bytes": 258386,
+                "wrong_revision_rejected": true
+              },
+              {
+                "all_top1_equal": true,
+                "continuation_tokens": 3,
+                "corrupt_rejected": true,
+                "foreign_model_rejected": true,
+                "logits_equivalent": true,
+                "max_abs_logit_error": 0,
+                "prefix_tokens": 5,
+                "truncated_rejected": true,
+                "wire_bytes": 184658,
+                "wrong_revision_rejected": true
+              }
+            ]
+          }
+        ],
+        "scope": "same-model native KV serialization and continuation; foreign identity rejection",
+        "security_scope": "local integrity digest only; no authentication or transport security"
+      }
+    },
+    {
+      "version": "mapped_kv",
+      "source": {
+        "pull_request": 685,
+        "workflow_run_id": 48883611110,
+        "job_id": 150331360464,
+        "head_sha": "1b4e833f2512de45e5e3df0bdaab177bdf035321"
+      },
+      "report": {
+        "all_mapped_cache_gates": false,
+        "limitations": "eight shared labels; not arbitrary cache transfer, blind evaluation or general semantics",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "cases": 64,
+            "mapped_cache_gate": false,
+            "methods": {
+              "mapped": {
+                "gold_correct": 29,
+                "mean_kl_from_native": 0.014306915923953056,
+                "native_top1_agreement": 50
+              },
+              "mean": {
+                "gold_correct": 8,
+                "mean_kl_from_native": 0.0808110162615776,
+                "native_top1_agreement": 16
+              },
+              "native_label_oracle": {
+                "gold_correct": 32,
+                "mean_kl_from_native": 0,
+                "native_top1_agreement": 64
+              },
+              "no_cache": {
+                "gold_correct": 8,
+                "mean_kl_from_native": 1.3005166053771973,
+                "native_top1_agreement": 0
+              },
+              "original_text": {
+                "gold_correct": 25,
+                "mean_kl_from_native": 1.1733124256134033,
+                "native_top1_agreement": 0
+              },
+              "shuffled": {
+                "gold_correct": 4,
+                "mean_kl_from_native": 0.14924566447734833,
+                "native_top1_agreement": 24
+              }
+            },
+            "minimal_label_text_bytes_total": 384,
+            "original_text_bytes_total": 2928,
+            "receiver": "gpt2",
+            "receiver_synthesized_cache_bytes": 184658,
+            "sender": "llama",
+            "source_feature_bytes": 46080,
+            "target_prefix_tokens": 5
+          },
+          {
+            "cases": 64,
+            "mapped_cache_gate": false,
+            "methods": {
+              "mapped": {
+                "gold_correct": 37,
+                "mean_kl_from_native": 0.05344294384121895,
+                "native_top1_agreement": 39
+              },
+              "mean": {
+                "gold_correct": 8,
+                "mean_kl_from_native": 0.15909896790981293,
+                "native_top1_agreement": 24
+              },
+              "native_label_oracle": {
+                "gold_correct": 40,
+                "mean_kl_from_native": 0,
+                "native_top1_agreement": 64
+              },
+              "no_cache": {
+                "gold_correct": 8,
+                "mean_kl_from_native": 0.5731534957885742,
+                "native_top1_agreement": 16
+              },
+              "original_text": {
+                "gold_correct": 49,
+                "mean_kl_from_native": 0.9864979982376099,
+                "native_top1_agreement": 14
+              },
+              "shuffled": {
+                "gold_correct": 0,
+                "mean_kl_from_native": 0.31867149472236633,
+                "native_top1_agreement": 23
+              }
+            },
+            "minimal_label_text_bytes_total": 384,
+            "original_text_bytes_total": 2928,
+            "receiver": "llama",
+            "receiver_synthesized_cache_bytes": 230753,
+            "sender": "gpt2",
+            "source_feature_bytes": 36864,
+            "target_prefix_tokens": 5
+          }
+        ],
+        "scope": "supervised fixed-prefix target KV synthesis from pooled sender KV features",
+        "train_cases": 192
+      }
+    },
+    {
+      "version": "readout",
+      "source": {
+        "pull_request": 686,
+        "workflow_run_id": 48907477005,
+        "job_id": 150414023323,
+        "head_sha": "7d195fc5780f76b6f6d8457fd02d170592b09140"
+      },
+      "report": {
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "feature": "middle_mean",
+            "packed_label_bits_per_case": 3,
+            "payload_scope": "message payload only; task/schema/framing/transport excluded",
+            "predicted_label_text_bytes_total": 590,
+            "receiver": "gpt2",
+            "receiver_context": [
+              "The object is",
+              ". Its color is"
+            ],
+            "receiver_oracle_gate": false,
+            "ridge_penalty": 0.01,
+            "sender": "llama",
+            "sender_diagnostic_gate": true,
+            "sender_feature_fp32_bytes": 2304,
+            "soft_diagnostic_gate": false,
+            "soft_posterior_fp32_bytes": 32,
+            "task": "color",
+            "test_cases": 96,
+            "test_correct": {
+              "gold_label_oracle": 48,
+              "mean_soft": 12,
+              "original_text": 40,
+              "predicted_label_receiver": 46,
+              "sender_probe": 83,
+              "shuffled_soft": 12,
+              "soft_posterior_receiver": 16
+            },
+            "train_cases": 288,
+            "validation_cases": 32,
+            "validation_oracle_correct": [
+              0,
+              16,
+              4,
+              4
+            ],
+            "validation_probe_correct": 31
+          },
+          {
+            "feature": "middle_mean",
+            "packed_label_bits_per_case": 3,
+            "payload_scope": "message payload only; task/schema/framing/transport excluded",
+            "predicted_label_text_bytes_total": 574,
+            "receiver": "llama",
+            "receiver_context": [
+              "The object is",
+              ". Its color is"
+            ],
+            "receiver_oracle_gate": false,
+            "ridge_penalty": 0.001,
+            "sender": "gpt2",
+            "sender_diagnostic_gate": true,
+            "sender_feature_fp32_bytes": 3072,
+            "soft_diagnostic_gate": false,
+            "soft_posterior_fp32_bytes": 32,
+            "task": "color",
+            "test_cases": 96,
+            "test_correct": {
+              "gold_label_oracle": 60,
+              "mean_soft": 12,
+              "original_text": 62,
+              "predicted_label_receiver": 58,
+              "sender_probe": 94,
+              "shuffled_soft": 0,
+              "soft_posterior_receiver": 24
+            },
+            "train_cases": 288,
+            "validation_cases": 32,
+            "validation_oracle_correct": [
+              12,
+              20,
+              0,
+              4
+            ],
+            "validation_probe_correct": 27
+          },
+          {
+            "feature": "middle_mean",
+            "packed_label_bits_per_case": 3,
+            "payload_scope": "message payload only; task/schema/framing/transport excluded",
+            "predicted_label_text_bytes_total": 453,
+            "receiver": "gpt2",
+            "receiver_context": [
+              "The quantity is",
+              ". The count is"
+            ],
+            "receiver_oracle_gate": false,
+            "ridge_penalty": 0.1,
+            "sender": "llama",
+            "sender_diagnostic_gate": false,
+            "sender_feature_fp32_bytes": 2304,
+            "soft_diagnostic_gate": false,
+            "soft_posterior_fp32_bytes": 32,
+            "task": "count",
+            "test_cases": 96,
+            "test_correct": {
+              "gold_label_oracle": 24,
+              "mean_soft": 12,
+              "original_text": 46,
+              "predicted_label_receiver": 20,
+              "sender_probe": 48,
+              "shuffled_soft": 12,
+              "soft_posterior_receiver": 12
+            },
+            "train_cases": 288,
+            "validation_cases": 32,
+            "validation_oracle_correct": [
+              4,
+              8,
+              4,
+              4
+            ],
+            "validation_probe_correct": 26
+          },
+          {
+            "feature": "middle_mean",
+            "packed_label_bits_per_case": 3,
+            "payload_scope": "message payload only; task/schema/framing/transport excluded",
+            "predicted_label_text_bytes_total": 487,
+            "receiver": "llama",
+            "receiver_context": [
+              "The quantity is",
+              ". The count is"
+            ],
+            "receiver_oracle_gate": false,
+            "ridge_penalty": 0.001,
+            "sender": "gpt2",
+            "sender_diagnostic_gate": false,
+            "sender_feature_fp32_bytes": 3072,
+            "soft_diagnostic_gate": false,
+            "soft_posterior_fp32_bytes": 32,
+            "task": "count",
+            "test_cases": 96,
+            "test_correct": {
+              "gold_label_oracle": 48,
+              "mean_soft": 12,
+              "original_text": 34,
+              "predicted_label_receiver": 22,
+              "sender_probe": 47,
+              "shuffled_soft": 12,
+              "soft_posterior_receiver": 12
+            },
+            "train_cases": 288,
+            "validation_cases": 32,
+            "validation_oracle_correct": [
+              8,
+              16,
+              12,
+              4
+            ],
+            "validation_probe_correct": 28
+          }
+        ],
+        "scope": "task-supervised readout diagnostics, not direct general-purpose neural communication",
+        "selection": "sender features, ridge penalty and receiver context selected on validation only"
+      }
+    },
+    {
+      "version": "codebook",
+      "source": {
+        "pull_request": 687,
+        "workflow_run_id": 48913997209,
+        "job_id": 150436249198,
+        "head_sha": "7d1eb12d75cd16d2763da2a101a4c073aa0a6234"
+      },
+      "report": {
+        "all_soft_label_gates": false,
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "payload_scope": "local message bytes only; shared labels, codebooks and framing excluded",
+        "production_qualified": false,
+        "results": [
+          {
+            "cases": 96,
+            "correct": {
+              "learned_code_oracle": 96,
+              "learned_hard_label": 92,
+              "learned_soft": 94,
+              "learned_uint8": 94,
+              "mean_uint8": 12,
+              "native_hard_label": 45,
+              "native_label_oracle": 48,
+              "native_soft": 36,
+              "original_text": 72,
+              "sender_probe": 92,
+              "shuffled_uint8": 1
+            },
+            "feature": "middle_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "receiver": "gpt2",
+            "receiver_codebook_parameters": 6144,
+            "ridge_penalty": 0.1,
+            "selected_step": 40,
+            "sender": "llama",
+            "soft_beats_hard": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "color",
+            "temperature_multiplier": 16,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 31
+          },
+          {
+            "cases": 96,
+            "correct": {
+              "learned_code_oracle": 96,
+              "learned_hard_label": 73,
+              "learned_soft": 72,
+              "learned_uint8": 72,
+              "mean_uint8": 12,
+              "native_hard_label": 48,
+              "native_label_oracle": 60,
+              "native_soft": 51,
+              "original_text": 57,
+              "sender_probe": 73,
+              "shuffled_uint8": 7
+            },
+            "feature": "mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "receiver": "llama",
+            "receiver_codebook_parameters": 4608,
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "gpt2",
+            "soft_beats_hard": false,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "color",
+            "temperature_multiplier": 16,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 32
+          },
+          {
+            "cases": 96,
+            "correct": {
+              "learned_code_oracle": 96,
+              "learned_hard_label": 81,
+              "learned_soft": 81,
+              "learned_uint8": 81,
+              "mean_uint8": 12,
+              "native_hard_label": 23,
+              "native_label_oracle": 24,
+              "native_soft": 23,
+              "original_text": 19,
+              "sender_probe": 81,
+              "shuffled_uint8": 0
+            },
+            "feature": "middle_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "receiver": "gpt2",
+            "receiver_codebook_parameters": 6144,
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "llama",
+            "soft_beats_hard": false,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 8,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 29
+          },
+          {
+            "cases": 96,
+            "correct": {
+              "learned_code_oracle": 96,
+              "learned_hard_label": 37,
+              "learned_soft": 39,
+              "learned_uint8": 39,
+              "mean_uint8": 12,
+              "native_hard_label": 32,
+              "native_label_oracle": 48,
+              "native_soft": 33,
+              "original_text": 75,
+              "sender_probe": 37,
+              "shuffled_uint8": 13
+            },
+            "feature": "middle_last",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_label_gate": false,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "receiver": "llama",
+            "receiver_codebook_parameters": 4608,
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "gpt2",
+            "soft_beats_hard": true,
+            "soft_label_gate": false,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 4,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 24
+          }
+        ],
+        "scope": "supervised eight-class receiver codebooks; frozen native layers; not general latent transfer"
+      }
+    },
+    {
+      "version": "count_extraction",
+      "source": {
+        "pull_request": 690,
+        "workflow_run_id": 48915805512,
+        "job_id": 150442360823,
+        "head_sha": "4829370c4af226e2d45b93d3359396c0250181fa"
+      },
+      "report": {
+        "lexical_control": "exact unique number word; deliberately strong control on this restricted task",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "aggregate_gate": true,
+            "all_template_gates": true,
+            "architecture": "llama",
+            "feature_bytes": 2304,
+            "legacy_correct": 138,
+            "legacy_feature": "middle_mean",
+            "lexical_correct": 192,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": 44,
+                "pattern": "The package holds {number} items of type {obj}. How many:"
+              },
+              {
+                "cases": 48,
+                "correct": 43,
+                "pattern": "A tally of {obj} gives {number} units. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": 44,
+                "pattern": "Stock record for {obj}: {number} pieces. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": 46,
+                "pattern": "Exactly {number} examples of {obj} are present. Number:"
+              }
+            ],
+            "ridge_strength": 0.001,
+            "selected_feature": "input_mean",
+            "test_cases": 192,
+            "test_correct": 177,
+            "train_cases": 192,
+            "validation_cases": 64,
+            "validation_correct": 61
+          },
+          {
+            "aggregate_gate": true,
+            "all_template_gates": true,
+            "architecture": "gpt2",
+            "feature_bytes": 3072,
+            "legacy_correct": 88,
+            "legacy_feature": "late_last",
+            "lexical_correct": 192,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": 47,
+                "pattern": "The package holds {number} items of type {obj}. How many:"
+              },
+              {
+                "cases": 48,
+                "correct": 48,
+                "pattern": "A tally of {obj} gives {number} units. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": 47,
+                "pattern": "Stock record for {obj}: {number} pieces. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": 47,
+                "pattern": "Exactly {number} examples of {obj} are present. Number:"
+              }
+            ],
+            "ridge_strength": 0.001,
+            "selected_feature": "input_mean",
+            "test_cases": 192,
+            "test_correct": 189,
+            "train_cases": 192,
+            "validation_cases": 64,
+            "validation_correct": 64
+          }
+        ],
+        "scope": "explicit spelled-number recognition; not arithmetic, general semantics or end-to-end transfer",
+        "selection": "30 feature/penalty combinations; validation-only selection"
+      }
+    },
+    {
+      "version": "numeric_end_to_end",
+      "source": {
+        "pull_request": 691,
+        "workflow_run_id": 48917127134,
+        "job_id": 150446793556,
+        "head_sha": "7584a446442534967cc4193095e6801d11dc8779"
+      },
+      "report": {
+        "all_hard_gates": true,
+        "all_soft_gates": true,
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "payload_scope": "local message bytes only; shared labels, codebooks and framing excluded",
+        "production_qualified": false,
+        "results": [
+          {
+            "cases": 192,
+            "correct": {
+              "learned_code_oracle": 192,
+              "learned_hard_label": 167,
+              "learned_soft": 171,
+              "learned_uint8": 171,
+              "lexical_text": 192,
+              "mean_uint8": 24,
+              "native_hard_label": 47,
+              "native_label_oracle": 48,
+              "native_soft": 47,
+              "original_text": 26,
+              "sender_probe": 167,
+              "shuffled_uint8": 6
+            },
+            "feature": "input_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_family_gate": true,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 42,
+                  "learned_soft": 42,
+                  "learned_uint8": 42,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 6,
+                  "sender_probe": 42,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "In storage there are {number} units of {obj}. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 41,
+                  "learned_soft": 44,
+                  "learned_uint8": 44,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 6,
+                  "sender_probe": 41,
+                  "shuffled_uint8": 1
+                },
+                "pattern": "The consignment of {obj} consists of {number} pieces. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 41,
+                  "learned_soft": 42,
+                  "learned_uint8": 42,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 11,
+                  "native_label_oracle": 12,
+                  "native_soft": 11,
+                  "original_text": 7,
+                  "sender_probe": 41,
+                  "shuffled_uint8": 4
+                },
+                "pattern": "Inventory for {obj} shows {number} items. Number:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 43,
+                  "learned_soft": 43,
+                  "learned_uint8": 43,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 7,
+                  "sender_probe": 43,
+                  "shuffled_uint8": 1
+                },
+                "pattern": "The total number of {obj} units is {number}. Total:"
+              }
+            ],
+            "receiver": "gpt2",
+            "receiver_codebook_parameters": 6144,
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "llama",
+            "soft_beats_hard": true,
+            "soft_family_gate": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 8,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 48
+          },
+          {
+            "cases": 192,
+            "correct": {
+              "learned_code_oracle": 192,
+              "learned_hard_label": 188,
+              "learned_soft": 189,
+              "learned_uint8": 189,
+              "lexical_text": 192,
+              "mean_uint8": 24,
+              "native_hard_label": 95,
+              "native_label_oracle": 96,
+              "native_soft": 90,
+              "original_text": 72,
+              "sender_probe": 188,
+              "shuffled_uint8": 0
+            },
+            "feature": "input_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_family_gate": true,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 47,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 23,
+                  "native_label_oracle": 24,
+                  "native_soft": 19,
+                  "original_text": 11,
+                  "sender_probe": 47,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "In storage there are {number} units of {obj}. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 47,
+                  "learned_soft": 47,
+                  "learned_uint8": 47,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 24,
+                  "original_text": 8,
+                  "sender_probe": 47,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The consignment of {obj} consists of {number} pieces. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 46,
+                  "learned_soft": 46,
+                  "learned_uint8": 46,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 24,
+                  "original_text": 11,
+                  "sender_probe": 46,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "Inventory for {obj} shows {number} items. Number:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 23,
+                  "original_text": 42,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The total number of {obj} units is {number}. Total:"
+              }
+            ],
+            "receiver": "llama",
+            "receiver_codebook_parameters": 4608,
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "gpt2",
+            "soft_beats_hard": true,
+            "soft_family_gate": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 8,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 54
+          }
+        ],
+        "scope": "explicit eight-label number recognition through frozen receiver layers",
+        "selection": "fixed input_mean ridge 0.001 from prior study; calibration and codebook validation only"
+      }
+    },
+    {
+      "version": "compositional",
+      "source": {
+        "pull_request": 693,
+        "workflow_run_id": 48931445038,
+        "job_id": 150494441935,
+        "head_sha": "602d351d3d9a64aa64324a92248cfbd70afd3688"
+      },
+      "report": {
+        "all_joint_gates": false,
+        "all_stress_gates": false,
+        "payload_scope": "local bytes only, shared vocabularies and framing excluded",
+        "production_qualified": false,
+        "results": [
+          {
+            "distractor_stress": {
+              "cases": 64,
+              "joint_soft_gate": false,
+              "results": {
+                "gold_oracle": {
+                  "color": 62,
+                  "count": 64,
+                  "joint": 62
+                },
+                "learned_hard": {
+                  "color": 16,
+                  "count": 11,
+                  "joint": 4
+                },
+                "learned_soft": {
+                  "color": 16,
+                  "count": 9,
+                  "joint": 4
+                },
+                "learned_uint8": {
+                  "color": 16,
+                  "count": 9,
+                  "joint": 4
+                },
+                "lexical_template_control": {
+                  "color": 64,
+                  "count": 64,
+                  "joint": 64
+                },
+                "mean": {
+                  "color": 8,
+                  "count": 8,
+                  "joint": 2
+                },
+                "sender": {
+                  "color": 16,
+                  "count": 11,
+                  "joint": 4
+                },
+                "shuffled": {
+                  "color": 15,
+                  "count": 12,
+                  "joint": 4
+                }
+              }
+            },
+            "hard_payload_bytes": 2,
+            "heldout_pairs": {
+              "cases": 192,
+              "joint_soft_gate": false,
+              "results": {
+                "gold_oracle": {
+                  "color": 186,
+                  "count": 192,
+                  "joint": 186
+                },
+                "learned_hard": {
+                  "color": 159,
+                  "count": 89,
+                  "joint": 70
+                },
+                "learned_soft": {
+                  "color": 168,
+                  "count": 94,
+                  "joint": 80
+                },
+                "learned_uint8": {
+                  "color": 167,
+                  "count": 94,
+                  "joint": 79
+                },
+                "lexical_template_control": {
+                  "color": 192,
+                  "count": 192,
+                  "joint": 192
+                },
+                "mean": {
+                  "color": 24,
+                  "count": 24,
+                  "joint": 0
+                },
+                "sender": {
+                  "color": 164,
+                  "count": 89,
+                  "joint": 75
+                },
+                "shuffled": {
+                  "color": 126,
+                  "count": 4,
+                  "joint": 2
+                }
+              }
+            },
+            "receiver": "gpt2",
+            "receiver_codebook_parameters": 12288,
+            "selected_step": 60,
+            "selection": [
+              {
+                "feature": "input_mean",
+                "penalty": 0.001,
+                "temperature": 8,
+                "validation_correct": 56
+              },
+              {
+                "feature": "middle_mean",
+                "penalty": 0.001,
+                "temperature": 4,
+                "validation_correct": 40
+              }
+            ],
+            "sender": "llama",
+            "soft_payload_bytes": 16,
+            "validation_worst_joint_correct": 36
+          },
+          {
+            "distractor_stress": {
+              "cases": 64,
+              "joint_soft_gate": false,
+              "results": {
+                "gold_oracle": {
+                  "color": 64,
+                  "count": 64,
+                  "joint": 64
+                },
+                "learned_hard": {
+                  "color": 32,
+                  "count": 8,
+                  "joint": 4
+                },
+                "learned_soft": {
+                  "color": 32,
+                  "count": 8,
+                  "joint": 4
+                },
+                "learned_uint8": {
+                  "color": 32,
+                  "count": 8,
+                  "joint": 4
+                },
+                "lexical_template_control": {
+                  "color": 64,
+                  "count": 64,
+                  "joint": 64
+                },
+                "mean": {
+                  "color": 8,
+                  "count": 8,
+                  "joint": 2
+                },
+                "sender": {
+                  "color": 32,
+                  "count": 8,
+                  "joint": 4
+                },
+                "shuffled": {
+                  "color": 28,
+                  "count": 8,
+                  "joint": 4
+                }
+              }
+            },
+            "hard_payload_bytes": 2,
+            "heldout_pairs": {
+              "cases": 192,
+              "joint_soft_gate": false,
+              "results": {
+                "gold_oracle": {
+                  "color": 192,
+                  "count": 192,
+                  "joint": 192
+                },
+                "learned_hard": {
+                  "color": 192,
+                  "count": 125,
+                  "joint": 125
+                },
+                "learned_soft": {
+                  "color": 192,
+                  "count": 120,
+                  "joint": 120
+                },
+                "learned_uint8": {
+                  "color": 192,
+                  "count": 121,
+                  "joint": 121
+                },
+                "lexical_template_control": {
+                  "color": 192,
+                  "count": 192,
+                  "joint": 192
+                },
+                "mean": {
+                  "color": 24,
+                  "count": 24,
+                  "joint": 0
+                },
+                "sender": {
+                  "color": 192,
+                  "count": 125,
+                  "joint": 125
+                },
+                "shuffled": {
+                  "color": 144,
+                  "count": 0,
+                  "joint": 0
+                }
+              }
+            },
+            "receiver": "llama",
+            "receiver_codebook_parameters": 9216,
+            "selected_step": 60,
+            "selection": [
+              {
+                "feature": "input_mean",
+                "penalty": 0.001,
+                "temperature": 16,
+                "validation_correct": 64
+              },
+              {
+                "feature": "input_mean",
+                "penalty": 0.1,
+                "temperature": 4,
+                "validation_correct": 48
+              }
+            ],
+            "sender": "gpt2",
+            "soft_payload_bytes": 16,
+            "validation_worst_joint_correct": 45
+          }
+        ],
+        "scope": "two supervised attribute heads with withheld combinations; not arbitrary latent transfer",
+        "train_cases": 256,
+        "validation_cases": 64
+      }
+    }
+  ]
+}
