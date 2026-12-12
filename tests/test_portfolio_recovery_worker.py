@@ -1,0 +1,242 @@
+import threading
+
+import pytest
+
+from app.portfolio_recovery_worker import PortfolioRecoveryWorker
+
+
+class StopAfter:
+    def __init__(self, cycles):
+        self.cycles = cycles
+        self.waits = []
+
+    def is_set(self):
+        return len(self.waits) >= self.cycles
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        return self.is_set()
+
+
+class Fabric:
+    def __init__(self, replies):
+        self.replies = iter(replies)
+        self.calls = []
+
+    def recover_pending(self, **kwargs):
+        self.calls.append(kwargs)
+        reply = next(self.replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def receipt(attempted, projected, cursor):
+    return dict(attempted=attempted, projected=projected, next_after_event_id=cursor)
+
+
+def test_fair_paging_persistent_failure_and_sweep_restart(caplog):
+    fabric = Fabric([receipt(2, 0, "b"), receipt(1, 1, None), receipt(2, 0, "b")])
+    stop = StopAfter(3)
+    worker = PortfolioRecoveryWorker(fabric, interval_seconds=5, batch_size=2)
+    worker.run(stop)
+    assert fabric.calls == [
+        dict(limit=2, after_event_id=""),
+        dict(limit=2, after_event_id="b"),
+        dict(limit=2, after_event_id=""),
+    ]
+    assert stop.waits == [5, 5, 5]
+    assert "attempted=2 projected=0" in caplog.text
+
+
+def test_failed_cycle_preserves_cursor_and_redacts_error(caplog):
+    fabric = Fabric(
+        [
+            receipt(2, 2, "b"),
+            RuntimeError("private payload"),
+            receipt(0, 0, None),
+            receipt(0, 0, None),
+        ]
+    )
+    worker = PortfolioRecoveryWorker(fabric, batch_size=2)
+    worker.run(StopAfter(4))
+    assert [call["after_event_id"] for call in fabric.calls] == ["", "b", "b", ""]
+    assert "RuntimeError" in caplog.text
+    assert "private payload" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        receipt(2, 3, "b"),
+        receipt(True, 0, None),
+        receipt(2, 2, None),
+        receipt(1, 1, "b"),
+        receipt(2, 2, ""),
+        receipt(0, 0, 42),
+    ],
+)
+def test_bad_receipt_does_not_advance(bad, caplog):
+    fabric = Fabric([bad, receipt(0, 0, None)])
+    PortfolioRecoveryWorker(fabric, batch_size=2).run(StopAfter(2))
+    assert [call["after_event_id"] for call in fabric.calls] == ["", ""]
+    assert "ValueError" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"interval_seconds": 0},
+        {"interval_seconds": 301},
+        {"interval_seconds": True},
+        {"batch_size": 0},
+        {"batch_size": 101},
+        {"batch_size": True},
+    ],
+)
+def test_invalid_bounds(kwargs):
+    with pytest.raises(ValueError):
+        PortfolioRecoveryWorker(Fabric([]), **kwargs)
+
+
+def test_pre_stopped_worker_does_no_work():
+    stop = threading.Event()
+    stop.set()
+    fabric = Fabric([])
+    PortfolioRecoveryWorker(fabric).run(stop)
+    assert fabric.calls == []
+
+
+def test_concurrent_run_rejected_and_owner_released():
+    class Reentrant:
+        calls = 0
+
+        def recover_pending(self, **kwargs):
+            self.calls += 1
+            with pytest.raises(RuntimeError, match="already running"):
+                worker.run(StopAfter(0))
+            return receipt(0, 0, None)
+
+    fabric = Reentrant()
+    worker = PortfolioRecoveryWorker(fabric)
+    worker.run(StopAfter(1))
+    worker.run(StopAfter(1))
+    assert fabric.calls == 2
+
+
+def test_actual_event_fabric_recovery_without_transport(tmp_path, monkeypatch):
+    from app.event_fabric import EventFabric
+
+    path = str(tmp_path / "events.db")
+    fabric = EventFabric(path)
+    event = {
+        "schema_version": "1.0.0",
+        "event_id": "recovery-worker-fixture",
+        "event_type": "velyqua.observation.recorded",
+        "source": "velyqua",
+        "occurred_at": "2026-12-06T00:00:00Z",
+        "correlation_id": "recovery-worker-synthetic",
+        "subject_id": None,
+        "evidence_level": "E1",
+        "provenance": ["synthetic-fixture:no-physical-observation"],
+        "payload": {"synthetic": True, "observation_available": False},
+    }
+
+    def unavailable(_event):
+        raise RuntimeError("simulated interruption")
+
+    monkeypatch.setattr(fabric, "_memory", unavailable)
+    assert fabric.ingest(event)["projected"] is False
+    reopened = EventFabric(path)
+    PortfolioRecoveryWorker(reopened, interval_seconds=5).run(StopAfter(2))
+    assert reopened.recover_pending()["attempted"] == 0
+    assert len(reopened.memory.recent_episodes()) == 1
+
+
+def test_service_is_disabled_without_explicit_configuration(tmp_path, monkeypatch):
+    from app.portfolio_recovery_service import start_configured_recovery
+
+    root = tmp_path / "unused"
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(root))
+    monkeypatch.delenv("ORQEVIA_PORTFOLIO_RECOVERY_ENABLED", raising=False)
+    assert start_configured_recovery() is None
+    monkeypatch.setenv("ORQEVIA_PORTFOLIO_RECOVERY_ENABLED", "invalid")
+    assert start_configured_recovery() is None
+    assert not root.exists()
+
+
+def test_local_volume_ownership_and_takeover(tmp_path):
+    from app.portfolio_recovery_service import RecoveryService
+
+    first_ready = threading.Event()
+    second_ready = threading.Event()
+
+    class ReadyFabric:
+        def __init__(self, ready):
+            self.ready = ready
+
+        def recover_pending(self, **kwargs):
+            self.ready.set()
+            return receipt(0, 0, None)
+
+    first = RecoveryService(tmp_path, lambda: ReadyFabric(first_ready), retry_seconds=1)
+    second = RecoveryService(tmp_path, lambda: ReadyFabric(second_ready), retry_seconds=1)
+    first.start()
+    try:
+        assert first_ready.wait(5)
+        second.start()
+        try:
+            assert not second_ready.wait(0.2)
+            assert first.stop()
+            assert second_ready.wait(5)
+        finally:
+            assert second.stop()
+    finally:
+        assert first.stop()
+
+
+def test_configured_service_runs_actual_local_recovery(tmp_path, monkeypatch):
+    import time
+
+    from app.event_fabric import EventFabric
+    from app.portfolio_recovery_service import start_configured_recovery
+
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "orqevia-memory.db"))
+    monkeypatch.setenv("ORQEVIA_PORTFOLIO_RECOVERY_ENABLED", "1")
+    fabric = EventFabric(str(tmp_path / "portfolio-events.db"))
+    event = {
+        "schema_version": "1.0.0",
+        "event_id": "configured-recovery-fixture",
+        "event_type": "velyqua.observation.recorded",
+        "source": "velyqua",
+        "occurred_at": "2026-12-06T00:00:00Z",
+        "correlation_id": "configured-recovery-synthetic",
+        "subject_id": None,
+        "evidence_level": "E1",
+        "provenance": ["synthetic-fixture:no-physical-observation"],
+        "payload": {"synthetic": True, "observation_available": False},
+    }
+
+    def unavailable(_event):
+        raise RuntimeError("simulated interruption")
+
+    monkeypatch.setattr(fabric, "_memory", unavailable)
+    assert fabric.ingest(event)["projected"] is False
+    service = start_configured_recovery()
+    assert service is not None
+    try:
+        # Observe the durable receipt without manually invoking recovery.
+        from contextlib import closing
+
+        deadline = time.monotonic() + 5
+        while True:
+            with closing(fabric.connect()) as db:
+                completed = db.execute("select count(*) from event_projections where status='projected'").fetchone()[0]
+            if completed == 4 or time.monotonic() >= deadline:
+                break
+            time.sleep(0.02)
+        assert completed == 4
+        assert len(fabric.memory.recent_episodes()) == 1
+    finally:
+        assert service.stop()
