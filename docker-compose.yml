@@ -389,8 +389,6 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 
-  # Permanent DELL trust bootstrap: serves only the public estate CA, iOS
-  # profile, assessment script and pathway runbook. No secrets.
 volumes:
   orqevia-data:
     external: true
