@@ -608,7 +608,7 @@ def objective_inference_identity(parent_task_id: str, revision: int, capability:
     return key, str(uuid.uuid5(uuid.NAMESPACE_URL, key))
 
 
-def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_task_id=None, parent_revision=None):
+def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_task_id=None, parent_revision=None, before_admission=None):
     authenticate_owner(authorization)
     started = time.perf_counter()
     from .runtime_status import is_runtime_status,build_report,validate_report
@@ -802,6 +802,8 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
         # Let the queue hash the actual submitted prompt, selected model and policy.
         # A changed wire payload must conflict, never reuse a stale receipt.
         submission['idempotency_key'] = key
+        if before_admission is not None:
+            submission['before_admission'] = before_admission
     skill_pack=None
     if os.getenv('ORQEVIA_SKILL_PACKS_ENABLED','0') == '1':
         from .skill_router import SkillRegistryError, select_skill_pack
