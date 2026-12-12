@@ -47,8 +47,10 @@ class PortfolioRelayPoller:
         for event in events:
             try:
                 result = self.event_fabric.ingest(event)
-                if result.get("accepted"):
+                if result.get("accepted") is True and result.get("projected") is True:
                     acknowledged.append(str(event["event_id"]))
+                elif result.get("accepted") is True:
+                    LOGGER.warning("portfolio_relay_projection_incomplete event_id=%s", str(event["event_id"])[:100])
             except Exception as exc:
                 event_id = event.get("event_id", "") if isinstance(event, dict) else ""
                 LOGGER.warning("portfolio_relay_ingest_failed event_id=%s error=%s", str(event_id)[:100], type(exc).__name__)

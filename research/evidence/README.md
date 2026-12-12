@@ -56,3 +56,12 @@ Before further claims of general interoperability:
 
 This is a prospective protocol, not evidence that the listed tests passed.
 V4 remains tracked in PR #679; no promotion or production deployment is implied.
+
+## December 12 follow-up receipts
+
+[Neural research receipts](neural_research_20261212.json) preserve the actual JSON reports from [same-model cross-process KV #674](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48931455871) and [heterogeneous numeric codebook #691](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48917127134), parsed from logs, not independently verified artifact ZIP bytes.
+
+- Same-checkpoint DistilGPT2: 10/10 fictional cases passed, all suffix top-1 equal, worst logit error 0.0001220703125, 30 metadata rejection checks. State 369,528–553,848 bytes versus 64–82 UTF-8 prefix bytes. No cross-host or bandwidth advantage established.
+- Explicit eight-label number recognition: both directions passed all predeclared aggregate, template-family and quantization-retention gates. Hard 355/384 (92.45%) at 1 byte; UINT8 soft 360/384 (93.75%) at 8 bytes; FP32 soft 360/384 at 32 bytes. Lexical control 384/384. Shared labels, codebooks and framing excluded. No general latent semantic transfer or compute advantage established.
+
+Preserve the narrower evidence independently of experimental branches. Do not activate any research runtime or add production dependencies. Require an independently authored semantic benchmark and measured cost against deterministic baselines before advancing general deployment claims.

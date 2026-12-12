@@ -79,7 +79,7 @@ class MemoryStore:
 
     def record_episode(self, *, event_type: str, content: Mapping[str, Any], source: str,
                        salience: float = 0.0, durable_kind: str | None = None,
-                       durable_key: str | None = None) -> dict[str, Any]:
+                       durable_key: str | None = None, episode_id: str | None = None) -> dict[str, Any]:
         kind = durable_kind.strip().lower() if durable_kind else None
         if kind and kind not in DURABLE_KINDS:
             raise ValueError(f"unsupported durable memory kind: {kind}")
@@ -87,7 +87,7 @@ class MemoryStore:
             raise ValueError("durable_kind and durable_key must be supplied together")
         if kind in {"procedural", "protected"}:
             raise ValueError(f"{kind} memory requires an explicit owner-authorized write path")
-        episode_id = str(uuid.uuid4())
+        episode_id = str(uuid.uuid4()) if episode_id is None else str(uuid.UUID(episode_id))
         row = {
             "episode_id": episode_id,
             "event_type": event_type.strip(),
@@ -102,8 +102,12 @@ class MemoryStore:
         if not row["event_type"] or not row["source"]:
             raise ValueError("event_type and source are required")
         with self.connect() as db:
-            db.execute("insert into episodic_memory(episode_id,event_type,content_json,source,salience,durable_kind,durable_key,status,created_at) values(:episode_id,:event_type,:content_json,:source,:salience,:durable_kind,:durable_key,:status,:created_at)", row)
-        return {**row, "content": dict(content)}
+            db.execute("insert into episodic_memory(episode_id,event_type,content_json,source,salience,durable_kind,durable_key,status,created_at) values(:episode_id,:event_type,:content_json,:source,:salience,:durable_kind,:durable_key,:status,:created_at) on conflict(episode_id) do nothing", row)
+            stored = dict(db.execute("select * from episodic_memory where episode_id=?", (episode_id,)).fetchone())
+            identity_fields = ("event_type", "content_json", "source", "salience", "durable_kind", "durable_key")
+            if any(stored[key] != row[key] for key in identity_fields):
+                raise ValueError("episode_id already exists with different canonical content")
+        return {**stored, "content": dict(content)}
 
     def consolidate(self, *, minimum_salience: float = 0.6, limit: int = 100) -> dict[str, int]:
         """Promote explicitly keyed episodes; never infer durable facts from raw logs."""

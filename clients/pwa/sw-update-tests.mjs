@@ -15,7 +15,8 @@ function worker({installFails=false}={}){
 
 test('successful update installs the full new shell before replacing only old app caches',async()=>{
   const w=worker();await w.lifecycle('install');
-  assert.ok(w.assets.includes('/pwa/dashboard.mjs'));assert.ok(w.assets.includes('/pwa/dashboard.css'));
+  assert.ok(w.assets.includes('/pwa/dashboard.mjs'));assert.ok(w.assets.includes('/pwa/style.css'));assert.ok(w.assets.includes('/pwa/design/tokens.css'));
+  for(const name of ["dashboard.css","intelligence.css","knowledge.css","command-center.css","sovereign.css"])assert.ok(!w.assets.includes('/pwa/'+name),name);
   assert.equal(w.skipped,1);assert.ok(w.existing.has('jarvis-shell-v14'));
   await w.lifecycle('activate');assert.deepEqual(w.deleted,['jarvis-shell-v14']);
   assert.ok(w.existing.has('unrelated-product-cache'));assert.equal(w.claimed,1);
