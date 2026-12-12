@@ -89,7 +89,7 @@ function renderRun(run) {
   meta.className = "muted";
   meta.textContent = `Run ${run.run_id} · ${run.summary.handoffs} handoffs · ${run.summary.failed} failed`;
   detail.append(meta);
-  if (!terminal.has(run.state) && !run.cancel_requested) {
+  if (["QUEUED", "RUNNING", "RETRYING"].includes(run.state) && !run.cancel_requested) {
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "secondary";
@@ -100,6 +100,12 @@ function renderRun(run) {
       renderRun(selectedRun);
     });
     detail.append(cancel);
+  }
+  if (run.state === "FINALIZING") {
+    const note = document.createElement("p");
+    note.className = "message";
+    note.textContent = "Finalizing durable results. New cancellation requests are no longer accepted.";
+    detail.append(note);
   }
   if (run.state === "AWAITING_RESTART_VERIFICATION") {
     const note = document.createElement("p");
