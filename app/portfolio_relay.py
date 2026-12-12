@@ -12,15 +12,22 @@ from typing import Any, Callable
 LOGGER = logging.getLogger("prime.portfolio_relay")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects carrying portfolio relay credentials."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class PortfolioRelayPoller:
     def __init__(self, event_fabric: Any, *, url: str | None = None, token: str | None = None,
-                 interval_seconds: int | None = None, opener: Callable[..., Any] = urllib.request.urlopen):
+                 interval_seconds: int | None = None, opener: Callable[..., Any] | None = None):
         self.event_fabric = event_fabric
         self.url = (url if url is not None else os.getenv("PORTFOLIO_RELAY_URL", "")).rstrip("/")
         self.token = token if token is not None else os.getenv("PORTFOLIO_RELAY_TOKEN", "").strip()
         raw_interval = interval_seconds if interval_seconds is not None else int(os.getenv("PORTFOLIO_RELAY_INTERVAL_SECONDS", "15"))
         self.interval_seconds = max(5, min(int(raw_interval), 300))
-        self.opener = opener
+        self.opener = opener if opener is not None else urllib.request.build_opener(_NoRedirect()).open
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -30,10 +37,16 @@ class PortfolioRelayPoller:
 
     def _request(self, method: str, *, query: dict[str, Any] | None = None, body: dict[str, Any] | None = None) -> dict[str, Any]:
         url = self.url
+        parsed = urllib.parse.urlsplit(url)
+        if (parsed.scheme != "https" or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or parsed.query or parsed.fragment):
+            raise ValueError("Portfolio relay requires a fixed HTTPS endpoint without userinfo, query or fragment")
         if query:
             url = f"{url}?{urllib.parse.urlencode(query)}"
         data = None if body is None else json.dumps(body).encode("utf-8")
-        request = urllib.request.Request(url, data=data, method=method, headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json", "Accept": "application/json"})
+        request = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json", "Accept": "application/json"})
+        request.add_unredirected_header("Authorization", f"Bearer {self.token}")
         with self.opener(request, timeout=20) as response:
             return json.loads(response.read().decode("utf-8"))
 
