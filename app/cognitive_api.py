@@ -135,6 +135,15 @@ def semantic_graph(limit:int=100,authorization:str|None=Header(default=None)): r
 def evaluate_run(request:EvalRequest,authorization:str|None=Header(default=None)): require_token(authorization); return {"ok":True,"evaluation":evaluate(**request.model_dump())}
 @router.get("/models")
 def model_manifest(authorization:str|None=Header(default=None)): require_token(authorization); return orchestrator.gateway.manifest()
+@router.get("/models/route")
+def model_route(capability:str,classification:str="LOCAL_ONLY",deep_required:bool=False,authorization:str|None=Header(default=None)):
+    require_token(authorization)
+    try:
+        return orchestrator.gateway.plan_local_capability(capability=capability,classification=classification,deep_required=deep_required)
+    except (ValueError,TypeError,KeyError):
+        raise HTTPException(status_code=422,detail="Invalid capability assessment") from None
+    except OSError:
+        raise HTTPException(status_code=503,detail="Capability evidence unavailable") from None
 @router.get("/compute")
 def compute_events(limit:int=100,authorization:str|None=Header(default=None)): require_token(authorization); return {"events":ledger.recent(limit),"summary":ledger.summary(),"scorecard":ledger.scorecard(limit)}
 @router.get("/agent-runtime")
