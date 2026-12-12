@@ -532,25 +532,40 @@ def capture_resident_credit(profile):
         return None, 0  # Unknown residency retains the conservative full budget.
 
 
-def active_queue_memory_bytes(db, model_budgets):
-    """Conservatively account for live queue ownership, including cleanup.
-
-    A requested model is not always populated for role-routed jobs. Until
-    resolved footprints are persisted, charge the maximum qualified model
-    budget for such local jobs rather than assuming their requested RAM is
-    the complete footprint.
-    """
+def active_queue_reservations(db, model_budgets):
+    """Return admission-bound footprints for active attempts, with legacy fallback."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_jobs'").fetchone():
-        return 0
+        return []
     maximum = max(model_budgets.values(), default=0)
-    total = 0
+    reservations = []
     for row in db.execute(
-        "SELECT ram_mb,model,cloud_inflight FROM compute_jobs WHERE status='running' OR local_inflight=1"
+        """SELECT j.id,j.attempts,j.ram_mb,j.model,j.cloud_inflight,
+                  r.model,r.provider_kind,r.memory_bytes,r.profile_sha256
+           FROM compute_jobs j LEFT JOIN compute_resource_job_reservations r
+             ON r.job_id=j.id AND r.attempt=j.attempts
+           WHERE j.status='running' OR j.local_inflight=1 OR j.cloud_inflight=1"""
     ):
-        requested = int(row[0]) * 1048576
-        budget = 0 if row[2] else model_budgets.get(row[1], maximum)
-        total += max(requested, int(budget))
-    return total
+        requested = int(row[2]) * 1048576
+        if row[7] is not None:
+            # Retain the original admitted budget across profile changes.
+            # A larger current qualification may increase, never shrink, it.
+            memory = max(int(row[7]), int(model_budgets.get(row[5], 0))) if row[6] == "local" else int(row[7])
+            source = "ADMISSION_BOUND"
+            model = row[5]
+        else:
+            budget = 0 if row[4] else model_budgets.get(row[3], maximum)
+            memory = max(requested, int(budget), 1048576 if row[4] else 0)
+            source = "LEGACY_CONSERVATIVE"
+            model = row[3]
+        reservations.append({
+            "job_id": row[0], "attempt": row[1], "model": model,
+            "memory_bytes": memory, "admission_profile_sha256": row[8], "source": source,
+        })
+    return reservations
+
+
+def active_queue_memory_bytes(db, model_budgets):
+    return sum(row["memory_bytes"] for row in active_queue_reservations(db, model_budgets))
 
 
 class ResourceGuardian:
@@ -576,6 +591,12 @@ class ResourceGuardian:
             CREATE TABLE IF NOT EXISTS compute_resource_decisions(
                 job_id TEXT PRIMARY KEY, reason TEXT NOT NULL, selected_mode TEXT NOT NULL,
                 effective_mode TEXT NOT NULL, admitted INTEGER NOT NULL, observed_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS compute_resource_job_reservations(
+                job_id TEXT NOT NULL, attempt INTEGER NOT NULL CHECK(attempt>0),
+                model TEXT NOT NULL, provider_kind TEXT NOT NULL,
+                memory_bytes INTEGER NOT NULL CHECK(memory_bytes>0),
+                profile_sha256 TEXT NOT NULL, admitted_at REAL NOT NULL,
+                PRIMARY KEY(job_id,attempt));
             CREATE TABLE IF NOT EXISTS compute_resource_outcomes(
                 job_attempt TEXT PRIMARY KEY, task_class TEXT NOT NULL, model TEXT,
                 duration_seconds REAL NOT NULL, actual_cost_usd REAL, recorded_at REAL NOT NULL);
@@ -616,6 +637,7 @@ class ResourceGuardian:
             "changes_owner_pause": False,
             "unregistered_process_control": False,
             "active_tool_permits": permits,
+            "active_queue_reservations": active_queue_reservations(db, self.profile.data.get("model_memory_bytes", {})),
         }
 
     def observe(self):
@@ -686,6 +708,13 @@ class ResourceGuardian:
                 (job["id"], *values, self.clock()),
             )
         db.execute("UPDATE compute_resource_policy SET recovering=? WHERE id=1", (int(decision.recovering),))
+        if decision.admitted:
+            # The caller claims the job in this same BEGIN IMMEDIATE transaction.
+            db.execute(
+                "INSERT INTO compute_resource_job_reservations VALUES(?,?,?,?,?,?,?)",
+                (job["id"], int(job["attempts"]) + 1, provider.model, provider.kind,
+                 workload.peak_memory_bytes, self.profile.digest, self.clock()),
+            )
         return decision
 
     def record_outcome(self, db, job, actual_cost):
