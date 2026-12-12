@@ -17,6 +17,7 @@ NONCE = re.compile(r"[0-9a-f]{32}")
 FIELDS = {
     "issuer",
     "recipient",
+    "session",
     "grant_id",
     "nonce",
     "scope",
@@ -56,7 +57,7 @@ def admit(path, metadata, payload, trusted_grant, now):
         return "INVALID_SCHEMA"
     if type(payload) is not bytes or not 1 <= len(payload) <= MAX_PAYLOAD:
         return "INVALID_PAYLOAD"
-    for field in ("issuer", "recipient", "grant_id", "scope", "codec"):
+    for field in ("issuer", "recipient", "session", "grant_id", "scope", "codec"):
         if not isinstance(metadata[field], str) or not IDENTIFIER.fullmatch(metadata[field]):
             return "INVALID_SCHEMA"
     for field, pattern in (("nonce", NONCE), ("model_revision", DIGEST), ("payload_sha256", DIGEST)):
@@ -74,7 +75,7 @@ def admit(path, metadata, payload, trusted_grant, now):
         return "DENIED"
     if any(
         trusted_grant.get(k) != metadata[k]
-        for k in ("issuer", "recipient", "grant_id", "scope", "model_revision", "codec")
+        for k in ("issuer", "recipient", "session", "grant_id", "scope", "model_revision", "codec")
     ):
         return "DENIED"
     grant_expiry = trusted_grant.get("expires_at")
@@ -136,6 +137,7 @@ def run():
         "enabled": True,
         "issuer": "synthetic-sender",
         "recipient": "synthetic-receiver",
+        "session": "synthetic-session",
         "grant_id": "synthetic-grant",
         "scope": "synthetic-read-only",
         "model_revision": "a" * 64,
@@ -165,6 +167,12 @@ def run():
         check("future", admit(path, dict(metadata, issued_at=now + 1), payload, grant, now), "INVALID_TIME")
         check("revoked_grant", admit(path, metadata, payload, dict(grant, enabled=False), now), "DENIED")
         check("wrong_recipient", admit(path, dict(metadata, recipient="other"), payload, grant, now), "DENIED")
+        check("wrong_session", admit(path, dict(metadata, session="other"), payload, grant, now), "DENIED")
+        check(
+            "cross_session_nonce_conflict",
+            admit(path, dict(metadata, session="other"), payload, dict(grant, session="other"), now),
+            "NONCE_CONFLICT",
+        )
         check("wrong_revision", admit(path, dict(metadata, model_revision="b" * 64), payload, grant, now), "DENIED")
         check("wrong_codec", admit(path, dict(metadata, codec="posterior-u8"), payload, grant, now), "DENIED")
         check("wrong_scope", admit(path, dict(metadata, scope="production"), payload, grant, now), "DENIED")
