@@ -97,11 +97,19 @@ async def _lifespan(application):
             worker = Worker(default_factory()).start()
         except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
             logging.getLogger(__name__).error('Activity Pocket configuration unavailable; its status API reports 503')
+        recovery = None
         try:
+            from .portfolio_recovery_service import start_configured_recovery
+            recovery = start_configured_recovery()
             yield state
         finally:
-            if worker:
-                worker.stop()
+            try:
+                if recovery:
+                    import asyncio
+                    await asyncio.to_thread(recovery.stop)
+            finally:
+                if worker:
+                    worker.stop()
 
 
 app = FastAPI(title='ORQEVIA local control', lifespan=_lifespan, telemetry=PRIVACY_FASTAPI_TELEMETRY,
