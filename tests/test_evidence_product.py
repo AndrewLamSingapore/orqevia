@@ -187,3 +187,80 @@ def test_ledger_connections_are_closed_so_the_file_can_be_deleted(tmp_path):
     # open SQLite file and raises PermissionError here if a connection leaks.
     db_path.unlink()
     assert not db_path.exists()
+
+
+def test_duplicate_and_cross_namespace_evidence_identifiers_rejected(tmp_path):
+    _, item, _ = build(tmp_path)
+    original = item.envelope
+    for duplicate in ("observation", "artifact_collision"):
+        bad = json.loads(json.dumps(original))
+        if duplicate == "observation":
+            bad["observations"].append(dict(bad["observations"][0]))
+        else:
+            bad["artifacts"][0]["artifact_id"] = bad["observations"][0]["observation_id"]
+        assert "INVALID_SCHEMA:duplicate_evidence_identifier" in validate_envelope(bad)["errors"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("identifier", []), ("identifier", None), ("reference", {}), ("state", []),
+    ("digest", None), ("digest", "z" * 64), ("numeric", float("nan")),
+    ("numeric", float("inf")),
+])
+def test_malformed_nested_values_fail_closed(tmp_path, field, value):
+    _, item, _ = build(tmp_path)
+    bad = json.loads(json.dumps(item.envelope))
+    if field == "identifier":
+        bad["observations"][0]["observation_id"] = value
+    elif field == "reference":
+        bad["claims"][0]["evidence_refs"] = [value]
+    elif field == "state":
+        bad["claims"][0]["state"] = value
+    elif field == "digest":
+        bad["artifacts"][0]["digest"]["value"] = value
+    else:
+        bad["observations"][0]["value"] = value
+    assert validate_envelope(bad)["verdict"] == "INVALID"
+
+
+def test_artifact_only_cannot_be_host_verified_claim(tmp_path):
+    _, item, artifact = build(tmp_path)
+    bad = json.loads(json.dumps(item.envelope))
+    aid = bad["artifacts"][0]["artifact_id"]
+    bad["claims"][1]["evidence_refs"] = [aid]
+    result = validate_envelope(bad, artifact_bytes={aid: artifact.read_bytes()}, observation_verifier=host_verifier)
+    assert "INVALID_REFERENCE:system_claim_without_host_verified_evidence" in result["errors"]
+
+
+def test_nonfinite_canonical_json_rejected_and_receipt_invalid(tmp_path):
+    with pytest.raises(ValueError):
+        canonical_bytes({"value": float("nan")})
+    _, item, _ = build(tmp_path)
+    receipt = make_receipt(item.envelope)
+    receipt["envelope"]["observations"][0]["value"] = float("inf")
+    assert validate_receipt(receipt)["verdict"] == "INVALID"
+
+
+def test_creation_idempotency_is_bound_to_request_and_namespace(tmp_path):
+    ledger = EvidenceLedger(tmp_path / "request.db")
+    request = dict(namespace="demo", objective="first", actor={"type":"SERVICE","id":"x"},
+                   authority={"scope":"test","source":"iam"}, inputs=[{"value":1}], idempotency_key="create:req")
+    first = ledger.create(**request)
+    assert ledger.create(**request)["action_id"] == first["action_id"]
+    for changed in ({"objective":"second"}, {"inputs":[{"value":2}]},
+                    {"actor":{"type":"SERVICE","id":"other"}},
+                    {"authority":{"scope":"other","source":"iam"}}, {"action_id":"other"}):
+        with pytest.raises(ValueError, match="idempotency_collision"):
+            ledger.create(**{**request, **changed})
+    with pytest.raises(KeyError, match="UNKNOWN_ACTION"):
+        ledger.create(**{**request, "namespace":"other"})
+    assert len(ledger.events(first["action_id"], namespace="demo")) == 1
+    assert ledger.verify_chain(first["action_id"], namespace="demo")["verdict"] == "VALID"
+
+
+def test_creation_key_cannot_replay_mutation(tmp_path):
+    ledger, item, _ = build(tmp_path)
+    with pytest.raises(ValueError, match="idempotency_collision"):
+        ledger.create(namespace="demo", objective="Deploy build 17",
+                      actor={"type":"SERVICE","id":"deploy-bot"},
+                      authority={"scope":"staging.deploy","source":"iam:role/deployer"},
+                      idempotency_key="invoke:17")
