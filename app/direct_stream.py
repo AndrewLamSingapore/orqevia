@@ -162,6 +162,7 @@ async def infer(
     progress=lambda _text: None,
     stage=lambda _phase: None,
     completion=lambda _receipt: None,
+    dispatch=lambda _receipt: True,
 ):
     coordinated = job.get("lifecycle_state") == "ADMITTED"
     started_at = time.monotonic()
@@ -182,6 +183,14 @@ async def infer(
 
         payload, schema, inference_receipt = inference_request(job, provider, settings=settings, options=options)
         capacity(provider.model)
+        if cancelled():
+            raise RuntimeError("Task cancelled before local dispatch")
+        binding = {
+            "route": inference_receipt.get("request_route", "/api/chat"),
+            "request_payload_sha256": inference_receipt["request_payload_sha256"],
+        }
+        if dispatch(binding) is not True:
+            raise PermissionError("Local dispatch evidence unavailable or attempt no longer authorized")
         network_timeout = budget.first_progress if coordinated else float(job["timeout_seconds"])
         if getattr(provider, "name", None) == "ollama-embedding":
             # Preserve the existing installed-runtime embedding endpoint.
