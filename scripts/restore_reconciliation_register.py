@@ -1,4 +1,5 @@
 """Recover the immutable published reconciliation register without network access."""
+
 import gzip
 import hashlib
 from pathlib import Path
