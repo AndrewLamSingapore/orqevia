@@ -128,7 +128,7 @@ def orchestrator_id() -> str:
 
 
 def registered_agent_ids(*, include_orchestrator: bool = True) -> set[str]:
-    ids = set(_index())
+    ids = {agent['id'] for agent in load_agent_registry()['agents']}
     if include_orchestrator:
         ids.add(orchestrator_id())
     return ids
@@ -160,7 +160,7 @@ def agent_record(agent_id: str) -> dict[str, Any]:
 
 
 def responsibility_owner(capability: str) -> str:
-    owners = [agent['id'] for agent in _index().values() if capability in agent['capability_requirements']]
+    owners = [agent['id'] for agent in load_agent_registry()['agents'] if capability in agent['capability_requirements']]
     if len(owners) != 1:
         raise RegistryError(f'unknown or ambiguous responsibility: {capability}')
     return owners[0]
