@@ -602,6 +602,7 @@ class JobQueue:
             # Equal timestamps must tie-break by insertion order (rowid), never
             # by the random job id, so FIFO scheduling stays deterministic.
             where = "status='queued'" if held_job_id is None else "status='held' AND id=?"
+            where += " AND local_inflight=0 AND cloud_inflight=0"
             if self.policy.coordinated:
                 where += " AND not_before <= " + str(claim_time)
                 where += " AND COALESCE(lifecycle_state,'QUEUED') NOT IN ('PAUSED','BLOCKED')"
@@ -644,6 +645,8 @@ class JobQueue:
                              lease_until=?,cloud_inflight=?,attempts=attempts+1,started_at=COALESCE(started_at,?),updated_at=? WHERE id=? AND status IN ('queued','held')""",
                           (provider.name,reason,estimate,lease,int(provider.kind=='cloud'),ts,ts,row["id"]))
                 if changed.rowcount:
+                    if self.guardian is not None and provider.kind == 'local':
+                        c.execute("UPDATE compute_jobs SET local_inflight=1 WHERE id=?", (row['id'],))
                     if self.policy.coordinated:
                         from .home_eco import ExecutionBudget
                         budget = ExecutionBudget.for_job(dict(row))
@@ -674,7 +677,7 @@ class JobQueue:
             return None
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            row = c.execute("SELECT * FROM compute_jobs WHERE id=? AND status='queued'", (job_id,)).fetchone()
+            row = c.execute("SELECT * FROM compute_jobs WHERE id=? AND status='queued' AND local_inflight=0 AND cloud_inflight=0", (job_id,)).fetchone()
             if row is None:
                 return None
             try:
@@ -707,6 +710,8 @@ class JobQueue:
                              WHERE id=? AND status='queued'""",
                           (provider.name, reason, estimate, lease, int(provider.kind == 'cloud'), ts, ts, row["id"]))
             if changed.rowcount:
+                if self.guardian is not None and provider.kind == 'local':
+                    c.execute("UPDATE compute_jobs SET local_inflight=1 WHERE id=?", (row['id'],))
                 self._event(c, row["id"], "claimed", {"worker": "direct", "provider": provider.name, "reason": reason})
                 return dict(c.execute("SELECT * FROM compute_jobs WHERE id=?", (row["id"],)).fetchone())
         return None
@@ -782,11 +787,8 @@ class JobQueue:
     def recover_expired(self) -> int:
         with self.lock, self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
-            if self.policy.coordinated:
-                # A dead executor may have persisted a terminal state before
-                # releasing ownership. Keep the lease until its finite cleanup
-                # deadline; never free an actively executing cancellation early.
-                c.execute("UPDATE compute_jobs SET local_inflight=0 WHERE local_inflight=1 AND status IN ('failed','cancelled','completed') AND lease_until IS NOT NULL AND lease_until<?", (time.time(),))
+            # A lease is a scheduling deadline, not evidence that a local
+            # executor or its backend has stopped. Keep recorded ownership.
             held=c.execute("SELECT id FROM compute_jobs WHERE status='held' AND lease_until<?", (time.time(),)).fetchall()
             for row in held:
                 c.execute("UPDATE compute_jobs SET status='cancelled',actual_cost_usd=0,lease_until=NULL,error='undispatched reservation expired',updated_at=?,completed_at=? WHERE id=?",
@@ -798,11 +800,13 @@ class JobQueue:
                 # Worker expiry cannot prove HTTP cleanup. Cloud identity and
                 # occupancy survive until its trusted executor actually settles;
                 # cost remains unknown/reserved and no replay is authorized.
-                c.execute("UPDATE compute_jobs SET status=?,provider=CASE WHEN cloud_inflight=1 THEN provider ELSE NULL END,lease_until=NULL,error='worker lease expired',updated_at=?,completed_at=? WHERE id=?",
+                c.execute("UPDATE compute_jobs SET status=?,provider=CASE WHEN cloud_inflight=1 OR local_inflight=1 THEN provider ELSE NULL END,lease_until=NULL,error='worker lease expired',updated_at=?,completed_at=? WHERE id=?",
                           (status,utcnow(),utcnow() if status=="failed" else None,row["id"]))
-                self._event(c,row["id"],"lease_expired",{"next_status":status})
-                if self.policy.coordinated and not row['cloud_inflight']:
-                    c.execute('UPDATE compute_jobs SET local_inflight=0,lifecycle_state=? WHERE id=?',
+                self._event(c,row["id"],"lease_expired",{"next_status":status,"local_settlement_required":bool(row["local_inflight"])})
+                if row['local_inflight']:
+                    c.execute("UPDATE compute_jobs SET lifecycle_state='SETTLEMENT_REQUIRED' WHERE id=?", (row['id'],))
+                elif self.policy.coordinated and not row['cloud_inflight']:
+                    c.execute('UPDATE compute_jobs SET lifecycle_state=? WHERE id=?',
                               ('RECOVERING' if status == 'queued' else 'FAILED', row['id']))
         return len(rows) + len(held)
 
@@ -818,17 +822,18 @@ class JobQueue:
             return 0
         placeholders = ",".join("?" for _ in ids)
         with self.lock, self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
             rows = c.execute(
                 f"""SELECT id FROM compute_jobs
                 WHERE id IN ({placeholders}) AND status='running'
-                  AND allow_cloud=0 AND cloud_inflight=0""",
+                  AND allow_cloud=0 AND cloud_inflight=0 AND local_inflight=0""",
                 tuple(ids),
             ).fetchall()
             for row in rows:
                 c.execute(
                     """UPDATE compute_jobs SET status='queued',provider=NULL,lease_until=NULL,
                     error=?,updated_at=?,completed_at=NULL WHERE id=? AND status='running'
-                    AND allow_cloud=0 AND cloud_inflight=0""",
+                    AND allow_cloud=0 AND cloud_inflight=0 AND local_inflight=0""",
                     (reason[:200], utcnow(), row["id"]),
                 )
                 self._event(c, row["id"], "orphaned_worker_requeued", {"reason": reason[:200]})
@@ -869,11 +874,19 @@ class JobQueue:
 
     def settle_local(self, job_id: str, *, expected_attempt: int | None = None) -> None:
         """Release ownership only after the executing HTTP coroutine settled."""
-        if not self.policy.coordinated:
-            return
         with self.lock, self.connect() as c:
-            c.execute('UPDATE compute_jobs SET local_inflight=0 WHERE id=? AND (? IS NULL OR attempts=?)',
-                      (job_id, expected_attempt, expected_attempt))
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT attempts,status,local_inflight,lifecycle_state FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
+            if not row or not row['local_inflight'] or (expected_attempt is not None and row['attempts'] != expected_attempt):
+                return
+            if row['lifecycle_state'] == 'SETTLEMENT_REQUIRED' and expected_attempt is None:
+                raise ValueError("exact execution attempt required for expired ownership")
+            c.execute("""UPDATE compute_jobs SET local_inflight=0,
+                provider=CASE WHEN status='queued' THEN NULL ELSE provider END,
+                lifecycle_state=CASE WHEN lifecycle_state='SETTLEMENT_REQUIRED'
+                  THEN CASE WHEN status='queued' THEN 'RECOVERING' ELSE upper(status) END ELSE lifecycle_state END
+                WHERE id=?""", (job_id,))
+            self._event(c,job_id,'local_executor_settled',{'attempt':row['attempts'],'scope':'CLIENT_EXECUTOR_ONLY'})
         self.wake.set()
 
 
