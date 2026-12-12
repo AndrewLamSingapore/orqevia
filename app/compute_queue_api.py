@@ -170,20 +170,19 @@ def _publish_completed_job(job_id: str) -> None:
         publish_job(job_id)
 
 
-_receipt_scan_cursor = 0
 _receipt_scan_next = 0.0
 
 
 def _reconcile_objective_receipts() -> None:
     """Share the existing reaper; at most eight intents per minute per process."""
-    global _receipt_scan_cursor, _receipt_scan_next
+    global _receipt_scan_next
     now = time.monotonic()
     if now < _receipt_scan_next:
         return
     _receipt_scan_next = now + 60
     try:
-        from .objective_api import reconcile_interrupted_inference_batch
-        _receipt_scan_cursor = reconcile_interrupted_inference_batch(_receipt_scan_cursor)
+        from .objective_api import reconcile_persistent_receipt_batch
+        reconcile_persistent_receipt_batch()
     except Exception:
         record_counter('orqevia.objective.reconciliation_failures', 1, {'component': 'compute-queue'})
 
