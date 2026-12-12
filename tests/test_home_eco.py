@@ -223,6 +223,12 @@ def test_expired_worker_recovery_keeps_original_job_and_bounded_retries(tmp_path
         db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time() - 1, job["id"]))
     restarted = queue_at(tmp_path / "jobs.db")
     assert restarted.recover_expired() == 1
+    assert restarted.get(job["id"])["lifecycle_state"] == "SETTLEMENT_REQUIRED"
+    assert restarted.claim("replacement", [MODEL]) is None
+    assert restarted.metrics()["actual_local_slot_owners"] == 1
+    with pytest.raises(ValueError, match="exact execution attempt"):
+        restarted.settle_local(job["id"])
+    queue.settle_local(job["id"], expected_attempt=1)
     recovered = restarted.claim("replacement", [MODEL])
     assert recovered["id"] == job["id"] and recovered["attempts"] == 2
     restarted.finish(job["id"], result="recovered correctly")
@@ -307,6 +313,8 @@ def test_recovered_attempt_rejects_stale_output_and_cleanup_across_connections(t
         db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time() - 1, job["id"]))
     replacement = queue_at(tmp_path / "jobs.db")
     assert replacement.recover_expired() == 1
+    assert replacement.claim("replacement", [MODEL]) is None
+    original.settle_local(job["id"], expected_attempt=1)
     fresh = replacement.claim("replacement", [MODEL])
     assert fresh["id"] == old["id"] and fresh["attempts"] == 2
     replacement.transition(job["id"], "INFERENCING", expected_attempt=2)
@@ -374,3 +382,31 @@ def test_worker_pool_restart_preserves_draining_thread_ownership(tmp_path, monke
     assert len(created) == 4
     assert pool.threads == created[2:]
     assert not pool.stop_event.is_set()
+
+
+def test_cancelled_expired_lease_keeps_slot_until_executor_settles(tmp_path):
+    queue = queue_at(tmp_path / "jobs.db")
+    active = submit(queue)
+    submit(queue, "a18")
+    queue.claim("worker", [MODEL])
+    queue.cancel(active["id"])
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, active["id"]))
+    restarted = queue_at(tmp_path / "jobs.db")
+    restarted.recover_expired()
+    assert restarted.metrics()["actual_local_slot_owners"] == 1
+    assert restarted.claim("replacement", [MODEL]) is None
+    restarted.settle_local(active["id"], expected_attempt=2)
+    assert restarted.claim("replacement", [MODEL]) is None
+    queue.settle_local(active["id"], expected_attempt=1)
+    assert restarted.claim("replacement", [MODEL]) is not None
+
+
+def test_workflow_restart_does_not_requeue_live_local_owner(tmp_path):
+    queue = queue_at(tmp_path / "jobs.db")
+    active = submit(queue)
+    queue.claim("worker", [MODEL])
+    restarted = queue_at(tmp_path / "jobs.db")
+    assert restarted.requeue_orphaned_local([active["id"]]) == 0
+    assert restarted.get(active["id"])["status"] == "running"
+    assert restarted.metrics()["actual_local_slot_owners"] == 1

@@ -270,6 +270,11 @@ def _run_direct(job_id: str) -> None:
                     queue.finish(claimed['id'], expected_attempt=attempt, actual_cost_usd=None, input_tokens=None, output_tokens=None)
                 except Exception:
                     record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
+            if provider.kind == "local" and claimed.get("local_inflight"):
+                try:
+                    queue.settle_local(claimed['id'], expected_attempt=attempt)
+                except Exception:
+                    record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
             attributes = {'component': 'compute-queue', 'provider': provider.name,
                           'job_type': claimed.get('task_class', 'auto'), 'status': outcome}
             record_counter('orqevia.agent.jobs', 1, attributes)
@@ -305,8 +310,8 @@ def _direct_reap_loop() -> None:
         queue.wake.clear()
         try:
             queue.recover_expired()
-            for row in queue.list(status="queued", limit=500):
-                dispatch(row["id"])
+            for job_id in queue.dispatchable_ids():
+                dispatch(job_id)
         except Exception:
             record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
         queue.wake.wait(15)
