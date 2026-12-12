@@ -228,7 +228,7 @@ def _run_direct(job_id: str) -> None:
                     result = future.result(timeout=deadline + 30)
                 except FutureTimeout as exc:
                     queue.record_execution_failure(claimed['id'], exc, provider.kind)
-                    queue.abort(claimed["id"], "LOCAL_EXECUTION_TIMEOUT")
+                    queue.abort(claimed["id"], "EXTERNAL_EXECUTION_TIMEOUT" if provider.kind == "cloud" else "LOCAL_EXECUTION_TIMEOUT")
                     outcome = "TIMEOUT"
                     current.set_attribute('status', 'TIMEOUT')
                     return
@@ -260,6 +260,13 @@ def _run_direct(job_id: str) -> None:
                 except ValueError:
                     pass
         finally:
+            # The executor context has settled before releasing a timed-out
+            # external request. Billing remains unknown until reconciled.
+            if outcome == "TIMEOUT" and provider.kind == "cloud":
+                try:
+                    queue.finish(claimed['id'], actual_cost_usd=None, input_tokens=None, output_tokens=None)
+                except Exception:
+                    record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
             attributes = {'component': 'compute-queue', 'provider': provider.name,
                           'job_type': claimed.get('task_class', 'auto'), 'status': outcome}
             record_counter('orqevia.agent.jobs', 1, attributes)
