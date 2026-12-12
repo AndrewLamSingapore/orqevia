@@ -193,13 +193,14 @@ class JobQueue:
         c.execute("INSERT INTO compute_events VALUES(?,?,?,?,?)",
                   (str(uuid.uuid4()), job_id, event, json.dumps(details, separators=(",", ":")), utcnow()))
 
-    def record_execution_failure(self, job_id: str, error: BaseException, provider_kind: str) -> None:
+    def record_execution_failure(self, job_id: str, error: BaseException, provider_kind: str, *, expected_attempt: int | None = None) -> None:
         """Record value-free provenance before terminal mapping changes the stage."""
         from .execution_diagnostics import failure_details
         try:
             with self.lock, self.connect() as c:
-                row = c.execute('SELECT lifecycle_state,status FROM compute_jobs WHERE id=?', (job_id,)).fetchone()
-                if row is None:
+                c.execute('BEGIN IMMEDIATE')
+                row = c.execute('SELECT lifecycle_state,status,attempts FROM compute_jobs WHERE id=?', (job_id,)).fetchone()
+                if row is None or (expected_attempt is not None and row['attempts'] != expected_attempt):
                     return
                 details = failure_details(error, stage=row['lifecycle_state'] or 'EXECUTING',
                                           provider_kind=provider_kind)
@@ -915,7 +916,7 @@ class WorkerPool:
                         try:
                             result=future.result(timeout=deadline+30)
                         except FutureTimeout as exc:
-                            self.queue.record_execution_failure(job['id'], exc, provider.kind)
+                            self.queue.record_execution_failure(job['id'], exc, provider.kind, expected_attempt=attempt)
                             self.queue.abort(job["id"], 'EXTERNAL_EXECUTION_TIMEOUT' if provider.kind == 'cloud' else 'LOCAL_EXECUTION_TIMEOUT', expected_attempt=attempt)
                             outcome='TIMEOUT'
                             current.set_attribute('status','TIMEOUT')
@@ -933,7 +934,7 @@ class WorkerPool:
                     current.set_attribute('status',outcome)
                 except (Exception, CancelledError) as exc:
                     current.set_attribute('status','ERROR')
-                    self.queue.record_execution_failure(job['id'], exc, provider.kind)
+                    self.queue.record_execution_failure(job['id'], exc, provider.kind, expected_attempt=attempt)
                     if provider.kind=='cloud':
                         # Unknown billing remains reserved; no blind replay of an
                         # ambiguous external request, and no raw upstream error body.
