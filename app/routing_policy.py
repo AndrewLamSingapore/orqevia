@@ -47,6 +47,13 @@ class RoutingPolicy:
         frontier_available: bool = False,
         consequential: bool = False,
     ) -> RoutingDecision:
+        # Authority flags must be actual booleans. Never treat arbitrary
+        # truthy strings, integers or objects as authorization.
+        flags = (deterministic_satisfied, frontier_allowed, frontier_available, consequential)
+        if any(type(flag) is not bool for flag in flags):
+            raise ValueError("Routing authority flags must be booleans")
+        if local_confidence is not None and not isinstance(local_confidence, str):
+            raise ValueError("Local confidence must be a string or None")
         confidence = (local_confidence or "unknown").strip().lower()
         if confidence not in KNOWN_CONFIDENCE:
             confidence = "unknown"

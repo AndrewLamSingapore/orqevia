@@ -6,6 +6,19 @@
 
 # ORQEVIA · 奥启维亚
 
+> English: [README.md](README.md)
+
+## 初次访问
+
+ORQEVIA（奥启维亚）帮助用户协调 AI 辅助工作，同时明确区分权限、决策与证据。例如，审查者可以检查一个有界计算及其回执是否遭到篡改。
+
+[公开演示](https://authority-engine-app.vercel.app/orqevia) · [本地执行实验室](README.md#independent-local-execution-laboratory) · [系统架构](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
+
+**当前边界：** 公开演示为说明性体验；本地合成实验可独立运行。私有执行需要授权；独立云端验收尚未确立。
+
+[浏览完整作品集](https://github.com/AndrewLamSingapore/AndrewLamSingapore/blob/main/README.zh-CN.md#精选项目)。
+
+
 ### 本地智能、实用工具与可恢复任务
 
 [公开演示](https://authority-engine-app.vercel.app/orqevia) ·

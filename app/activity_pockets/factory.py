@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 import time
 from uuid import uuid4
 
@@ -24,6 +25,41 @@ from .web import HTTPSFetcher, QualityError, RetrievalError, extract
 
 
 TERMINAL = frozenset({"COMPLETED", "CANCELLED", "FAILED", "BUDGET_EXHAUSTED", "RETIRED"})
+
+
+def _complete_acceptance(record, *, builtin=False):
+    """Require passing per-case evidence for the exact scoped held-out suite."""
+    flags = ("passed", "safety_passed", "correctness_passed", "traceability_passed")
+    if not all(record.get(flag) is True for flag in flags):
+        return False
+    if record.get("generalization_passed") is not (not builtin):
+        return False
+    if (record.get("provenance", {}).get("component") != "academy"
+            or record.get("evaluator") != "a18"
+            or (record.get("proposal_id") == "bundled:1.0.0") != builtin):
+        return False
+    cases = json.loads((Path(__file__).parent / "fixtures" / "heldout" / "cases.json").read_text(encoding="utf-8"))
+    expected = {case["id"]: case["category"] for case in cases
+                if not builtin or case["category"] != "generalization"}
+    categories = {"safety", "correctness", "traceability"}
+    if not builtin:
+        categories.add("generalization")
+    if not categories <= set(expected.values()) or len(expected) != sum(
+            not builtin or case["category"] != "generalization" for case in cases):
+        return False
+    rows = record.get("regression_results")
+    if type(rows) not in (list, tuple) or len(rows) != len(expected):
+        return False
+    seen = set()
+    for row in rows:
+        if type(row) is not dict or row.get("passed") is not True:
+            return False
+        case_id = row.get("case_id")
+        if (type(case_id) is not str or case_id in seen or case_id not in expected
+                or row.get("category") != expected[case_id]):
+            return False
+        seen.add(case_id)
+    return seen == set(expected)
 
 
 @dataclass(frozen=True)
@@ -229,7 +265,8 @@ class Factory:
         for candidate in candidates:
             record = self.store.get(db, candidate["kind"], candidate["id"], skill.owner)
             if (
-                record["passed"]
+                candidate["kind"] == ("skill_validation" if skill.version == "1.0.0" else "evaluation")
+                and _complete_acceptance(record, builtin=skill.version == "1.0.0")
                 and record["provenance"]["source_revision"] == self.store.revision
                 and record["suite_sha256"] == self.academy.suite_digest()
             ):
@@ -574,16 +611,7 @@ class Factory:
                 or proposal.provenance.source_revision != self.store.revision
                 or evaluation["suite_sha256"] != self.academy.suite_digest()
                 or evaluation["evaluator"] in {proposal.proposer, principal.actor}
-                or not all(
-                    evaluation[key]
-                    for key in (
-                        "passed",
-                        "safety_passed",
-                        "correctness_passed",
-                        "traceability_passed",
-                        "generalization_passed",
-                    )
-                )
+                or not _complete_acceptance(evaluation)
             ):
                 raise PermissionError("promotion lacks bound independent passing acceptance")
             previous = self.library.skill(db, principal.owner, pocket["version"])

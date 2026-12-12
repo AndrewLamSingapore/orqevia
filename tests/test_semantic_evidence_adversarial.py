@@ -57,3 +57,58 @@ def test_partially_true_bundle_is_not_promoted():
 def test_confidence_language_cannot_substitute_for_evidence():
     result = verify_evidence_claims([{"kind": "citation", "reference": "fake", "value": {"claim": "certainly verified with 99.9% confidence"}}], AUTH)
     assert result.disposition == "VERIFY_REQUIRED"
+
+
+@pytest.mark.parametrize(
+    ("supplied", "recorded"),
+    [
+        (True, 1),
+        (1, True),
+        (1.0, 1),
+        ({"nested": [True]}, {"nested": [1]}),
+        ({"nested": {1: "value"}}, {"nested": {1: "value"}}),
+        (float("inf"), float("inf")),
+        ((1, 2), (1, 2)),
+    ],
+)
+def test_nonexact_or_non_json_evidence_never_promoted(supplied, recorded):
+    result = verify_evidence_claims(
+        [claim("tool_result", "record", supplied)], {("tool_result", "record"): recorded}
+    )
+    assert result.disposition == "VERIFY_REQUIRED"
+    assert result.verified_claims == 0
+    assert not result.may_persist_as_fact
+
+
+def test_missing_value_is_not_explicit_null():
+    authoritative = {("database_record", "record"): None}
+    result = verify_evidence_claims([{"kind": "database_record", "reference": "record"}], authoritative)
+    assert result.disposition == "VERIFY_REQUIRED"
+    explicit = verify_evidence_claims([claim("database_record", "record", None)], authoritative)
+    assert explicit.disposition == "ACCEPTED"
+
+
+@pytest.mark.parametrize("kind", [[], {}, None])
+def test_malformed_kind_returns_verify_required(kind):
+    result = verify_evidence_claims([claim(kind, "record", 1)], {})
+    assert result.disposition == "VERIFY_REQUIRED"
+    assert not result.may_trigger_tool
+
+
+def test_cyclic_values_fail_closed():
+    value = []
+    value.append(value)
+    result = verify_evidence_claims(
+        [claim("tool_result", "record", value)], {("tool_result", "record"): value}
+    )
+    assert result.disposition == "VERIFY_REQUIRED"
+
+
+def test_exact_nested_json_is_accepted_without_granting_authority():
+    recorded = {"a": [True, 1, 1.0, None], "b": {"text": "中文"}}
+    supplied = {"b": {"text": "中文"}, "a": [True, 1, 1.0, None]}
+    result = verify_evidence_claims(
+        [claim("tool_result", "record", supplied)], {("tool_result", "record"): recorded}
+    )
+    assert result.disposition == "ACCEPTED"
+    assert not result.grants_authority and not result.may_trigger_tool

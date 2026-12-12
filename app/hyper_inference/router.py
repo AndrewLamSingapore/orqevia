@@ -9,6 +9,9 @@ necessary, apply independent verification, and produce a traceable result.
 from __future__ import annotations
 
 import json
+import math
+import re
+import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
@@ -16,9 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from .channels import CHANNEL_SPECS, ChannelResult, run_channel
+from .constraint_contract import validate_integer_problem, validate_assignment
 from .engines import ENGINE_SPECS, InferenceEngineRegistry
 from .matrices import CapabilityMatrix, VectorStore
 from .proxies import ModelProxyRegistry, ProxyError, ToolProxyRegistry
+from .semantic_classification import LocalSemanticClassifier
 
 
 AGENT_REGISTRY_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "agent_registry.json"
@@ -70,12 +75,46 @@ _TASK_CAPABILITIES: dict[str, tuple[str, ...]] = {
 }
 
 
-def classify_task(objective: str) -> str:
-    text = objective.casefold()
+_TASK_CHINESE: dict[str, tuple[str, ...]] = {
+    "deduction": ("演绎", "证明", "逻辑推理"),
+    "induction": ("归纳", "样本", "概括"),
+    "abduction": ("诊断", "根本原因", "最佳解释"),
+    "causal": ("因果", "导致", "因果关系"),
+    "forecast": ("预测", "概率", "贝叶斯"),
+    "spatial": ("距离", "空间", "地图"),
+    "constraint": ("约束", "排程", "分配"),
+    "comparison": ("比较", "类比", "相似"),
+    "risk": ("风险", "故障", "恢复"),
+    "temporal": ("时间顺序", "时间线", "时序"),
+    "counterfactual": ("反事实", "假如"),
+}
+
+_TASK_KEYWORDS.update({
+    "temporal": ("timeline", "chronology", "temporal", "sequence of events"),
+    "counterfactual": ("counterfactual", "what if", "intervention"),
+})
+_TASK_CAPABILITIES.update({
+    "temporal": ("ordering", "interval_consistency"),
+    "counterfactual": ("minimal_edit", "intervention"),
+})
+
+
+def classify_tasks(objective: str) -> tuple[str, ...]:
+    """Deterministic multilingual lexical routing hints, not a semantic model."""
+    text = unicodedata.normalize("NFKC", objective).casefold()
+    tokens = " ".join(re.findall(r"[a-z0-9]+", text))
+    scores = {}
     for task_class, keywords in _TASK_KEYWORDS.items():
-        if any(keyword in text for keyword in keywords):
-            return task_class
-    return "deduction"
+        english = sum(bool(re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", tokens))
+                      for term in keywords)
+        chinese = sum(term in text for term in _TASK_CHINESE.get(task_class, ()))
+        if english or chinese:
+            scores[task_class] = english + chinese
+    return tuple(sorted(scores, key=lambda key: -scores[key])) or ("unknown",)
+
+
+def classify_task(objective: str) -> str:
+    return classify_tasks(objective)[0]
 
 
 def _load_agent_registry(path: Path | None = None) -> dict[str, Any]:
@@ -135,47 +174,87 @@ class AdaptiveInferenceRouter:
                  vector_store: VectorStore | None = None,
                  model_proxy: ModelProxyRegistry | None = None,
                  tool_proxy: ToolProxyRegistry | None = None,
-                 max_parallel: int = 4) -> None:
+                 max_parallel: int = 4,
+                 semantic_classifier: LocalSemanticClassifier | None = None) -> None:
         self.capability_matrix = capability_matrix or build_capability_matrix()
         self.vector_store = vector_store or VectorStore()
         self.model_proxy = model_proxy or ModelProxyRegistry()
         self.tool_proxy = tool_proxy or ToolProxyRegistry()
-        self.max_parallel = max(1, max_parallel)
+        if type(max_parallel) is not int or not 1 <= max_parallel <= 8:
+            raise ValueError("max_parallel must be in [1,8]")
+        self.max_parallel = max_parallel
+        self.semantic_classifier = semantic_classifier
+
+    def solve_constraints(self, problem: dict[str, Any], *, task_id: str,
+                          agent_permissions: set[str], gateway: Any = None,
+                          max_nodes: int = 10000) -> dict[str, Any]:
+        """Explicit bounded hybrid route; ordinary routing remains unchanged."""
+        from .hybrid_constraints import solve
+
+        return solve(problem, gateway=gateway, task_id=task_id,
+                     agent_permissions=agent_permissions, max_nodes=max_nodes)
 
     def route(self, *, objective: str, agent_id: str,
               evidence: list[dict[str, Any]] | None = None,
               hypotheses: list[dict[str, Any]] | None = None,
               agent_permissions: set[str] | None = None,
-              complexity: str = "low") -> RouterResult:
-        if not objective or not objective.strip():
+              complexity: str = "low",
+              constraint_problem: dict[str, Any] | None = None,
+              candidate_assignment: dict[str, int] | None = None) -> RouterResult:
+        if not isinstance(objective, str) or not objective.strip():
             raise ValueError("objective is required")
+        if not isinstance(agent_id, str):
+            raise ValueError("agent_id must be a string")
         agent_id = agent_id.strip()
         if not agent_id:
             raise ValueError("agent_id is required")
-        permissions = set(agent_permissions or {"reason.advisory"})
+        if complexity not in {"low", "medium", "high", "critical"}:
+            raise ValueError("unsupported complexity")
+        if constraint_problem is not None:
+            if evidence or hypotheses:
+                raise ValueError("structured constraint mode does not accept evidence or hypotheses")
+            return self._route_integer_constraints(objective, agent_id, complexity,
+                                                   constraint_problem, candidate_assignment)
+        if candidate_assignment is not None:
+            raise ValueError("candidate_assignment requires constraint_problem")
+        permissions = {"reason.advisory"} if agent_permissions is None else set(agent_permissions)
         trace_id = str(uuid.uuid4())
         trace: list[str] = []
 
         # 1. Classify the task.
-        task_class = classify_task(objective)
-        trace.append(f"classify={task_class}")
+        task_classes = classify_tasks(objective)
+        task_class = task_classes[0]
+        trace.append(f"classify={','.join(task_classes)}")
+        semantic_shadow = None
+        if self.semantic_classifier is not None and "reason.advisory" in permissions:
+            semantic_shadow = self.semantic_classifier.classify(
+                objective, allowed_labels=tuple(_TASK_CAPABILITIES), task_id=trace_id,
+            )
+            semantic_shadow["agrees_with_lexical"] = (
+                semantic_shadow["status"] == "classified"
+                and set(semantic_shadow["labels"]) == set(task_classes)
+            )
+            semantic_shadow["affects_routing"] = False
 
         # 2. Identify required reasoning capabilities.
-        required_capabilities = _TASK_CAPABILITIES.get(task_class, ("logical_validity",))
+        required_capabilities = tuple(dict.fromkeys(
+            capability for label in task_classes
+            for capability in _TASK_CAPABILITIES.get(label, ())
+        ))
         trace.append(f"capabilities={','.join(required_capabilities)}")
 
         # 3. Retrieve relevant evidence.
         evidence_rows = list(evidence or [])
         if not evidence_rows and self.vector_store.vectors:
-            query = [hash(word) % 7 for word in objective.split()] or [0]
-            evidence_rows = [
-                {"proposition": key, "score": score}
-                for key, score in self.vector_store.search(query, top_k=3)
-            ]
+            # Reference vector keys have no qualified evidence binding.
+            trace.append("retrieval=unqualified_vector_store_not_used")
         trace.append(f"evidence={len(evidence_rows)}")
 
         # 4. Select appropriate inference channels.
-        channels = self._select_channels(task_class, complexity, hypotheses)
+        channels = list(dict.fromkeys(
+            channel for label in task_classes
+            for channel in self._select_channels(label, complexity, hypotheses)
+        ))
         trace.append(f"channels={','.join(channels)}")
 
         # 5. Allocate bounded parallel execution.
@@ -188,9 +267,11 @@ class AdaptiveInferenceRouter:
             "observations": evidence_rows,
         }
         channel_results: list[ChannelResult] = []
-        with ThreadPoolExecutor(max_workers=len(selected) or 1) as pool:
+        deferred = {"channel.independent-critique", "channel.verifier-guided"}
+        generators = [channel_id for channel_id in selected if channel_id not in deferred]
+        with ThreadPoolExecutor(max_workers=len(generators) or 1) as pool:
             futures = {pool.submit(run_channel, channel_id, task): channel_id
-                       for channel_id in selected}
+                       for channel_id in generators}
             for future in futures:
                 try:
                     channel_results.append(future.result())
@@ -201,26 +282,37 @@ class AdaptiveInferenceRouter:
 
         # 6. Invoke authorised models and tools.
         receipts: list[dict[str, Any]] = []
-        try:
-            route = self.model_proxy.route(
-                required_capabilities=set(required_capabilities),
-                agent_permissions=permissions,
-            )
-            receipts.append(self.model_proxy.invoke(
-                agent_id=agent_id, prompt=objective, route=route,
-                agent_permissions=permissions,
-            ).as_dict())
-        except ProxyError as exc:
-            trace.append(f"model_denied={type(exc).__name__}")
-        for tool_id in self.tool_proxy.discover(
-            capabilities=set(required_capabilities), agent_permissions=permissions
-        ):
-            receipts.append(self.tool_proxy.invoke(
-                agent_id=agent_id, tool_id=tool_id, params={"objective": objective},
-                agent_permissions=permissions,
-            ).as_dict())
+        if required_capabilities:
+            try:
+                route = self.model_proxy.route(
+                    required_capabilities=set(required_capabilities),
+                    agent_permissions=permissions,
+                )
+                receipts.append(self.model_proxy.invoke(
+                    agent_id=agent_id, prompt=objective, route=route,
+                    agent_permissions=permissions,
+                ).as_dict())
+            except ProxyError as exc:
+                trace.append(f"model_denied={type(exc).__name__}")
+            for tool_id in self.tool_proxy.discover(
+                capabilities=set(required_capabilities), agent_permissions=permissions
+            ):
+                receipts.append(self.tool_proxy.invoke(
+                    agent_id=agent_id, tool_id=tool_id, params={"objective": objective},
+                    agent_permissions=permissions,
+                ).as_dict())
 
-        # 7. Detect contradictory results.
+        # 7. Freeze the candidate before review; review outputs cannot replace it.
+        candidate = self._best_result(channel_results)
+        candidate_confidence = self._best_confidence(channel_results)
+        if "channel.independent-critique" in selected:
+            critique_task = {**task, "candidate": candidate, "candidate_confidence": candidate_confidence}
+            try:
+                channel_results.append(run_channel("channel.independent-critique", critique_task))
+            except Exception as exc:
+                channel_results.append(ChannelResult("channel.independent-critique", False,
+                                                     {"error": type(exc).__name__}, 0.0,
+                                                     contradictions=("critique_failed",)))
         contradictions = self._detect_contradictions(channel_results)
         trace.append(f"contradictions={len(contradictions)}")
 
@@ -230,29 +322,58 @@ class AdaptiveInferenceRouter:
             evidence_requests.append("discriminating evidence for contradictory results")
         if not evidence_rows:
             evidence_requests.append("grounding evidence for objective")
+        if task_class == "unknown":
+            evidence_requests.append("task capability classification evidence")
+        elif len(task_classes) > 1:
+            evidence_requests.append("confirm combined capability requirements")
         if complexity in {"high", "critical"}:
             evidence_requests.append("independent verification evidence")
         trace.append(f"evidence_requests={len(evidence_requests)}")
 
         # 9. Apply independent verification.
         verification_task = dict(task)
-        verification_task["candidate"] = self._best_result(channel_results)
-        verification = run_channel("channel.verifier-guided", verification_task).result
-        trace.append("independent_verification=complete")
+        verification_task["candidate"] = candidate
+        verification_run = run_channel("channel.verifier-guided", verification_task)
+        verification = verification_run.result
+        verified = verification_run.ok and verification.get("candidate_verified") is True
+        if "channel.verifier-guided" in selected:
+            channel_results.append(verification_run)
+        trace.append("candidate_verification=passed" if verified else "candidate_verification=not_established")
+        trace.append("independent_verification=" + ("verified" if verified else "not_established"))
+        if not verified and "independent verification evidence" not in evidence_requests:
+            evidence_requests.append("independent verification evidence")
 
         # 10. Produce a traceable result.
         escalation = self._escalation(
             task_class=task_class, complexity=complexity,
-            contradictions=contradictions, confidence=self._best_confidence(channel_results),
+            contradictions=contradictions, confidence=candidate_confidence,
         )
+        if not verified:
+            escalation["required"] = True
+            escalation["channel"] = "owner_or_independent_review"
+            escalation["reasons"].append("verification_not_established")
+        if any(not result.ok for result in channel_results):
+            escalation["required"] = True
+            escalation["channel"] = "owner_or_independent_review"
+            escalation["reasons"].append("channel_incomplete")
+        if task_class == "unknown" or len(task_classes) > 1:
+            escalation["required"] = True
+            escalation["channel"] = "owner_or_independent_review"
+            escalation["reasons"].append("unknown_task_class" if task_class == "unknown" else "multi_capability_task")
         conclusion = {
             "objective": objective,
             "agent_id": agent_id,
             "task_class": task_class,
-            "best_result": self._best_result(channel_results),
-            "confidence": self._best_confidence(channel_results),
-            "verified": bool(verification.get("verified_result")),
+            "task_classes": list(task_classes),
+            "classification_method": "lexical_multilingual_v1",
+            "best_result": candidate,
+            "confidence": candidate_confidence,
+            "confidence_kind": "heuristic_uncalibrated",
+            "candidate_selection": "ordered_advisory_channels",
+            "verified": verified and not contradictions,
         }
+        if semantic_shadow is not None:
+            conclusion["semantic_shadow"] = semantic_shadow
         trace.append("result=traced")
         return RouterResult(
             trace_id=trace_id,
@@ -268,6 +389,52 @@ class AdaptiveInferenceRouter:
             escalation=escalation,
             conclusion=conclusion,
             receipts=tuple(receipts),
+        )
+
+    @staticmethod
+    def _route_integer_constraints(objective: str, agent_id: str, complexity: str,
+                                   problem: dict[str, Any],
+                                   assignment: dict[str, int] | None) -> RouterResult:
+        # Explicit finite-integer contract; no semantic or external proxy dispatch.
+        problem = validate_integer_problem(problem)
+        if assignment is not None:
+            assignment = validate_assignment(problem, assignment)
+        task = {"constraint_problem": problem}
+        results: list[ChannelResult] = []
+        selected = []
+        if assignment is None:
+            direct = run_channel("channel.direct", task)
+            selected.append(direct.channel_id)
+            results.append(direct)
+            assignment = direct.result.get("assignment")
+        candidate = {"assignment": assignment} if assignment is not None else {}
+        verification_run = run_channel("channel.verifier-guided", {**task, "candidate": candidate})
+        selected.append(verification_run.channel_id)
+        results.append(verification_run)
+        verified = verification_run.ok and verification_run.result.get("candidate_verified") is True
+        contradictions = list(verification_run.contradictions)
+        high_complexity = complexity in {"high", "critical"}
+        reasons = []
+        if not verified:
+            reasons.append("constraint_assignment_not_verified")
+        if high_complexity:
+            reasons.append(f"task_complexity={complexity}")
+        return RouterResult(
+            trace_id=str(uuid.uuid4()), objective=objective, task_class="constraint",
+            required_capabilities=("constraint_satisfaction", "unsat_detection"),
+            evidence_retrieved=0, channels_selected=tuple(selected),
+            channel_results=tuple(result.as_dict() for result in results),
+            contradictions=tuple(contradictions),
+            evidence_requests=() if verified else ("valid assignment or additional constraint evidence",),
+            verification=verification_run.result,
+            escalation={"required": bool(reasons), "reasons": reasons,
+                        "channel": "owner_or_independent_review" if reasons else "none"},
+            conclusion={"objective": objective, "agent_id": agent_id, "task_class": "constraint",
+                        "task_classes": ["constraint"], "classification_method": "explicit_typed_contract",
+                        "best_result": candidate, "confidence": 0.0,
+                        "confidence_kind": "not_applicable_formal_check",
+                        "verified": verified, "verification_scope": "supplied_integer_constraints_only",
+                        "external_truth_verified": False},
         )
 
     @staticmethod
@@ -289,21 +456,31 @@ class AdaptiveInferenceRouter:
         contradictions: list[str] = []
         for result in results:
             contradictions.extend(result.contradictions)
-            if result.confidence == 0.0:
-                contradictions.append(f"{result.channel_id} produced zero-confidence result")
         return sorted(set(contradictions))
 
     @staticmethod
+    def _candidate(results: list[ChannelResult]) -> ChannelResult | None:
+        non_candidates = {"channel.independent-critique", "channel.verifier-guided",
+                          "channel.multi-agent-debate", "channel.retrieval-grounded",
+                          "channel.simulation-driven", "channel.sequential-refinement"}
+        # Use declared channel order, not incomparable heuristic scores.
+        return next((result for result in results
+                     if result.channel_id not in non_candidates
+                     and result.ok and not result.contradictions and result.result
+                     and not result.result.get("planning_only")
+                     and not result.result.get("diagnostic_only")
+                     and not result.result.get("synthetic_only")
+                     and math.isfinite(result.confidence) and 0.0 < result.confidence <= 1.0), None)
+
+    @staticmethod
     def _best_result(results: list[ChannelResult]) -> dict[str, Any]:
-        if not results:
-            return {}
-        return max(results, key=lambda result: result.confidence).result
+        candidate = AdaptiveInferenceRouter._candidate(results)
+        return candidate.result if candidate is not None else {}
 
     @staticmethod
     def _best_confidence(results: list[ChannelResult]) -> float:
-        if not results:
-            return 0.0
-        return max(result.confidence for result in results)
+        candidate = AdaptiveInferenceRouter._candidate(results)
+        return candidate.confidence if candidate is not None else 0.0
 
     @staticmethod
     def _escalation(*, task_class: str, complexity: str,
