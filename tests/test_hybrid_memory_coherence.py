@@ -178,3 +178,46 @@ def test_unavailable_current_vectors_skip_query_inference(memory, monkeypatch):
     monkeypatch.setattr(memory, "_embed", lambda _: pytest.fail("no usable vectors"))
     assert memory.search("emerald")[0]["semantic_score"] == 0.0
     assert memory.last_status["query_inference_attempted"] is False
+
+
+def test_persistent_repair_failure_cannot_starve_other_records(memory, monkeypatch):
+    write(memory, "a-blocked", "permanent failure")
+    write(memory, "b-good", "healthy fixture")
+    calls = []
+
+    def embed(text):
+        calls.append(text)
+        if "a-blocked" in text:
+            raise PermissionError("fixture failure")
+        return [1.0, 0.0]
+
+    monkeypatch.setattr(memory, "_embed", embed)
+    first = memory.index_pending(limit=1)
+    assert first["failed"] == 1 and first["indexed"] == 0
+    # A new object must retain progress without relying on process memory.
+    restarted = HybridMemory(memory.store, memory.settings)
+    monkeypatch.setattr(restarted, "_embed", embed)
+    second = restarted.index_pending(limit=1)
+    assert second["indexed"] == 1 and second["pending"] == 1
+    assert "b-good" in calls[1]
+    third = restarted.index_pending(limit=1)
+    assert third["failed"] == 1 and third["pending"] == 1
+    assert restarted.search("healthy")[0]["memory_key"] == "b-good"
+
+
+def test_repair_rechecks_sql_content_before_committing_vector(memory, monkeypatch):
+    write(memory, "item", "obsolete cobalt")
+
+    def embed(text):
+        assert "obsolete cobalt" in text
+        write(memory, "item", "current emerald")
+        return [1.0, 0.0]
+
+    monkeypatch.setattr(memory, "_embed", embed)
+    result = memory.index_pending(limit=1)
+    assert result["indexed"] == 0 and result["changed_during_repair"] == 1
+    assert result["pending"] == 1
+    assert memory._stored_vectors() == {}
+    monkeypatch.setattr(memory, "_embed", lambda _: [1.0, 0.0])
+    assert memory.index_pending(limit=1)["indexed"] == 1
+    assert memory.search("emerald")[0]["value"]["record"]["summary"] == "current emerald"
