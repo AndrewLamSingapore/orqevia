@@ -155,8 +155,18 @@ def serve(args, admission, auth, mesh, config):
                     versions.add(conn.version())
     if tuple(statuses) != expected:
         raise ValueError("qualification failed")
-    print(json.dumps({"role": args.mode, "statuses": statuses, "tls": sorted(versions),
-                      "production_qualified": False, "independent_host_attestation": False}, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "role": args.mode,
+                "statuses": statuses,
+                "tls": sorted(versions),
+                "production_qualified": False,
+                "independent_host_attestation": False,
+            },
+            sort_keys=True,
+        )
+    )
 
 
 def probe(args, auth, mesh, config):
@@ -192,8 +202,18 @@ def probe(args, auth, mesh, config):
                     raise ValueError("unexpected qualification response")
                 statuses.append(status)
                 versions.add(conn.version())
-    print(json.dumps({"role": args.mode, "statuses": statuses, "tls": sorted(versions),
-                      "production_qualified": False, "independent_host_attestation": False}, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "role": args.mode,
+                "statuses": statuses,
+                "tls": sorted(versions),
+                "production_qualified": False,
+                "independent_host_attestation": False,
+            },
+            sort_keys=True,
+        )
+    )
 
 
 def main():
