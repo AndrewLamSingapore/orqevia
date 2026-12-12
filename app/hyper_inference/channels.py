@@ -13,6 +13,7 @@ import random
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from .constraint_contract import validate_integer_problem, verify_integer_assignment
 from .engines import EngineResult, InferenceEngineRegistry, run_engine
 
 
@@ -173,17 +174,27 @@ def _rank_evidence(task: dict[str, Any], evidence: list[dict[str, Any]]) -> list
 
 
 def _hypotheses(task: dict[str, Any]) -> list[dict[str, Any]]:
-    return list(task.get("hypotheses") or [])
+    rows = list(task.get("hypotheses") or [])
+    if len(rows) > 256:
+        raise ValueError("hypothesis limit exceeded")
+    return rows
 
 
 def _score_hypotheses(task: dict[str, Any], hypotheses: list[dict[str, Any]]) -> list[dict[str, Any]]:
     observations = task.get("observations") or task.get("evidence") or []
+    if len(observations) > 10000:
+        raise ValueError("observation limit exceeded")
     payload = {"observations": observations, "hypotheses": hypotheses}
     result = run_engine("reasoning.abductive", payload)
     return result.conclusion.get("ranked_hypotheses", [])
 
 
 def _direct(task: dict[str, Any]) -> ChannelResult:
+    if "constraint_problem" in task:
+        problem = validate_integer_problem(task["constraint_problem"])
+        solved = run_engine("reasoning.constraint", problem)
+        return ChannelResult("channel.direct", solved.ok, solved.conclusion, 0.0,
+                             trace=solved.trace)
     if task.get("rule"):
         result = run_engine("reasoning.deductive", {
             "antecedent": task.get("antecedent", ""),
@@ -191,7 +202,7 @@ def _direct(task: dict[str, Any]) -> ChannelResult:
             "antecedent_true": task.get("antecedent_true"),
             "consequent_true": task.get("consequent_true"),
             "rule": task["rule"],
-            "premise_evidence": bool(task.get("premise_evidence")),
+            "premise_evidence": task.get("premise_evidence", False),
         })
     elif task.get("hypotheses"):
         ranked = _score_hypotheses(task, _hypotheses(task))
@@ -205,6 +216,9 @@ def _direct(task: dict[str, Any]) -> ChannelResult:
                 {"name": "bounded_default", "expected_information_gain": 1.0, "cost": 1.0},
             ],
         })
+    if result.engine_id == "reasoning.meta":
+        return ChannelResult("channel.direct", result.ok, {**result.conclusion, "planning_only": True}, 0.0,
+                             evidence_ids=result.evidence_ids, trace=result.trace)
     return ChannelResult("channel.direct", result.ok, result.conclusion, result.confidence,
                          evidence_ids=result.evidence_ids, trace=result.trace)
 
@@ -223,7 +237,10 @@ def _sequential_refinement(task: dict[str, Any]) -> ChannelResult:
         return ChannelResult("channel.sequential-refinement", False, {}, 0.0,
                              contradictions=("no_initial_hypothesis",))
     refined = dict(hypotheses[0])
-    for _ in range(min(3, int(task.get("max_refinements", 3)))):
+    refinements = task.get("max_refinements", 3)
+    if type(refinements) is not int or not 0 <= refinements <= 3:
+        raise ValueError("max_refinements must be an integer in [0,3]")
+    for _ in range(refinements):
         critique = run_engine("reasoning.meta", {
             "objective": refined.get("proposition", task.get("objective", "")),
             "strategies": [
@@ -234,8 +251,9 @@ def _sequential_refinement(task: dict[str, Any]) -> ChannelResult:
         })
         selected = critique.conclusion.get("selected_strategy") or {}
         refined["refinements"] = refined.get("refinements", []) + [selected.get("name")]
-    return ChannelResult("channel.sequential-refinement", True, {"refined_hypothesis": refined},
-                         refined.get("prior", 0.5), trace=("refined",))
+    return ChannelResult("channel.sequential-refinement", True,
+                         {"refined_hypothesis": refined, "planning_only": True, "evidence_updated": False},
+                         0.0, trace=("strategy_proposals_only",))
 
 
 def _tree_search(task: dict[str, Any]) -> ChannelResult:
@@ -313,29 +331,42 @@ def _multi_agent_debate(task: dict[str, Any]) -> ChannelResult:
         if hypothesis.get("prior", 0.5) < 0.5:
             objections.append(f"{hypothesis.get('id', '?')} has low prior support")
     disposition = "CONTESTED" if objections else "SUPPORTED"
-    confidence = 0.5 if objections else max((h.get("prior", 0.0) for h in hypotheses), default=0.0)
     return ChannelResult("channel.multi-agent-debate", True, {"disposition": disposition,
-                                                              "objections": objections}, confidence,
+                         "objections": objections, "diagnostic_only": True,
+                         "independent_review_verified": False}, 0.0,
                          contradictions=tuple(objections), trace=("adversarial_review",))
 
 
 def _independent_critique(task: dict[str, Any]) -> ChannelResult:
     candidate = task.get("candidate") or {}
     objections: list[str] = []
-    if not candidate.get("proposition"):
+    explanation = candidate.get("best_explanation")
+    has_proposition = bool(candidate.get("proposition") or candidate.get("conclusion"))
+    if isinstance(explanation, dict):
+        has_proposition = has_proposition or bool(explanation.get("proposition"))
+        observations = task.get("observations") or task.get("evidence") or []
+        if observations:
+            explained = explanation.get("explains", ())
+            if not isinstance(explained, (list, tuple, set)) or any(
+                type(index) is not int or not 0 <= index < len(observations) for index in explained
+            ):
+                objections.append("candidate has invalid observation references")
+            elif set(explained) != set(range(len(observations))):
+                objections.append("candidate leaves observations unexplained")
+    if not has_proposition:
         objections.append("candidate lacks a proposition")
-    if candidate.get("confidence", 0.0) > 0.99:
+    if task.get("candidate_confidence", candidate.get("confidence", 0.0)) > 0.99:
         objections.append("candidate confidence is implausibly certain")
-    confidence = max(0.0, 1.0 - 0.2 * len(objections))
-    return ChannelResult("channel.independent-critique", True, {"objections": objections},
-                         confidence, contradictions=tuple(objections), trace=("critique",))
+    return ChannelResult("channel.independent-critique", True,
+                         {"objections": objections, "rule_based_only": True,
+                          "diagnostic_only": True, "independent_review_verified": False},
+                         0.0, contradictions=tuple(objections), trace=("critique",))
 
 
 def _retrieval_grounded(task: dict[str, Any]) -> ChannelResult:
     evidence = _rank_evidence(task, list(task.get("evidence") or []))
-    confidence = min(1.0, len(evidence) / max(1, int(task.get("required_evidence", 1))))
     return ChannelResult("channel.retrieval-grounded", bool(evidence),
-                         {"grounded_evidence": evidence}, confidence,
+                         {"grounded_evidence": evidence, "lexical_matches_only": True}, 0.0,
                          trace=(f"grounded={len(evidence)}",))
 
 
@@ -370,6 +401,17 @@ def _simulation_driven(task: dict[str, Any]) -> ChannelResult:
 
 def _verifier_guided(task: dict[str, Any]) -> ChannelResult:
     candidate = task.get("candidate") or {}
+    if "constraint_problem" in task:
+        problem = validate_integer_problem(task["constraint_problem"])
+        verified, reason = verify_integer_assignment(problem, candidate.get("assignment"))
+        result = {"candidate_verified": verified, "reason": reason,
+                  "verification_scope": "supplied_integer_constraints_only",
+                  "external_truth_verified": False}
+        if verified:
+            result["verified_result"] = {"assignment": candidate["assignment"]}
+        return ChannelResult("channel.verifier-guided", verified, result, 0.0,
+                             contradictions=() if verified else (reason,),
+                             trace=("independent_predicate_check",))
     constraints = task.get("constraints") or {}
     if constraints.get("variables"):
         result = run_engine("reasoning.constraint", {

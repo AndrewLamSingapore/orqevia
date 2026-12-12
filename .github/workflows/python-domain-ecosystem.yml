@@ -1,0 +1,49 @@
+name: Python domain ecosystem qualification
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/qualify_python_domains.py'
+      - 'scripts/qualify_maxwell_cognitive_adapter.py'
+      - 'app/evidence_product.py'
+      - '.github/workflows/python-domain-ecosystem.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  domain-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/velyqua
+          ref: cde5deb5177dca40784e3c69d48b3cce8c930015
+          path: .qualification-velyqua
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: ddfeb37b92b604df0d42c8bdb0d8b5a3ea8405b8
+          path: .qualification-portal
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/living-worlds
+          ref: cedc750b9ff199bbd6a6675cdc4329b5b5d6be62
+          path: .qualification-living-worlds
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/sky-tablet
+          ref: eded3e39783fc83516d88bacb1449a01eab3d042
+          path: .qualification-genesis
+          persist-credentials: false
+      - name: Four pinned Python domain checks
+        run: python -B -m scripts.qualify_python_domains --velyqua .qualification-velyqua --portal .qualification-portal --living-worlds .qualification-living-worlds --genesis .qualification-genesis

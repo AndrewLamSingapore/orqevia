@@ -11,7 +11,7 @@ class Response:
 
 class Fabric:
     def __init__(self): self.events = []
-    def ingest(self, event): self.events.append(event); return {"accepted": True}
+    def ingest(self, event): self.events.append(event); return {"accepted": True, "projected": True}
 
 
 def test_relay_claim_ingest_and_ack():
@@ -111,3 +111,26 @@ def test_mve001_real_fabric_relay(tmp_path):
         ).fetchone()[0] == 0
     with fabric.memory.connect() as db:
         assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 3
+
+
+def test_relay_withholds_ack_until_projection_success():
+    requests = []
+    event = {"event_id": "event-0001"}
+
+    class PartialFabric:
+        projected = False
+
+        def ingest(self, _event):
+            return {"accepted": True, "projected": self.projected}
+
+    def opener(request, timeout):
+        requests.append(request.method)
+        return Response({"events": [event]} if request.method == "GET" else {"ok": True, "acknowledged": 1})
+
+    fabric = PartialFabric()
+    poller = PortfolioRelayPoller(fabric, url="https://portal.example/api/portfolio-relay", token="synthetic", opener=opener)
+    assert poller.pull_once() == {"claimed": 1, "ingested": 0, "acknowledged": 0}
+    assert requests == ["GET"]
+    fabric.projected = True
+    assert poller.pull_once() == {"claimed": 1, "ingested": 1, "acknowledged": 1}
+    assert requests == ["GET", "GET", "POST"]

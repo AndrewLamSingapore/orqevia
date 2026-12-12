@@ -169,6 +169,41 @@ def main():
     names.append('public_execution_lab')
     names.append('local_inference_policy')
     names.append('gateway_config_preflight')
+    # Mandatory offline inference, certification and collaboration regressions.
+    names.extend([
+        'hyper_inference',
+        'inference_correctness_audit',
+        'inference_engine_correctness',
+        'adaptive_routing_audit',
+        'inference_evidence_calibration',
+        'numerical_inference_audit',
+        'inference_channel_assurance',
+        'semantic_routing_shadow',
+        'semantic_routing_benchmark',
+        'shared_inference_primitives',
+        'inference_proxy_integrity',
+        'inference_evaluator_integrity',
+        'multi_specialist_evidence',
+        'collective_certification_coverage',
+        'collective_contract_diagnostics',
+        'competence_evidence_integrity',
+        'collaborative_handoff_integrity',
+        'workflow_engine',
+        'workflow_handoff',
+        'handoff',
+    ])
+    names.extend([
+        'symbolic_search_maturity',
+        'hybrid_constraint_maturity',
+        'hybrid_benchmark_admission',
+        'hyper_inference_retrieval_boundary',
+        'hyper_inference_candidate_order',
+        'hyper_inference_constraint_contract',
+    ])
+    names.extend(['academy_heldout_integrity', 'library_acceptance_integrity', 'retrieval_qualification'])
+    names.extend(['civilian_observation_fixture', 'civilian_predictive_benchmark',
+                  'civilian_predictive_decision', 'civilian_institutional_learning', 'civilian_metacognitive_audit', 'civilian_empirical_co2'])
+    names.append('qualify_semantic_holdout')
     paths=[ROOT/'tests'/('test_'+name+'.py') for name in names]
     # Missing suites must fail visibly rather than silently reducing coverage.
     missing=[str(p.relative_to(ROOT)) for p in paths if not p.is_file()]

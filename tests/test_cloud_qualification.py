@@ -72,6 +72,48 @@ class CloudQualificationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     target_check(approved, {**observed, "identity": changed})
 
+    def test_alibaba_targets(self):
+        account = "1234567890123456"
+        user = {"AccountId": account, "Arn": f"acs:ram::{account}:user/lab", "PrincipalId": "10001"}
+        role = {"AccountId": account, "Arn": f"acs:sts::{account}:assumed-role/lab/session", "PrincipalId": "10002:session"}
+        for cloud, region in (("alibaba-overseas", "cn-hongkong"),
+                              ("alibaba-overseas", "ap-southeast-1"),
+                              ("alibaba-mainland", "cn-wuhan-lr")):
+            approved = {"cloud": cloud, "account": account, "region": region,
+                        "scope": "isolated-qualification", "monthly_limit_minor": 5000, "currency": "USD"}
+            for identity in (user, role):
+                with self.subTest(cloud=cloud, region=region, arn=identity["Arn"]):
+                    observed = {"region": region, "identity": identity}
+                    result = target_check(approved, observed)
+                    self.assertEqual(result["status"], "PASS")
+                    self.assertEqual(result["scope"], "metadata-match-only")
+                    self.assertFalse(result["deployment_authorized"])
+                    self.assertFalse(result["budget_enforced"])
+                    self.assertNotIn(account, str(result))
+                    for mutation in (
+                        {"AccountId": "0000000000000000"},
+                        {"Arn": f"acs:ram::{account}:root"},
+                        {"Arn": "acs:ram::0000000000000000:user/lab"},
+                        {"Arn": f"acs:sts::{account}:assumed-role/lab/"},
+                        {"Arn": f"acs:ram::{account}:user/lab user"},
+                        {"PrincipalId": ""},
+                        {"PrincipalId": None},
+                    ):
+                        with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                            target_check(approved, {**observed, "identity": {**identity, **mutation}})
+                    for bad in ({"scope": "production"}, {"monthly_limit_minor": 0},
+                                {"monthly_limit_minor": True}, {"account": "123456789012"}):
+                        with self.assertRaises(ValueError):
+                            target_check({**approved, **bad}, observed)
+                    with self.assertRaises(ValueError):
+                        target_check(approved, {**observed, "region": "cn-beijing"})
+                    wrong_cloud = "alibaba-mainland" if cloud == "alibaba-overseas" else "alibaba-overseas"
+                    with self.assertRaises(ValueError):
+                        target_check({**approved, "cloud": wrong_cloud}, observed)
+                    with self.assertRaises(ValueError):
+                        target_check({**approved, "region": "cn-beijing"},
+                                     {**observed, "region": "cn-beijing"})
+
     def test_reboot_evidence(self):
         first = {
             "boot_id": "20000000-0000-4000-8000-000000000001",

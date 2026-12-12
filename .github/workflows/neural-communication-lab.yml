@@ -1,0 +1,26 @@
+name: Neural communication lab
+on:
+  pull_request:
+    paths:
+      - 'scripts/neural_communication_lab.py'
+      - 'tests/test_neural_communication_lab.py'
+      - 'docs/NEURAL-COMMUNICATION-LAB-V1.md'
+      - '.github/workflows/neural-communication-lab.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/neural_communication_lab.py'
+      - 'tests/test_neural_communication_lab.py'
+      - '.github/workflows/neural-communication-lab.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_neural_communication_lab.py -v
+      - run: python3 -m scripts.neural_communication_lab

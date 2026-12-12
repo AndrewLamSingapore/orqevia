@@ -1,0 +1,143 @@
+name: Neural Fabric domain evidence qualification
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/domain_neural_evidence.py'
+      - '.github/workflows/domain-neural-evidence.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/domain_neural_evidence.py'
+      - '.github/workflows/domain-neural-evidence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          path: orqevia
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/maxwell-operations-toolkit
+          ref: 9c60b839cabdd2a704a27c5a850a8a4755affe43
+          persist-credentials: false
+          path: maxwell
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/velyqua
+          ref: 3031bffe5ee6f5eaf62c377a99dd7273962c932e
+          persist-credentials: false
+          path: velyqua
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: 2028d3ecdd9e88bdf2d980618328f57d37de0bc0
+          persist-credentials: false
+          path: portal
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/living-worlds
+          ref: 09bc5817466e5ea686f722c39a243939a40b11a1
+          persist-credentials: false
+          path: living-worlds
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/sky-tablet
+          ref: 77391d290e9d0b5f1391a483af91bbe43ffd539c
+          persist-credentials: false
+          path: genesis
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/orqevia
+          ref: 8064be1c88dbcc7f82ddec29c0634e70331bc735
+          persist-credentials: false
+          path: peer-orqevia
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/maxwell-operations-toolkit
+          ref: 8a8303ffe470f8e07e743e1402cb5e0a887719dc
+          persist-credentials: false
+          path: peer-maxwell-operations-toolkit
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/velyqua
+          ref: d016692ba68711c1e928f68c1eff7c7d37a8cd1f
+          persist-credentials: false
+          path: peer-velyqua
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: e710100f57f2f316e7960772d3f5215a9f4b6845
+          persist-credentials: false
+          path: peer-the-portal
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/living-worlds
+          ref: 1d871894fdfb7282bc8d6a4eea5665fdfac686a9
+          persist-credentials: false
+          path: peer-living-worlds
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/sky-tablet
+          ref: ec1383a466da8713761c2b3ce1ec3e9db9a1409a
+          persist-credentials: false
+          path: peer-sky-tablet
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+      - name: Install reviewed cryptography version
+        run: python -m pip install cryptography==50.0.2
+      - name: Generate and independently verify fixed synthetic evidence
+        run: |
+          python -I -B orqevia/scripts/demo_maxwell_receipt.py maxwell "$RUNNER_TEMP/maxwell-demo-evidence"
+          node orqevia/scripts/verify_maxwell_receipt.mjs "$RUNNER_TEMP/maxwell-demo-evidence"
+      - name: Verify VELYQUA fixture
+        run: |
+          node orqevia/scripts/demo_velyqua_receipt.mjs velyqua "$RUNNER_TEMP/velyqua-demo-evidence"
+          python -I -B orqevia/scripts/verify_velyqua_receipt.py "$RUNNER_TEMP/velyqua-demo-evidence"
+      - name: Verify remaining three pinned product fixtures
+        run: |
+          node orqevia/scripts/demo_portal_receipt.mjs portal "$RUNNER_TEMP/portal-demo-evidence"
+          python -I -B orqevia/scripts/verify_portal_receipt.py "$RUNNER_TEMP/portal-demo-evidence"
+          node orqevia/scripts/demo_living_worlds_receipt.mjs living-worlds "$RUNNER_TEMP/living-worlds-demo-evidence"
+          python -I -B orqevia/scripts/verify_living_worlds_receipt.py "$RUNNER_TEMP/living-worlds-demo-evidence"
+          python -I -B orqevia/scripts/demo_genesis_receipt.py genesis "$RUNNER_TEMP/genesis-demo-evidence"
+          node orqevia/scripts/verify_genesis_receipt.mjs "$RUNNER_TEMP/genesis-demo-evidence"
+      - name: Qualify all five product artifacts in one disposable ledger
+        working-directory: orqevia
+        run: |
+          python -B -m scripts.verify_cross_product_ledger \
+            "$RUNNER_TEMP/maxwell-demo-evidence" "$RUNNER_TEMP/velyqua-demo-evidence" \
+            "$RUNNER_TEMP/portal-demo-evidence" "$RUNNER_TEMP/living-worlds-demo-evidence" \
+            "$RUNNER_TEMP/genesis-demo-evidence"
+      - name: Exchange verified domain-derived activation fixtures
+        run: |
+          python -I -B orqevia/scripts/domain_neural_evidence.py "$RUNNER_TEMP" "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/domain-neural-evidence.txt"
+        shell: bash
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: domain-neural-evidence
+          path: ${{ runner.temp }}/domain-neural-evidence.txt
+          retention-days: 14
