@@ -944,7 +944,7 @@ class WorkerPool:
                     if outcome == 'TIMEOUT' and provider.kind == 'cloud':
                         try:
                             self.queue.finish(job['id'], actual_cost_usd=None, input_tokens=None, output_tokens=None)
-                        except (ValueError, OSError):
+                        except Exception:
                             record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
                     self.queue.settle_local(job['id'])
                     attributes={'component':'compute-queue','provider':provider.name,
