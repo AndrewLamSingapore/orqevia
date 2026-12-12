@@ -1926,6 +1926,161 @@
         "train_cases": 256,
         "validation_cases": 128
       }
+    },
+    {
+      "version": "entity_retrieval",
+      "source": {
+        "pull_request": 705,
+        "workflow_run_id": 48938220012,
+        "job_id": 150516606910,
+        "head_sha": "f15fcec407ddfb47b80835c39c8317ed5094b755"
+      },
+      "report": {
+        "all_joint_gates": false,
+        "limitations": "explicit candidate segmentation and query name supplied; not free-form entity resolution or receiver transfer",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "architecture": "llama",
+            "attribute_selection": [
+              {
+                "correct": 96,
+                "feature": "input_mean",
+                "penalty": 0.001
+              },
+              {
+                "correct": 96,
+                "feature": "input_mean",
+                "penalty": 0.001
+              }
+            ],
+            "families": [
+              {
+                "all_three_queries_correct": 21,
+                "attribute_gate": false,
+                "cases": 288,
+                "cases_per_order": 96,
+                "joint_correct": 195,
+                "joint_gate": false,
+                "lexical_joint_correct": 288,
+                "oracle_route_joint_correct": 195,
+                "order_joint_correct": [
+                  65,
+                  65,
+                  65
+                ],
+                "query_groups": 96,
+                "routing_correct": 288,
+                "routing_gate": true,
+                "wrong_route_joint_correct": 0
+              },
+              {
+                "all_three_queries_correct": 39,
+                "attribute_gate": true,
+                "cases": 288,
+                "cases_per_order": 96,
+                "joint_correct": 228,
+                "joint_gate": false,
+                "lexical_joint_correct": 288,
+                "oracle_route_joint_correct": 228,
+                "order_joint_correct": [
+                  76,
+                  76,
+                  76
+                ],
+                "query_groups": 96,
+                "routing_correct": 288,
+                "routing_gate": true,
+                "wrong_route_joint_correct": 0
+              }
+            ],
+            "routing_mode": "raw",
+            "validation_routing_cases": 96,
+            "validation_routing_correct": {
+              "late": 42,
+              "middle": 32,
+              "raw": 96
+            }
+          },
+          {
+            "architecture": "gpt2",
+            "attribute_selection": [
+              {
+                "correct": 93,
+                "feature": "input_mean",
+                "penalty": 0.001
+              },
+              {
+                "correct": 96,
+                "feature": "input_mean",
+                "penalty": 0.001
+              }
+            ],
+            "families": [
+              {
+                "all_three_queries_correct": 42,
+                "attribute_gate": true,
+                "cases": 288,
+                "cases_per_order": 96,
+                "joint_correct": 222,
+                "joint_gate": false,
+                "lexical_joint_correct": 288,
+                "oracle_route_joint_correct": 222,
+                "order_joint_correct": [
+                  74,
+                  74,
+                  74
+                ],
+                "query_groups": 96,
+                "routing_correct": 288,
+                "routing_gate": true,
+                "wrong_route_joint_correct": 0
+              },
+              {
+                "all_three_queries_correct": 54,
+                "attribute_gate": true,
+                "cases": 288,
+                "cases_per_order": 96,
+                "joint_correct": 240,
+                "joint_gate": false,
+                "lexical_joint_correct": 288,
+                "oracle_route_joint_correct": 240,
+                "order_joint_correct": [
+                  80,
+                  80,
+                  80
+                ],
+                "query_groups": 96,
+                "routing_correct": 288,
+                "routing_gate": true,
+                "wrong_route_joint_correct": 0
+              }
+            ],
+            "routing_mode": "raw",
+            "validation_routing_cases": 96,
+            "validation_routing_correct": {
+              "late": 96,
+              "middle": 96,
+              "raw": 96
+            }
+          }
+        ],
+        "scope": "segmented candidate retrieval by pretrained token similarity, followed by supervised attribute probes",
+        "train_attribute_cases": 384,
+        "validation_scenes": 32
+      }
     }
   ]
 }
