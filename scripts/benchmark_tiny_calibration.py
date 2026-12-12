@@ -108,7 +108,7 @@ def benchmark():
         diagnostics[width] = {
             "parameters_including_bias": 3 * width + 1,
             "validation_mae": mae(lambda row: predict(model, row), val_x, val_y),
-            "training_ms": (time.perf_counter() - started) * 1000,
+            "candidate_preparation_ms": (time.perf_counter() - started) * 1000,
             "artifact_bytes": len(json.dumps(model, sort_keys=True, allow_nan=False).encode()),
             "artifact_hash": model["model_artifact_hash"],
         }
@@ -129,11 +129,13 @@ def benchmark():
     groups = []
     for seed in TEST:
         x, y = group(seed)
-        groups.append({
-            "seed": seed,
-            "candidate_mae": mae(candidate, x, y),
-            "control_mae": mae(controls[best_control], x, y),
-        })
+        groups.append(
+            {
+                "seed": seed,
+                "candidate_mae": mae(candidate, x, y),
+                "control_mae": mae(controls[best_control], x, y),
+            }
+        )
     coverage = sum(error <= radius for error in test_errors) / len(test_errors)
     gates = {
         "mae_improvement_10pct": candidate_mae <= 0.9 * baseline_test[best_control],
