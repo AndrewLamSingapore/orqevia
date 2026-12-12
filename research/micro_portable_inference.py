@@ -41,19 +41,10 @@ def decode(package):
     cutoff = package["threshold"]
 
     def predict(text):
-        words = [
-            "@candidate" if word in labels else word
-            for word in re.findall(r"[a-z]+", text.lower())
-        ]
+        words = ["@candidate" if word in labels else word for word in re.findall(r"[a-z]+", text.lower())]
         ids = [vocab.get(word, size - 1) for word in words]
-        hidden = [
-            math.tanh(bias[i] + sum(first[i * size + j] for j in ids))
-            for i in range(4)
-        ]
-        logits = [
-            out_bias[i] + sum(second[4 * i + j] * hidden[j] for j in range(4))
-            for i in range(3)
-        ]
+        hidden = [math.tanh(bias[i] + sum(first[i * size + j] for j in ids)) for i in range(4)]
+        logits = [out_bias[i] + sum(second[4 * i + j] * hidden[j] for j in range(4)) for i in range(3)]
         winner = max(range(3), key=logits.__getitem__)
         confidence = 1.0 / sum(math.exp(v - logits[winner]) for v in logits)
         return winner if confidence >= cutoff else 2
@@ -79,8 +70,7 @@ def runtime(path):
             reference = [choose(pair) for pair in expected]
             correct = sum(int(value == row[2]) for value, row in zip(decisions, scenes, strict=True))
             wrong_answered = sum(
-                int(value != -1 and value != row[2])
-                for value, row in zip(decisions, scenes, strict=True)
+                int(value != -1 and value != row[2]) for value, row in zip(decisions, scenes, strict=True)
             )
             elapsed = []
             for _ in range(3):
@@ -99,9 +89,7 @@ def runtime(path):
                         for pair, ref in zip(roles, expected, strict=True)
                         for a, b in zip(pair, ref, strict=True)
                     ),
-                    "decision_agreement": sum(
-                        int(a == b) for a, b in zip(decisions, reference, strict=True)
-                    ),
+                    "decision_agreement": sum(int(a == b) for a, b in zip(decisions, reference, strict=True)),
                     "correct": correct,
                     "wrong_answered": wrong_answered,
                     "median_scene_ms": statistics.median(elapsed),
