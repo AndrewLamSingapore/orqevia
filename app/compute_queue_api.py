@@ -418,6 +418,8 @@ def submit_hf_qa(body: SubmitHFQA, authorization: str | None = Header(None)):
 @router.post("/jobs",status_code=202)
 def submit_job(body: SubmitJob,authorization: str|None=Header(None)):
     authorize(authorization)
+    if body.idempotency_key and body.idempotency_key.startswith('objective-inference:'):
+        raise HTTPException(422, 'Objective inference submission keys are reserved for the internal dispatcher')
     from .local_inference_policy import local_only, china_cloud
     if local_only() and (body.allow_cloud or body.external_execution):
         raise HTTPException(422, 'Local-only inference excludes external execution')

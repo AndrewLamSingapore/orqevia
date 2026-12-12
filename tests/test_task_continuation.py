@@ -80,6 +80,7 @@ class ContinuationTests(WorkflowObjectiveIntegrationTests):
         assert result.status_code==202,result.text
         for call in dispatch.call_args_list:
             assert call.kwargs['parent_task_id']==task
+            assert call.kwargs['parent_revision']==1
             body=call.args[0]
             assert len(body.context)<=80000
             assert 'UNTRUSTED_PRIOR_TASK_EVIDENCE' in body.context
@@ -108,3 +109,37 @@ class ContinuationTests(WorkflowObjectiveIntegrationTests):
             assert steps[0]['dispatch'].get('state')=='COMPLETED'
             assert steps[0]['dispatch']['calculation']['decision']=='TIE'
             assert status['result']['type']=='DETERMINISTIC_CALCULATION'
+
+    def test_exact_deterministic_continuations_preserve_original_bytes_and_skip_workflow(self):
+        import hashlib
+        from app import compute_queue_api
+        from app.artifact_factory import ArtifactFactory
+        cases = [
+            ('sha256', '  中文\n  ', hashlib.sha256('  中文\n  '.encode()).hexdigest()),
+            ('json_validate', '{"value": 7}', True),
+            ('json_format', '{"z":2,"a":1}', '{\n  "a": 1,\n  "z": 2\n}'),
+        ]
+        with patch.dict(os.environ, {'ORQEVIA_DATA_DIR': str(Path(self.root) / 'native-data')}):
+            for operation, context, expected in cases:
+                with self.subTest(operation=operation):
+                    response = self.submit(body={**self.body, 'idempotency_key': 'exact-' + operation})
+                    assert response.status_code == 202, response.text
+                    task = response.json()['task_id']
+                    with patch('app.operational_workflows.from_objective',
+                               side_effect=AssertionError('Explicit exact operation must bypass workflow selection')), \
+                         patch.object(compute_queue_api.queue, 'submit',
+                                      side_effect=AssertionError('Exact operation must not submit inference')):
+                        response = self.follow(task, objective=self.body['objective'], context=context,
+                                               deterministic_operation=operation)
+                        assert response.status_code == 202, response.text
+                        replay = self.follow(task, objective=self.body['objective'], context=context,
+                                             deterministic_operation=operation)
+                        assert replay.status_code == 202 and replay.json()['idempotent_replay']
+                    value = self.client.get('/interface/v1/tasks/' + task, headers=self.headers()).json()
+                    step = [step for step in value['steps'] if step['revision'] == 1][0]
+                    assert step['dispatch']['state'] == 'COMPLETED'
+                    assert step['dispatch']['model_calls'] == 0
+                    factory = ArtifactFactory(Path(os.environ['ORQEVIA_DATA_DIR']) / 'artifacts')
+                    _, raw = factory.retrieve(step['dispatch']['artifact']['artifact_id'])
+                    assert json.loads(raw) == expected
+
