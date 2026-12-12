@@ -133,7 +133,10 @@ def _preprocess_fit(rows: list[list[float]]) -> dict[str, list[float]]:
 
 
 def _transform(row: list[float], prep: dict[str, Any]) -> list[float]:
-    return [(value - mean) / scale for value, mean, scale in zip(row, prep["mean"], prep["scale"])]
+    transformed = [(value - mean) / scale for value, mean, scale in zip(row, prep["mean"], prep["scale"])]
+    if any(not math.isfinite(value) for value in transformed):
+        raise ArithmeticError("non-finite MLP normalized feature")
+    return transformed
 
 
 def _activate(value: float, name: str) -> float:
@@ -145,6 +148,8 @@ def _derivative(output: float, name: str) -> float:
 
 
 def _sigmoid(value: float) -> float:
+    if not math.isfinite(value):
+        raise ArithmeticError("non-finite MLP logit")
     return 1 / (1 + math.exp(-max(-40, min(40, value))))
 
 
@@ -153,6 +158,8 @@ def _forward(x: list[float], layers: list[dict[str, Any]], task: str, activation
     for index, layer in enumerate(layers):
         outputs = [sum(weight * input_value for weight, input_value in zip(weights, activations[-1])) + bias
                    for weights, bias in zip(layer["weights"], layer["biases"])]
+        if any(not math.isfinite(value) for value in outputs):
+            raise ArithmeticError("non-finite MLP layer preactivation")
         if index == len(layers) - 1:
             outputs = [_sigmoid(value) for value in outputs] if task == "classification" else outputs
         else:

@@ -1,0 +1,106 @@
+name: Neural Fabric full mesh qualification
+on:
+  pull_request:
+    paths:
+      - 'research/neural_fabric_peer.py'
+      - 'scripts/neural_fabric_full_mesh.py'
+      - '.github/workflows/neural-fabric-full-mesh.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'research/neural_fabric_peer.py'
+      - 'scripts/neural_fabric_full_mesh.py'
+      - '.github/workflows/neural-fabric-full-mesh.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  full-mesh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: orqevia
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: e710100f57f2f316e7960772d3f5215a9f4b6845
+          path: peer-the-portal
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/velyqua
+          ref: d016692ba68711c1e928f68c1eff7c7d37a8cd1f
+          path: peer-velyqua
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/living-worlds
+          ref: 1d871894fdfb7282bc8d6a4eea5665fdfac686a9
+          path: peer-living-worlds
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/sky-tablet
+          ref: ec1383a466da8713761c2b3ce1ec3e9db9a1409a
+          path: peer-sky-tablet
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/maxwell-operations-toolkit
+          ref: 8a8303ffe470f8e07e743e1402cb5e0a887719dc
+          path: peer-maxwell-operations-toolkit
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/authority-engine
+          ref: ba2df08a1337ee10e6e05a9f8c750bb4228627df
+          path: peer-authority-engine
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/velyqua-website
+          ref: 5a5c07a9bf196d6c2c6912d9946d99e26c73029d
+          path: peer-velyqua-website
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/AndrewLamSingapore
+          ref: 269f4a88a06b8295e92272d0afa6c615747a9f4f
+          path: peer-AndrewLamSingapore
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/lam-flask-portfolio
+          ref: 5111ac9d4c57e19afc29dfef3db18a0a8119cba3
+          path: peer-lam-flask-portfolio
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - name: Execute all ordered peer pairs and retain evidence
+        run: |
+          set -euo pipefail
+          python3 -I -B orqevia/scripts/neural_fabric_full_mesh.py "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/neural-mesh.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: neural-fabric-full-mesh
+          path: ${{ runner.temp }}/neural-mesh.json
+          retention-days: 14

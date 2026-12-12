@@ -878,23 +878,60 @@ def reconcile_once(principal: CollectivePrincipal | None = None) -> dict:
         _RECONCILE_LOCK.release()
 
 
+def _completed_reconciliation_page(store, queue, principal):
+    # Stable keyset pagination; the checkpoint is operational progress only.
+    # Revisit failed/partial publications on subsequent sweeps. Never use an
+    # offset that changes when jobs complete, or an in-memory-only checkpoint.
+    identity = hashlib.sha256(str(Path(queue.db_path).resolve()).encode()).hexdigest()
+    scope = (principal.tenant_id, principal.owner_id, identity)
+    with store.connect() as db:
+        db.execute("INSERT OR IGNORE INTO runtime_reconcile_cursor VALUES(?,?,?,'')", scope)
+        previous = db.execute(
+            "SELECT last_job_id FROM runtime_reconcile_cursor WHERE tenant_id=? AND owner_id=? AND queue_identity=?",
+            scope,
+        ).fetchone()[0]
+    with queue.connect(read_only=True) as db:
+        ids = [
+            row[0]
+            for row in db.execute(
+                "SELECT id FROM compute_jobs WHERE status='completed' AND id>? ORDER BY id LIMIT 50",
+                (previous,),
+            )
+        ]
+    return scope, previous, ids
+
+
+def _advance_reconciliation_page(store, scope, previous, ids):
+    wrapped = len(ids) < 50
+    next_id = "" if wrapped else ids[-1]
+    with store.connect() as db:
+        advanced = db.execute(
+            "UPDATE runtime_reconcile_cursor SET last_job_id=? "
+            "WHERE tenant_id=? AND owner_id=? AND queue_identity=? AND last_job_id=?",
+            (next_id, *scope, previous),
+        ).rowcount == 1
+    return advanced, wrapped
+
+
 def _reconcile_once(principal: CollectivePrincipal | None = None) -> dict:
-    _bound(principal)
+    bound = _bound(principal)
     from .compute_queue_api import queue
 
     store = get_store()
-    published, skipped, failed = 0, 0, 0
-    for job in queue.list(limit=50):
-        if job.get("status") != "completed":
-            continue
+    published, skipped, failed, notebook_pending = 0, 0, 0, 0
+    scope, previous, ids = _completed_reconciliation_page(store, queue, bound)
+    for job_id in ids:
         try:
-            result = publish_job(job["id"], principal)
+            result = publish_job(job_id, principal)
             if result["state"] == "PUBLISHED":
                 published += 1
+                if result.get("notebook", {}).get("state") != "RECORDED":
+                    notebook_pending += 1
             else:
                 skipped += 1
-        except (CollectiveError, OSError, ValueError):
+        except (CollectiveError, OSError, ValueError, sqlite3.Error):
             failed += 1
+    advanced, wrapped = _advance_reconciliation_page(store, scope, previous, ids)
     try:
         fabrics = _probe_fabrics(store)
     except (CollectiveError, OSError, ValueError, RuntimeError):
@@ -911,10 +948,14 @@ def _reconcile_once(principal: CollectivePrincipal | None = None) -> dict:
         failed += 1
     _LAST_STATE.update(
         {
-            "state": "OBSERVED" if not failed else "DEGRADED",
+            "state": "OBSERVED" if not (failed or notebook_pending) else "DEGRADED",
             "published": published,
             "skipped": skipped,
             "failures": failed,
+            "notebook_pending": notebook_pending,
+            "scanned_completed_jobs": len(ids),
+            "checkpoint_advanced": advanced,
+            "sweep_wrapped": wrapped and advanced,
             "fabrics": fabrics,
             "repair": repair,
             "observed_epoch": time.time(),
@@ -932,7 +973,7 @@ async def reconcile_loop() -> None:
     while os.getenv("ORQEVIA_COLLECTIVE_ENABLED") == "1":
         try:
             await asyncio.to_thread(reconcile_once)
-        except (CollectiveError, OSError, RuntimeError, ValueError):
+        except (CollectiveError, OSError, RuntimeError, ValueError, sqlite3.Error):
             _LAST_STATE.update({"state": "UNAVAILABLE", "authority": "UNCHANGED", "observed_epoch": time.time()})
         await asyncio.sleep(60)
 

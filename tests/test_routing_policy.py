@@ -1,3 +1,7 @@
+import itertools
+
+import pytest
+
 from app.routing_policy import ROUTING_SEQUENCE, RoutingPolicy, policy_manifest
 
 
@@ -56,3 +60,40 @@ def test_consequential_work_always_keeps_approval_gate():
     decision = RoutingPolicy().decide(local_confidence="strong", consequential=True)
     assert decision.selected_stage == "local_ai"
     assert decision.approval_required is True
+
+
+def test_complete_valid_routing_truth_table():
+    for deterministic, allowed, available, consequential in itertools.product((False, True), repeat=4):
+        for confidence in (None, "strong", "partial", "limited", "unknown"):
+            decision = RoutingPolicy().decide(
+                deterministic_satisfied=deterministic,
+                local_confidence=confidence,
+                frontier_allowed=allowed,
+                frontier_available=available,
+                consequential=consequential,
+            )
+            if deterministic:
+                expected = ("deterministic", "not_required")
+            elif confidence in (None, "unknown"):
+                expected = ("local_ai", "pending")
+            elif confidence == "strong":
+                expected = ("local_ai", "pass")
+            elif allowed and available:
+                expected = ("frontier_ai", "escalate")
+            else:
+                expected = ("confidence_hold", "hold")
+            assert (decision.selected_stage, decision.confidence_gate) == expected
+            assert decision.approval_required is consequential
+
+
+@pytest.mark.parametrize("flag", ["deterministic_satisfied", "frontier_allowed", "frontier_available", "consequential"])
+@pytest.mark.parametrize("value", ["false", "true", 0, 1, None, [], {}])
+def test_non_boolean_flags_rejected(flag, value):
+    with pytest.raises(ValueError, match="authority flags"):
+        RoutingPolicy().decide(**{flag: value})
+
+
+@pytest.mark.parametrize("value", [0, 1, False, [], {}])
+def test_non_string_confidence_rejected(value):
+    with pytest.raises(ValueError, match="Local confidence"):
+        RoutingPolicy().decide(local_confidence=value)
