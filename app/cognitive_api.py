@@ -1,7 +1,7 @@
 """Guarded cognitive endpoints for ORQEVIA."""
 from __future__ import annotations
 import hmac, os
-from typing import Any
+from typing import Any, Literal
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from .meta_review import MetaReviewer
@@ -18,7 +18,9 @@ class StrictRequest(BaseModel): model_config=ConfigDict(extra="forbid")
 class EpisodeRequest(StrictRequest):
     event_type:str; content:dict[str,Any]; source:str; salience:float=Field(default=0.0,ge=0.0,le=1.0); durable_kind:str|None=None; durable_key:str|None=None
 class PlanRequest(StrictRequest): intent:str; department:str=""; context:str=""; allow_frontier:bool=False
-class ExecuteRequest(PlanRequest): deep:bool=False
+class ExecuteRequest(PlanRequest):
+    deep:bool=False
+    deterministic_operation:Literal['sha256','json_format','json_validate','memory_get']|None=None
 class EventRequest(StrictRequest):
     schema_version:str=Field(pattern=r"^1\.0\.0$"); event_id:str; event_type:str; source:str; occurred_at:str; evidence_level:str; correlation_id:str; subject_id:str|None=None; provenance:list[str]=Field(min_length=1); payload:dict[str,Any]
 class MultiRequest(StrictRequest): intent:str; context:str=""; evidence:str=""; deep:bool=False
@@ -52,7 +54,7 @@ def cognitive_plan(request:PlanRequest,authorization:str|None=Header(default=Non
 @router.post("/reason")
 def cognitive_reason(request:ExecuteRequest,authorization:str|None=Header(default=None)):
     require_token(authorization)
-    try:return {"ok":True,**orchestrator.execute(**request.model_dump())}
+    try:return {"ok":True,**orchestrator.execute(**request.model_dump(exclude_none=True))}
     except ValueError as e:raise HTTPException(status_code=422,detail=str(e)) from e
     except RuntimeError as e:raise HTTPException(status_code=503,detail=str(e)) from e
 @router.post("/multi-reason")

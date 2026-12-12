@@ -35,6 +35,7 @@ def main():
     names.append('governed_knowledge')
     names.append('governed_knowledge_durability')
     names.append('hybrid_memory_coherence')
+    names.append('cognitive_exact_execution')
     names.append('memory_durability_verifier')
     names.append('canonical_secret_scan')
     names.append('structured_output')
