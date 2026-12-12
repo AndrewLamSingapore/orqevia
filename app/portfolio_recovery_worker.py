@@ -3,6 +3,7 @@
 No transport, credentials, authority grants, background thread creation, or
 deployment activation. Only EventFabric's already-marked events are eligible.
 """
+
 from __future__ import annotations
 
 import logging
@@ -37,9 +38,7 @@ class PortfolioRecoveryWorker:
         try:
             while not stop.is_set():
                 try:
-                    result = self._fabric.recover_pending(
-                        limit=self._batch_size, after_event_id=self._cursor
-                    )
+                    result = self._fabric.recover_pending(limit=self._batch_size, after_event_id=self._cursor)
                     attempted = result["attempted"]
                     projected = result["projected"]
                     cursor = result["next_after_event_id"]
@@ -49,11 +48,7 @@ class PortfolioRecoveryWorker:
                         or not 0 <= projected <= attempted <= self._batch_size
                         or (
                             cursor is not None
-                            and (
-                                not isinstance(cursor, str)
-                                or cursor <= self._cursor
-                                or attempted != self._batch_size
-                            )
+                            and (not isinstance(cursor, str) or cursor <= self._cursor or attempted != self._batch_size)
                         )
                         or (cursor is None and attempted == self._batch_size)
                     ):
@@ -61,8 +56,10 @@ class PortfolioRecoveryWorker:
                     self._cursor = cursor or ""
                     level = logging.WARNING if projected < attempted else logging.INFO
                     LOGGER.log(
-                        level, "portfolio_recovery_cycle attempted=%s projected=%s",
-                        attempted, projected,
+                        level,
+                        "portfolio_recovery_cycle attempted=%s projected=%s",
+                        attempted,
+                        projected,
                     )
                 except Exception as exc:
                     # No event IDs, data, or exception text in operational logs.
