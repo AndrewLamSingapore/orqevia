@@ -47,8 +47,10 @@ class PortfolioRelayPoller:
         for event in events:
             try:
                 result = self.event_fabric.ingest(event)
-                if result.get("accepted") is True and result.get("projected") is True:
-                    acknowledged.append(str(event["event_id"]))
+                if (result.get("accepted") is True and result.get("projected") is True
+                        and result.get("event_id") == event["event_id"]):
+                    if event["event_id"] not in acknowledged:
+                        acknowledged.append(event["event_id"])
                 elif result.get("accepted") is True:
                     LOGGER.warning("portfolio_relay_projection_incomplete event_id=%s", str(event["event_id"])[:100])
             except Exception as exc:
