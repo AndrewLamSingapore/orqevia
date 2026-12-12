@@ -1088,7 +1088,11 @@ class ProjectWorkflowService:
         completed = [item for item in tasks if item["status"] == "completed" and item["result"]]
         failed = [item for item in tasks if item["status"] != "completed"]
         independent = calculate_financials(request.inputs, request.scenarios, currency=request.currency)
-        financial_ok = canonical_json(financials) == canonical_json(independent)
+        # The generation timestamp is provenance, not a deterministic calculation.
+        # Compare every other field, including the recommendation and currency.
+        financial_ok = canonical_json({k: v for k, v in financials.items() if k != "generated_at"}) == canonical_json(
+            {k: v for k, v in independent.items() if k != "generated_at"}
+        )
         workflow_ok = not failed and len(completed) == 21 and len(handoffs) == 21
         decision_eligible = financial_ok and workflow_ok
         run_dir = self.store.output / run["project_key"] / run_id
