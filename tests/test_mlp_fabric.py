@@ -4,7 +4,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from app import mlp_fabric
 from app.mlp_fabric import (
     MLPConfig, MLPCapabilityFabric, approve_candidate, load_artifact,
     save_artifact, train_candidate, validate_artifact,
@@ -183,6 +185,43 @@ class MLPCapabilityTests(unittest.TestCase):
             train_candidate(MLPConfig("regression", ("x",), hidden_layers=(64, 64, 64),
                                       epochs=2000), self.regression_rows,
                             self.regression_labels, dataset_reference="fixture:budget")
+
+
+    def test_dense_training_budget_includes_baseline_backprop_and_evaluation(self):
+        config = MLPConfig("regression", ("x", "y"), hidden_layers=(3,), epochs=2)
+        # W=9, propagated=3, tanh derivative=6, biases=4: 31 multiplications/row.
+        # 12*2*31 + 8*9 + 200*12*5 + 4*2 = 12824.
+        estimate = mlp_fabric._training_dense_multiplies(config, 12, 4, 4)
+        self.assertEqual(estimate, 12824)
+        relu = MLPConfig("regression", ("x", "y"), hidden_layers=(3,), activation="relu", epochs=2)
+        self.assertEqual(mlp_fabric._training_dense_multiplies(relu, 12, 4, 4), 12752)
+        rows = [{"x": float(i), "y": float(i % 3)} for i in range(20)]
+        labels = [row["x"] for row in rows]
+        with patch.object(mlp_fabric, "MAX_TRAIN_MULTIPLIES", estimate - 1), patch.object(
+            mlp_fabric, "_preprocess_fit"
+        ) as fit:
+            with self.assertRaisesRegex(ValueError, "training compute budget exceeded"):
+                train_candidate(config, rows, labels, dataset_reference="fixture:dense-budget")
+            fit.assert_not_called()
+        with patch.object(mlp_fabric, "MAX_TRAIN_MULTIPLIES", estimate):
+            candidate = train_candidate(config, rows, labels, dataset_reference="fixture:dense-budget")
+            self.assertEqual(candidate["approval_state"], "CANDIDATE")
+
+    def test_tiny_calibration_preserves_historical_candidate_identity(self):
+        from scripts.benchmark_tiny_calibration import TRAIN, combine
+
+        rows, labels = combine(TRAIN)
+        config = MLPConfig("regression", ("reading",), hidden_layers=(1,), seed=19, epochs=250)
+        candidate = train_candidate(config, rows, labels, dataset_reference="fictional:grouped-sensor-calibration-v1")
+        self.assertEqual(
+            candidate["model_artifact_hash"],
+            "674d1565485c2388764d052d6b781232c87950f65b1df65bae4c88b3152c806a",
+        )
+        largest = MLPConfig("regression", ("reading",), hidden_layers=(8,), seed=19, epochs=250)
+        self.assertLessEqual(
+            mlp_fabric._training_dense_multiplies(largest, 115, 38, 39),
+            mlp_fabric.MAX_TRAIN_MULTIPLIES,
+        )
 
 
 if __name__ == "__main__":
