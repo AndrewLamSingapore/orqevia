@@ -7,7 +7,9 @@ import pytest
 from app.portfolio_producer_policy import ProducerGrant, authorize_event
 
 
-GRANT = ProducerGrant("fixture-principal", "velyqua", frozenset({"velyqua.observation.recorded"}), "fixture-tenant", "E1")
+GRANT = ProducerGrant(
+    "fixture-principal", "velyqua", frozenset({"velyqua.observation.recorded"}), "fixture-tenant", "E1"
+)
 
 
 def event(**changes):
