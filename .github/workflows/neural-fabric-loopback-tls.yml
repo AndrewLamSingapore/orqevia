@@ -1,0 +1,49 @@
+name: Neural Fabric loopback TLS qualification
+on:
+  pull_request:
+    paths:
+      - 'research/neural_fabric_loopback_tls.py'
+      - 'research/neural_fabric_peer.py'
+      - 'scripts/neural_fabric_full_mesh.py'
+      - 'research/neural_auth_durable_integration.py'
+      - 'research/neural_replay_admission_baseline.py'
+      - '.github/workflows/neural-fabric-loopback-tls.yml'
+permissions:
+  contents: read
+jobs:
+  loopback-tls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: orqevia
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 2e39db932b12b2788c18a00b2656e77aee5cd831
+          path: auth-source
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: e710100f57f2f316e7960772d3f5215a9f4b6845
+          path: peer-the-portal
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Verify pinned peer and actual loopback TLS transport
+        run: |
+          set -euo pipefail
+          test "$(git -C auth-source rev-parse HEAD)" = 2e39db932b12b2788c18a00b2656e77aee5cd831
+          test "$(git -C peer-the-portal rev-parse HEAD)" = e710100f57f2f316e7960772d3f5215a9f4b6845
+          python -I -B orqevia/research/neural_fabric_loopback_tls.py "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/neural-loopback-tls.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: neural-loopback-tls-evidence
+          path: ${{ runner.temp }}/neural-loopback-tls.json
+          retention-days: 14
