@@ -886,3 +886,104 @@ def test_simultaneous_offqueue_admission_has_one_winner(tmp_path, monkeypatch):
     with queue.connect() as db:
         assert not g.status(db)["active_inference_permits"]
 
+def test_offqueue_process_crash_retains_permit(tmp_path, monkeypatch):
+    from pathlib import Path
+    from app.resource_guardian import local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "jobs.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    ready = tmp_path / "admitted"
+    crash = tmp_path / "crash"
+    worker = """
+import copy
+import os
+from pathlib import Path
+import runpy
+import sys
+import time
+from app.resource_guardian import Profile, ResourceGuardian, local_inference_permit
+from app.settings import SETTINGS
+
+fixture = runpy.run_path(sys.argv[1])
+data = copy.deepcopy(fixture["profile"]().data)
+data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+g = ResourceGuardian(Profile(data), sampler=lambda _: fixture["observation"]())
+ResourceGuardian.from_environment = classmethod(lambda cls: g)
+with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+    Path(sys.argv[2]).touch()
+    deadline = time.monotonic() + 30
+    while not Path(sys.argv[3]).exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    os._exit(23)
+"""
+    test_path = Path(__file__).resolve()
+    process = subprocess.Popen(
+        [sys.executable, "-c", worker, str(test_path), str(ready), str(crash)],
+        cwd=test_path.parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        deadline = time.monotonic() + 15
+        while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ready.exists(), "isolated worker did not acquire permit"
+        with pytest.raises(PermissionError, match="QUALIFIED_LANE_CAPACITY"):
+            with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+                pytest.fail("separate process already holds the inference slot")
+        crash.touch()
+        _, stderr = process.communicate(timeout=15)
+        assert process.returncode == 23, stderr.decode(errors="replace")
+        with queue.connect() as db:
+            db.execute("UPDATE compute_resource_permits SET lease_until=0 WHERE lane='inference'")
+        restarted = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+        with restarted.connect() as db:
+            assert len(g.status(db)["active_inference_permits"]) == 1
+        with pytest.raises(PermissionError, match="QUALIFIED_LANE_CAPACITY"):
+            with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+                pytest.fail("crashed requester does not establish backend termination")
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.communicate(timeout=10)
+
+
+def test_offqueue_settlement_failure_preserves_reservation(tmp_path, monkeypatch):
+    import sqlite3
+    from app.resource_guardian import local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "jobs.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+        db.execute("""CREATE TRIGGER fixture_settlement_failure
+            BEFORE UPDATE OF state ON compute_resource_permits
+            WHEN NEW.state='COMPLETED' BEGIN
+                SELECT RAISE(ABORT, 'fixture settlement failure');
+            END""")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    with pytest.raises(sqlite3.IntegrityError, match="fixture settlement failure"):
+        with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as complete:
+            complete()
+    with queue.connect() as db:
+        assert len(g.status(db)["active_inference_permits"]) == 1
+        assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == "RUNNING"
+    with pytest.raises(PermissionError, match="QUALIFIED_LANE_CAPACITY"):
+        with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+            pytest.fail("failed settlement must not release the reservation")
+
