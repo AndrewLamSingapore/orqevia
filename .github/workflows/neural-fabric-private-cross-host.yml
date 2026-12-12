@@ -1,0 +1,63 @@
+name: Neural Fabric private cross-host harness qualification
+on:
+  pull_request:
+    paths:
+      - 'research/neural_fabric_private_cross_host.py'
+      - 'tests/test_private_cross_host_qualification.py'
+      - 'research/neural_fabric_loopback_tls.py'
+      - 'research/neural_fabric_mutual_tls.py'
+      - 'research/neural_fabric_peer.py'
+      - 'research/neural_auth_durable_integration.py'
+      - 'research/neural_replay_admission_baseline.py'
+      - 'scripts/neural_fabric_full_mesh.py'
+      - '.github/workflows/neural-fabric-private-cross-host.yml'
+permissions:
+  contents: read
+jobs:
+  local-qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: orqevia
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 2e39db932b12b2788c18a00b2656e77aee5cd831
+          path: auth-source
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: e710100f57f2f316e7960772d3f5215a9f4b6845
+          path: peer-the-portal
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Execute explicit safety and local mTLS restart regression
+        env:
+          ORQEVIA_CROSS_HOST_TEST_WORKSPACE: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          python -m pip install pytest==9.2.0
+          python -B -m pytest -v -ra -p no:cacheprovider orqevia/tests/test_private_cross_host_qualification.py --junitxml="$RUNNER_TEMP/private-cross-host-local.xml"
+          python - "$RUNNER_TEMP/private-cross-host-local.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = root.findall(".//testcase")
+          assert len(cases) == 21, f"unexpected test count: {len(cases)}"
+          assert all(not any(c.find(tag) is not None for tag in ("failure", "error", "skipped")) for c in cases)
+          assert any(c.attrib["name"] == "test_local_mtls_and_restart" for c in cases)
+          print("21/21 dedicated checks passed; single-host loopback only; no physical-host attestation")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: private-cross-host-local-qualification
+          path: ${{ runner.temp }}/private-cross-host-local.xml
+          retention-days: 14
