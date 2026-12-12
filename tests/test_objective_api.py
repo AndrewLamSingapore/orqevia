@@ -92,3 +92,19 @@ class ObjectiveTests(AgentDispatchTests):
         for call in dispatch.call_args_list:
             assert call.kwargs['parent_task_id'] == response.json()['id']
             assert call.kwargs['parent_revision'] == 0
+
+
+    def test_direct_compute_api_cannot_claim_internal_objective_key(self):
+        from app import compute_queue_api
+        from app.agent_dispatch_api import objective_inference_identity
+        import uuid
+
+        key, _ = objective_inference_identity(str(uuid.uuid4()), 0, 'responsibility.a02')
+        body = {'agent': 'a02', 'prompt': 'fixture', 'idempotency_key': key}
+        assert self.client.post('/api/compute-queue/jobs', json=body).status_code == 401
+        denied = self.client.post('/api/compute-queue/jobs', headers=self.headers, json=body)
+        assert denied.status_code == 422
+        assert compute_queue_api.queue.list() == []
+        body['idempotency_key'] = 'ordinary-fixture'
+        accepted = self.client.post('/api/compute-queue/jobs', headers=self.headers, json=body)
+        assert accepted.status_code == 202, accepted.text
