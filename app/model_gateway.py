@@ -114,7 +114,8 @@ class ModelGateway:
               task_id: str | None = None, stage: str = "local_ai", timeout: float = 120.0) -> ModelResult:
         task_id = task_id or str(uuid.uuid4())
         model = self.local_evaluator if role == "evaluator" else (self.local_deep if deep else self.local_fast)
-        require_compute_capacity(model, self.ollama_url)
+        require_compute_capacity(model, self.ollama_url, context_tokens=self.settings.context_tokens,
+                                 output_tokens=self.settings.max_output_tokens)
         started = time.monotonic()
         try:
             data = self._post(
@@ -122,7 +123,7 @@ class ModelGateway:
                 {
                     "model": model, "prompt": prompt, "stream": False,
                     "keep_alive": self.settings.keep_alive,
-                    "options": {"num_ctx": self.settings.context_tokens, "num_predict": self.settings.max_output_tokens,**generation_options()},
+                    "options": {**generation_options(), "num_ctx": self.settings.context_tokens, "num_predict": self.settings.max_output_tokens},
                 }, {}, timeout,
             )
             latency = int((time.monotonic() - started) * 1000)
