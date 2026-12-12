@@ -564,7 +564,7 @@ class AgentNotebookStore:
         """Build missing local embeddings without changing record authority."""
         with self._lock, self.connect() as db:
             rows = db.execute(
-                """SELECT memory_id,section,record_type,content_json
+                """SELECT memory_id,section,record_type,content_json,content_hash,version
                 FROM agent_memory_records
                 WHERE embedding_json IS NULL AND deleted_at IS NULL AND superseded_by IS NULL
                 ORDER BY updated_at LIMIT ?""",
@@ -580,12 +580,14 @@ class AgentNotebookStore:
                     failed += 1
                     continue
                 with self._transaction() as db:
-                    db.execute(
+                    committed = db.execute(
                         """UPDATE agent_memory_records SET embedding_json=?,embedding_model=?,
-                        embedding_status=?,updated_at=? WHERE memory_id=? AND embedding_json IS NULL""",
-                        (vector, model, status, utcnow(), row["memory_id"]),
-                    )
-                indexed += 1
+                        embedding_status=?,updated_at=? WHERE memory_id=? AND embedding_json IS NULL
+                        AND version=? AND content_hash=? AND deleted_at IS NULL AND superseded_by IS NULL""",
+                        (vector, model, status, utcnow(), row["memory_id"], row["version"], row["content_hash"]),
+                    ).rowcount
+                indexed += committed
+                failed += 1 - committed
             except Exception:
                 failed += 1
         with self.connect() as db:
@@ -1272,7 +1274,7 @@ class AgentNotebookStore:
         # Search never runs global maintenance or exposes its backlog counts.
         # Explicit owner indexing and the existing repair loop retain that work.
         indexing = {"indexed": 0, "failed": 0, "pending": None, "examined": 0, "state": "DEFERRED_TO_MAINTENANCE"}
-        with self._lock, self._transaction() as db:
+        def select_rows(db):
             if agent_id:
                 canonical = self._require_notebook(db, agent_id)
                 if principal.role != "OWNER" and canonical != principal.agent_id:
@@ -1285,7 +1287,7 @@ class AgentNotebookStore:
                         reason="private notebook isolation",
                         request_id=request_id,
                     )
-                    raise NotebookPermissionDenied("private notebook isolation")
+                    return None
             acl, acl_args = self._acl_sql(principal)
             sql = f"""SELECT m.* FROM agent_memory_records m
                 WHERE m.deleted_at IS NULL AND m.superseded_by IS NULL AND ({acl})
@@ -1301,7 +1303,48 @@ class AgentNotebookStore:
                 sql += f" AND m.section IN ({','.join('?' for _ in wanted)})"
                 args.extend(sorted(wanted))
             sql += " ORDER BY m.updated_at DESC LIMIT 2000"
-            rows = db.execute(sql, tuple(args)).fetchall()
+            return db.execute(sql, tuple(args)).fetchall()
+
+        def compatible_vectors(rows, identity):
+            vectors = {}
+            for row in rows:
+                if row["embedding_model"] != identity or not row["embedding_json"]:
+                    continue
+                try:
+                    vectors[row["memory_id"]] = self._embedding_dimensions(json.loads(row["embedding_json"]))
+                except (ValueError, TypeError, OverflowError, RecursionError):
+                    continue
+            return vectors
+
+        # Authorize a bounded snapshot first; release both the SQLite write
+        # reservation and the process lock before invoking the model.
+        with self._lock, self._transaction() as db:
+            initial_rows = select_rows(db)
+        if initial_rows is None:
+            raise NotebookPermissionDenied("private notebook isolation")
+        identity = self._embedding_identity()
+        query_vector = []
+        embedding_error = "NO_COMPATIBLE_INDEXED_VECTORS"
+        if compatible_vectors(initial_rows, identity):
+            try:
+                query_vector = self._embedding_dimensions(self._embedder(query))
+                if self._embedding_identity() != identity:
+                    raise ValueError("embedding model identity changed")
+                embedding_error = None
+            except Exception as exc:
+                query_vector = []
+                embedding_error = type(exc).__name__
+
+        # Recheck current ACL, expiration, versioned content and vectors after
+        # inference. Never return the pre-inference snapshot.
+        with self._lock, self._transaction() as db:
+            rows = select_rows(db)
+            if rows is None:
+                raise NotebookPermissionDenied("private notebook isolation")
+            if self._embedding_identity() != identity:
+                query_vector = []
+                embedding_error = "EMBEDDING_MODEL_IDENTITY_CHANGED"
+            vectors = compatible_vectors(rows, identity)
             fts_ids: set[str] = set()
             terms = sorted(_tokens(query))
             if self._fts and terms:
@@ -1317,26 +1360,6 @@ class AgentNotebookStore:
                 except sqlite3.OperationalError:
                     fts_ids = set()
             query_tokens = set(terms)
-            identity = self._embedding_identity()
-            query_vector = []
-            vectors = {}
-            for row in rows:
-                if row["embedding_model"] != identity or not row["embedding_json"]:
-                    continue
-                try:
-                    vectors[row["memory_id"]] = self._embedding_dimensions(json.loads(row["embedding_json"]))
-                except (ValueError, TypeError, OverflowError, RecursionError):
-                    continue
-            embedding_error = "NO_COMPATIBLE_INDEXED_VECTORS"
-            if vectors:
-                try:
-                    query_vector = self._embedding_dimensions(self._embedder(query))
-                    if self._embedding_identity() != identity:
-                        raise ValueError("embedding model identity changed")
-                    embedding_error = None
-                except Exception as exc:
-                    query_vector = []
-                    embedding_error = type(exc).__name__
             compatible_count = sum(len(vector) == len(query_vector) for vector in vectors.values()) if query_vector else 0
             semantic_enabled = compatible_count > 0
             if query_vector and not semantic_enabled:
