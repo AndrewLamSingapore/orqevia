@@ -33,8 +33,50 @@ jobs:
           id="$(compose ps -q backend)"
           docker inspect "$id" | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; assert d["Config"]["User"]=="10001:10001" and h["NetworkMode"]=="none" and not h["Privileged"] and "ALL" in h["CapDrop"] and not h["PortBindings"]; print("Isolated image:",d["Image"])'
           compose exec -T backend python -c 'import os,urllib.request; assert os.getuid()==10001; assert urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=5).status==200'
-          compose exec -T backend python -c 'import sqlite3; from contextlib import closing; from pathlib import Path; p=Path("/data/canary-fixture.sqlite"); assert not p.exists(); db=sqlite3.connect(p); db.execute("CREATE TABLE fixture (value TEXT NOT NULL)"); db.execute("INSERT INTO fixture VALUES (?)",("synthetic",)); db.commit(); db.close()'
+          compose exec -T backend python - <<'PY'
+          from pathlib import Path
+          from app.job_queue import JobQueue
+          from app.background_admission import BackgroundAdmission
+          path = Path("/data/canary-qualification-queue.db")
+          assert not path.exists()
+          queue = JobQueue(path)
+          pause = BackgroundAdmission(path).install_paused(actor="CANARY", reason="Synthetic recovery qualification")
+          assert pause["paused"] and pause["database_trigger_installed"]
+          job = queue.submit(agent="a17", prompt="synthetic canary", priority=10,
+                             allow_cloud=False, idempotency_key="cloud-canary-replay")
+          assert job["status"] == "queued"
+          Path("/data/canary-qualification-id").write_text(job["id"])
+          PY
           compose restart backend
           compose up --wait --wait-timeout 120
-          compose exec -T backend python -c 'import sqlite3; db=sqlite3.connect("/data/canary-fixture.sqlite"); assert db.execute("SELECT value FROM fixture").fetchone()==("synthetic",); restore=sqlite3.connect("/data/canary-restored.sqlite"); db.backup(restore); assert restore.execute("PRAGMA integrity_check").fetchone()==("ok",); assert restore.execute("SELECT value FROM fixture").fetchone()==("synthetic",); restore.close(); db.close()'
-          echo "Non-root, network-disabled startup, restart and synthetic SQLite backup: PASS (not production recovery)"
+          compose exec -T backend python - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          from contextlib import closing
+          from app.job_queue import JobQueue
+          from app.background_admission import BackgroundAdmission
+          source = Path("/data/canary-qualification-queue.db")
+          restored = Path("/data/canary-qualification-restored.db")
+          assert not restored.exists()
+          job_id = Path("/data/canary-qualification-id").read_text()
+          with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(restored)) as dst:
+              src.backup(dst)
+              assert dst.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+          for path in (source, restored):
+              queue = JobQueue(path)
+              pause = BackgroundAdmission(path).state()
+              assert pause["paused"] and pause["generation"] == 0 and pause["database_trigger_installed"]
+              replay = queue.submit(agent="a17", prompt="synthetic canary", priority=10,
+                                    allow_cloud=False, idempotency_key="cloud-canary-replay")
+              assert replay["id"] == job_id and replay["status"] == "queued"
+              try:
+                  queue.submit(agent="a17", prompt="changed fixture", priority=10,
+                               allow_cloud=False, idempotency_key="cloud-canary-replay")
+              except ValueError as error:
+                  assert "conflicts" in str(error)
+              else:
+                  raise AssertionError("Conflicting replay admitted")
+              assert len(queue.list()) == 1
+          print("Real queue, owner pause, replay identity, conflict rejection and restored database: PASS")
+          PY
+          echo "Non-root, network-disabled startup, restart and synthetic ORQEVIA queue backup: PASS (not production recovery)"
