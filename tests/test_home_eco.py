@@ -499,3 +499,54 @@ def test_expired_dispatched_request_is_not_a_runnable_retry(tmp_path):
             "SELECT count(*) FROM compute_events WHERE job_id=? AND event_type='local_backend_settlement_required'",
             (job["id"],),
         ).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("late_completion", [False, True])
+def test_abandoned_completed_request_recovers_capacity_without_replay(tmp_path, late_completion):
+    queue = queue_at(tmp_path / "jobs.db")
+    job = queue.submit(agent="a17", prompt="fixture", model=MODEL.model, max_retries=1)
+    other = submit(queue, "a18")
+    assert queue.claim("worker", [MODEL])["id"] == job["id"]
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert queue.record_local_request_dispatch(job["id"], MODEL.name, receipt, expected_attempt=1)
+    if not late_completion:
+        assert queue.record_local_request_completion(job["id"], MODEL.name, receipt, expected_attempt=1)
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, job["id"]))
+    restarted = queue_at(tmp_path / "jobs.db")
+    assert restarted.recover_expired() == 1
+    if late_completion:
+        assert restarted.claim("replacement", [MODEL]) is None
+        assert queue.record_local_request_completion(job["id"], MODEL.name, receipt, expected_attempt=1)
+        assert restarted.recover_expired() == 1
+    assert restarted.get(job["id"])["status"] == "failed"
+    assert restarted.get(job["id"])["attempts"] == 1
+    assert restarted.metrics()["actual_local_slot_owners"] == 0
+    assert restarted.recover_expired() == 0
+    assert restarted.claim("replacement", [MODEL])["id"] == other["id"]
+    with restarted.connect() as db:
+        rows = db.execute(
+            "SELECT details_json FROM compute_events WHERE job_id=? AND event_type='local_request_reconciled'",
+            (job["id"],),
+        ).fetchall()
+    assert len(rows) == 1
+    assert json.loads(rows[0][0]) == {
+        "attempt": 1, "scope": "COMPLETED_REQUEST_ONLY", "backend_wide_quiescence": False,
+        "result_success_inferred": False, "replay_authorized": False,
+    }
+
+
+def test_expired_request_with_conflicting_completion_stays_held(tmp_path):
+    queue = queue_at(tmp_path / "jobs.db")
+    job = queue.submit(agent="a17", prompt="fixture", model=MODEL.model, max_retries=1)
+    assert queue.claim("worker", [MODEL])
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert queue.record_local_request_dispatch(job["id"], MODEL.name, receipt, expected_attempt=1)
+    assert queue.record_local_request_completion(job["id"], MODEL.name, receipt, expected_attempt=1)
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, job["id"]))
+        db.execute("""UPDATE compute_events SET details_json=json_set(details_json,'$.request_payload_sha256',?)
+            WHERE job_id=? AND event_type='local_request_completed'""", ("b"*64, job["id"]))
+    assert queue.recover_expired() == 1
+    assert queue.metrics()["actual_local_slot_owners"] == 1
+    assert queue.recover_expired() == 0
