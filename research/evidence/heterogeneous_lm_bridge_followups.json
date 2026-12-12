@@ -2081,6 +2081,899 @@
         "train_attribute_cases": 384,
         "validation_scenes": 32
       }
+    },
+    {
+      "version": "token_attributes",
+      "source": {
+        "pull_request": 707,
+        "workflow_run_id": 48938725083,
+        "job_id": 150518248504,
+        "head_sha": "3f4a53360b0adbd67da61f783a1629f9eff596e1"
+      },
+      "report": {
+        "all_token_joint_gates": true,
+        "limitations": "training uses lexical span annotations; no free-form, negation or receiver-transfer claim",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "architecture": "llama",
+            "families": [
+              {
+                "all_three_correct": 96,
+                "cases": 288,
+                "counts": {
+                  "color": 288,
+                  "count": 288,
+                  "joint": 288,
+                  "lexical": 288,
+                  "oracle_route": 288,
+                  "routing": 288,
+                  "wrong_route": 0
+                },
+                "joint_gate": true,
+                "order_correct": [
+                  96,
+                  96,
+                  96
+                ],
+                "query_groups": 96
+              },
+              {
+                "all_three_correct": 96,
+                "cases": 288,
+                "counts": {
+                  "color": 288,
+                  "count": 288,
+                  "joint": 288,
+                  "lexical": 288,
+                  "oracle_route": 288,
+                  "routing": 288,
+                  "wrong_route": 0
+                },
+                "joint_gate": true,
+                "order_correct": [
+                  96,
+                  96,
+                  96
+                ],
+                "query_groups": 96
+              }
+            ],
+            "selection": [
+              {
+                "layer": "input",
+                "penalty": 0.001,
+                "validation_correct": 96
+              },
+              {
+                "layer": "input",
+                "penalty": 0.001,
+                "validation_correct": 96
+              }
+            ]
+          },
+          {
+            "architecture": "gpt2",
+            "families": [
+              {
+                "all_three_correct": 96,
+                "cases": 288,
+                "counts": {
+                  "color": 288,
+                  "count": 288,
+                  "joint": 288,
+                  "lexical": 288,
+                  "oracle_route": 288,
+                  "routing": 288,
+                  "wrong_route": 0
+                },
+                "joint_gate": true,
+                "order_correct": [
+                  96,
+                  96,
+                  96
+                ],
+                "query_groups": 96
+              },
+              {
+                "all_three_correct": 96,
+                "cases": 288,
+                "counts": {
+                  "color": 288,
+                  "count": 288,
+                  "joint": 288,
+                  "lexical": 288,
+                  "oracle_route": 288,
+                  "routing": 288,
+                  "wrong_route": 0
+                },
+                "joint_gate": true,
+                "order_correct": [
+                  96,
+                  96,
+                  96
+                ],
+                "query_groups": 96
+              }
+            ],
+            "selection": [
+              {
+                "layer": "input",
+                "penalty": 0.001,
+                "validation_correct": 96
+              },
+              {
+                "layer": "input",
+                "penalty": 0.001,
+                "validation_correct": 96
+              }
+            ]
+          }
+        ],
+        "scope": "supervised token-level explicit attribute recognition after segmented exact-name retrieval",
+        "train_cases": 384,
+        "validation_scenes": 32
+      }
+    },
+    {
+      "version": "contextual_polarity",
+      "source": {
+        "pull_request": 710,
+        "workflow_run_id": 48939365342,
+        "job_id": 150520304249,
+        "head_sha": "dc18e1406ec85cb444dc13886d7e15e8add6a714"
+      },
+      "report": {
+        "all_context_gates": false,
+        "limitations": "authored grammar, training lexical spans, no arbitrary reasoning or receiver transfer",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "architecture": "llama",
+            "families": [
+              {
+                "cases": 128,
+                "context_beats_input": true,
+                "contrast_pairs": 64,
+                "pattern": "The {obj} is not {other_color} but {color}. It contains not {other_number} but {number} units.",
+                "results": {
+                  "contextual_only": {
+                    "both_contrasts": 26,
+                    "color": 104,
+                    "count": 101,
+                    "joint": 82,
+                    "joint_and_pair_gate": false
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128,
+                    "joint_and_pair_gate": true
+                  },
+                  "input_only": {
+                    "both_contrasts": 0,
+                    "color": 64,
+                    "count": 64,
+                    "joint": 32,
+                    "joint_and_pair_gate": false
+                  },
+                  "validation_best": {
+                    "both_contrasts": 26,
+                    "color": 104,
+                    "count": 101,
+                    "joint": 82,
+                    "joint_and_pair_gate": false
+                  }
+                }
+              },
+              {
+                "cases": 128,
+                "context_beats_input": true,
+                "contrast_pairs": 64,
+                "pattern": "For {obj}, ignore the proposed shade {other_color} and count {other_number}; the confirmed shade is {color} and confirmed count {number}.",
+                "results": {
+                  "contextual_only": {
+                    "both_contrasts": 6,
+                    "color": 128,
+                    "count": 52,
+                    "joint": 52,
+                    "joint_and_pair_gate": false
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128,
+                    "joint_and_pair_gate": true
+                  },
+                  "input_only": {
+                    "both_contrasts": 0,
+                    "color": 64,
+                    "count": 64,
+                    "joint": 32,
+                    "joint_and_pair_gate": false
+                  },
+                  "validation_best": {
+                    "both_contrasts": 6,
+                    "color": 128,
+                    "count": 52,
+                    "joint": 52,
+                    "joint_and_pair_gate": false
+                  }
+                }
+              }
+            ],
+            "selection": {
+              "contextual_only": [
+                {
+                  "layer": "middle",
+                  "penalty": 0.001,
+                  "validation_correct": 128
+                },
+                {
+                  "layer": "middle",
+                  "penalty": 0.01,
+                  "validation_correct": 98
+                }
+              ],
+              "input_only": [
+                {
+                  "layer": "input",
+                  "penalty": 0.001,
+                  "validation_correct": 64
+                },
+                {
+                  "layer": "input",
+                  "penalty": 0.001,
+                  "validation_correct": 64
+                }
+              ],
+              "validation_best": [
+                {
+                  "layer": "middle",
+                  "penalty": 0.001,
+                  "validation_correct": 128
+                },
+                {
+                  "layer": "middle",
+                  "penalty": 0.01,
+                  "validation_correct": 98
+                }
+              ]
+            }
+          },
+          {
+            "architecture": "gpt2",
+            "families": [
+              {
+                "cases": 128,
+                "context_beats_input": false,
+                "contrast_pairs": 64,
+                "pattern": "The {obj} is not {other_color} but {color}. It contains not {other_number} but {number} units.",
+                "results": {
+                  "contextual_only": {
+                    "both_contrasts": 0,
+                    "color": 16,
+                    "count": 88,
+                    "joint": 10,
+                    "joint_and_pair_gate": false
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128,
+                    "joint_and_pair_gate": true
+                  },
+                  "input_only": {
+                    "both_contrasts": 8,
+                    "color": 64,
+                    "count": 52,
+                    "joint": 40,
+                    "joint_and_pair_gate": false
+                  },
+                  "validation_best": {
+                    "both_contrasts": 12,
+                    "color": 64,
+                    "count": 88,
+                    "joint": 44,
+                    "joint_and_pair_gate": false
+                  }
+                }
+              },
+              {
+                "cases": 128,
+                "context_beats_input": false,
+                "contrast_pairs": 64,
+                "pattern": "For {obj}, ignore the proposed shade {other_color} and count {other_number}; the confirmed shade is {color} and confirmed count {number}.",
+                "results": {
+                  "contextual_only": {
+                    "both_contrasts": 0,
+                    "color": 128,
+                    "count": 54,
+                    "joint": 54,
+                    "joint_and_pair_gate": false
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128,
+                    "joint_and_pair_gate": true
+                  },
+                  "input_only": {
+                    "both_contrasts": 32,
+                    "color": 64,
+                    "count": 124,
+                    "joint": 64,
+                    "joint_and_pair_gate": false
+                  },
+                  "validation_best": {
+                    "both_contrasts": 0,
+                    "color": 64,
+                    "count": 54,
+                    "joint": 27,
+                    "joint_and_pair_gate": false
+                  }
+                }
+              }
+            ],
+            "selection": {
+              "contextual_only": [
+                {
+                  "layer": "middle",
+                  "penalty": 0.001,
+                  "validation_correct": 128
+                },
+                {
+                  "layer": "middle",
+                  "penalty": 0.1,
+                  "validation_correct": 95
+                }
+              ],
+              "input_only": [
+                {
+                  "layer": "input",
+                  "penalty": 0.001,
+                  "validation_correct": 128
+                },
+                {
+                  "layer": "input",
+                  "penalty": 0.1,
+                  "validation_correct": 24
+                }
+              ],
+              "validation_best": [
+                {
+                  "layer": "input",
+                  "penalty": 0.001,
+                  "validation_correct": 128
+                },
+                {
+                  "layer": "middle",
+                  "penalty": 0.1,
+                  "validation_correct": 95
+                }
+              ]
+            }
+          }
+        ],
+        "scope": "explicit actual-versus-rejected color/count recognition in paired templates",
+        "train_cases": 512,
+        "validation_cases": 128
+      }
+    },
+    {
+      "version": "qwen_third_architecture",
+      "source": {
+        "pull_request": 706,
+        "workflow_run_id": 48938448801,
+        "job_id": 150517346712,
+        "head_sha": "f131ba7751dba5e4c75f45dc44533dcebcf33a6b"
+      },
+      "report": {
+        "all_qwen_hard_gates": false,
+        "all_qwen_soft_gates": true,
+        "license_scope": "publisher declaration only; complete rights/dependency review separate",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ],
+          [
+            "Qwen/Qwen2.5-0.5B-Instruct",
+            "c89bee90d9f811437d9735454613c35b4a3c4dc8",
+            "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe"
+          ]
+        ],
+        "payload_scope": "local label/posterior bytes; shared codebook, vocabulary and framing excluded",
+        "production_qualified": false,
+        "qwen_declared_license": "Apache-2.0",
+        "results": [
+          {
+            "cases": 192,
+            "correct": {
+              "learned_code_oracle": 192,
+              "learned_hard_label": 164,
+              "learned_soft": 164,
+              "learned_uint8": 164,
+              "lexical_text": 192,
+              "mean_uint8": 24,
+              "native_hard_label": 23,
+              "native_label_oracle": 24,
+              "native_soft": 23,
+              "original_text": 71,
+              "sender_probe": 164,
+              "shuffled_uint8": 3
+            },
+            "feature": "input_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_family_gate": false,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 38,
+                  "learned_soft": 37,
+                  "learned_uint8": 37,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 44,
+                  "sender_probe": 38,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "There are {number} individual pieces of {obj} in the lot. Total:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 46,
+                  "learned_soft": 46,
+                  "learned_uint8": 46,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 14,
+                  "sender_probe": 46,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "For item {obj}, the recorded count is {number}. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 35,
+                  "learned_soft": 36,
+                  "learned_uint8": 36,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 5,
+                  "native_label_oracle": 6,
+                  "native_soft": 5,
+                  "original_text": 6,
+                  "sender_probe": 35,
+                  "shuffled_uint8": 1
+                },
+                "pattern": "The storage ledger lists {number} units of {obj}. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 45,
+                  "learned_soft": 45,
+                  "learned_uint8": 45,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 7,
+                  "sender_probe": 45,
+                  "shuffled_uint8": 2
+                },
+                "pattern": "The batch contains exactly {number} instances of {obj}. Number:"
+              }
+            ],
+            "receiver": "qwen2",
+            "receiver_codebook_parameters": 7168,
+            "receiver_model": "Qwen/Qwen2.5-0.5B-Instruct",
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "llama",
+            "sender_model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "soft_beats_hard": false,
+            "soft_family_gate": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 16,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 61
+          },
+          {
+            "cases": 192,
+            "correct": {
+              "learned_code_oracle": 192,
+              "learned_hard_label": 192,
+              "learned_soft": 192,
+              "learned_uint8": 192,
+              "lexical_text": 192,
+              "mean_uint8": 24,
+              "native_hard_label": 96,
+              "native_label_oracle": 96,
+              "native_soft": 96,
+              "original_text": 106,
+              "sender_probe": 192,
+              "shuffled_uint8": 0
+            },
+            "feature": "input_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_family_gate": true,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 24,
+                  "original_text": 38,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "There are {number} individual pieces of {obj} in the lot. Total:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 24,
+                  "original_text": 42,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "For item {obj}, the recorded count is {number}. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 24,
+                  "original_text": 7,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The storage ledger lists {number} units of {obj}. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 24,
+                  "original_text": 19,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The batch contains exactly {number} instances of {obj}. Number:"
+              }
+            ],
+            "receiver": "llama",
+            "receiver_codebook_parameters": 4608,
+            "receiver_model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "qwen2",
+            "sender_model": "Qwen/Qwen2.5-0.5B-Instruct",
+            "soft_beats_hard": false,
+            "soft_family_gate": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 16,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 64
+          },
+          {
+            "cases": 192,
+            "correct": {
+              "learned_code_oracle": 192,
+              "learned_hard_label": 182,
+              "learned_soft": 181,
+              "learned_uint8": 181,
+              "lexical_text": 192,
+              "mean_uint8": 24,
+              "native_hard_label": 24,
+              "native_label_oracle": 24,
+              "native_soft": 24,
+              "original_text": 71,
+              "sender_probe": 182,
+              "shuffled_uint8": 1
+            },
+            "feature": "input_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_family_gate": true,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 47,
+                  "learned_soft": 46,
+                  "learned_uint8": 46,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 44,
+                  "sender_probe": 47,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "There are {number} individual pieces of {obj} in the lot. Total:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 47,
+                  "learned_soft": 47,
+                  "learned_uint8": 47,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 14,
+                  "sender_probe": 47,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "For item {obj}, the recorded count is {number}. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 43,
+                  "learned_soft": 43,
+                  "learned_uint8": 43,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 6,
+                  "sender_probe": 43,
+                  "shuffled_uint8": 1
+                },
+                "pattern": "The storage ledger lists {number} units of {obj}. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 45,
+                  "learned_soft": 45,
+                  "learned_uint8": 45,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 7,
+                  "sender_probe": 45,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The batch contains exactly {number} instances of {obj}. Number:"
+              }
+            ],
+            "receiver": "qwen2",
+            "receiver_codebook_parameters": 7168,
+            "receiver_model": "Qwen/Qwen2.5-0.5B-Instruct",
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "gpt2",
+            "sender_model": "distilbert/distilgpt2",
+            "soft_beats_hard": false,
+            "soft_family_gate": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 16,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 62
+          },
+          {
+            "cases": 192,
+            "correct": {
+              "learned_code_oracle": 192,
+              "learned_hard_label": 192,
+              "learned_soft": 192,
+              "learned_uint8": 192,
+              "lexical_text": 192,
+              "mean_uint8": 24,
+              "native_hard_label": 48,
+              "native_label_oracle": 48,
+              "native_soft": 48,
+              "original_text": 46,
+              "sender_probe": 192,
+              "shuffled_uint8": 0
+            },
+            "feature": "input_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_family_gate": true,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 28,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "There are {number} individual pieces of {obj} in the lot. Total:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 6,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "For item {obj}, the recorded count is {number}. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 6,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The storage ledger lists {number} units of {obj}. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 6,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The batch contains exactly {number} instances of {obj}. Number:"
+              }
+            ],
+            "receiver": "gpt2",
+            "receiver_codebook_parameters": 6144,
+            "receiver_model": "distilbert/distilgpt2",
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "qwen2",
+            "sender_model": "Qwen/Qwen2.5-0.5B-Instruct",
+            "soft_beats_hard": false,
+            "soft_family_gate": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 16,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 64
+          }
+        ],
+        "scope": "three-architecture research; four Qwen-involving directed explicit-number codebook tests",
+        "train_cases_per_direction": 192,
+        "validation_cases_per_direction": 64
+      }
     }
   ]
 }
