@@ -461,7 +461,14 @@ def store_runtime(db,task,revision):
 
 @router.post('',status_code=202)
 def submit(body: ObjectiveRequest,authorization: str | None=Header(default=None)):
+    return submit_reserved(body, authorization, task_id=str(uuid.uuid4()))
+
+
+def submit_reserved(body: ObjectiveRequest, authorization: str | None, *, task_id: str):
+    """Internal server-reserved identity, never a client-selected request field."""
     authenticate_owner(authorization)
+    if type(task_id) is not str or str(uuid.UUID(task_id)) != task_id:
+        raise ValueError('Invalid reserved objective identity')
     if automatic_weighted_operation(body):
         body=body.model_copy(update={'deterministic_operation':'weighted_decision'})
     from .operational_workflows import from_objective, execute_workflow
@@ -477,7 +484,6 @@ def submit(body: ObjectiveRequest,authorization: str | None=Header(default=None)
         capabilities=['responsibility.a19']
     if body.deterministic_operation:
         capabilities=capabilities[:1]
-    task_id=str(uuid.uuid4())
     db=connect()
     try:
         created=utcnow()
