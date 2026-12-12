@@ -32,6 +32,8 @@ class HybridMemory:
                 memory_kind text not null, memory_key text not null, model text not null,
                 content_hash text not null, vector_json text not null, dimensions integer not null,
                 updated_at text not null, primary key(memory_kind,memory_key,model))""")
+            db.execute("""create table if not exists memory_embedding_cursor(
+                model text primary key, memory_kind text not null, memory_key text not null)""")
 
     def _embed(self, text: str) -> list[float]:
         from .compute_profile import require_compute_capacity
@@ -98,16 +100,59 @@ class HybridMemory:
             text = self._text(item); key = (item["memory_kind"], item["memory_key"]); digest = self._hash(text)
             if key not in stored or stored[key][0] != digest:
                 pending.append((item, text, digest))
-        indexed = 0
-        for item, text, digest in pending[: max(1, min(limit or self.index_batch, 256))]:
-            vector = self._validate_vector(self._embed(text))
+        # Rotate across pending identities rather than retrying the same failed
+        # record indefinitely. Commit the selection before doing network I/O.
+        pending.sort(key=lambda row: (row[0]["memory_kind"], row[0]["memory_key"]))
+        selected = []
+        if pending:
             with closing(self.store.connect()) as db, db:
-                db.execute("""insert into memory_embeddings(memory_kind,memory_key,model,content_hash,vector_json,dimensions,updated_at)
-                    values(?,?,?,?,?,?,?) on conflict(memory_kind,memory_key,model) do update set
-                    content_hash=excluded.content_hash,vector_json=excluded.vector_json,dimensions=excluded.dimensions,updated_at=excluded.updated_at""",
-                    (item["memory_kind"], item["memory_key"], self.embedding_model, digest, json.dumps(vector), len(vector), datetime.now(timezone.utc).isoformat()))
-            indexed += 1
-        return {"indexed": indexed, "pending": max(0, len(pending) - indexed), "model": self.embedding_model}
+                db.execute("BEGIN IMMEDIATE")
+                cursor = db.execute(
+                    "select memory_kind,memory_key from memory_embedding_cursor where model=?",
+                    (self.embedding_model,),
+                ).fetchone()
+                previous = tuple(cursor) if cursor else ("", "")
+                split = next(
+                    (i for i, row in enumerate(pending)
+                     if (row[0]["memory_kind"], row[0]["memory_key"]) > previous),
+                    len(pending),
+                )
+                selected = (pending[split:] + pending[:split])[: max(1, min(limit or self.index_batch, 256))]
+                last = selected[-1][0]
+                db.execute(
+                    """insert into memory_embedding_cursor values(?,?,?)
+                    on conflict(model) do update set memory_kind=excluded.memory_kind,memory_key=excluded.memory_key""",
+                    (self.embedding_model, last["memory_kind"], last["memory_key"]),
+                )
+        indexed, failed, changed = 0, 0, 0
+        repair_error = None
+        for item, text, digest in selected:
+            try:
+                vector = self._validate_vector(self._embed(text))
+                with closing(self.store.connect()) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    current = db.execute(
+                        "select value_json from durable_memory where memory_kind=? and memory_key=?",
+                        (item["memory_kind"], item["memory_key"]),
+                    ).fetchone()
+                    if current is None or self._hash(self._text({
+                        **item, "value": json.loads(current["value_json"]),
+                    })) != digest:
+                        changed += 1
+                        continue
+                    db.execute("""insert into memory_embeddings(memory_kind,memory_key,model,content_hash,vector_json,dimensions,updated_at)
+                        values(?,?,?,?,?,?,?) on conflict(memory_kind,memory_key,model) do update set
+                        content_hash=excluded.content_hash,vector_json=excluded.vector_json,dimensions=excluded.dimensions,updated_at=excluded.updated_at""",
+                        (item["memory_kind"], item["memory_key"], self.embedding_model, digest, json.dumps(vector), len(vector), datetime.now(timezone.utc).isoformat()))
+                indexed += 1
+            except Exception as exc:
+                failed += 1
+                repair_error = type(exc).__name__
+        return {
+            "indexed": indexed, "pending": max(0, len(pending) - indexed), "model": self.embedding_model,
+            "failed": failed, "changed_during_repair": changed, "repair_error": repair_error,
+            "examined": len(selected),
+        }
 
     def search(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
         lexical = self.store.search(query, limit=max(limit * 3, 20))
@@ -118,6 +163,7 @@ class HybridMemory:
             repair_error = None
             try:
                 indexing = self.index_pending(limit=1)
+                repair_error = indexing.get("repair_error")
             except Exception as exc:
                 repair_error = type(exc).__name__
             stored = self._stored_vectors()
