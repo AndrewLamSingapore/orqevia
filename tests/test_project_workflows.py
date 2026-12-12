@@ -190,6 +190,13 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
     assert status["summary"]["completed"] == 21
     assert status["summary"]["handoffs"] == 21
     assert len(status["artifacts"]) == 6
+    memory = project_workflows.MemoryStore(str(tmp_path / "agent-memory.db"))
+    run_key = f"project.ORQ-T2.run.{run['run_id']}.decision"
+    assert memory.get("semantic", run_key) is None
+    assert memory.get("semantic", "project.ORQ-T2.decision") is None
+    staged = memory.get_staged_project_decision(run["run_id"])
+    assert staged["record"]["run_id"] == run["run_id"]
+    assert not memory.search(run["run_id"])
     with pytest.raises(ValueError, match="different backend process instance"):
         service.verify_restart(
             run["run_id"],
@@ -212,6 +219,10 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
     )
     assert service.verify_restart(run["run_id"]) == verified
     assert verified["state"] == "COMPLETED"
+    qualified = memory.get("semantic", run_key)
+    assert qualified["value"]["record"] == staged["record"]
+    assert qualified["value"]["governance"]["qualification"] == "different_backend_process_readback"
+    assert memory.get("semantic", "project.ORQ-T2.decision") is None
     verification = next(item for item in verified["artifacts"] if item["name"].endswith("verification.md"))
     path = service.artifact_path(run["run_id"], verification["name"])
     assert "**Verdict:** **PASS**" in path.read_text(encoding="utf-8")
@@ -468,3 +479,43 @@ def test_inconsistent_financials_never_publish_decision_memory(tmp_path, monkeyp
     evidence = json.loads(service.artifact_path(run_id, "ORQ-MISMATCH-memory-test.json").read_text(encoding="utf-8"))
     assert evidence["withheld_reasons"] == ["FINANCIAL_RECOMPUTATION_MISMATCH"]
     assert not evidence["decision_memory_eligible"]
+
+
+def test_pending_project_runs_have_isolated_staging_and_qualified_records(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    memory = project_workflows.MemoryStore(str(tmp_path / "agent-memory.db"))
+    alias = "project.ORQ-ISOLATED.decision"
+    memory.put_governed(memory_class="semantic", key=alias, value={"decision": "historical"}, authority="owner")
+    prior = memory.get("semantic", alias)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-ISOLATED", title="Isolated provisional decisions",
+        idempotency_key="test-stage-isolation-01", inputs=INPUTS,
+    )
+    ids = []
+    for index in (1, 2):
+        req = request.model_copy(update={"idempotency_key": f"test-stage-isolation-0{index}"})
+        run_id = store.create(req, actor="owner", template=service.template,
+            financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+        ids.append(run_id)
+        with store.transaction() as db:
+            db.execute("UPDATE project_tasks SET status='completed',result='fixture' WHERE run_id=?", (run_id,))
+        service._create_handoffs(run_id)
+        service._finalize(run_id)
+        assert service.status(run_id)["state"] == "AWAITING_RESTART_VERIFICATION"
+    assert memory.get("semantic", alias) == prior
+    staged = [memory.get_staged_project_decision(run_id) for run_id in ids]
+    assert [row["record"]["run_id"] for row in staged] == ids
+    assert not memory.get("semantic", f"project.ORQ-ISOLATED.run.{ids[0]}.decision")
+    assert not memory.get("semantic", f"project.ORQ-ISOLATED.run.{ids[1]}.decision")
+    with pytest.raises(ValueError, match="staged decision differs"):
+        memory.stage_project_decision(ids[0], {**staged[0]["record"], "decision": "changed"})
+    monkeypatch.setattr(project_workflows, "_process_instance", lambda: "fixture-second-process")
+    for run_id in reversed(ids):
+        assert service.verify_restart(run_id)["state"] == "COMPLETED"
+        assert memory.get("semantic", f"project.ORQ-ISOLATED.run.{run_id}.decision")["value"]["record"]["run_id"] == run_id
+    assert memory.get("semantic", alias) == prior
+    assert memory.get("semantic", f"project.ORQ-ISOLATED.run.{ids[0]}.decision")["value"]["record"] == staged[0]["record"]
+    assert memory.get("semantic", f"project.ORQ-ISOLATED.run.{ids[1]}.decision")["value"]["record"] == staged[1]["record"]
