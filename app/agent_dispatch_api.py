@@ -597,7 +597,18 @@ def dispatch(body: AgentRequest, authorization: str | None = Header(default=None
     return dispatch_request(body, authorization)
 
 
-def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_task_id=None):
+def objective_inference_identity(parent_task_id: str, revision: int, capability: str) -> tuple[str, str]:
+    """Bind one objective revision and responsibility to a stable queue key."""
+    if (type(parent_task_id) is not str or str(uuid.UUID(parent_task_id)) != parent_task_id
+            or type(revision) is not int or not 0 <= revision < 2**63):
+        raise ValueError('Invalid objective inference identity')
+    responsibility_owner(capability)
+    material = json.dumps([parent_task_id, revision, capability], separators=(',', ':'))
+    key = 'objective-inference:v1:' + hashlib.sha256(material.encode()).hexdigest()
+    return key, str(uuid.uuid5(uuid.NAMESPACE_URL, key))
+
+
+def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_task_id=None, parent_revision=None):
     authenticate_owner(authorization)
     started = time.perf_counter()
     from .runtime_status import is_runtime_status,build_report,validate_report
@@ -783,7 +794,14 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
     model_selection_ms=(time.perf_counter()-selection_started)*1000
     if route.state not in {'READY','QUEUED'}:
         raise HTTPException(409,{'state':route.state,'reason':route.reason})
-    task_id=str(uuid.uuid4())
+    submission = {}
+    if parent_revision is None:
+        task_id=str(uuid.uuid4())
+    else:
+        key, task_id = objective_inference_identity(parent_task_id, parent_revision, body.capability)
+        # Let the queue hash the actual submitted prompt, selected model and policy.
+        # A changed wire payload must conflict, never reuse a stale receipt.
+        submission['idempotency_key'] = key
     skill_pack=None
     if os.getenv('ORQEVIA_SKILL_PACKS_ENABLED','0') == '1':
         from .skill_router import SkillRegistryError, select_skill_pack
@@ -812,7 +830,7 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
         allow_cloud=route.backend.location=='cloud',data_classification=body.data_classification,task_class=body.task_class,
         max_cost_usd=body.max_cost_usd,max_retries=0,classification=body.classification,
         response_format=body.response_format,response_schema=body.response_schema,
-        response_schema_order=body.response_schema_order))
+        response_schema_order=body.response_schema_order,**submission))
     return {'job':job,'correlation_id':task_id,'execution_model':'DIRECT_OBSERVED',
         'classification':body.classification,'agent_path':path,'registry_version':'1.0.0',
         'capability':body.capability,'tier':tier.name,'routing_ms':routing_ms,'model_selection_ms':model_selection_ms,
