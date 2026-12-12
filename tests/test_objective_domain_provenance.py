@@ -536,3 +536,72 @@ def test_persistent_receipt_scan_losing_concurrent_checkpoint_cannot_regress(dom
     db.close()
     assert domain.reconcile_persistent_receipt_batch(limit=1)
     assert len(q.list()) == 3
+
+
+def test_persistent_receipt_scan_recovers_after_actual_process_exit(domain, monkeypatch, tmp_path):
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    queue_path = tmp_path / 'process-receipts.db'
+    q = JobQueue(queue_path)
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+    tasks = [persist(domain, [cap], state='dispatching') for _ in range(2)]
+    for task in tasks:
+        db = domain.connect()
+        domain.store_inference_plan(db, task, 0, [cap])
+        db.commit(); db.close()
+        key, _ = objective_inference_identity(task, 0, cap)
+        q.submit(agent='a02', prompt=task, idempotency_key=key,
+            before_admission=lambda agent, k, digest: domain.record_inference_intent(
+                task, 0, cap, agent, k, digest))
+    original = saved_rows(domain)
+    program = """
+import os
+import sys
+from app import objective_api as domain
+
+def forbidden(**kwargs):
+    raise AssertionError('Reconciliation must not submit')
+domain.compute_queue_api.queue.submit = forbidden
+if sys.argv[1] == 'crash':
+    real = domain.reconcile_interrupted_inference_batch
+    def interrupt_after_observation(after, **kwargs):
+        assert real(after, **kwargs) == 1
+        os._exit(73)
+    domain.reconcile_interrupted_inference_batch = interrupt_after_observation
+assert domain.reconcile_persistent_receipt_batch(limit=1)
+"""
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(('ORQEVIA_', 'PRIME_'))}
+    environment.update(ORQEVIA_DATA_DIR=str(tmp_path),
+                       ORQEVIA_COMPUTE_QUEUE_DB=str(queue_path),
+                       ORQEVIA_REGISTRY_V1_ENABLED='1',
+                       PYTHONDONTWRITEBYTECODE='1')
+
+    def run(mode, expected):
+        result = subprocess.run([sys.executable, '-B', '-c', program, mode],
+                                cwd=Path(__file__).resolve().parents[1], env=environment,
+                                capture_output=True, text=True, timeout=45)
+        assert result.returncode == expected, result.stderr[-3000:]
+
+    def observed():
+        db = domain.connect(read_only=True)
+        try:
+            return (db.execute('SELECT cursor,ceiling,generation FROM objective_receipt_scan').fetchone(),
+                    {row[0] for row in db.execute('SELECT task FROM objective_inference_receipts')})
+        finally:
+            db.close()
+
+    run('crash', 73)
+    assert observed() == ((0, 2, 0), {tasks[0]})
+    run('resume', 0)
+    assert observed() == ((1, 2, 1), {tasks[0]})
+    run('resume', 0)
+    assert observed() == ((0, 0, 2), set(tasks))
+    assert saved_rows(domain) == original
+    assert len(q.list()) == 2
