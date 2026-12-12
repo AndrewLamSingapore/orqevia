@@ -542,7 +542,10 @@ def _get(task_id: str,authorization: str | None,*,read_only=False):
             step['job']={key:job.get(key) for key in ('id','agent','model','provider','status','result','error','created_at','started_at','completed_at')}
     states=[step.get('job',{}).get('status',step.get('state','unknown')) for step in steps if step['revision']==revision]
     state='RUNNING' if 'running' in states else 'WAITING FOR RESOURCE' if 'queued' in states else 'COMPLETED' if states and all(value=='completed' for value in states) else 'COMPLETED_WITH_FAILURES'
-    if turns and turns[-1][1]=='dispatching':state='reconciliation_required'
+    # A dispatch exception can occur after queue admission. Never declare that
+    # uncertainty terminal or allow another turn to replay unresolved work.
+    if 'indeterminate' in states or (turns and turns[-1][1]=='dispatching'):
+        state='reconciliation_required'
     current_steps=[step for step in steps if step.get('revision',0)==revision]
     jobs=[step.get('job',{}) for step in current_steps if step.get('job')]
     recorded=timing.get(revision,(None,None))
