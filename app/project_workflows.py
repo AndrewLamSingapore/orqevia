@@ -416,6 +416,8 @@ class ProjectWorkflowStore:
                 (actor, request.idempotency_key),
             ).fetchone()
             if existing:
+                if existing["inputs_json"] != canonical_json(request.model_dump()):
+                    raise ValueError("idempotency key already bound to a different workflow request")
                 return dict(existing)
             db.execute(
                 """INSERT INTO project_runs
