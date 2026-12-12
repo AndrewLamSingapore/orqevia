@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from app import project_workflows
 from app.project_workflows import (
     FinancialInputs,
@@ -117,6 +119,22 @@ def test_workflow_store_is_idempotent(tmp_path):
     second = store.create(request, actor="owner", template=template, financials=financials)
     assert first["run_id"] == second["run_id"]
     assert len(store.tasks(first["run_id"])) == 21
+    for changed in (
+        request.model_copy(update={"title": "Changed business analysis"}),
+        request.model_copy(update={"project_key": "ORQ-T2"}),
+        request.model_copy(update={"inputs": INPUTS.model_copy(update={"revenue": 51000})}),
+        request.model_copy(update={"currency": "USD"}),
+        request.model_copy(update={"scenarios": ScenarioParameters(revenue_lift_percent=9)}),
+    ):
+        with pytest.raises(ValueError, match="idempotency key already bound"):
+            store.create(changed, actor="owner", template=template, financials=financials)
+    unchanged = store.create(request, actor="owner", template=template, financials=financials)
+    assert unchanged["run_id"] == first["run_id"]
+    assert unchanged["inputs_json"] == first["inputs_json"]
+    assert len(store.tasks(first["run_id"])) == 21
+
+    other_actor = store.create(request, actor="other-owner", template=template, financials=financials)
+    assert other_actor["run_id"] != first["run_id"]
 
 
 def test_direct_task_assignments_preserve_partial_history_without_reporting_parents(tmp_path, monkeypatch):
