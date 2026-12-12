@@ -73,7 +73,8 @@ class EvaluationPartitionTests(unittest.TestCase):
     def test_modes_can_be_used_independently(self):
         rows = fixture()
         grouped = {
-            name: [{k: v for k, v in row.items() if k != "observed_at"} for row in items] for name, items in rows.items()
+            name: [{k: v for k, v in row.items() if k != "observed_at"} for row in items]
+            for name, items in rows.items()
         }
         chronological = {
             name: [{k: v for k, v in row.items() if k != "group_id"} for row in items] for name, items in rows.items()
