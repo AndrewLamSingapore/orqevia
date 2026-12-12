@@ -805,3 +805,84 @@ def test_offqueue_guardian_does_not_create_an_independent_database(tmp_path, mon
         with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
             pytest.fail("missing shared ledger must deny")
     assert not path.exists()
+
+@pytest.mark.parametrize(
+    "payload,accepted",
+    [
+        ({"response": "  verified fixture  ", "done": True}, True),
+        ({"response": 123, "done": True}, False),
+        ({"response": ["fixture"], "done": True}, False),
+        ({"response": {"text": "fixture"}, "done": True}, False),
+        ({"response": "fixture", "done": 1}, False),
+        ({"response": "fixture", "done": False}, False),
+        ({"response": "   ", "done": True}, False),
+        (["fixture"], False),
+    ],
+)
+def test_guarded_gateway_settles_only_valid_terminal_text(tmp_path, monkeypatch, payload, accepted):
+    import app.model_gateway as module
+    from app.compute_ledger import ComputeLedger
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "jobs.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    monkeypatch.setattr(module, "require_compute_capacity", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "generation_options", lambda: {})
+    settings = replace(SETTINGS, fast_model="gemma3:12b", context_tokens=4096, max_output_tokens=512)
+    gateway = module.ModelGateway(ledger=ComputeLedger(str(tmp_path / "ledger.db")), settings=settings)
+    monkeypatch.setattr(gateway, "_post", lambda *args: payload)
+    if accepted:
+        assert gateway.local(prompt="fixture").text == "verified fixture"
+    else:
+        with pytest.raises(RuntimeError, match="invalid or incomplete response"):
+            gateway.local(prompt="fixture")
+    with queue.connect() as db:
+        states = db.execute("SELECT state FROM compute_resource_permits WHERE lane='inference'").fetchall()
+        assert [row[0] for row in states] == ["COMPLETED" if accepted else "RUNNING"]
+
+
+def test_simultaneous_offqueue_admission_has_one_winner(tmp_path, monkeypatch):
+    from app.resource_guardian import local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "jobs.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    start = threading.Barrier(2)
+    denied = threading.Event()
+
+    def contender():
+        start.wait(timeout=10)
+        try:
+            with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as complete:
+                assert denied.wait(timeout=10), "competing admission did not deny"
+                complete()
+                return "admitted"
+        except PermissionError as exc:
+            assert "QUALIFIED_LANE_CAPACITY" in str(exc)
+            denied.set()
+            return "denied"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(contender) for _ in range(2)]
+        assert sorted(future.result(timeout=20) for future in futures) == ["admitted", "denied"]
+    with queue.connect() as db:
+        assert not g.status(db)["active_inference_permits"]
+
