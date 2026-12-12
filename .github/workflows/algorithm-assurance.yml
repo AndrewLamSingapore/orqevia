@@ -1,0 +1,131 @@
+name: Algorithm assurance seed
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'governance/algorithm-assurance/**'
+      - 'scripts/algorithm_assurance.py'
+      - 'scripts/algorithm_discovery.py'
+      - 'scripts/algorithm_semantic_graph.py'
+      - 'tests/test_algorithm_semantic_graph.py'
+      - 'tools/assurance-parser/**'
+      - 'tests/test_algorithm_assurance.py'
+      - 'tests/test_algorithm_discovery.py'
+      - '.github/workflows/algorithm-assurance.yml'
+  push:
+    branches: [main, 'oaf/algorithm-assurance-v0.1']
+    paths:
+      - 'governance/algorithm-assurance/**'
+      - 'scripts/algorithm_assurance.py'
+      - 'scripts/algorithm_discovery.py'
+      - 'scripts/algorithm_semantic_graph.py'
+      - 'tests/test_algorithm_semantic_graph.py'
+      - 'tools/assurance-parser/**'
+      - 'tests/test_algorithm_assurance.py'
+      - 'tests/test_algorithm_discovery.py'
+      - '.github/workflows/algorithm-assurance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate-seed:
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -B scripts/algorithm_assurance.py
+      - run: python -B -m unittest discover -s tests -p test_algorithm_assurance.py -v
+      - run: python -B scripts/algorithm_discovery.py
+      - run: python -B -m unittest discover -s tests -p test_algorithm_discovery.py -v
+      - name: Build pinned public-repository scan matrix
+        id: matrix
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          data = json.loads(Path("governance/algorithm-assurance/discovery/index.json").read_text())
+          rows = [{"repository": r["repository"], "commit": r["commit"], "name": r["repository"].split("/")[1]} for r in data["repositories"]]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("matrix=" + json.dumps({"include": rows}, separators=(",", ":")) + "\n")
+          PY
+
+  discover-symbols:
+    needs: validate-seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.validate-seed.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          path: assurance
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - name: Install pinned parser only
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix assurance/tools/assurance-parser
+      - name: Verify semantic parser
+        run: python -B -m unittest discover -s assurance/tests -p test_algorithm_semantic_graph.py -v
+      - name: Fetch pinned public Git objects
+        env:
+          TARGET_REPO: ${{ matrix.repository }}
+          TARGET_COMMIT: ${{ matrix.commit }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          git init --bare pinned-source
+          git -C pinned-source fetch --no-tags --depth=1 "https://github.com/$TARGET_REPO.git" "$TARGET_COMMIT"
+      - name: Read pinned source and collect symbol candidates
+        env:
+          TARGET_REPO: ${{ matrix.repository }}
+        run: |
+          mkdir -p discovery-output
+          python -B assurance/scripts/algorithm_discovery.py --repository "$TARGET_REPO" --checkout pinned-source > discovery-output/symbols.json
+          python - <<'PY'
+          import collections, hashlib, json, os
+          from pathlib import Path
+          path = Path("discovery-output/symbols.json")
+          report = json.loads(path.read_text())
+          counts = collections.Counter(f["status"] for f in report["files"])
+          symbols = collections.Counter(s["kind"] for f in report["files"] for s in f["symbols"])
+          summary = {"repository": report["repository"], "commit": report["commit"], "files": len(report["files"]), "file_status_counts": dict(counts), "symbol_kind_counts": dict(symbols), "candidate_symbols": sum(symbols.values()), "symbol_discovery_complete": False, "report_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+          payload = json.dumps(summary, sort_keys=True, allow_nan=False)
+          Path("discovery-output/summary.json").write_text(payload + "\n", encoding="utf-8")
+          print("OAAF_DISCOVERY_SUMMARY " + payload)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("## Pinned source symbol discovery\n\n" + "```json\n" + json.dumps(summary, indent=2) + "\n```\n")
+          PY
+      - name: Generate structural passports and unresolved reference graph
+        env:
+          TARGET_REPO: ${{ matrix.repository }}
+        run: |
+          python -B assurance/scripts/algorithm_semantic_graph.py --repository "$TARGET_REPO" --checkout pinned-source > discovery-output/semantic-graph.json
+          python - <<'PY'
+          import collections, hashlib, json
+          from pathlib import Path
+          path = Path("discovery-output/semantic-graph.json")
+          graph = json.loads(path.read_text())
+          summary = {"repository":graph["repository"], "commit":graph["commit"], "nodes":dict(collections.Counter(n["type"] for n in graph["nodes"])), "edges":dict(collections.Counter(e["kind"] for e in graph["edges"])), "coverage":dict(collections.Counter(f["status"] for f in graph["coverage"])), "graph_sha256":hashlib.sha256(path.read_bytes()).hexdigest(), "dependency_resolution_complete":False}
+          payload=json.dumps(summary,sort_keys=True)
+          Path("discovery-output/semantic-summary.json").write_text(payload+"\n")
+          print("OAAF_SEMANTIC_SUMMARY "+payload)
+          PY
+      - name: Retain source-only discovery evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: oaaf-symbols-${{ matrix.name }}
+          path: discovery-output/
+          if-no-files-found: error
+          retention-days: 30
