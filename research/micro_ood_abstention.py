@@ -66,18 +66,26 @@ def fixtures(base):
     return rows
 
 
-def guarded(base, predict, text):
-    # Accept only the previously defined exact clause grammar, not arbitrary prose.
-    # No OOD cue synonyms are added; the guard does not select a role.
-    labels = "|".join(base.COLORS + base.COUNTS)
-    cues = "|".join(base.POSITIVE + base.NEGATIVE + base.NEUTRAL)
+def compile_guard(base):
+    # Compile the fixed admitted grammar once per research run, not per clause.
+    # No OOD synonyms are added; the guard does not select a role.
+    labels = "|".join(map(re.escape, base.COLORS + base.COUNTS))
+    cues = "|".join(map(re.escape, base.POSITIVE + base.NEGATIVE + base.NEUTRAL))
     cue = rf"(?:currently |explicitly |formally )?(?:not )?(?:{cues})"
-    for wrapper in base.WRAPPERS:
-        pattern = re.escape(wrapper).replace(r"\{label\}", rf"(?:{labels})")
-        pattern = pattern.replace(r"\{cue\}", cue)
-        if re.fullmatch(pattern, text):
-            return predict(text)
-    return 2
+    patterns = tuple(
+        re.compile(re.escape(wrapper).replace(r"\{label\}", rf"(?:{labels})").replace(r"\{cue\}", cue))
+        for wrapper in base.WRAPPERS
+    )
+
+    def admitted(text):
+        return isinstance(text, str) and len(text) <= 256 and any(pattern.fullmatch(text) for pattern in patterns)
+
+    return admitted
+
+
+def guarded(base, predict, text):
+    """Compatibility helper for a single clause; bulk callers reuse compile_guard."""
+    return predict(text) if compile_guard(base)(text) else 2
 
 
 def score(rows, predict):
@@ -105,6 +113,7 @@ def main():
     vocab = {word: i for i, word in enumerate(sorted({w for text, _ in train for w in base.tokens(text)}))}
     assert not set(POS + NEG + NEUTRAL).intersection(vocab)
     rows = fixtures(base)
+    admitted = compile_guard(base)
     reports = []
     for seed in base.SEEDS:
         captured = {}
@@ -116,13 +125,13 @@ def main():
                     return int(label) if float(confidence) >= threshold else 2
 
             captured["raw"] = score(rows, predict)
-            captured["guarded"] = score(rows, lambda text: guarded(base, predict, text))
+            captured["guarded"] = score(rows, lambda text: predict(text) if admitted(text) else 2)
 
         original = base.train_one(4, seed, vocab, train, validation, base.scenes(test, 901), export=export)
         assert original["qualified"]
         reports.append(dict(captured, seed=seed))
     control = score(rows, base.rule)
-    guarded_control = score(rows, lambda text: guarded(base, base.rule, text))
+    guarded_control = score(rows, lambda text: base.rule(text) if admitted(text) else 2)
     assert all(r["guarded"]["known_control"]["correct"] == 40 for r in reports)
     assert all(
         r["guarded"][family]["unsupported_answered"] == 0
