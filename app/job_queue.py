@@ -117,7 +117,7 @@ class JobQueue:
                 self.guardian.install(connection)
 
     @contextmanager
-    def connect(self, *, create: bool = False, read_only: bool = False) -> Iterator[sqlite3.Connection]:
+    def connect(self, *, create: bool = False, read_only: bool = False, busy_timeout_ms: int = 15000) -> Iterator[sqlite3.Connection]:
         """Open an existing queue; only explicit initialization may create it."""
         if create and read_only:
             raise ValueError("Cannot create a read-only queue")
@@ -126,7 +126,7 @@ class JobQueue:
                             uri=True, timeout=20, check_same_thread=False)
         try:
             c.row_factory = sqlite3.Row
-            c.execute("PRAGMA busy_timeout=15000")
+            c.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
             if read_only:
                 c.execute("PRAGMA query_only=ON")
             with c:
@@ -356,7 +356,7 @@ class JobQueue:
             self._event(c,job_id,"approval_decision",{"decision":decision,"actor":actor,"reason":reason})
         return self.get(job_id)
 
-    def submission_receipt(self, *, agent: str, idempotency_key: str, request_sha256: str) -> dict | None:
+    def submission_receipt(self, *, agent: str, idempotency_key: str, request_sha256: str, busy_timeout_ms: int = 15000) -> dict | None:
         """Read an exact committed admission binding without creating or replaying work.
 
         Missing keys are unknown, not permission to resubmit. The caller must own
@@ -369,7 +369,7 @@ class JobQueue:
                 or not re.fullmatch(r'[0-9a-f]{64}', request_sha256)):
             raise ValueError('invalid submission receipt binding')
         key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
-        with self.connect(read_only=True) as c:
+        with self.connect(read_only=True, busy_timeout_ms=busy_timeout_ms) as c:
             row = c.execute(
                 'SELECT k.request_sha256,k.job_id,j.agent AS job_agent,j.status '
                 'FROM compute_submission_keys k LEFT JOIN compute_jobs j ON j.id=k.job_id '
@@ -879,9 +879,11 @@ class JobQueue:
 
 class WorkerPool:
     def __init__(self, queue: JobQueue, providers: list[Provider], execute: Callable[[dict,Provider],dict],
-                 on_complete: Callable[[str], None] | None = None):
+                 on_complete: Callable[[str], None] | None = None,
+                 on_reap: Callable[[], None] | None = None):
         self.queue,self.providers,self.execute=queue,providers,execute
         self.on_complete=on_complete
+        self.on_reap=on_reap
         try:
             self.pace=min(60.0,max(0.0,float(os.getenv("ORQEVIA_QUEUE_PACE_SECONDS","0"))))
         except (TypeError,ValueError):
@@ -914,6 +916,11 @@ class WorkerPool:
                 self.queue.recover_expired()
             except Exception:
                 record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
+            if self.on_reap is not None:
+                try:
+                    self.on_reap()
+                except Exception:
+                    record_counter('orqevia.objective.reconciliation_failures', 1, {'component': 'compute-queue'})
             self.stop_event.wait(15)
 
     def stop(self) -> None:
