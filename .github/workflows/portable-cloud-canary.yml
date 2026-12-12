@@ -1,0 +1,40 @@
+name: ORQEVIA isolated cloud canary
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/portable-cloud-canary.yml'
+      - 'Dockerfile'
+      - 'docker-compose.cloud-canary.yml'
+      - 'app/**'
+      - 'requirements*.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  canary:
+    if: github.repository == 'AndrewLamSingapore/orqevia' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build and qualify the isolated production entrypoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ORQEVIA_SPINE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          export ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)"
+          project="oq-canary-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          compose() { docker compose -p "$project" -f docker-compose.cloud-canary.yml "$@"; }
+          trap 'compose down --volumes' EXIT
+          compose config --quiet
+          compose up --build --wait --wait-timeout 120
+          id="$(compose ps -q backend)"
+          docker inspect "$id" | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; assert d["Config"]["User"]=="10001:10001" and h["NetworkMode"]=="none" and not h["Privileged"] and "ALL" in h["CapDrop"] and not h["PortBindings"]; print("Isolated image:",d["Image"])'
+          compose exec -T backend python -c 'import os,urllib.request; assert os.getuid()==10001; assert urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=5).status==200'
+          compose exec -T backend python -c 'import sqlite3; from contextlib import closing; from pathlib import Path; p=Path("/data/canary-fixture.sqlite"); assert not p.exists(); db=sqlite3.connect(p); db.execute("CREATE TABLE fixture (value TEXT NOT NULL)"); db.execute("INSERT INTO fixture VALUES (?)",("synthetic",)); db.commit(); db.close()'
+          compose restart backend
+          compose up --wait --wait-timeout 120
+          compose exec -T backend python -c 'import sqlite3; db=sqlite3.connect("/data/canary-fixture.sqlite"); assert db.execute("SELECT value FROM fixture").fetchone()==("synthetic",); restore=sqlite3.connect("/data/canary-restored.sqlite"); db.backup(restore); assert restore.execute("PRAGMA integrity_check").fetchone()==("ok",); assert restore.execute("SELECT value FROM fixture").fetchone()==("synthetic",); restore.close(); db.close()'
+          echo "Non-root, network-disabled startup, restart and synthetic SQLite backup: PASS (not production recovery)"
