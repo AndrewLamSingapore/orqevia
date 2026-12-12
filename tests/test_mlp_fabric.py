@@ -1,6 +1,7 @@
 """Small numerical proof of the governed local MLP candidate path."""
 import copy
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 from app.mlp_fabric import (
     MLPConfig, MLPCapabilityFabric, approve_candidate, load_artifact,
     save_artifact, train_candidate, validate_artifact,
+    _forward, _sigmoid, _transform,
 )
 
 
@@ -124,6 +126,39 @@ class MLPCapabilityTests(unittest.TestCase):
                 fabric.infer(model_id, invalid, trace_id="invalid")
         self.assertEqual(fabric.health(model_id)["input_validation_failures"], 4)
         self.assertEqual(fabric.health(model_id)["last_failure"]["kind"], "ValueError")
+
+    def test_nonfinite_intermediates_rejected_before_saturating_activations(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ArithmeticError):
+                _sigmoid(value)
+        self.assertEqual(_sigmoid(0.0), 0.5)
+        with self.assertRaises(ArithmeticError):
+            _transform([1e308], {"mean": [-1e308], "scale": [1.0]})
+        self.assertEqual(_transform([3.0], {"mean": [1.0], "scale": [2.0]}), [1.0])
+        for activation in ("tanh", "relu"):
+            for weights, inputs in (([1e308], [1e308]), ([1e308, -1e308], [1e308, 1e308])):
+                layers = [{"weights": [weights], "biases": [0.0]},
+                          {"weights": [[1.0]], "biases": [0.0]}]
+                for task in ("classification", "regression"):
+                    with self.assertRaises(ArithmeticError):
+                        _forward(inputs, layers, task, activation)
+        with self.assertRaises(ArithmeticError):
+            _forward([1e308], [{"weights": [[1e308]], "biases": [0.0]}], "classification", "tanh")
+
+    def test_registered_inference_rejects_normalization_overflow_without_success_receipt(self):
+        candidate = train_candidate(MLPConfig("classification", ("x", "y"), hidden_layers=(8,),
+                                              seed=8, epochs=250), self.classification_rows,
+                                    self.classification_labels, dataset_reference="fixture:finite-overflow")
+        fabric = self.fabric()
+        model_id = fabric.register(self.approve(candidate))
+        with self.assertRaises(ArithmeticError):
+            fabric.infer(model_id, [{"x": sys.float_info.max, "y": 0.4}], trace_id="overflow")
+        health = fabric.health(model_id)
+        self.assertEqual(health["inferences"], 0)
+        self.assertEqual(health["failures"], 1)
+        self.assertIsNone(health["last_verified"])
+        self.assertEqual(health["last_failure"]["kind"], "ArithmeticError")
+        self.assertGreater(fabric.infer(model_id, [{"x": 0.4, "y": 0.4}], trace_id="valid")["output"][0], 0.5)
 
     def test_artifact_identity_and_untrusted_format_rejection(self):
         candidate = train_candidate(MLPConfig("regression", ("x",), epochs=5),
