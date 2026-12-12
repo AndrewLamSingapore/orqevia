@@ -29,3 +29,7 @@ The same candidate now includes an opt-in `AdaptiveInferenceRouter.solve_constra
 ## GENESIS canonical source integration · 11 December 2026
 
 [PR #653](https://github.com/AndrewLamSingapore/orqevia/pull/653) merged at `10789bf2be39aaa3de73cc6fa176b09ae38087bb`. Nine PR checks passed; [canonical post-merge CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48723283169) reported 6,732 passed, 2 skipped, 1 warning and 221 subtests passed. Product source integrity and mirror sync succeeded. This closes source integration only. Actual ABEX/DELL runtime identity, independent semantic evaluation, Academy/Library admission, independent product delivery, commercial operation and L7 acceptance remain unverified. Follow the existing [host audit](docs/audits/2026-12-07/HOST-CLI-MCP-AUDIT.md) and [semantic qualification protocol](docs/GENESIS-SEMANTIC-QUALIFICATION-20261211.md). No deployment or execution-authority change is implied.
+
+## CLI and MCP qualification candidate · 10 December 2026
+
+See [the staged qualification contract](docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md). This branch contains bounded source changes and synthetic regression cases; current physical-host inventory, external MCP interoperability, deployment and agent qualification remain unverified. No owner Verified status is changed.
