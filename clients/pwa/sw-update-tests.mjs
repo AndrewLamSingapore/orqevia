@@ -151,3 +151,21 @@ test('a changed file selection defers an update without persisting filenames',as
   const event=new Event('change');Object.defineProperty(event,'target',{value:field});r.document.dispatchEvent(event);
   r.changeController(nextRelease);await flush();assert.equal(r.reloads,0);assert.equal(r.values.size,0);
 });
+
+
+test('offline shell includes the actual language module and supports cached fallback',async()=>{
+  const w=worker();await w.lifecycle('install');
+  assert.ok(w.assets.includes('/pwa/i18n.mjs'));
+  let returned;w.listeners.get('fetch')({request:{method:'GET',url:'https://candidate.invalid/pwa/i18n.mjs'},respondWith(p){returned=p;}});
+  assert.equal((await returned).cached,'/pwa/i18n.mjs');
+});
+
+test('connection, dictation and resume dialogs identify their visible headings',()=>{
+  const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+  for(const id of ['account-dialog','voice-dialog','resume-dialog']){
+    assert.ok(html.includes('id="'+id+'" aria-labelledby="'+id+'-title"'),id);
+    assert.ok(html.includes('<h2 id="'+id+'-title">'),id);
+  }
+  assert.ok(html.includes('aria-describedby="voice-dialog-description"'));
+  assert.ok(html.includes('<p id="voice-dialog-description">'));
+});
