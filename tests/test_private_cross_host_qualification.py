@@ -54,3 +54,9 @@ def test_expired_frame_deadline(harness):
     with left, right:
         with pytest.raises(TimeoutError):
             harness.read_frame(right, time.monotonic() - 1)
+
+
+@pytest.mark.parametrize("address", [167838211, True, None, ["10.1.2.3"]])
+def test_reject_non_string_endpoint(harness, address):
+    with pytest.raises(ValueError, match="address string"):
+        harness.private_ip(address)
