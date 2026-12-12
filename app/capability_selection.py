@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import unicodedata
 
 from .agent_registry import RegistryError, load_agent_registry
 
@@ -24,7 +25,9 @@ def select_capability(objective: str) -> str:
     fallback = routes.get("default")
     if fallback not in available:
         raise RegistryError("default reasoning capability is unavailable")
-    text = " ".join(re.findall(r"[a-z0-9]+", objective.lower()))
+    normalized = unicodedata.normalize("NFKC", objective).casefold()
+    text = " ".join(re.findall(r"[a-z0-9]+", normalized))
+    han_segments = re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]+", normalized)
     best, best_score = fallback, 0
     seen = set()
     for route in routes["routes"]:
@@ -34,9 +37,16 @@ def select_capability(objective: str) -> str:
         seen.add(capability)
         if any(not isinstance(term, str) or not re.fullmatch(r"[a-z0-9]+(?: [a-z0-9]+)*", term) for term in terms):
             raise RegistryError("invalid task capability term")
+        zh_terms = route.get("zh_terms", [])
+        if not isinstance(zh_terms, list) or any(
+            not isinstance(term, str) or not re.fullmatch(r"[\u3400-\u4dbf\u4e00-\u9fff]+", term)
+            for term in zh_terms
+        ):
+            raise RegistryError("invalid Chinese task capability term")
         if capability not in available:
             continue
         score = sum(bool(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text)) for term in set(terms))
+        score += sum(any(term in segment for segment in han_segments) for term in set(zh_terms))
         if score > best_score:
             best, best_score = capability, score
     return best

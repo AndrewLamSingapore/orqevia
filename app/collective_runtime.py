@@ -256,7 +256,7 @@ def start_investigation(principal: CollectivePrincipal, agent_id: str, target_id
         raise CollectiveError("the fixed independent source checker currently supports canonical agent records")
     from .collective_repair import inspect_pending_index
 
-    pending = inspect_pending_index()
+    pending = inspect_pending_index(store, _configured_principal("OWNER", "authorized-notebook-index-reconciler"))
     pending_target = pending.get("oldest") if pending.get("supported_target") else None
     field = ("canonical_id", "source_sha256", "capability_requirements")[int(agent_id[1:]) % 3]
     policy = store.lookup_policy(principal, "policy:authorized-board-participation")
@@ -417,7 +417,7 @@ def _publish_investigation(store: CollectiveStore, agent: CollectivePrincipal, j
     if output.get("gap_detected") is True and definition.get("pending_index_target"):
         from .collective_repair import inspect_pending_index
 
-        fresh = inspect_pending_index()
+        fresh = inspect_pending_index(store, _configured_principal("OWNER", "authorized-notebook-index-reconciler"))
         oldest = fresh.get("oldest")
         if (
             fresh.get("supported_target")
@@ -799,11 +799,15 @@ def _bounded_notebook_repair(store: CollectiveStore) -> dict:
     global _LAST_AUTO_REPAIR
     from .collective_repair import inspect_pending_index
 
-    observation = inspect_pending_index()
+    p = _configured_principal("OWNER", "authorized-notebook-index-reconciler")
+    observation = inspect_pending_index(store, p)
     oldest = observation.get("oldest")
     if not oldest or not observation.get("supported_target"):
-        return {"state": "NO_SUPPORTED_PENDING_PRIVATE_RECORD", "pending": observation.get("pending")}
-    p = _configured_principal("OWNER", "authorized-notebook-index-reconciler")
+        return {
+            "state": "NO_SUPPORTED_PENDING_PRIVATE_RECORD",
+            "pending": observation.get("pending"),
+            "review_required_pending": observation.get("review_required_pending"),
+        }
     memory_id = oldest["memory_id"]
     environment = os.getenv("ORQEVIA_NODE_ID", "LOCAL")
     ev = _command(

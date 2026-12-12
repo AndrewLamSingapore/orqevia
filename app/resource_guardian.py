@@ -229,8 +229,10 @@ class Profile:
             credit = min(
                 observation.resident_credit_bytes, self.data.get("model_memory_bytes", {}).get(workload.model, 0)
             )
-        required = max(0, workload.peak_memory_bytes - credit) + max(0, reserved_bytes)
-        host_required = required
+        workload_required = max(0, workload.peak_memory_bytes - credit)
+        reserved = max(0, reserved_bytes)
+        required = workload_required + reserved
+        host_required = workload_required
         # Windows already charges resident WSL physical pages. Linux model
         # allocations can reuse them; their growth cannot exceed the verified
         # VM ceiling plus an explicit host overhead reserve. Keep the entire
@@ -240,7 +242,7 @@ class Profile:
         overhead = self.data.get("runtime_host_overhead_reserve_bytes", 0)
         if workload.inference and workload.model is not None and ceiling is not None:
             if type(resident) is int and 0 <= resident <= ceiling + overhead:
-                host_required = min(required, max(0, ceiling + overhead - resident))
+                host_required = min(workload_required, max(0, ceiling + overhead - resident))
                 # MemAvailable includes reusable guest cache/free pages. Any
                 # resident host pages above the guest's nonavailable memory
                 # and overhead reserve are already charged reusable capacity.
@@ -249,7 +251,10 @@ class Profile:
                 if type(available) is int and 0 <= available <= capacity["runtime_memory_bytes"]:
                     used = capacity["runtime_memory_bytes"] - available
                     reusable = max(0, resident - used - overhead)
-                    host_required = min(host_required, max(0, required - reusable))
+                    host_required = min(host_required, max(0, workload_required - reusable))
+        # Guest reuse applies only to this qualified model, not other active
+        # reservations whose physical placement has not been established.
+        host_required += reserved
         if observation.host_available_bytes - host_required < host_reserve:
             return decision(False, "WAITING_FOR_HOST_MEMORY", True)
         if observation.commit_available_bytes is not None and host_required > observation.commit_available_bytes:
@@ -527,6 +532,42 @@ def capture_resident_credit(profile):
         return None, 0  # Unknown residency retains the conservative full budget.
 
 
+def active_queue_reservations(db, model_budgets):
+    """Return admission-bound footprints for active attempts, with legacy fallback."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_jobs'").fetchone():
+        return []
+    maximum = max(model_budgets.values(), default=0)
+    reservations = []
+    for row in db.execute(
+        """SELECT j.id,j.attempts,j.ram_mb,j.model,j.cloud_inflight,
+                  r.model,r.provider_kind,r.memory_bytes,r.profile_sha256
+           FROM compute_jobs j LEFT JOIN compute_resource_job_reservations r
+             ON r.job_id=j.id AND r.attempt=j.attempts
+           WHERE j.status='running' OR j.local_inflight=1 OR j.cloud_inflight=1"""
+    ):
+        requested = int(row[2]) * 1048576
+        if row[7] is not None:
+            # Retain the original admitted budget across profile changes.
+            # A larger current qualification may increase, never shrink, it.
+            memory = max(int(row[7]), int(model_budgets.get(row[5], 0))) if row[6] == "local" else int(row[7])
+            source = "ADMISSION_BOUND"
+            model = row[5]
+        else:
+            budget = 0 if row[4] else model_budgets.get(row[3], maximum)
+            memory = max(requested, int(budget), 1048576 if row[4] else 0)
+            source = "LEGACY_CONSERVATIVE"
+            model = row[3]
+        reservations.append({
+            "job_id": row[0], "attempt": row[1], "model": model,
+            "memory_bytes": memory, "admission_profile_sha256": row[8], "source": source,
+        })
+    return reservations
+
+
+def active_queue_memory_bytes(db, model_budgets):
+    return sum(row["memory_bytes"] for row in active_queue_reservations(db, model_budgets))
+
+
 class ResourceGuardian:
     def __init__(self, profile, *, sampler=capture, clock=time.time):
         self.profile, self.sampler, self.clock = profile, sampler, clock
@@ -550,6 +591,12 @@ class ResourceGuardian:
             CREATE TABLE IF NOT EXISTS compute_resource_decisions(
                 job_id TEXT PRIMARY KEY, reason TEXT NOT NULL, selected_mode TEXT NOT NULL,
                 effective_mode TEXT NOT NULL, admitted INTEGER NOT NULL, observed_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS compute_resource_job_reservations(
+                job_id TEXT NOT NULL, attempt INTEGER NOT NULL CHECK(attempt>0),
+                model TEXT NOT NULL, provider_kind TEXT NOT NULL,
+                memory_bytes INTEGER NOT NULL CHECK(memory_bytes>0),
+                profile_sha256 TEXT NOT NULL, admitted_at REAL NOT NULL,
+                PRIMARY KEY(job_id,attempt));
             CREATE TABLE IF NOT EXISTS compute_resource_outcomes(
                 job_attempt TEXT PRIMARY KEY, task_class TEXT NOT NULL, model TEXT,
                 duration_seconds REAL NOT NULL, actual_cost_usd REAL, recorded_at REAL NOT NULL);
@@ -590,6 +637,7 @@ class ResourceGuardian:
             "changes_owner_pause": False,
             "unregistered_process_control": False,
             "active_tool_permits": permits,
+            "active_queue_reservations": active_queue_reservations(db, self.profile.data.get("model_memory_bytes", {})),
         }
 
     def observe(self):
@@ -628,6 +676,7 @@ class ResourceGuardian:
         reserved = db.execute(
             "SELECT coalesce(sum(memory_bytes),0) FROM compute_resource_permits WHERE state IN ('RESERVED','RUNNING')"
         ).fetchone()[0]
+        reserved += active_queue_memory_bytes(db, self.profile.data.get("model_memory_bytes", {}))
         decision = self.profile.decide(
             observation,
             workload,
@@ -659,6 +708,13 @@ class ResourceGuardian:
                 (job["id"], *values, self.clock()),
             )
         db.execute("UPDATE compute_resource_policy SET recovering=? WHERE id=1", (int(decision.recovering),))
+        if decision.admitted:
+            # The caller claims the job in this same BEGIN IMMEDIATE transaction.
+            db.execute(
+                "INSERT INTO compute_resource_job_reservations VALUES(?,?,?,?,?,?,?)",
+                (job["id"], int(job["attempts"]) + 1, provider.model, provider.kind,
+                 workload.peak_memory_bytes, self.profile.digest, self.clock()),
+            )
         return decision
 
     def record_outcome(self, db, job, actual_cost):
