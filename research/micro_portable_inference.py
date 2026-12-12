@@ -14,7 +14,57 @@ import time
 from pathlib import Path
 
 
+def package_digest(package):
+    body = {key: value for key, value in package.items() if key != "package_sha256"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def finite_number(value):
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def validate_package(package):
+    # This digest binds the complete local research package, not signer identity.
+    if not isinstance(package, dict) or package.get("codec") not in ("fp32", "int8"):
+        raise ValueError("invalid portable package")
+    required = {"vocab", "labels", "threshold", "codec", "weights", "sha256", "package_sha256"}
+    if package["codec"] == "int8":
+        required.add("scale")
+    if set(package) != required:
+        raise ValueError("unexpected portable package fields")
+    vocab, labels = package["vocab"], package["labels"]
+    if (not isinstance(vocab, dict) or len(vocab) != 24 or "@candidate" not in vocab
+            or any(not isinstance(k, str) or not re.fullmatch(r"(?:@candidate|[a-z]{1,32})", k)
+                   or type(v) is not int for k, v in vocab.items())
+            or set(vocab.values()) != set(range(24))):
+        raise ValueError("invalid portable vocabulary")
+    if (not isinstance(labels, (list, tuple)) or len(labels) != 16
+            or any(not isinstance(label, str) or not re.fullmatch(r"[a-z]{1,32}", label) for label in labels)
+            or len(set(labels)) != 16 or set(labels).intersection(vocab)):
+        raise ValueError("invalid portable labels")
+    cutoff = package["threshold"]
+    if not finite_number(cutoff) or not 0 < cutoff <= 1:
+        raise ValueError("invalid portable threshold")
+    if package["codec"] == "int8" and (not finite_number(package["scale"]) or not 0 < package["scale"] <= 1e6):
+        raise ValueError("invalid portable scale")
+    size = 476 if package["codec"] == "fp32" else 119
+    if (not isinstance(package["weights"], str) or len(package["weights"]) != size * 2
+            or not re.fullmatch(r"[0-9a-f]+", package["weights"])):
+        raise ValueError("invalid portable weight encoding")
+    for name in ("sha256", "package_sha256"):
+        if not isinstance(package[name], str) or not re.fullmatch(r"[0-9a-f]{64}", package[name]):
+            raise ValueError("invalid portable digest")
+    if package_digest(package) != package["package_sha256"]:
+        raise ValueError("portable package metadata digest mismatch")
+
+
 def decode(package):
+    validate_package(package)
     values = bytes.fromhex(package["weights"])
     if hashlib.sha256(values).hexdigest() != package["sha256"]:
         raise ValueError("weight digest mismatch")
@@ -41,6 +91,8 @@ def decode(package):
     cutoff = package["threshold"]
 
     def predict(text):
+        if not isinstance(text, str) or len(text) > 256:
+            return 2
         words = ["@candidate" if word in labels else word for word in re.findall(r"[a-z]+", text.lower())]
         ids = [vocab.get(word, size - 1) for word in words]
         hidden = [math.tanh(bias[i] + sum(first[i * size + j] for j in ids)) for i in range(4)]
@@ -132,6 +184,7 @@ def main():
                 package = dict(common, codec=codec, weights=raw.hex(), sha256=hashlib.sha256(raw).hexdigest())
                 if codec == "int8":
                     package["scale"] = scale
+                package["package_sha256"] = package_digest(package)
                 packages.append(package)
 
             def reference(text):
