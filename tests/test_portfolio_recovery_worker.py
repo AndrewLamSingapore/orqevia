@@ -195,16 +195,19 @@ def test_local_volume_ownership_and_takeover(tmp_path):
         assert first.stop()
 
 
-def test_configured_service_runs_actual_local_recovery(tmp_path, monkeypatch):
+@pytest.mark.parametrize("memory_name", ["orqevia-memory.db", "custom-recovery-memory.db"])
+def test_configured_service_runs_actual_local_recovery(tmp_path, monkeypatch, memory_name):
     import time
 
     from app.event_fabric import EventFabric
     from app.portfolio_recovery_service import start_configured_recovery
 
     monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "orqevia-memory.db"))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / memory_name))
     monkeypatch.setenv("ORQEVIA_PORTFOLIO_RECOVERY_ENABLED", "1")
-    fabric = EventFabric(str(tmp_path / "portfolio-events.db"))
+    from app.memory import MemoryStore
+
+    fabric = EventFabric(str(tmp_path / "portfolio-events.db"), memory=MemoryStore())
     event = {
         "schema_version": "1.0.0",
         "event_id": "configured-recovery-fixture",
@@ -463,3 +466,53 @@ def test_concurrent_ingress_and_recovery_preserve_one_effect_per_event(tmp_path,
         assert db.execute("select count(*) from semantic_graph_nodes").fetchone()[0] == 1
         assert db.execute("select count(*) from cognitive_review_queue").fetchone()[0] == 1
         assert db.execute("select count(*) from event_evaluations").fetchone()[0] == 1
+
+
+def test_real_failed_event_does_not_starve_later_eligible_event(tmp_path, monkeypatch):
+    from contextlib import closing
+
+    from app.event_fabric import EventFabric
+
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    base = {
+        "schema_version": "1.0.0",
+        "event_type": "velyqua.observation.recorded",
+        "source": "velyqua",
+        "occurred_at": "2026-12-06T00:00:00Z",
+        "correlation_id": "recovery-fairness-synthetic",
+        "subject_id": None,
+        "evidence_level": "E1",
+        "provenance": ["synthetic-fixture:no-physical-observation"],
+        "payload": {"synthetic": True, "observation_available": False},
+    }
+    original = fabric._memory
+
+    def unavailable(_event):
+        raise RuntimeError("synthetic interruption")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(fabric, "_memory", unavailable)
+        for event_id in ("a-failed-fixture", "z-healthy-fixture"):
+            assert fabric.ingest(dict(base, event_id=event_id))["projected"] is False
+
+    def selective_failure(event):
+        if event["event_id"] == "a-failed-fixture":
+            raise RuntimeError("persistent synthetic failure")
+        return original(event)
+
+    monkeypatch.setattr(fabric, "_memory", selective_failure)
+    PortfolioRecoveryWorker(fabric, batch_size=1, interval_seconds=5).run(StopAfter(4))
+    with closing(fabric.connect()) as db:
+        assert db.execute(
+            "select count(*) from event_projections where event_id=? and status='projected'",
+            ("z-healthy-fixture",),
+        ).fetchone()[0] == 4
+        assert db.execute(
+            "select count(*) from event_projections where event_id=? and status='failed'",
+            ("a-failed-fixture",),
+        ).fetchone()[0] == 1
+    assert len(fabric.memory.recent_episodes()) == 1
+    monkeypatch.setattr(fabric, "_memory", original)
+    PortfolioRecoveryWorker(fabric, batch_size=1, interval_seconds=5).run(StopAfter(2))
+    assert fabric.recover_pending()["attempted"] == 0
+    assert len(fabric.memory.recent_episodes()) == 2
