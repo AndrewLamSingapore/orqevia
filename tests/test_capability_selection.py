@@ -79,3 +79,53 @@ def test_missing_default_fails_without_inventing_identity(tmp_path, monkeypatch)
     )
     with pytest.raises(RegistryError, match="unavailable"):
         selection.select_capability("test")
+
+
+def test_every_active_responsibility_has_an_explicit_route():
+    routes = json.loads(selection.ROUTES_PATH.read_text(encoding="utf-8"))["routes"]
+    active = {
+        capability
+        for agent in selection.load_agent_registry()["agents"]
+        if agent["lifecycle_status"] == "active"
+        for capability in agent["capability_requirements"]
+    }
+    assert {route["capability"] for route in routes} == active
+    for route in routes:
+        for term in route["zh_terms"]:
+            assert selection.select_capability(term) == route["capability"]
+
+
+@pytest.mark.parametrize(
+    "objective, expected",
+    [
+        ("请进行系统架构审查", "responsibility.a16"),
+        ("请做数据质量检查", "responsibility.a14"),
+        ("请编写代码", "responsibility.a17"),
+        ("进行独立评审", "responsibility.a26"),
+        ("Ｗｅ need a ＦＯＲＥＣＡＳＴ", "responsibility.a13"),
+        ("研究方向", "responsibility.a06"),
+        ("Discuss strategic framing", "responsibility.a01"),
+        ("Define research direction", "responsibility.a06"),
+        ("Review data pipeline coordination", "responsibility.a10"),
+        ("Coordinate technical execution", "responsibility.a15"),
+        ("Assess economic feasibility", "responsibility.a20"),
+        ("Define quality governance assurance plan", "responsibility.a25"),
+        ("你好", "responsibility.a02"),
+    ],
+)
+def test_bilingual_routing_and_new_explicit_routes(objective, expected):
+    assert selection.select_capability(objective) == expected
+
+
+def test_invalid_chinese_route_fails_closed(tmp_path, monkeypatch):
+    configure(
+        tmp_path,
+        monkeypatch,
+        {
+            "schema": "orqevia.task-capability-routes.v1",
+            "default": "responsibility.a02",
+            "routes": [{"capability": "responsibility.a16", "terms": ["architecture"], "zh_terms": [""]}],
+        },
+    )
+    with pytest.raises(RegistryError, match="invalid Chinese"):
+        selection.select_capability("architecture")
