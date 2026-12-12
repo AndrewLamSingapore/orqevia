@@ -12,6 +12,7 @@ from typing import Any
 from .compute_ledger import ComputeLedger
 from .settings import SETTINGS, PrimeSettings
 from .compute_profile import require_compute_capacity, generation_options
+from .resource_guardian import local_inference_permit
 
 
 @dataclass(frozen=True)
@@ -118,18 +119,21 @@ class ModelGateway:
                                  output_tokens=self.settings.max_output_tokens)
         started = time.monotonic()
         try:
-            data = self._post(
-                f"{self.ollama_url}/api/generate",
-                {
-                    "model": model, "prompt": prompt, "stream": False,
-                    "keep_alive": self.settings.keep_alive,
-                    "options": {**generation_options(), "num_ctx": self.settings.context_tokens, "num_predict": self.settings.max_output_tokens},
-                }, {}, timeout,
-            )
-            latency = int((time.monotonic() - started) * 1000)
-            text = str(data.get("response") or "").strip()
-            if not text or data.get('done') is not True:
-                raise RuntimeError("local model returned an empty response")
+            with local_inference_permit(model, self.ollama_url, context_tokens=self.settings.context_tokens,
+                                        output_tokens=self.settings.max_output_tokens, timeout_seconds=timeout) as complete:
+                data = self._post(
+                    f"{self.ollama_url}/api/generate",
+                    {
+                        "model": model, "prompt": prompt, "stream": False,
+                        "keep_alive": self.settings.keep_alive,
+                        "options": {**generation_options(), "num_ctx": self.settings.context_tokens, "num_predict": self.settings.max_output_tokens},
+                    }, {}, timeout,
+                )
+                latency = int((time.monotonic() - started) * 1000)
+                text = str(data.get("response") or "").strip()
+                if not text or data.get('done') is not True:
+                    raise RuntimeError("local model returned an empty response")
+                complete()
             usage = {
                 key: data.get(key) for key in (
                     "prompt_eval_count", "eval_count", "total_duration", "load_duration",
