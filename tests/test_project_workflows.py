@@ -798,3 +798,69 @@ def test_task_sync_fences_stale_observation_and_settles_integrity_failures(tmp_p
         assert result["attempt"] == snapshot["attempt"]
         assert result["queue_job_id"] == job_id
         assert result["error"] == ("QUEUE_JOB_MISSING" if outcome == "missing" else "budget_blocked")
+
+
+@pytest.mark.parametrize("inflight", ["local_inflight", "cloud_inflight"])
+def test_failed_job_waits_for_executor_settlement_before_replacement(tmp_path, monkeypatch, inflight):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(project_key="ORQ-SETTLE",
+        title="Executor settlement before retry", idempotency_key="test-settlement-01", inputs=INPUTS)
+    run_id = store.create(request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+    queue = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: queue)
+    monkeypatch.setattr(service, "_prompt_for_task", lambda *_: "fixture")
+    task = store.tasks(run_id)[0]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET max_attempts=3 WHERE run_id=? AND task_id=?",
+                   (run_id, task["task_id"]))
+    service._submit(run_id, task, task["attempt"])
+    snapshot = store.tasks(run_id)[0]
+    job = queue.jobs[snapshot["queue_job_id"]]
+    job.update(status="failed", error="fixture failure")
+    job[inflight] = 1
+    held = service._sync_task(run_id, snapshot)
+    assert held["status"] == "submitted"
+    assert held["queue_job_id"] == job["id"]
+    assert held["attempt"] == snapshot["attempt"]
+    assert held["error"] == "EXECUTOR_SETTLEMENT_REQUIRED"
+    events = store.events(run_id)
+    assert service._sync_task(run_id, snapshot) == held
+    assert store.events(run_id) == events
+    job[inflight] = 0
+    retry = service._sync_task(run_id, held)
+    assert retry["status"] == "retry_wait"
+    assert retry["attempt"] == snapshot["attempt"] + 1
+    assert len(queue.jobs) == 1
+
+
+@pytest.mark.parametrize("intervening", ["none", "new_attempt", "cancelled"])
+def test_retry_release_is_atomic_and_fenced(tmp_path, monkeypatch, intervening):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(project_key="ORQ-RETRY",
+        title="Atomic retry release", idempotency_key="test-retry-fence-01", inputs=INPUTS)
+    run_id = store.create(request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+    task = store.tasks(run_id)[0]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET status='retry_wait',attempt=2,retry_at='2000-01-01T00:00:00+00:00' WHERE run_id=? AND task_id=?",
+                   (run_id, task["task_id"]))
+    snapshot = store.tasks(run_id)[0]
+    if intervening == "new_attempt":
+        with store.transaction() as db:
+            db.execute("UPDATE project_tasks SET attempt=3,status='submitted',queue_job_id='new-job' WHERE run_id=? AND task_id=?",
+                       (run_id, task["task_id"]))
+    elif intervening == "cancelled":
+        service.cancel(run_id)
+    if intervening == "none":
+        assert service._release_retry(run_id, snapshot)
+        assert store.tasks(run_id)[0]["status"] == "pending"
+    before = store.tasks(run_id)[0]
+    events = store.events(run_id)
+    assert not service._release_retry(run_id, snapshot)
+    assert store.tasks(run_id)[0] == before
+    assert store.events(run_id) == events

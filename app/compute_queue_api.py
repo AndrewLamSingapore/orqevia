@@ -314,8 +314,8 @@ def _direct_reap_loop() -> None:
         queue.wake.clear()
         try:
             queue.recover_expired()
-            for row in queue.list(status="queued", limit=500):
-                dispatch(row["id"])
+            for job_id in queue.dispatchable_ids():
+                dispatch(job_id)
         except Exception:
             record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
         queue.wake.wait(15)

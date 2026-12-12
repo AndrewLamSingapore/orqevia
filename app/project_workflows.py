@@ -945,6 +945,23 @@ class ProjectWorkflowService:
                             details={"error": type(exc).__name__},
                         )
         elif status in {"failed", "cancelled", "budget_blocked"}:
+            # Logical failure can precede executor settlement. Do not release
+            # the task receipt or create a replacement attempt while occupied.
+            if job.get("local_inflight") or job.get("cloud_inflight"):
+                with self.store.transaction() as db:
+                    stale = current_if_stale(db)
+                    if stale is not None:
+                        return stale
+                    changed = db.execute(
+                        """UPDATE project_tasks SET error='EXECUTOR_SETTLEMENT_REQUIRED',updated_at=?
+                        WHERE run_id=? AND task_id=? AND COALESCE(error,'')!='EXECUTOR_SETTLEMENT_REQUIRED'""",
+                        (utcnow(), run_id, task["task_id"]),
+                    ).rowcount
+                    if changed:
+                        self.store.event(db, run_id, "executor_settlement_required",
+                                         task_id=task["task_id"], agent_id=task["agent_id"],
+                                         details={"job_id": job["id"], "queue_status": status})
+                return next(item for item in self.store.tasks(run_id) if item["task_id"] == task["task_id"])
             if status == "failed" and task["attempt"] < task["max_attempts"]:
                 backoff = min(60, 5 * (2 ** (task["attempt"] - 1)))
                 retry_at = (datetime.now(timezone.utc) + timedelta(seconds=backoff)).isoformat()
@@ -1012,6 +1029,23 @@ class ProjectWorkflowService:
                 )
         return next(item for item in self.store.tasks(run_id) if item["task_id"] == task["task_id"])
 
+    def _release_retry(self, run_id: str, task: dict[str, Any]) -> bool:
+        """Claim a due retry once, without reverting a newer task or cancellation."""
+        now = utcnow()
+        with self.store.transaction() as db:
+            changed = db.execute(
+                """UPDATE project_tasks SET status='pending',queue_job_id=NULL,retry_at=NULL,updated_at=?
+                WHERE run_id=? AND task_id=? AND status='retry_wait' AND attempt=?
+                AND retry_at IS NOT NULL AND retry_at<=?
+                AND EXISTS (SELECT 1 FROM project_runs WHERE project_runs.run_id=project_tasks.run_id
+                AND state IN ('QUEUED','RUNNING','RETRYING') AND cancel_requested=0)""",
+                (now, run_id, task["task_id"], task["attempt"], now),
+            ).rowcount
+            if changed:
+                self.store.event(db, run_id, "task_retry_ready", task_id=task["task_id"],
+                                 agent_id=task["agent_id"], details={"attempt": task["attempt"]})
+        return bool(changed)
+
     def _advance(self, run_id: str) -> None:
         run = self.store.run(run_id)
         if run["state"] in {"COMPLETED", "FAILED", "CANCELLED", "PARTIAL", "AWAITING_RESTART_VERIFICATION"}:
@@ -1041,22 +1075,11 @@ class ProjectWorkflowService:
                     return
                 if task["status"] in {"submitted", "running"}:
                     task = self._sync_task(run_id, task)
-                if task["status"] == "retry_wait" and task.get("retry_at", "") <= utcnow():
-                    with self.store.transaction() as db:
-                        db.execute(
-                            "UPDATE project_tasks SET status='pending',queue_job_id=NULL,retry_at=NULL,updated_at=? WHERE run_id=? AND task_id=?",
-                            (utcnow(), run_id, task["task_id"]),
-                        )
-                        self.store.event(
-                            db,
-                            run_id,
-                            "task_retry_ready",
-                            task_id=task["task_id"],
-                            agent_id=task["agent_id"],
-                            details={"attempt": task["attempt"]},
-                        )
-                    task["status"] = "pending"
+                if task["status"] == "retry_wait":
+                    if not self._release_retry(run_id, task):
+                        continue
                 tasks = self.store.tasks(run_id)
+                task = next(item for item in tasks if item["task_id"] == task["task_id"])
                 if task["status"] == "pending":
                     phase = int(task["phase"])
                     predecessors = [item for item in tasks if int(item["phase"]) < phase]
