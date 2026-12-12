@@ -108,3 +108,26 @@ class ObjectiveTests(AgentDispatchTests):
         body['idempotency_key'] = 'ordinary-fixture'
         accepted = self.client.post('/api/compute-queue/jobs', headers=self.headers, json=body)
         assert accepted.status_code == 202, accepted.text
+
+
+    def test_persisted_intent_matches_committed_receipt_for_each_capability(self):
+        from app import compute_queue_api
+
+        response = self.client.post('/api/agents/objectives', headers=self.headers, json={
+            'objective': 'Classify yes or no.', 'task_class': 'classification',
+            'capabilities': ['responsibility.a02', 'responsibility.a03']})
+        assert response.status_code == 202, response.text
+        value = response.json()
+        db = objective_api.connect(read_only=True)
+        try:
+            rows = db.execute('SELECT capability,agent,submission_key,request_sha256 FROM objective_inference_intents '
+                              'WHERE task=? AND revision=0 ORDER BY capability', (value['id'],)).fetchall()
+        finally:
+            db.close()
+        assert len(rows) == 2
+        jobs = {step['capability']: step['dispatch']['job']['id'] for step in value['steps']}
+        for capability, agent, key, digest in rows:
+            receipt = compute_queue_api.queue.submission_receipt(
+                agent=agent, idempotency_key=key, request_sha256=digest)
+            assert receipt['job_id'] == jobs[capability]
+        assert len(compute_queue_api.queue.list()) == 2
