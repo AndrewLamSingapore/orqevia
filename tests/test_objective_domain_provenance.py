@@ -93,7 +93,7 @@ def test_zero_job_completion_labels_persisted_objective_not_queue_without_verifi
     assert saved_rows(domain) == before
 
 
-@pytest.mark.parametrize('step_state', ['blocked', 'failed', 'indeterminate'])
+@pytest.mark.parametrize('step_state', ['blocked', 'failed'])
 def test_zero_job_failure_source_and_original_terminal_observation_time(domain, step_state):
     task_id = persist(domain, [{'capability': 'responsibility.a19', 'state': step_state}])
     metadata = domain.get_read_only(task_id, 'fixture-owner')['execution_metadata']
@@ -222,3 +222,74 @@ def test_unauthenticated_read_rejects_before_objective_or_queue_access(domain, m
     with pytest.raises(HTTPException) as error:
         domain.get_read_only(str(uuid.uuid4()), None)
     assert error.value.status_code == 401
+
+
+@pytest.mark.parametrize('revision', [0, 1])
+@pytest.mark.parametrize('partial', [False, True])
+def test_interrupted_inference_projects_exact_receipts_without_replay(domain, monkeypatch, tmp_path, revision, partial):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    plan = ['responsibility.a02', 'responsibility.a03']
+    initial = [{'capability': 'responsibility.a19', 'dispatch': {'state': 'COMPLETED', 'model_backend': 'deterministic'}}]
+    task = (persist(domain, plan, state='dispatching') if revision == 0
+            else persist(domain, initial, turn={'state': 'dispatching', 'steps': []}))
+    db = domain.connect()
+    domain.store_inference_plan(db, task, revision, plan)
+    db.commit(); db.close()
+    path = tmp_path / 'recovery-queue.db'
+    q = JobQueue(path)
+    ids = []
+    for capability in plan[:1] if partial else plan:
+        key, _ = objective_inference_identity(task, revision, capability)
+        job = q.submit(agent='a02', prompt=capability, idempotency_key=key,
+            before_admission=lambda agent, submission_key, digest: domain.record_inference_intent(
+                task, revision, capability, agent, submission_key, digest))
+        ids.append(job['id'])
+    restarted = JobQueue(path)
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', restarted)
+    monkeypatch.setattr(restarted, 'submit', lambda **_: pytest.fail('Recovery must never submit'))
+    before = saved_rows(domain)
+    value = domain.get_read_only(task, 'fixture-owner')
+    assert value['revision'] == revision
+    assert value['state'] == ('reconciliation_required' if partial else 'WAITING FOR RESOURCE')
+    current = [step for step in value['steps'] if step['revision'] == revision]
+    assert [step['capability'] for step in current] == plan
+    assert [step['job']['id'] for step in current if 'job' in step] == ids
+    assert all(step['dispatch']['execution_model'] == 'RECOVERED_QUEUE_RECEIPT'
+               for step in current if 'job' in step)
+    assert value['execution_metadata']['completed_at'] is None
+    assert saved_rows(domain) == before
+    assert len(restarted.list()) == len(ids)
+
+
+def test_indeterminate_submitted_step_recovery_rejects_conflicting_intent(domain, monkeypatch, tmp_path):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    capability = 'responsibility.a02'
+    task = persist(domain, [capability], state='dispatching')
+    db = domain.connect()
+    domain.store_inference_plan(db, task, 0, [capability])
+    db.commit(); db.close()
+    q = JobQueue(tmp_path / 'recovery-conflict.db')
+    key, _ = objective_inference_identity(task, 0, capability)
+    job = q.submit(agent='a02', prompt='fixture', idempotency_key=key,
+        before_admission=lambda agent, submission_key, digest: domain.record_inference_intent(
+            task, 0, capability, agent, submission_key, digest))
+    db = domain.connect()
+    db.execute("UPDATE objectives SET state='submitted',steps_json=? WHERE id=?",
+               (json.dumps([{'capability': capability, 'state': 'indeterminate'}]), task))
+    db.commit(); db.close()
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    assert domain.get_read_only(task, 'fixture-owner')['steps'][0]['job']['id'] == job['id']
+    db = domain.connect()
+    db.execute('UPDATE objective_inference_intents SET request_sha256=? WHERE task=?', ('0' * 64, task))
+    db.commit(); db.close()
+    before = saved_rows(domain)
+    value = domain.get_read_only(task, 'fixture-owner')
+    assert value['state'] == 'reconciliation_required'
+    assert value['steps'][0]['receipt_recovery'] == 'UNAVAILABLE_OR_CONFLICTING'
+    assert 'job' not in value['steps'][0]
+    assert saved_rows(domain) == before
+    assert len(q.list()) == 1
