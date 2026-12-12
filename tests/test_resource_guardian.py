@@ -1125,3 +1125,59 @@ def test_document_cpu_embedding_acquires_permit_before_encoder_load(tmp_path, mo
     assert calls == [True]
     with queue.connect() as db:
         assert not g.status(db)["active_inference_permits"]
+
+
+@pytest.mark.parametrize("payload,expected", [
+    ({"embedding":[1,2]}, "COMPLETED"),
+    ({"embeddings":[[1,2]]}, "COMPLETED"),
+    ({"embeddings":[[1,2],[3,4]]}, "RUNNING"),
+    ({"embedding":[0,0]}, "RUNNING"),
+    ({"embedding":[True,2]}, "RUNNING"),
+])
+def test_shared_embedding_route_and_ambiguous_settlement(tmp_path, monkeypatch, payload, expected):
+    import io
+    from app.direct_stream import offqueue_embedding
+    from app.hybrid_memory import HybridMemory
+    from app import compute_profile
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    monkeypatch.setattr(compute_profile, "require_compute_capacity", lambda *args, **kwargs: None)
+    settings = replace(SETTINGS, context_tokens=4096)
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request.full_url)
+        assert request.full_url == settings.ollama_base_url + "/api/embeddings"
+        body = json.loads(request.data)
+        assert body["prompt"] == "fixture" and "input" not in body
+        with queue.connect() as db:
+            assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == "RUNNING"
+        return io.BytesIO(json.dumps(payload).encode())
+
+    def invoke():
+        return offqueue_embedding("fixture", "gemma3:12b", settings.ollama_base_url,
+                                  settings=settings, timeout=15, opener=opener,
+                                  validate=HybridMemory._validate_vector)
+
+    with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
+        invoke()
+    assert not calls
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    if expected == "COMPLETED":
+        assert invoke() == [1.,2.]
+    else:
+        with pytest.raises((ValueError, RuntimeError)):
+            invoke()
+    assert len(calls) == 1
+    with queue.connect() as db:
+        assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == expected

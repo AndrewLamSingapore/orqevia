@@ -36,27 +36,12 @@ class HybridMemory:
                 model text primary key, memory_kind text not null, memory_key text not null)""")
 
     def _embed(self, text: str) -> list[float]:
-        from .compute_profile import require_compute_capacity
-        from .resource_guardian import local_inference_permit
+        from .direct_stream import offqueue_embedding
 
-        require_compute_capacity(self.embedding_model, self.ollama_url,
-                                 context_tokens=self.settings.context_tokens)
-        payload = json.dumps({
-            "model": self.embedding_model, "input": text,
-            "keep_alive": self.settings.keep_alive,
-            "options": {"num_ctx": self.settings.context_tokens},
-        }).encode("utf-8")
-        request = urllib.request.Request(f"{self.ollama_url}/api/embed", data=payload,
-                                         headers={"Content-Type": "application/json"}, method="POST")
-        with local_inference_permit(self.embedding_model, self.ollama_url,
-                                    context_tokens=self.settings.context_tokens, timeout_seconds=15) as complete:
-            with urllib.request.urlopen(request, timeout=15) as response:
-                data = json.loads(response.read().decode("utf-8"))
-            embeddings = data.get("embeddings") or []
-            vector = self._validate_vector(embeddings[0]) if embeddings else []
-            if vector:
-                complete()
-            return vector
+        return offqueue_embedding(text, self.embedding_model, self.ollama_url,
+                                  settings=self.settings, timeout=15,
+                                  opener=urllib.request.urlopen, validate=self._validate_vector,
+                                  allow_empty=True)
 
     @staticmethod
     def _validate_vector(value: Any) -> list[float]:

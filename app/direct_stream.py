@@ -5,7 +5,49 @@ import json
 import hashlib
 import httpx
 import math
+import os
 import time
+from urllib.request import Request
+
+
+def offqueue_embedding(text, model, endpoint, *, settings, timeout, opener, validate,
+                       allow_empty=False):
+    """One bounded off-queue embedding transport; no fallback network probes."""
+    from .compute_profile import require_compute_capacity
+    from .resource_guardian import local_inference_permit
+
+    require_compute_capacity(model, endpoint, context_tokens=settings.context_tokens)
+    guarded = bool(os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip())
+    # The guarded route matches the installed-runtime queue contract.
+    # Preserve the legacy route when the guardian is not configured.
+    route, input_key = ("/api/embeddings", "prompt") if guarded else ("/api/embed", "input")
+    request = Request(
+        endpoint + route,
+        data=json.dumps({"model": model, input_key: text, "keep_alive": settings.keep_alive,
+                         "options": {"num_ctx": settings.context_tokens}}).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    with local_inference_permit(model, endpoint, context_tokens=settings.context_tokens,
+                                timeout_seconds=timeout) as complete:
+        with opener(request, timeout=timeout) as response:
+            raw = response.read(1_000_001)
+        if len(raw) > 1_000_000:
+            raise ValueError("Embedding response exceeds bound")
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Invalid embedding response")
+        vector = data.get("embedding") if guarded else None
+        if vector is None:
+            nested = data.get("embeddings")
+            if isinstance(nested, list) and len(nested) == 1:
+                vector = nested[0]
+            elif not guarded and allow_empty and not nested:
+                return []
+        if vector is None:
+            raise RuntimeError("Embedding service returned no single vector")
+        vector = validate(vector)
+        complete()
+        return vector
 
 
 def inference_request(job, provider, *, settings, options):
