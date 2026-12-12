@@ -147,8 +147,7 @@ def run(auth_path):
         ctx = multiprocessing.get_context("spawn")
         start, output = ctx.Event(), ctx.Queue()
         processes = [
-            ctx.Process(target=worker, args=(auth_path, path, fresh, key, policy, now, start, output))
-            for _ in range(4)
+            ctx.Process(target=worker, args=(auth_path, path, fresh, key, policy, now, start, output)) for _ in range(4)
         ]
         for process in processes:
             process.start()
