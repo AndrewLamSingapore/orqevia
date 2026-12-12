@@ -718,6 +718,9 @@ class ProjectWorkflowService:
         return prompt
 
     def _submit(self, run_id: str, task: dict[str, Any], attempt: int) -> None:
+        run = self.store.run(run_id)
+        if run["cancel_requested"] or run["state"] not in {"QUEUED", "RUNNING", "RETRYING"}:
+            return
         queue = _live_queue()
         prompt = self._prompt_for_task(run_id, task) if attempt == 1 else task["prompt"]
         if os.getenv("ORQEVIA_NOTEBOOK_ROLLOUT", "none").strip().lower() not in {"none", "off", "0", ""}:
@@ -741,6 +744,10 @@ class ProjectWorkflowService:
             pass
         role = task["model_role"] if task["model_role"] in {"fast", "deep"} else "fast"
         model = os.getenv("ORQEVIA_DEEP_MODEL", "") if role == "deep" else os.getenv("ORQEVIA_FAST_MODEL", "")
+        # Prompt construction may take time; recheck immediately before dispatch.
+        run = self.store.run(run_id)
+        if run["cancel_requested"] or run["state"] not in {"QUEUED", "RUNNING", "RETRYING"}:
+            return
         job = queue.submit(
             agent=task["agent_id"],
             prompt=prompt,
@@ -762,6 +769,8 @@ class ProjectWorkflowService:
         )
         now = utcnow()
         with self.store.transaction() as db:
+            run = db.execute("SELECT state,cancel_requested FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+            cancel_after_submit = bool(run["cancel_requested"]) or run["state"] == "CANCELLING"
             db.execute(
                 """UPDATE project_tasks SET queue_job_id=?,status='submitted',attempt=?,prompt=?,
                 prompt_sha256=?,started_at=COALESCE(started_at,?),updated_at=?,error=NULL
@@ -785,6 +794,13 @@ class ProjectWorkflowService:
                 agent_id=task["agent_id"],
                 details={"job_id": job["id"], "attempt": attempt, "model_role": role},
             )
+        # A cancellation can arrive while the independent queue accepts the job.
+        # Persist the job reference first so recovery can cancel it after a crash.
+        if cancel_after_submit:
+            try:
+                queue.cancel(job["id"])
+            except KeyError:
+                pass
 
     def _sync_task(self, run_id: str, task: dict[str, Any]) -> dict[str, Any]:
         if not task.get("queue_job_id"):
@@ -949,6 +965,9 @@ class ProjectWorkflowService:
                 return
             tasks = self.store.tasks(run_id)
             for task in tasks:
+                if self.store.run(run_id)["cancel_requested"]:
+                    self._finish_cancelled(run_id)
+                    return
                 if task["status"] in {"submitted", "running"}:
                     task = self._sync_task(run_id, task)
                 if task["status"] == "retry_wait" and task.get("retry_at", "") <= utcnow():
@@ -976,6 +995,9 @@ class ProjectWorkflowService:
             tasks = self.store.tasks(run_id)
             active = [item for item in tasks if item["status"] in {"pending", "submitted", "running", "retry_wait"}]
             if not active:
+                if self.store.run(run_id)["cancel_requested"]:
+                    self._finish_cancelled(run_id)
+                    return
                 current_phase = max((int(item["phase"]) for item in tasks if item["status"] == "completed"), default=0)
                 with self.store.transaction() as db:
                     db.execute(
