@@ -81,7 +81,6 @@ jobs:
           docker volume create orqevia-current-data
           docker run -d --name orqevia-current --network orqevia-acceptance \
             -v orqevia-current-data:/data -e ORQEVIA_DATA_DIR=/data \
-            -e ORQEVIA_REGISTRY_V1_ENABLED=1 \
             -e ORQEVIA_SPINE_TOKEN=acceptance-secret orqevia:acceptance
           receipt=$(docker run --rm -i --network container:orqevia-current python:3.12-slim python - <<'PY'
           import hashlib, json, time, urllib.error, urllib.request
@@ -93,8 +92,14 @@ jobs:
                   break
               except Exception: time.sleep(1)
           else: raise SystemExit('current production entrypoint never became ready')
-          with urllib.request.urlopen(base+'/control', timeout=5) as response:
-              assert response.status==200 and b'JARVIS' in response.read()
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          try:
+              urllib.request.build_opener(NoRedirect()).open(base+'/control', timeout=5)
+              raise AssertionError('expected canonical workspace redirect')
+          except urllib.error.HTTPError as error:
+              assert error.code==307 and error.headers['Location']=='/pwa/?view=console'
           try:
               urllib.request.urlopen(urllib.request.Request(base+'/control',headers={'Host':'evil.example'}),timeout=5)
               raise AssertionError('untrusted Host was accepted')
@@ -121,7 +126,6 @@ jobs:
           docker rm -f orqevia-current
           docker run -d --name orqevia-current --network orqevia-acceptance \
             -v orqevia-current-data:/data -e ORQEVIA_DATA_DIR=/data \
-            -e ORQEVIA_REGISTRY_V1_ENABLED=1 \
             -e ORQEVIA_SPINE_TOKEN=acceptance-secret orqevia:acceptance
           docker run --rm -i --network container:orqevia-current \
             -e TASK_ID="$task_id" -e ARTIFACT_ID="$artifact_id" python:3.12-slim python - <<'PY'

@@ -111,13 +111,33 @@ def propose(problem, *, gateway, task_id: str) -> dict[str, Any]:
         return {"status": "failed", "assignment": None, "reason": type(exc).__name__}
 
 
+def _symbolic_result(problem, max_nodes: int) -> dict[str, Any]:
+    symbolic = run_engine("reasoning.constraint", {**problem, "max_nodes": max_nodes})
+    satisfiable = symbolic.conclusion["satisfiable"]
+    witness = symbolic.conclusion["assignment"]
+    if symbolic.ok and satisfiable is True and _witness(problem, witness):
+        status, verification = "SAT", "deterministic_witness"
+    elif symbolic.ok and satisfiable is False:
+        status, verification = "UNSAT", "bounded_search_completed"
+    else:
+        status, verification = "UNKNOWN", "not_established"
+    return {
+        "status": status,
+        "assignment": witness if status == "SAT" else None,
+        "verification": verification,
+        "symbolic_search_used": True,
+        "trace": list(symbolic.trace),
+    }
+
+
 def solve(
     problem, *, gateway=None, task_id: str, agent_permissions: set[str], max_nodes: int = 10000, proposal=None
 ) -> dict[str, Any]:
-    """Verify one proposed witness or fall back to bounded symbolic search.
+    """Search deterministically first; request one local witness only if unresolved.
 
-    An optional precomputed proposal supports paired evaluation without repeated
-    model calls. It is untrusted and receives exactly the same witness checks.
+    Precomputed proposals retain the proposal-first research comparator. They
+    are untrusted and receive exactly the same witness checks. A gateway never
+    certifies UNSAT, and the symbolic node budget is spent at most once.
     """
     if "reason.advisory" not in agent_permissions:
         raise PermissionError("advisory reasoning permission required")
@@ -126,10 +146,22 @@ def solve(
     problem = normalize_problem(problem)
     if gateway is not None and proposal is not None:
         raise ValueError("provide either gateway or precomputed proposal")
-    if gateway is not None:
-        proposal = propose(problem, gateway=gateway, task_id=task_id)
     if proposal is not None and type(proposal) is not dict:
         raise ValueError("invalid proposal")
+
+    symbolic = None
+    if gateway is not None:
+        symbolic = _symbolic_result(problem, max_nodes)
+        if symbolic["status"] != "UNKNOWN":
+            return {
+                "proposal_status": "not_requested",
+                "proposal_witness_valid": False,
+                "grants_authority": False,
+                "production_verified": False,
+                **symbolic,
+            }
+        proposal = propose(problem, gateway=gateway, task_id=task_id)
+
     proposal = proposal or {}
     assignment = proposal.get("assignment")
     valid = proposal.get("status") == "proposed" and _witness(problem, assignment)
@@ -142,25 +174,12 @@ def solve(
     if valid:
         return {
             **result,
+            **(symbolic or {}),
             "status": "SAT",
             "assignment": dict(assignment),
             "verification": "deterministic_witness",
-            "symbolic_search_used": False,
+            "symbolic_search_used": symbolic is not None,
         }
-    symbolic = run_engine("reasoning.constraint", {**problem, "max_nodes": max_nodes})
-    satisfiable = symbolic.conclusion["satisfiable"]
-    witness = symbolic.conclusion["assignment"]
-    if symbolic.ok and satisfiable is True and _witness(problem, witness):
-        status, verification = "SAT", "deterministic_witness"
-    elif symbolic.ok and satisfiable is False:
-        status, verification = "UNSAT", "bounded_search_completed"
-    else:
-        status, verification = "UNKNOWN", "not_established"
-    return {
-        **result,
-        "status": status,
-        "assignment": witness if status == "SAT" else None,
-        "verification": verification,
-        "symbolic_search_used": True,
-        "trace": list(symbolic.trace),
-    }
+    if symbolic is None:
+        symbolic = _symbolic_result(problem, max_nodes)
+    return {**result, **symbolic}

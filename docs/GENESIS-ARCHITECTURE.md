@@ -78,3 +78,23 @@ Record PASS, FAIL, BLOCKED or NOT APPLICABLE per applicable test with revision a
 ## Non-goals
 
 No replication of military or space systems, no national-scale infrastructure requirement, no new hardware assumptions, no identity revival, no automatic deployment, no cross-domain credential sharing and no claims of scientific discovery from generated text alone.
+
+
+## P5 integrated acceptance checkpoint — 11 December 2026
+
+Owner priority: P5 first. Use the existing G0–G7 requirements to drive the remaining work, not to waive dependent evidence. This is a dated internal readiness review, not an L7 certificate, a replacement authority, or reactivation of the parked legacy Azure assessment programme. GENESIS remains an architecture of ORQEVIA; the historical per-capability L7 projection in `app/agent_certification.py` remains distinct. No agent level is assigned here, no signed record is generated, and no external certification claim is made.
+
+Inspected canonical source: `8bd96948d3a01b4d6a394af4f8035f8973158aa2`. [GENESIS PR #653](https://github.com/AndrewLamSingapore/orqevia/pull/653) and [status PR #658](https://github.com/AndrewLamSingapore/orqevia/pull/658) merged. [Latest canonical CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48760276011) passed with 6,732 tests, 221 subtests, 2 skipped and 1 warning. This supersedes earlier source-candidate CI observations only. The original acceptance register above is preserved as design history.
+
+| Gate | Current disposition | Evidence and remaining acceptance |
+| --- | --- | --- |
+| G0 source baseline | PASS (source only) | Merged source, exact-revision canonical CI; deployed identity belongs to G7. |
+| G1 doctrine | PARTIAL | Doctrine merged; independent boundary/domain-owner acceptance not evidenced. |
+| G2 contract | PARTIAL | Isolated observation, prediction, decision and learning fixtures passed canonical CI; full authenticated ingress, provenance and integration not qualified. |
+| G3 cognition | NOT RUN (independent live evaluation) | Historical semantic receipt 14/16 correct, 13/15 confident correct, two false confident contradictions; no new live model or blind custody. Execute existing semantic protocol with frozen labels and independent evaluator. |
+| G4 prediction | PARTIAL | Historical atmospheric CO2 evaluation: 626 final-test targets, persistence MAE 0.416134 ppm; trend 0.542332 ppm; seasonal 1.507827 ppm. Persistence coverage 557/626; not aquatic validation or operational calibration. Require separately controlled measured domain data. |
+| G5 resilience | PARTIAL | [Earlier dual-architecture runtime qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48720555365) on pre-GENESIS source 04edd64: 60/60 deterministic cases per architecture, no model calls; restoration and least-privilege steps succeeded. Repeat for actual candidate runtime and measure recovery/resource budgets. |
+| G6 integration | PARTIAL | Existing cross-product synthetic evidence tracked in [#557](https://github.com/AndrewLamSingapore/orqevia/issues/557); actual authorized GENESIS domain interoperability, authenticated provenance and independent isolation acceptance remain unverified. |
+| G7 deployment | NOT RUN (current live acceptance) | No authenticated ABEX/DELL source/image/health receipt or independent acceptance available in this review. Obtain scoped host evidence and demonstrate rollback. |
+
+Certification disposition: WITHHELD. A passed source gate is not a passed system gate; partial evidence is not an award. Existing [#617](https://github.com/AndrewLamSingapore/orqevia/issues/617) owns host discovery and bounded local intelligence; [#557](https://github.com/AndrewLamSingapore/orqevia/issues/557) owns interoperability; [#643](https://github.com/AndrewLamSingapore/orqevia/issues/643) owns integrated commercial maturity. Reuse their acceptance procedures, existing Academy/Library admission and the GENESIS semantic qualification protocol. For P5, obtain authenticated runtime and independently controlled challenge evidence first, retain counterevidence and abstentions, then qualify durable learning, autonomous product delivery, security, recovery and sustained operation as applicable. Record exact scope, revision, dates, evidence custody, independent reviewer and residual limitations before any promotion. No private host or customer evidence in public source, new credentials, cloud provisioning, live spending, production mutation, authority extension, or revival of retired identities is implied.

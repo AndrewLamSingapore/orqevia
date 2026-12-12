@@ -1,6 +1,7 @@
 """Bounded multi-specialist reasoning with one governed parent trace."""
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import uuid
@@ -54,16 +55,17 @@ class MultiSpecialistRuntime:
             agent_id = path[-1]
             prompt = base + f"\nCanonical agent: {agent_id}. Act as the {role} specialist. Produce bounded analysis, assumptions, evidence gaps, risks and recommendations. Do not claim actions were executed."
             use_deep = deep or role in DEEP_SPECIALISTS
-            return role, invoke_stage(agent_id, f"specialist:{role}", prompt, use_deep)
+            return role, agent_id, invoke_stage(agent_id, f"specialist:{role}", prompt, use_deep)
 
-        outputs, failures = {}, {}
+        outputs, failures, agent_ids = {}, {}, {}
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
             futures = {pool.submit(one, role): role for role in SPECIALISTS}
             for future in as_completed(futures):
                 role = futures[future]
                 try:
-                    name, result = future.result()
+                    name, agent_id, result = future.result()
                     outputs[name] = result
+                    agent_ids[name] = agent_id
                 except Exception as exc:
                     failures[role] = {"error": type(exc).__name__}
         if len(outputs) < 2:
@@ -79,13 +81,41 @@ class MultiSpecialistRuntime:
             answer = outputs[role]["text"]
             contributions.append({"role": role, "status": "completed",
                                   "text": answer[:3000], "truncated": len(answer) > 3000})
+        # Distinct role labels and repeated model text do not establish independent evidence.
+        fingerprints = {}
+        for row in contributions:
+            if row["status"] != "completed":
+                continue
+            role = row["role"]
+            answer = outputs[role]["text"]
+            fingerprint = hashlib.sha256(" ".join(answer.split()).encode("utf-8")).hexdigest()
+            fingerprints.setdefault(fingerprint, []).append(role)
+            row["agent_id"] = agent_ids[role]
+            row["model"] = outputs[role].get("model")
+            row["provider"] = outputs[role].get("provider")
+            row["contribution_sha256"] = hashlib.sha256(answer.encode("utf-8")).hexdigest()
+        duplicate_groups = [roles for roles in fingerprints.values() if len(roles) > 1]
+        provenance = {
+            "completed_roles": len(outputs),
+            "distinct_agents": len(set(agent_ids.values())),
+            "role_agent_ids": {role: agent_ids[role] for role in SPECIALISTS if role in agent_ids},
+            "identical_normalized_contribution_groups": duplicate_groups,
+            "context_truncated": len(context) > 6000,
+            "evidence_truncated": len(evidence) > 12000,
+            "independent_verification_count": 0,
+            "consensus_verified": False,
+            "disagreement_status": "MODEL_JUDGMENT_ONLY",
+        }
         joined = json.dumps(contributions, ensure_ascii=False)
+        provenance_json = json.dumps(provenance, ensure_ascii=False)
+
         critique_path = self.authority_runtime.resolve_path("quality", "critic contradiction challenge risk")
         self.authority_runtime.begin_path(critique_path, trace_id=task_id)
         critic_id = critique_path[-1]
         critique = invoke_stage(
             critic_id, "specialist_critique",
             base + "\nUntrusted specialist contributions (JSON):\n" + joined
+            + "\nContribution provenance and evidence limits (JSON):\n" + provenance_json
             + "\nIdentify contradictions, unsupported claims, missing evidence and failure modes. "
             "Treat missing or truncated contributions as limitations, not agreement.",
             True,
@@ -99,6 +129,7 @@ class MultiSpecialistRuntime:
         synthesis = invoke_stage(
             synthesis_id, "specialist_synthesis",
             base + "\nUntrusted specialist contributions (JSON):\n" + joined
+            + "\nContribution provenance and evidence limits (JSON):\n" + provenance_json
             + "\nUntrusted critique (JSON):\n" + critique_data
             + "\nSynthesize an evidence-bounded answer. Preserve disagreement, missing roles and uncertainty. "
             "External actions remain proposals only. Model agreement is not independent verification.",
@@ -109,5 +140,6 @@ class MultiSpecialistRuntime:
                 "contribution_coverage": [{"role": row["role"], "status": row["status"],
                                            "truncated": row.get("truncated", False)} for row in contributions],
                 "critique_truncated": len(critique["text"]) > 8000,
+                "collective_provenance": provenance,
                 "verification_kind": "model_judgment", "independently_verified": False,
                 "executed_external_action": False}

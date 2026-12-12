@@ -51,7 +51,8 @@ def interface(monkeypatch, tmp_path):
 def test_default_local_only_and_no_caller_overrides(interface, monkeypatch):
     client, _, _, node = interface
     requests=[]
-    monkeypatch.setattr(node.objective_api, 'submit', lambda body, authorization: requests.append(body) or {'id': 'fixture-task'})
+    monkeypatch.setattr(node.objective_api, 'submit_reserved',
+        lambda body, authorization, *, task_id: requests.append(body) or {'id': task_id})
     response=client.post('/interface/v1/objectives', json={'objective': 'Write a note', 'idempotency_key': 'one',
         'data_classification': 'CLOUD_PERMITTED', 'max_cost_usd': 100, 'model': 'override', 'minimum_tier': 'FLAGSHIP',
         'classification': 'R3', 'capability': 'responsibility.a17'})

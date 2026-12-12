@@ -1,1 +1,1 @@
-"""PRIME deterministic operational tools."""
+"""ORQEVIA deterministic operational tools."""

@@ -27,7 +27,7 @@ def target_check(approved, observed):
         "invalid_approval_fields",
     )
     cloud = approved["cloud"]
-    require(cloud in ("azure-global", "azure-china", "aws-global", "aws-china"), "unsupported_cloud")
+    require(cloud in ("azure-global", "azure-china", "aws-global", "aws-china", "alibaba-overseas", "alibaba-mainland"), "unsupported_cloud")
     require(approved["scope"] == "isolated-qualification", "scope_denied")
     limit = approved["monthly_limit_minor"]
     require(type(limit) is int and 0 < limit <= 1000000, "invalid_budget")
@@ -44,6 +44,27 @@ def target_check(approved, observed):
         require(uuid_valid(account) and identity.get("id") == account, "account_mismatch")
         require(identity.get("state") == "Enabled", "subscription_disabled")
         require(region.startswith("china") == (cloud == "azure-china"), "partition_region_mismatch")
+    elif cloud.startswith("alibaba-"):
+        # Deliberately limited to the three candidate regions, not all ECS regions.
+        candidates = {"alibaba-overseas": ("cn-hongkong", "ap-southeast-1"),
+                      "alibaba-mainland": ("cn-wuhan-lr",)}
+        require(region in candidates[cloud], "partition_region_mismatch")
+        require(
+            isinstance(account, str) and re.fullmatch(r"[0-9]{16}", account)
+            and identity.get("AccountId") == account,
+            "account_mismatch",
+        )
+        arn = identity.get("Arn")
+        require(isinstance(arn, str), "invalid_principal")
+        # Accept scoped RAM users and documented STS assumed roles, never root.
+        prefix = re.escape(account)
+        require(
+            re.fullmatch(r"acs:ram::" + prefix + r":user/[^/\s:]+", arn)
+            or re.fullmatch(r"acs:sts::" + prefix + r":assumed-role/[^/\s:]+/[^/\s:]+", arn),
+            "cloud_mismatch",
+        )
+        principal = identity.get("PrincipalId")
+        require(isinstance(principal, str) and bool(principal.strip()), "invalid_principal")
     else:
         partition = "aws-cn" if cloud == "aws-china" else "aws"
         require(

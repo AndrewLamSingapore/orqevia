@@ -115,13 +115,13 @@ jobs:
                       raise SystemExit("Unexpected advisory response")
                   for advisory in entry.get("vulns",[]):
                       findings.append({"source":name,"version":version,"advisory":advisory["id"]})
-          report = {"scope":"OSV-known Debian source package advisories for the candidate built image, not host kernel, unmanaged binaries, Python interpreter builds, vendored code or runtime privileges","ecosystem":ecosystem,"installed_binary_packages":installed,"queried_source_versions":len(pairs),"matches":findings}
+          report = {"scope":"OSV-known Debian source package advisories for the candidate built image, not host kernel, unmanaged binaries, Python interpreter builds, vendored code or runtime privileges","ecosystem":ecosystem,"installed_binary_packages":installed,"queried_source_versions":len(pairs),"source_versions":[{"source":name,"version":version} for name,version in pairs],"matches":findings}
           Path("evidence/os-advisories.json").write_text(json.dumps(report,indent=2)+"\n")
           print(json.dumps(report))
           if findings:
               raise SystemExit("Known Debian advisory matches require review")
           PY
-      - name: Reconcile OSV matches with Debian Security Tracker
+      - name: Reconcile OSV matches and independently inspect Debian Security Tracker
         if: ${{ always() && hashFiles('evidence/os-advisories.json') != '' }}
         run: |
           set -euo pipefail
@@ -165,13 +165,62 @@ jobs:
                            "nodsa": release.get("nodsa"), "nodsa_reason": release.get("nodsa_reason"),
                            "version_comparison": comparison,
                            "disposition": "requires_review"})
+          # Reconcile the entire installed source inventory, not only the
+          # advisories returned by OSV. An OSV omission cannot clear the gate.
+          inventory = report["source_versions"]
+          if len(inventory) != report["queried_source_versions"] or not inventory:
+              raise SystemExit("Missing installed source inventory for tracker comparison")
+          osv_keys = {
+              (row["source"], row["version"], match.group(1))
+              for row in rows
+              if (match := re.fullmatch(r"(?:DEBIAN-)?(CVE-\d{4}-\d+)", row["advisory"]))
+          }
+          tracker_only = []
+          covered_sources = set()
+          for item in inventory:
+              name, version = item["source"], item["version"]
+              package = tracker.get(name, {})
+              if not isinstance(package, dict):
+                  raise SystemExit("Invalid Debian tracker source entry")
+              for cve, entry in package.items():
+                  release = entry.get("releases", {}).get(suite)
+                  if release is None:
+                      continue
+                  covered_sources.add(name)
+                  status = release.get("status")
+                  fixed = release.get("fixed_version")
+                  reason = None
+                  if status in {"open", "undetermined"}:
+                      reason = "tracker_reports_unresolved"
+                  elif status == "resolved" and isinstance(fixed, str) and fixed and fixed != "0":
+                      comparison = subprocess.run(["dpkg", "--compare-versions", version, "lt", fixed], check=False)
+                      if comparison.returncode not in (0, 1):
+                          raise SystemExit("Invalid Debian package version comparison")
+                      if comparison.returncode == 0:
+                          reason = "installed_version_below_tracker_fix"
+                  if reason and (name, version, cve) not in osv_keys:
+                      tracker_only.append({"source": name, "version": version, "advisory": cve,
+                                           "tracker_status": status, "fixed_version": fixed,
+                                           "urgency": release.get("urgency"), "reason": reason,
+                                           "disposition": "requires_review"})
+          tracker_only.sort(key=lambda row: (row["source"], row["version"], row["advisory"]))
+          Path("evidence/debian-tracker-only.json").write_text(json.dumps({
+              "suite": suite, "tracker_sha256": hashlib.sha256(raw).hexdigest(),
+              "sources_with_suite_records": len(covered_sources),
+              "queried_source_versions": len(inventory),
+              "matches": tracker_only,
+              "scope": "Additional tracker findings only; absent records do not prove security."
+          }, indent=2) + "\n")
           counts = collections.Counter((r["tracker_status"] or "unmapped") for r in rows)
           output = {"source": url, "retrieved_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                     "tracker_sha256": hashlib.sha256(raw).hexdigest(), "suite": suite,
                     "count": len(rows), "status_counts": dict(counts), "matches": rows,
                     "scope": "Triage evidence only. All OSV matches remain blocked by the original gate."}
           Path("evidence/debian-triage.json").write_text(json.dumps(output, indent=2) + "\n")
-          print(json.dumps({"count": len(rows), "status_counts": dict(counts)}))
+          print(json.dumps({"count": len(rows), "status_counts": dict(counts),
+                            "tracker_only_count": len(tracker_only)}))
+          if tracker_only:
+              raise SystemExit("Additional Debian tracker findings require review")
           PY
 
       - name: Preserve OS inventory and advisory findings

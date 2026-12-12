@@ -25,6 +25,7 @@ from urllib.request import Request, urlopen
 from .agent_registry import RegistryError, canonical_agent_id, load_agent_registry, registered_agent_ids, orchestrator_id
 
 SCHEMA_VERSION = 1
+PENDING_INDEX_PREDICATE = "embedding_json IS NULL AND deleted_at IS NULL AND superseded_by IS NULL"
 SECTIONS = (
     "identity",
     "working_memory",
@@ -444,7 +445,6 @@ class AgentNotebookStore:
                         task_id=None,
                         idempotency_key=f"seed:{agent_id}:registry:{registry['registry_version']}:{registry_digest}",
                         request_id=None,
-                        embed=False,
                         supersedes_id=prior['memory_id'] if prior else None,
                     )
                     if prior and prior['memory_id'] != created_identity['memory_id']:
@@ -520,16 +520,27 @@ class AgentNotebookStore:
         return item
 
     def _embedding_dimensions(self, vector: list[float]) -> list[float]:
-        if not vector or any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in vector):
+        if type(vector) is not list or not vector or any(type(value) not in (int, float) for value in vector):
             raise ValueError("embedding vector is empty or invalid")
-        return [float(value) for value in vector]
+        result = [float(value) for value in vector]
+        norm = math.hypot(*result)
+        if not math.isfinite(norm) or norm <= 0:
+            raise ValueError("embedding vector is nonfinite or zero")
+        return result
 
     def _default_embedder(self, text: str) -> list[float]:
-        base = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/")
-        model = os.getenv("ORQEVIA_EMBED_MODEL", "embeddinggemma:300m-qat-q4_0").strip()
+        from .compute_profile import require_compute_capacity
+        from .settings import PrimeSettings
+
+        settings = PrimeSettings.from_env()
+        base, model = settings.ollama_base_url, settings.embedding_model
+        require_compute_capacity(model, base, context_tokens=settings.context_tokens)
         request = Request(
             base + "/api/embed",
-            data=canonical_json({"model": model, "input": text}).encode("utf-8"),
+            data=canonical_json({
+                "model": model, "input": text, "keep_alive": settings.keep_alive,
+                "options": {"num_ctx": settings.context_tokens},
+            }).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
@@ -538,30 +549,61 @@ class AgentNotebookStore:
         embeddings = payload.get("embeddings") or []
         if not embeddings:
             raise RuntimeError("embedding service returned no vector")
-        return self._embedding_dimensions([float(value) for value in embeddings[0]])
+        return self._embedding_dimensions(embeddings[0])
 
     def _embedding_identity(self) -> str:
-        return os.getenv("ORQEVIA_EMBED_MODEL", "embeddinggemma:300m-qat-q4_0").strip()
+        return os.getenv("ORQEVIA_EMBED_MODEL", "embeddinggemma:300m-qat-q4_0").strip() or "embeddinggemma:300m-qat-q4_0"
 
     def _embed_record(
         self, content: Mapping[str, Any], section: str, record_type: str
     ) -> tuple[str | None, str | None, str]:
         text = f"{section} {record_type} {canonical_json(content)}"
         try:
-            vector = self._embedder(text)
-            return canonical_json(vector), self._embedding_identity(), "indexed"
+            identity = self._embedding_identity()
+            vector = self._embedding_dimensions(self._embedder(text))
+            if self._embedding_identity() != identity:
+                raise ValueError("embedding model identity changed")
+            return canonical_json(vector), identity, "indexed"
         except Exception as exc:
             return None, None, f"pending:{type(exc).__name__}"
 
-    def index_pending(self, *, limit: int = 64) -> dict[str, int]:
-        """Build missing local embeddings without changing record authority."""
+    def _index_committed_record(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Best-effort derived projection after the authoritative write commits."""
+        if record.get("duplicate") or record.get("idempotent_replay"):
+            return record
+        vector, model, status = self._embed_record(
+            record["content"], record["section"], record["record_type"]
+        )
+        try:
+            with self._transaction() as db:
+                committed = db.execute(
+                    """UPDATE agent_memory_records SET embedding_json=?,embedding_model=?,embedding_status=?
+                    WHERE memory_id=? AND version=? AND content_hash=? AND embedding_json IS NULL
+                    AND deleted_at IS NULL AND superseded_by IS NULL""",
+                    (vector, model, status, record["memory_id"], record["version"], record["content_hash"]),
+                ).rowcount
+        except (sqlite3.Error, OSError):
+            # The content already committed. Do not claim that the derived
+            # projection was stored or turn a successful write into a retry.
+            return {**record, "embedding_status": "pending:projection_write_failed"}
+        if not committed:
+            return record
+        return {**record, "embedding_model": model, "embedding_status": status}
+
+    def index_pending(self, *, limit: int = 64, _expected_target: tuple | None = None) -> dict[str, int]:
+        """Build derived embeddings; fixed repair may bind one exact private snapshot."""
         with self._lock, self.connect() as db:
+            predicate = PENDING_INDEX_PREDICATE
+            args = []
+            if _expected_target is not None:
+                predicate += " AND scope='private' AND memory_id=? AND version=? AND content_hash=? AND content_json=?"
+                args.extend(_expected_target)
+                limit = 1
             rows = db.execute(
-                """SELECT memory_id,section,record_type,content_json
-                FROM agent_memory_records
-                WHERE embedding_json IS NULL AND deleted_at IS NULL AND superseded_by IS NULL
-                ORDER BY updated_at LIMIT ?""",
-                (max(1, min(int(limit), 256)),),
+                f"""SELECT memory_id,section,record_type,content_json,content_hash,version
+                FROM agent_memory_records WHERE {predicate}
+                ORDER BY updated_at,memory_id LIMIT ?""",
+                (*args, max(1, min(int(limit), 256))),
             ).fetchall()
         indexed = 0
         failed = 0
@@ -573,17 +615,23 @@ class AgentNotebookStore:
                     failed += 1
                     continue
                 with self._transaction() as db:
-                    db.execute(
-                        """UPDATE agent_memory_records SET embedding_json=?,embedding_model=?,
-                        embedding_status=?,updated_at=? WHERE memory_id=? AND embedding_json IS NULL""",
-                        (vector, model, status, utcnow(), row["memory_id"]),
-                    )
-                indexed += 1
+                    predicate = PENDING_INDEX_PREDICATE
+                    if _expected_target is not None:
+                        predicate += " AND scope='private'"
+                    committed = db.execute(
+                        f"""UPDATE agent_memory_records SET embedding_json=?,embedding_model=?,
+                        embedding_status=?,updated_at=? WHERE memory_id=? AND {predicate}
+                        AND version=? AND content_hash=? AND content_json=?""",
+                        (vector, model, status, utcnow(), row["memory_id"], row["version"],
+                         row["content_hash"], row["content_json"]),
+                    ).rowcount
+                indexed += committed
+                failed += 1 - committed
             except Exception:
                 failed += 1
         with self.connect() as db:
             pending = db.execute(
-                "SELECT COUNT(*) FROM agent_memory_records WHERE embedding_json IS NULL AND deleted_at IS NULL"
+                f"SELECT COUNT(*) FROM agent_memory_records WHERE {PENDING_INDEX_PREDICATE}"
             ).fetchone()[0]
         return {"indexed": indexed, "failed": failed, "pending": pending, "examined": len(rows)}
 
@@ -646,7 +694,6 @@ class AgentNotebookStore:
         task_id: str | None,
         idempotency_key: str | None,
         request_id: str | None,
-        embed: bool = True,
         supersedes_id: str | None = None,
     ) -> dict[str, Any]:
         content, redacted = _redact(_normalize_content(content))
@@ -692,10 +739,8 @@ class AgentNotebookStore:
         conflict_status = "none"
         if prior and prior["content_hash"] != digest and not supersedes_id:
             conflict_status = "unresolved"
-        if embed:
-            embedding_json, embedding_model, embedding_status = self._embed_record(content, section, record_type)
-        else:
-            embedding_json, embedding_model, embedding_status = None, None, "pending"
+        # Durable content is committed before any optional neural work.
+        embedding_json, embedding_model, embedding_status = None, None, "pending"
         now = utcnow()
         memory_id = str(uuid.uuid4())
         db.execute(
@@ -842,7 +887,7 @@ class AgentNotebookStore:
                 raise NotebookPermissionDenied(reason)
             if scope == "organization" and verification_status in {"unverified", "disputed"}:
                 raise ValueError("organization records require approved verification")
-            return self._insert_record(
+            created = self._insert_record(
                 db,
                 agent_id=canonical,
                 scope=scope,
@@ -861,8 +906,8 @@ class AgentNotebookStore:
                 task_id=task_id,
                 idempotency_key=idempotency_key,
                 request_id=request_id,
-                embed=embed,
             )
+        return self._index_committed_record(created) if embed else created
 
     def _read_authorized(
         self,
@@ -1040,9 +1085,7 @@ class AgentNotebookStore:
             )
             new_version = row["version"] + 1
             digest = hashlib.sha256(content_text.encode("utf-8")).hexdigest()
-            embedding_json, embedding_model, embedding_status = self._embed_record(
-                content, row["section"], row["record_type"]
-            )
+            embedding_json, embedding_model, embedding_status = None, None, "pending"
             now = utcnow()
             db.execute(
                 """UPDATE agent_memory_records SET
@@ -1108,7 +1151,8 @@ class AgentNotebookStore:
                 request_id=request_id,
                 details={"from_version": row["version"], "to_version": new_version, "redacted": redacted},
             )
-            return self._public_record(updated)
+            committed = self._public_record(updated)
+        return self._index_committed_record(committed)
 
     def correct_record(
         self,
@@ -1166,7 +1210,7 @@ class AgentNotebookStore:
                 request_id=request_id,
                 details={"replacement_id": created["memory_id"]},
             )
-            return created
+        return self._index_committed_record(created)
 
     def delete_record(
         self,
@@ -1262,8 +1306,10 @@ class AgentNotebookStore:
         wanted = set(sections or SECTIONS)
         if not wanted.issubset(SECTIONS):
             raise ValueError("unknown notebook section filter")
-        indexing = self.index_pending(limit=64)
-        with self._lock, self._transaction() as db:
+        # Search never runs global maintenance or exposes its backlog counts.
+        # Explicit owner indexing and the existing repair loop retain that work.
+        indexing = {"indexed": 0, "failed": 0, "pending": None, "examined": 0, "state": "DEFERRED_TO_MAINTENANCE"}
+        def select_rows(db):
             if agent_id:
                 canonical = self._require_notebook(db, agent_id)
                 if principal.role != "OWNER" and canonical != principal.agent_id:
@@ -1276,7 +1322,7 @@ class AgentNotebookStore:
                         reason="private notebook isolation",
                         request_id=request_id,
                     )
-                    raise NotebookPermissionDenied("private notebook isolation")
+                    return None
             acl, acl_args = self._acl_sql(principal)
             sql = f"""SELECT m.* FROM agent_memory_records m
                 WHERE m.deleted_at IS NULL AND m.superseded_by IS NULL AND ({acl})
@@ -1292,7 +1338,48 @@ class AgentNotebookStore:
                 sql += f" AND m.section IN ({','.join('?' for _ in wanted)})"
                 args.extend(sorted(wanted))
             sql += " ORDER BY m.updated_at DESC LIMIT 2000"
-            rows = db.execute(sql, tuple(args)).fetchall()
+            return db.execute(sql, tuple(args)).fetchall()
+
+        def compatible_vectors(rows, identity):
+            vectors = {}
+            for row in rows:
+                if row["embedding_model"] != identity or not row["embedding_json"]:
+                    continue
+                try:
+                    vectors[row["memory_id"]] = self._embedding_dimensions(json.loads(row["embedding_json"]))
+                except (ValueError, TypeError, OverflowError, RecursionError):
+                    continue
+            return vectors
+
+        # Authorize a bounded snapshot first; release both the SQLite write
+        # reservation and the process lock before invoking the model.
+        with self._lock, self._transaction() as db:
+            initial_rows = select_rows(db)
+        if initial_rows is None:
+            raise NotebookPermissionDenied("private notebook isolation")
+        identity = self._embedding_identity()
+        query_vector = []
+        embedding_error = "NO_COMPATIBLE_INDEXED_VECTORS"
+        if compatible_vectors(initial_rows, identity):
+            try:
+                query_vector = self._embedding_dimensions(self._embedder(query))
+                if self._embedding_identity() != identity:
+                    raise ValueError("embedding model identity changed")
+                embedding_error = None
+            except Exception as exc:
+                query_vector = []
+                embedding_error = type(exc).__name__
+
+        # Recheck current ACL, expiration, versioned content and vectors after
+        # inference. Never return the pre-inference snapshot.
+        with self._lock, self._transaction() as db:
+            rows = select_rows(db)
+            if rows is None:
+                raise NotebookPermissionDenied("private notebook isolation")
+            if self._embedding_identity() != identity:
+                query_vector = []
+                embedding_error = "EMBEDDING_MODEL_IDENTITY_CHANGED"
+            vectors = compatible_vectors(rows, identity)
             fts_ids: set[str] = set()
             terms = sorted(_tokens(query))
             if self._fts and terms:
@@ -1308,15 +1395,10 @@ class AgentNotebookStore:
                 except sqlite3.OperationalError:
                     fts_ids = set()
             query_tokens = set(terms)
-            semantic_enabled = True
-            try:
-                query_vector = self._embedder(query)
-            except Exception as exc:
-                query_vector = []
-                semantic_enabled = False
-                embedding_error = type(exc).__name__
-            else:
-                embedding_error = None
+            compatible_count = sum(len(vector) == len(query_vector) for vector in vectors.values()) if query_vector else 0
+            semantic_enabled = compatible_count > 0
+            if query_vector and not semantic_enabled:
+                embedding_error = "EMBEDDING_DIMENSION_MISMATCH"
             ranked: list[tuple[float, dict[str, Any]]] = []
             for row in rows:
                 item = self._public_record(row)
@@ -1327,16 +1409,12 @@ class AgentNotebookStore:
                 if item["memory_id"] in fts_ids:
                     lexical = max(lexical, 0.25)
                 semantic = 0.0
-                if query_vector and row["embedding_json"]:
-                    try:
-                        vector = self._embedding_dimensions(json.loads(row["embedding_json"]))
-                        if len(vector) == len(query_vector):
-                            dot = sum(a * b for a, b in zip(query_vector, vector))
-                            qnorm = math.sqrt(sum(value * value for value in query_vector))
-                            vnorm = math.sqrt(sum(value * value for value in vector))
-                            semantic = dot / (qnorm * vnorm) if qnorm and vnorm else 0.0
-                    except (TypeError, ValueError, json.JSONDecodeError):
-                        semantic = 0.0
+                vector = vectors.get(row["memory_id"])
+                if query_vector and vector and len(vector) == len(query_vector):
+                    qnorm, vnorm = math.hypot(*query_vector), math.hypot(*vector)
+                    semantic = max(-1.0, min(1.0, math.fsum(
+                        (a / qnorm) * (b / vnorm) for a, b in zip(query_vector, vector)
+                    )))
                 confidence = float(item["confidence"])
                 score = 0.60 * semantic + 0.25 * lexical + 0.15 * confidence
                 if lexical or semantic >= 0.2:
@@ -1370,8 +1448,9 @@ class AgentNotebookStore:
                 "results": results,
                 "retrieval": {
                     "mode": "hybrid" if semantic_enabled else "lexical_fallback",
-                    "degraded": not semantic_enabled,
-                    "reason": embedding_error,
+                    "degraded": not semantic_enabled or compatible_count < len(rows),
+                    "reason": embedding_error or ("PARTIAL_INDEX_COVERAGE" if compatible_count < len(rows) else None),
+                    "compatible_vector_count": compatible_count,
                     "fts": self._fts,
                     "candidate_count": len(rows),
                     "result_count": len(results),
