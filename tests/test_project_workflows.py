@@ -405,6 +405,10 @@ def test_permanent_upstream_failure_blocks_dependents_and_finishes(tmp_path, mon
                 job["error"] = "fixture permanent failure"
             return job
 
+    memory = project_workflows.MemoryStore(str(tmp_path / "agent-memory.db"))
+    key = "project.ORQ-BLOCK.decision"
+    memory.put_governed(memory_class="semantic", key=key, value={"decision": "prior qualified result"}, authority="owner")
+    prior = memory.get("semantic", key)
     fake = OneFailureQueue()
     monkeypatch.setattr(project_workflows, "_live_queue", lambda: fake)
     cycles = []
@@ -423,7 +427,44 @@ def test_permanent_upstream_failure_blocks_dependents_and_finishes(tmp_path, mon
     assert tasks["a26"]["error"] == tasks["a29"]["error"] == "UPSTREAM_TASK_FAILED"
     assert all(task["status"] == "completed" for agent, task in tasks.items() if agent not in {"a01", "a26", "a29"})
     assert len(fake.jobs) == 19
+    assert memory.get("semantic", key) == prior
+    import json
+    evidence = json.loads(service.artifact_path(run_id, "ORQ-BLOCK-memory-test.json").read_text(encoding="utf-8"))
+    assert evidence["status"] == "SKIPPED_UNQUALIFIED_WORKFLOW"
+    assert evidence["expected_record"] is None
+    assert not evidence["restart_test"]["required"]
+    assert evidence["withheld_reasons"] == ["WORKFLOW_INCOMPLETE"]
     blocked = [event for event in store.events(run_id) if event["event"] == "task_blocked"]
     assert len(blocked) == 2
     assert all("agent.a01" in event["details"]["upstream_task_ids"] for event in blocked)
     assert service.recover_pending() == []
+
+
+def test_inconsistent_financials_never_publish_decision_memory(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-MISMATCH",
+        title="Inconsistent financial decision",
+        idempotency_key="test-memory-gate-01",
+        inputs=INPUTS,
+    )
+    financials = calculate_financials(INPUTS, ScenarioParameters())
+    financials["recommendation"]["monthly_profit"] += 1
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=financials,
+    )["run_id"]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET status='completed',result='fixture' WHERE run_id=?", (run_id,))
+    service._create_handoffs(run_id)
+    service._finalize(run_id)
+    assert service.status(run_id)["state"] == "FAILED"
+    memory = project_workflows.MemoryStore(str(tmp_path / "agent-memory.db"))
+    assert memory.get("semantic", "project.ORQ-MISMATCH.decision") is None
+    import json
+    evidence = json.loads(service.artifact_path(run_id, "ORQ-MISMATCH-memory-test.json").read_text(encoding="utf-8"))
+    assert evidence["withheld_reasons"] == ["FINANCIAL_RECOMPUTATION_MISMATCH"]
+    assert not evidence["decision_memory_eligible"]
