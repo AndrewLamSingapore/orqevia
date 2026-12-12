@@ -1,0 +1,29 @@
+name: Paired deterministic constraint dispatch
+on:
+  pull_request:
+    paths:
+      - 'scripts/benchmark_constraint_dispatch.py'
+      - '.github/workflows/constraint-dispatch-benchmark.yml'
+      - 'app/hyper_inference/**'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Run offline paired comparison
+        run: |
+          set -euo pipefail
+          python -m scripts.benchmark_constraint_dispatch | tee constraint-dispatch-report.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: constraint-dispatch-report
+          path: constraint-dispatch-report.json
+          retention-days: 14
