@@ -29,6 +29,9 @@ def inference_request(job, provider, *, settings, options):
                 raise RuntimeError("Response schema exceeds budget")
             schema = json.loads(schema)
         schema = validated_wire_schema(schema) if schema_order == "declared" else canonicalize_schema(schema)
+    embedding = getattr(provider, "name", None) == "ollama-embedding"
+    if embedding and schema is not None:
+        raise PermissionError("Embedding route cannot fulfill arbitrary response schemas")
     effective_options = dict(options())
     if response_format == "strict_json":
         effective_options.setdefault("temperature", 0)
@@ -56,6 +59,19 @@ def inference_request(job, provider, *, settings, options):
         "keep_alive": settings.keep_alive,
         "options": effective_options,
     }
+    if embedding:
+        # Describe exactly the payload sent by this distinct, existing route.
+        effective_options = {
+            key: value for key, value in effective_options.items()
+            if key in ("temperature", "seed", "num_ctx")
+        }
+        messages = []
+        payload = {
+            "model": provider.model,
+            "prompt": job["prompt"],
+            "keep_alive": settings.keep_alive,
+            "options": effective_options,
+        }
     canonical = lambda value: json.dumps(
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     ).encode("utf-8")
@@ -92,6 +108,8 @@ def inference_request(job, provider, *, settings, options):
         "message_roles": [message["role"] for message in messages],
         "sampling_repeatability": "EXPLICIT_SETTINGS_NOT_A_DETERMINISM_GUARANTEE",
     }
+    if embedding:
+        inference_receipt["request_route"] = "/api/embeddings"
     if schema_order != "canonical":
         inference_receipt["response_schema_order"] = schema_order
     return payload, schema, inference_receipt
@@ -165,22 +183,13 @@ async def infer(
         capacity(provider.model)
         network_timeout = budget.first_progress if coordinated else float(job["timeout_seconds"])
         if getattr(provider, "name", None) == "ollama-embedding":
-            # Embedding models expose only the /api/embed route; the chat
-            # stream contract does not apply. Bounded, no secrets, advisory.
+            # Preserve the existing installed-runtime embedding endpoint.
+            # The same request object supplies the wire payload and receipt.
             started_embed = time.monotonic()
-            effective_options = options() if callable(options) else dict(options or {})
             async with httpx.AsyncClient(timeout=network_timeout) as client:
                 response = await client.post(
                     settings.ollama_base_url + "/api/embeddings",
-                    json={
-                        "model": provider.model,
-                        "prompt": job["prompt"],
-                        "options": {
-                            key: value
-                            for key, value in effective_options.items()
-                            if key in ("temperature", "seed", "num_ctx")
-                        },
-                    },
+                    json=payload,
                 )
                 response.raise_for_status()
                 data = response.json()
