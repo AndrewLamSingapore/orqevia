@@ -997,8 +997,28 @@ class ProjectWorkflowService:
                 tasks = self.store.tasks(run_id)
                 if task["status"] == "pending":
                     phase = int(task["phase"])
-                    prior_complete = all(item["status"] == "completed" for item in tasks if int(item["phase"]) < phase)
-                    if phase > 1 and not prior_complete:
+                    predecessors = [item for item in tasks if int(item["phase"]) < phase]
+                    blockers = [
+                        item["task_id"] for item in predecessors
+                        if item["status"] in {"failed", "cancelled", "blocked"}
+                    ]
+                    if blockers:
+                        with self.store.transaction() as db:
+                            changed = db.execute(
+                                """UPDATE project_tasks SET status='blocked',error='UPSTREAM_TASK_FAILED',
+                                completed_at=?,updated_at=? WHERE run_id=? AND task_id=? AND status='pending'
+                                AND EXISTS (SELECT 1 FROM project_runs WHERE project_runs.run_id=project_tasks.run_id
+                                AND state='RUNNING' AND cancel_requested=0)""",
+                                (utcnow(), utcnow(), run_id, task["task_id"]),
+                            ).rowcount
+                            if changed:
+                                self.store.event(
+                                    db, run_id, "task_blocked",
+                                    task_id=task["task_id"], agent_id=task["agent_id"],
+                                    details={"upstream_task_ids": blockers},
+                                )
+                        continue
+                    if not all(item["status"] == "completed" for item in predecessors):
                         continue
                     self._submit(run_id, task, task["attempt"])
             tasks = self.store.tasks(run_id)
