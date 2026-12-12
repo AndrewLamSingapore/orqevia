@@ -11,7 +11,7 @@ class Response:
 
 class Fabric:
     def __init__(self): self.events = []
-    def ingest(self, event): self.events.append(event); return {"accepted": True, "projected": True}
+    def ingest(self, event): self.events.append(event); return {"accepted": True, "projected": True, "event_id": event["event_id"]}
 
 
 def test_relay_claim_ingest_and_ack():
@@ -121,7 +121,7 @@ def test_relay_withholds_ack_until_projection_success():
         projected = False
 
         def ingest(self, _event):
-            return {"accepted": True, "projected": self.projected}
+            return {"accepted": True, "projected": self.projected, "event_id": _event["event_id"]}
 
     def opener(request, timeout):
         requests.append(request.method)
@@ -134,3 +134,39 @@ def test_relay_withholds_ack_until_projection_success():
     fabric.projected = True
     assert poller.pull_once() == {"claimed": 1, "ingested": 1, "acknowledged": 1}
     assert requests == ["GET", "GET", "POST"]
+
+
+@pytest.mark.parametrize("identity", [None, "event-other", 1])
+def test_relay_rejects_mismatched_ingest_receipt(identity):
+    calls = []
+
+    class WrongReceipt:
+        def ingest(self, event):
+            return {"accepted": True, "projected": True, "event_id": identity}
+
+    def opener(request, timeout):
+        calls.append(request.method)
+        return Response({"events": [{"event_id": "event-0001"}]})
+
+    poller = PortfolioRelayPoller(
+        WrongReceipt(), url="https://portal.example/api/portfolio-relay",
+        token="synthetic", opener=opener,
+    )
+    assert poller.pull_once() == {"claimed": 1, "ingested": 0, "acknowledged": 0}
+    assert calls == ["GET"]
+
+
+def test_relay_deduplicates_acknowledgement_batch():
+    event = {"event_id": "event-0001"}
+
+    def opener(request, timeout):
+        if request.method == "GET":
+            return Response({"events": [event, event]})
+        assert json.loads(request.data) == {"action": "ack", "event_ids": [event["event_id"]]}
+        return Response({"ok": True, "acknowledged": 1})
+
+    poller = PortfolioRelayPoller(
+        Fabric(), url="https://portal.example/api/portfolio-relay",
+        token="synthetic", opener=opener,
+    )
+    assert poller.pull_once() == {"claimed": 2, "ingested": 1, "acknowledged": 1}
