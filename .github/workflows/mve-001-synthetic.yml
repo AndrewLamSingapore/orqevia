@@ -6,6 +6,8 @@ on:
       - '.github/workflows/mve-001-synthetic.yml'
       - 'app/event_fabric.py'
       - 'scripts/benchmark_portfolio_fabric.py'
+      - 'scripts/benchmark_portfolio_concurrency.py'
+      - 'tests/test_portfolio_connection_lifecycle.py'
       - 'app/memory.py'
       - 'tests/test_sql_python_fabric_qualification.py'
       - 'app/portfolio_relay.py'
@@ -152,3 +154,6 @@ jobs:
 
       - name: Measure bounded disposable portfolio fabric baseline
         run: python -B -m scripts.benchmark_portfolio_fabric
+
+      - name: Measure concurrent synthetic portfolio ingestion
+        run: python -B -m scripts.benchmark_portfolio_concurrency
