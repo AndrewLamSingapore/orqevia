@@ -80,6 +80,7 @@ class ContinuationTests(WorkflowObjectiveIntegrationTests):
         assert result.status_code==202,result.text
         for call in dispatch.call_args_list:
             assert call.kwargs['parent_task_id']==task
+            assert call.kwargs['parent_revision']==1
             body=call.args[0]
             assert len(body.context)<=80000
             assert 'UNTRUSTED_PRIOR_TASK_EVIDENCE' in body.context
