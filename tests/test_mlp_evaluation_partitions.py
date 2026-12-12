@@ -42,11 +42,16 @@ class EvaluationPartitionTests(unittest.TestCase):
                 audit_partitions(rows, chronological=True)
 
     def test_chronological_overlap_naive_and_timezone_reversal(self):
-        for timestamp in ("2026-01-01T01:00:00+00:00", "2026-01-02T00:00:00", "2026-01-02T03:00:00+08:00"):
+        for timestamp in ("2026-01-01T01:00:00+00:00", "2026-01-02T00:00:00", "2026-01-01T08:30:00+08:00"):
             rows = fixture()
             rows["validation"][0]["observed_at"] = timestamp
             with self.subTest(timestamp=timestamp), self.assertRaises(ValueError):
                 audit_partitions(rows, chronological=True)
+
+        # January 2 03:00 +08:00 is January 1 19:00 UTC, after the training maximum.
+        rows = fixture()
+        rows["validation"][0]["observed_at"] = "2026-01-02T03:00:00+08:00"
+        self.assertTrue(audit_partitions(rows, chronological=True)["metadata_checks_passed"])
 
     def test_invalid_shape_and_missing_constraints(self):
         rows = fixture()
