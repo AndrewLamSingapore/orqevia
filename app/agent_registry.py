@@ -119,16 +119,12 @@ def load_agent_registry() -> dict[str, Any]:
     return normalize_registry(json.loads(raw, object_pairs_hook=_unique_object))
 
 
-def _index() -> dict[str, dict[str, Any]]:
-    return {agent['id']: agent for agent in load_agent_registry()['agents']}
-
-
 def orchestrator_id() -> str:
     return str(load_agent_registry()['orchestrator']['id'])
 
 
 def registered_agent_ids(*, include_orchestrator: bool = True) -> set[str]:
-    ids = set(_index())
+    ids = {agent['id'] for agent in load_agent_registry()['agents']}
     if include_orchestrator:
         ids.add(orchestrator_id())
     return ids
@@ -156,11 +152,17 @@ def canonical_agent_id(value: str) -> str:
 
 def agent_record(agent_id: str) -> dict[str, Any]:
     identity = canonical_agent_id(agent_id)
-    return deepcopy(load_agent_registry()['orchestrator'] if identity == orchestrator_id() else _index()[identity])
+    data = load_agent_registry()
+    if identity == data['orchestrator']['id']:
+        return deepcopy(data['orchestrator'])
+    for agent in data['agents']:
+        if agent['id'] == identity:
+            return deepcopy(agent)
+    raise RegistryError(f'unregistered agent identity: {identity}')
 
 
 def responsibility_owner(capability: str) -> str:
-    owners = [agent['id'] for agent in _index().values() if capability in agent['capability_requirements']]
+    owners = [agent['id'] for agent in load_agent_registry()['agents'] if capability in agent['capability_requirements']]
     if len(owners) != 1:
         raise RegistryError(f'unknown or ambiguous responsibility: {capability}')
     return owners[0]

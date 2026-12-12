@@ -24,6 +24,18 @@ Preserve user data, models, secrets, HTTPS, trusted sessions and rollback
 evidence. Wallet investigation remains read-only. REA and MiroFish remain
 excluded. Use one consolidated branch/PR and one verified cutover per batch.
 
+## Source lifecycle boundaries
+
+The supported source architecture is declared by [system.manifest.json](system.manifest.json), [runtime architecture](config/runtime-architecture.json) and [deployment contract](deploy/product-runtime-v1.json). The manifest is a source-integrity contract, not a complete dependency inventory or a live runtime receipt.
+
+| Lifecycle | Meaning | Where to look |
+| --- | --- | --- |
+| Supported source | Existing direct dispatch, owned service roles and shared PWA entrypoints; actual deployed revision remains unverified here | Contracts above and [PWA guide](clients/pwa/README.md) |
+| Qualification candidate | Optional experiments, proposed profiles, synthetic labs and branch work; not production authority | [STATUS](STATUS.md), [open PRs](https://github.com/AndrewLamSingapore/orqevia/pulls), [independent AI](docs/INDEPENDENT-AI-PROFILE.md), [gateway proposal](docs/CHINA-GATEWAY-READINESS-20261207.md), [Trust Fabric](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md), [GENESIS doctrine](docs/GENESIS-ARCHITECTURE.md) |
+| Historical or parked | Dated designs, retired renderers, superseded instructions and previous handovers; not current blockers or automatic execution instructions | [October architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md), [history](docs/history/), [parked-work register](docs/forensics/20261015/PARKED-WORK.json), [October blocker handover](ORQEVIA_REMAINING_BLOCKERS.md), [remediation checkpoint](ORQEVIA_REMEDIATION_LOG.md) |
+
+Do not promote a candidate or revive a historical instruction on the strength of a file's presence. Keep forensic records, pinned bytes and recovery references intact. Remove duplicate navigation and superseded operational summaries; retire executable code only after import, packaging, configuration, test, compatibility and actual runtime dependency review. A source-only cleanup must not change credentials, storage, execution authority or live deployment.
+
 ## Owner identity retirement — 5 December 2026
 
 ORQEVIA is the sole active system identity. The obsolete ChatGPT read-only connector was uninstalled; physical host cleanup remains unverified. See [legacy identity retirement](docs/LEGACY-IDENTITY-RETIREMENT-20261205.md). Preserve historical evidence and compatibility identifiers until independently reviewed.

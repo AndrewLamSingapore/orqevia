@@ -124,3 +124,23 @@ def test_identity_resolution_reads_membership_once(monkeypatch):
     with pytest.raises(registry.RegistryError):
         registry.canonical_agent_id('invented-agent')
     assert len(calls) == 1
+
+
+def test_direct_membership_and_ownership_need_no_intermediate_index():
+    data = registry.load_agent_registry()
+    expected = {agent['id'] for agent in data['agents']}
+    coverage = {capability: agent['id'] for agent in data['agents']
+                for capability in agent['capability_requirements']}
+
+    assert not hasattr(registry, '_index')
+    assert registry.registered_agent_ids(include_orchestrator=False) == expected
+    assert registry.registered_agent_ids() == expected | {data['orchestrator']['id']}
+    assert len(coverage) == 29
+    for agent in data['agents']:
+        assert registry.agent_record(agent['id']) == agent
+    assert registry.agent_record(data['orchestrator']['id']) == data['orchestrator']
+    for capability, owner in coverage.items():
+        assert registry.responsibility_owner(capability) == owner
+        assert registry.canonical_agent_id(owner) == owner
+    with pytest.raises(registry.RegistryError, match='unknown or ambiguous'):
+        registry.responsibility_owner('responsibility.invented')

@@ -26,7 +26,9 @@ def select_capability(objective: str) -> str:
     if fallback not in available:
         raise RegistryError("default reasoning capability is unavailable")
     normalized = unicodedata.normalize("NFKC", objective).casefold()
-    text = " ".join(re.findall(r"[a-z0-9]+", normalized))
+    # Both normalized tokens and validated English terms contain only ASCII
+    # letters/digits and single spaces; padding preserves whole-token matching.
+    text = " " + " ".join(re.findall(r"[a-z0-9]+", normalized)) + " "
     han_segments = re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]+", normalized)
     best, best_score = fallback, 0
     seen = set()
@@ -45,7 +47,7 @@ def select_capability(objective: str) -> str:
             raise RegistryError("invalid Chinese task capability term")
         if capability not in available:
             continue
-        score = sum(bool(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text)) for term in set(terms))
+        score = sum(f" {term} " in text for term in set(terms))
         score += sum(any(term in segment for segment in han_segments) for term in set(zh_terms))
         if score > best_score:
             best, best_score = capability, score
