@@ -821,7 +821,12 @@ class ProjectWorkflowService:
             run = self.store.run(run_id)
             if run["cancel_requested"] or run["state"] not in {"QUEUED", "RUNNING", "RETRYING"}:
                 return
-            job = queue.submit(**payload, before_admission=persist_intent)
+            try:
+                job = queue.submit(**payload, before_admission=persist_intent)
+            except ValueError as exc:
+                if str(exc) in {"SUBMISSION_CANCELLED", "project dispatch no longer eligible"} and self.store.run(run_id)["cancel_requested"]:
+                    return
+                raise
         now = utcnow()
         with self.store.transaction() as db:
             run = db.execute("SELECT state,cancel_requested FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
@@ -1080,12 +1085,10 @@ class ProjectWorkflowService:
                             (run_id, task["task_id"], task["attempt"]),
                         ).fetchone()
                         if intent is not None:
-                            receipt = queue.submission_receipt(
+                            job_id = queue.cancel_submission(
                                 agent=intent["agent_id"], idempotency_key=intent["idempotency_key"],
                                 request_sha256=intent["request_sha256"],
                             )
-                            if receipt is not None:
-                                job_id = receipt["job_id"]
                     if job_id:
                         try:
                             queue.cancel(job_id)

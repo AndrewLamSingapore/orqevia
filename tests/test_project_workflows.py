@@ -30,6 +30,7 @@ class CompletedQueue:
     def __init__(self):
         self.jobs = {}
         self.bindings = {}
+        self.cancelled_bindings = {}
         self.payloads = []
 
     def submit(self, **kwargs):
@@ -45,6 +46,9 @@ class CompletedQueue:
             prior_digest, job_id = self.bindings[identity]
             assert digest == prior_digest
             return self.jobs[job_id]
+        if identity in self.cancelled_bindings:
+            assert digest == self.cancelled_bindings[identity]
+            raise ValueError("SUBMISSION_CANCELLED")
         self.payloads.append(dict(kwargs))
         job_id = str(uuid.uuid4())
         self.bindings[identity] = (digest, job_id)
@@ -72,6 +76,17 @@ class CompletedQueue:
         assert digest == request_sha256
         return {"job_id": job_id, "agent": agent, "request_sha256": digest,
                 "status": self.jobs[job_id]["status"]}
+
+    def cancel_submission(self, *, agent, idempotency_key, request_sha256):
+        identity = (agent, idempotency_key)
+        receipt = self.submission_receipt(agent=agent, idempotency_key=idempotency_key,
+                                          request_sha256=request_sha256)
+        prior = self.cancelled_bindings.setdefault(identity, request_sha256)
+        assert prior == request_sha256
+        if receipt is not None:
+            self.cancel(receipt["job_id"])
+            return receipt["job_id"]
+        return None
 
     def get(self, job_id):
         return self.jobs[job_id]
@@ -643,3 +658,35 @@ def test_dispatch_receipt_recovers_after_acceptance_before_workflow_commit(tmp_p
     assert store.tasks(run_id)[0]["queue_job_id"] == job_id
     assert len(queue.jobs) == 1
     assert len(queue.payloads) == 1
+
+
+def test_cancellation_after_intent_before_queue_admission_prevents_late_job(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(project_key="ORQ-CANCEL-INTENT",
+        title="Cancel before queue admission", idempotency_key="test-cancel-intent-01", inputs=INPUTS)
+    run_id = store.create(request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+
+    class RaceQueue(CompletedQueue):
+        def submit(self, **kwargs):
+            persist = kwargs["before_admission"]
+
+            def after_intent(agent, key, digest):
+                persist(agent, key, digest)
+                service.cancel(run_id)
+                service._finish_cancelled(run_id)
+                assert service.status(run_id)["state"] == "CANCELLED"
+
+            return super().submit(**{**kwargs, "before_admission": after_intent})
+
+    queue = RaceQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: queue)
+    monkeypatch.setattr(service, "_prompt_for_task", lambda *_: "fixture")
+    service._submit(run_id, store.tasks(run_id)[0], 1)
+    assert service.status(run_id)["state"] == "CANCELLED"
+    assert all(task["status"] == "cancelled" for task in store.tasks(run_id))
+    assert len(queue.cancelled_bindings) == 1
+    assert not queue.jobs
+    assert not queue.payloads

@@ -161,6 +161,9 @@ class JobQueue:
             CREATE TABLE IF NOT EXISTS compute_submission_keys(
               agent TEXT NOT NULL, key_sha256 TEXT NOT NULL, request_sha256 TEXT NOT NULL,
               job_id TEXT NOT NULL, PRIMARY KEY(agent,key_sha256));
+            CREATE TABLE IF NOT EXISTS compute_cancelled_submissions(
+              agent TEXT NOT NULL, key_sha256 TEXT NOT NULL, request_sha256 TEXT NOT NULL,
+              cancelled_at TEXT NOT NULL, PRIMARY KEY(agent,key_sha256));
             CREATE TABLE IF NOT EXISTS backend_worker_heartbeat(
               id INTEGER PRIMARY KEY CHECK(id=1), source_revision TEXT NOT NULL,
               last_tick_epoch REAL NOT NULL, tick_sequence INTEGER NOT NULL,
@@ -270,6 +273,11 @@ class JobQueue:
                 if prior:
                     if prior['request_sha256']!=request_hash:raise ValueError('idempotency_key conflicts with an existing request')
                     return dict(c.execute('SELECT * FROM compute_jobs WHERE id=?',(prior['job_id'],)).fetchone())
+                cancelled=c.execute('SELECT request_sha256 FROM compute_cancelled_submissions WHERE agent=? AND key_sha256=?',(canonical_agent,key_hash)).fetchone()
+                if cancelled:
+                    if cancelled['request_sha256']!=request_hash:
+                        raise ValueError('idempotency_key conflicts with a cancelled request')
+                    raise ValueError('SUBMISSION_CANCELLED')
             if self.policy.coordinated and c.execute("SELECT count(*) FROM compute_jobs WHERE status='queued'").fetchone()[0] >= self.policy.max_waiting_jobs:
                 raise ValueError('INFERENCE_QUEUE_FULL')
             c.execute("""INSERT INTO compute_jobs
@@ -305,6 +313,38 @@ class JobQueue:
                 c.execute('INSERT INTO compute_submission_keys VALUES(?,?,?,?)',(canonical_agent,key_hash,request_hash,jid))
         self.wake.set()
         return self.get(jid)
+
+    def cancel_submission(self, *, agent: str, idempotency_key: str, request_sha256: str) -> str | None:
+        """Cancel one exact owned submission, including an intent not yet admitted.
+
+        Serialize against submit's key-binding transaction. A missing receipt
+        is not proof that admission cannot follow; retain the cancellation
+        binding so a late submission cannot create a job.
+        """
+        canonical = canonical_agent_id(agent)
+        if (not isinstance(idempotency_key, str)
+                or not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}', idempotency_key)
+                or not isinstance(request_sha256, str)
+                or not re.fullmatch(r'[0-9a-f]{64}', request_sha256)):
+            raise ValueError('invalid cancellation binding')
+        key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
+        job_id = None
+        with self.lock, self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            prior = c.execute('SELECT request_sha256,job_id FROM compute_submission_keys WHERE agent=? AND key_sha256=?',
+                              (canonical,key_hash)).fetchone()
+            cancelled = c.execute('SELECT request_sha256 FROM compute_cancelled_submissions WHERE agent=? AND key_sha256=?',
+                                  (canonical,key_hash)).fetchone()
+            if ((prior and prior['request_sha256'] != request_sha256)
+                    or (cancelled and cancelled['request_sha256'] != request_sha256)):
+                raise ValueError('submission cancellation binding conflict')
+            if prior:
+                job_id = prior['job_id']
+                self.cancel_in_connection(c, job_id)
+            c.execute('INSERT INTO compute_cancelled_submissions VALUES(?,?,?,?) ON CONFLICT(agent,key_sha256) DO NOTHING',
+                      (canonical,key_hash,request_sha256,utcnow()))
+        self.wake.set()
+        return job_id
 
     def cancel(self,job_id):
         with self.lock,self.connect() as c:
