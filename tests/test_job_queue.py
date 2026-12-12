@@ -382,3 +382,24 @@ def test_submission_receipt_exact_readback_survives_restart_without_replay(tmp_p
         db.execute('DELETE FROM compute_jobs WHERE id=?', (job['id'],))
     with pytest.raises(ValueError, match='binding conflict'):
         restarted.submission_receipt(agent='a02', idempotency_key=key, request_sha256=digest)
+
+
+def test_admission_intent_callback_precedes_commit_and_uses_actual_digest(tmp_path):
+    q = queue(tmp_path)
+    captured = []
+
+    def before(agent, key, digest):
+        assert q.submission_receipt(agent=agent, idempotency_key=key, request_sha256=digest) is None
+        captured.append((agent, key, digest))
+
+    job = q.submit(agent='a02', prompt='fixture', idempotency_key='intent-fixture', before_admission=before)
+    agent, key, digest = captured[0]
+    assert q.submission_receipt(agent=agent, idempotency_key=key, request_sha256=digest)['job_id'] == job['id']
+    assert q.submit(agent='a02', prompt='fixture', idempotency_key=key)['id'] == job['id']
+
+    def unavailable(*_):
+        raise RuntimeError('intent storage unavailable')
+
+    with pytest.raises(RuntimeError, match='intent storage unavailable'):
+        q.submit(agent='a02', prompt='other fixture', idempotency_key='unavailable', before_admission=unavailable)
+    assert len(q.list()) == 1
