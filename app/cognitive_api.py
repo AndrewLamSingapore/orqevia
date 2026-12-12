@@ -147,7 +147,7 @@ def model_route(capability:str,classification:str="LOCAL_ONLY",deep_required:boo
     except OSError:
         raise HTTPException(status_code=503,detail="Capability evidence unavailable") from None
 @router.get("/compute")
-def compute_events(limit:int=100,authorization:str|None=Header(default=None)): require_token(authorization); return {"events":ledger.recent(limit),"summary":ledger.summary(),"scorecard":ledger.scorecard(limit)}
+def compute_events(limit:int=100,authorization:str|None=Header(default=None)): require_token(authorization); return ledger.report(limit)
 @router.get("/agent-runtime")
 def agent_runtime(limit:int=100,authorization:str|None=Header(default=None)):
     require_token(authorization); return release_gates.enrich_snapshot(authority.public_snapshot(max(1,min(limit,500))))
