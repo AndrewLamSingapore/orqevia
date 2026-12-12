@@ -1,0 +1,457 @@
+{
+  "repository": "AndrewLamSingapore/orqevia",
+  "production_qualified": false,
+  "extraction": "Hosted JSON log transcriptions; artifact bytes not independently verified.",
+  "records": [
+    {
+      "version": "token_cost",
+      "source": {
+        "pull_request": 711,
+        "workflow_run_id": 48939586614,
+        "job_id": 150521025393,
+        "head_sha": "d36b5f9fc8c4f906291576af489fe726a6771a17"
+      },
+      "report": {
+        "all_practical_advantage_gates": false,
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "payload_scope": "local two-byte label pair or compact JSON; no framing or shared-codebook cost",
+        "production_qualified": false,
+        "results": [
+          {
+            "architecture": "llama",
+            "cases": 192,
+            "embedding_parameter_bytes": 113246208,
+            "methods": {
+              "deterministic_compact": {
+                "correct_each_run": [
+                  192,
+                  192,
+                  192
+                ],
+                "elapsed_ms_each_run": [
+                  5.650763000005554,
+                  5.550395000000208,
+                  5.527975000006791
+                ],
+                "median_ms_per_query": 0.02890830729166775,
+                "total_payload_bytes_each_run": [
+                  384,
+                  384,
+                  384
+                ]
+              },
+              "deterministic_json": {
+                "correct_each_run": [
+                  192,
+                  192,
+                  192
+                ],
+                "elapsed_ms_each_run": [
+                  6.297617000029732,
+                  6.2627620000057505,
+                  6.240562000016325
+                ],
+                "median_ms_per_query": 0.032618552083363284,
+                "total_payload_bytes_each_run": [
+                  6131,
+                  6131,
+                  6131
+                ]
+              },
+              "full_forward_compact": {
+                "correct_each_run": [
+                  192,
+                  192,
+                  192
+                ],
+                "elapsed_ms_each_run": [
+                  46828.29056399999,
+                  46701.91017599998,
+                  46509.439735
+                ],
+                "median_ms_per_query": 243.2391154999999,
+                "total_payload_bytes_each_run": [
+                  384,
+                  384,
+                  384
+                ]
+              },
+              "input_shortcut_compact": {
+                "correct_each_run": [
+                  192,
+                  192,
+                  192
+                ],
+                "elapsed_ms_each_run": [
+                  73.86398500000269,
+                  73.86942100004035,
+                  73.53893699996661
+                ],
+                "median_ms_per_query": 0.38470825520834734,
+                "total_payload_bytes_each_run": [
+                  384,
+                  384,
+                  384
+                ]
+              }
+            },
+            "model_parameter_bytes": 538060032,
+            "practical_advantage_gate": false,
+            "shortcut_accuracy_matches": true,
+            "shortcut_speedup_vs_deterministic": 0.07514345455366382,
+            "shortcut_speedup_vs_full": 632.2690303806149,
+            "training_ms": 19621.739098000005,
+            "validation_shortcut_max_abs_error": 0
+          },
+          {
+            "architecture": "gpt2",
+            "cases": 192,
+            "embedding_parameter_bytes": 154389504,
+            "methods": {
+              "deterministic_compact": {
+                "correct_each_run": [
+                  192,
+                  192,
+                  192
+                ],
+                "elapsed_ms_each_run": [
+                  5.661795999969854,
+                  5.504464000011922,
+                  5.521099000020513
+                ],
+                "median_ms_per_query": 0.02875572395844017,
+                "total_payload_bytes_each_run": [
+                  384,
+                  384,
+                  384
+                ]
+              },
+              "deterministic_json": {
+                "correct_each_run": [
+                  192,
+                  192,
+                  192
+                ],
+                "elapsed_ms_each_run": [
+                  6.249373000002834,
+                  6.290191000005052,
+                  6.206742000017584
+                ],
+                "median_ms_per_query": 0.03254881770834809,
+                "total_payload_bytes_each_run": [
+                  6131,
+                  6131,
+                  6131
+                ]
+              },
+              "full_forward_compact": {
+                "correct_each_run": [
+                  192,
+                  192,
+                  192
+                ],
+                "elapsed_ms_each_run": [
+                  31390.49101400002,
+                  31265.167090999967,
+                  30374.15106200001
+                ],
+                "median_ms_per_query": 162.83941193229148,
+                "total_payload_bytes_each_run": [
+                  384,
+                  384,
+                  384
+                ]
+              },
+              "input_shortcut_compact": {
+                "correct_each_run": [
+                  192,
+                  192,
+                  192
+                ],
+                "elapsed_ms_each_run": [
+                  80.99298000001909,
+                  80.97781099996837,
+                  80.9857009999746
+                ],
+                "median_ms_per_query": 0.42180052604153434,
+                "total_payload_bytes_each_run": [
+                  384,
+                  384,
+                  384
+                ]
+              }
+            },
+            "model_parameter_bytes": 327650304,
+            "practical_advantage_gate": false,
+            "shortcut_accuracy_matches": true,
+            "shortcut_speedup_vs_deterministic": 0.06817375082080533,
+            "shortcut_speedup_vs_full": 386.0578683020818,
+            "training_ms": 12484.038349000002,
+            "validation_shortcut_max_abs_error": 0
+          }
+        ],
+        "scope": "repeat #707 fixtures for cost comparison, not fresh generalization evidence",
+        "timing_scope": "warm local CPU extraction, routing and serialization; excludes loading, training, network, receiver inference"
+      }
+    },
+    {
+      "version": "native_context",
+      "source": {
+        "pull_request": 712,
+        "workflow_run_id": 48943830209,
+        "job_id": 150534846907,
+        "head_sha": "9558fe2b2b3eb18f25be445cf7b5e61216f71648"
+      },
+      "report": {
+        "all_native_context_gates": false,
+        "limitations": "fixed eight-label candidate vocabulary, validation prompt selection, no free-form decoding or receiver transfer",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "architecture": "llama",
+            "families": [
+              {
+                "cases": 128,
+                "contrast_pairs": 64,
+                "methods": {
+                  "first_color_last_count": {
+                    "both_contrasts": 0,
+                    "color": 0,
+                    "count": 0,
+                    "joint": 0
+                  },
+                  "first_mention": {
+                    "both_contrasts": 0,
+                    "color": 0,
+                    "count": 128,
+                    "joint": 0
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128
+                  },
+                  "last_color_first_count": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128
+                  },
+                  "last_mention": {
+                    "both_contrasts": 0,
+                    "color": 128,
+                    "count": 0,
+                    "joint": 0
+                  },
+                  "native": {
+                    "both_contrasts": 1,
+                    "color": 78,
+                    "count": 39,
+                    "joint": 22
+                  }
+                }
+              },
+              {
+                "cases": 128,
+                "contrast_pairs": 64,
+                "methods": {
+                  "first_color_last_count": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128
+                  },
+                  "first_mention": {
+                    "both_contrasts": 0,
+                    "color": 128,
+                    "count": 0,
+                    "joint": 0
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128
+                  },
+                  "last_color_first_count": {
+                    "both_contrasts": 0,
+                    "color": 0,
+                    "count": 0,
+                    "joint": 0
+                  },
+                  "last_mention": {
+                    "both_contrasts": 0,
+                    "color": 0,
+                    "count": 128,
+                    "joint": 0
+                  },
+                  "native": {
+                    "both_contrasts": 4,
+                    "color": 128,
+                    "count": 33,
+                    "joint": 33
+                  }
+                }
+              }
+            ],
+            "native_context_gate": false,
+            "paired_totals": {
+              "first_color_last_count": 64,
+              "first_mention": 0,
+              "grammar_control": 128,
+              "last_color_first_count": 64,
+              "last_mention": 0,
+              "native": 5
+            },
+            "selected": [
+              {
+                "suffix": "\nThe actual color is",
+                "validation_correct": 114
+              },
+              {
+                "suffix": "\nThe actual quantity is",
+                "validation_correct": 79
+              }
+            ],
+            "total_pairs": 128
+          },
+          {
+            "architecture": "gpt2",
+            "families": [
+              {
+                "cases": 128,
+                "contrast_pairs": 64,
+                "methods": {
+                  "first_color_last_count": {
+                    "both_contrasts": 0,
+                    "color": 0,
+                    "count": 0,
+                    "joint": 0
+                  },
+                  "first_mention": {
+                    "both_contrasts": 0,
+                    "color": 0,
+                    "count": 128,
+                    "joint": 0
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128
+                  },
+                  "last_color_first_count": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128
+                  },
+                  "last_mention": {
+                    "both_contrasts": 0,
+                    "color": 128,
+                    "count": 0,
+                    "joint": 0
+                  },
+                  "native": {
+                    "both_contrasts": 6,
+                    "color": 81,
+                    "count": 58,
+                    "joint": 42
+                  }
+                }
+              },
+              {
+                "cases": 128,
+                "contrast_pairs": 64,
+                "methods": {
+                  "first_color_last_count": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128
+                  },
+                  "first_mention": {
+                    "both_contrasts": 0,
+                    "color": 128,
+                    "count": 0,
+                    "joint": 0
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128
+                  },
+                  "last_color_first_count": {
+                    "both_contrasts": 0,
+                    "color": 0,
+                    "count": 0,
+                    "joint": 0
+                  },
+                  "last_mention": {
+                    "both_contrasts": 0,
+                    "color": 0,
+                    "count": 128,
+                    "joint": 0
+                  },
+                  "native": {
+                    "both_contrasts": 0,
+                    "color": 92,
+                    "count": 45,
+                    "joint": 32
+                  }
+                }
+              }
+            ],
+            "native_context_gate": false,
+            "paired_totals": {
+              "first_color_last_count": 64,
+              "first_mention": 0,
+              "grammar_control": 128,
+              "last_color_first_count": 64,
+              "last_mention": 0,
+              "native": 6
+            },
+            "selected": [
+              {
+                "suffix": "\nAnswer with the actual color:",
+                "validation_correct": 54
+              },
+              {
+                "suffix": "\nConfirmed count:",
+                "validation_correct": 58
+              }
+            ],
+            "total_pairs": 128
+          }
+        ],
+        "scope": "frozen next-token or sequence likelihood on authored contextual contrasts",
+        "validation_cases": 128
+      }
+    }
+  ]
+}
