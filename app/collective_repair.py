@@ -40,15 +40,57 @@ def _connection(path: Path) -> sqlite3.Connection:
     return connection
 
 
-def _pending(connection: sqlite3.Connection) -> tuple[int, dict | None]:
+def _review_required_targets(board, principal: CollectivePrincipal, environment: str) -> set[str]:
+    # Only current plans and same-owner/environment gaps can defer a target.
+    # This is a read of existing authority state, never a reopen or approval.
+    with board.connect() as db:
+        rows = db.execute(
+            """SELECT g.state,g.body_json,p.body_json AS plan_json
+            FROM registry_records g LEFT JOIN registry_records p
+              ON p.tenant_id=g.tenant_id AND p.owner_id=g.owner_id
+              AND p.kind='remediation_plans' AND p.id=json_extract(g.body_json,'$.plan_id')
+            WHERE g.tenant_id=? AND g.owner_id=? AND g.kind='gaps'
+              AND json_extract(g.body_json,'$.environment')=?
+            LIMIT ?""",
+            (principal.tenant_id,principal.owner_id,environment,MAX_OBSERVED_RECORDS+1),
+        ).fetchall()
+    if len(rows)>MAX_OBSERVED_RECORDS:
+        raise CollectiveConflict("repair review-state observation exceeds bounded budget")
+    held = set()
+    prefix = "Notebook semantic index pending: "
+    for row in rows:
+        if row["state"] in {"ASSIGNED","PLANNED"}:
+            continue
+        gap = json.loads(row["body_json"])
+        title = gap.get("title","")
+        if isinstance(title,str) and title.startswith(prefix):
+            held.add(title[len(prefix):])
+        if row["plan_json"]:
+            plan = json.loads(row["plan_json"])
+            scope = plan.get("scope")
+            if plan.get("adapter")==ADAPTER and isinstance(scope,dict) and isinstance(scope.get("memory_id"),str):
+                held.add(scope["memory_id"])
+    return held
+
+
+def _pending(connection: sqlite3.Connection, held: set[str]) -> tuple[int, dict | None, int]:
     count = connection.execute(
         f"SELECT count(*) FROM agent_memory_records WHERE {PENDING_INDEX_PREDICATE}"
     ).fetchone()[0]
-    # Select the oldest live pending record with the same eligibility and tie-break as indexing.
-    row = connection.execute(
-        f"SELECT * FROM agent_memory_records WHERE {PENDING_INDEX_PREDICATE} ORDER BY updated_at,memory_id LIMIT 1"
-    ).fetchone()
-    return count, dict(row) if row is not None else None
+    if count>MAX_OBSERVED_RECORDS:
+        raise CollectiveConflict("pending notebook observation exceeds bounded budget")
+    # Skip shared records and review-required targets without changing them.
+    selected = None
+    deferred = 0
+    for row in connection.execute(
+        f"""SELECT * FROM agent_memory_records WHERE {PENDING_INDEX_PREDICATE}
+        AND scope='private' ORDER BY updated_at,memory_id"""
+    ):
+        if row["memory_id"] in held:
+            deferred += 1
+        elif selected is None:
+            selected = dict(row)
+    return count, selected, deferred
 
 
 def _protected_digest(row: dict) -> str:
@@ -67,17 +109,21 @@ def _metadata(row: dict) -> dict:
     }
 
 
-def inspect_pending_index() -> dict:
-    """Inspect the existing store without disclosing text, paths or credentials."""
+def inspect_pending_index(board, principal: CollectivePrincipal) -> dict:
+    """Inspect eligible private repair work without disclosing text or paths."""
+    _owner(principal)
     notebooks = get_notebook_store()
+    environment = os.getenv("ORQEVIA_NODE_ID", "LOCAL").strip() or "LOCAL"
+    held = _review_required_targets(board, principal, environment)
     with closing(_connection(notebooks.path)) as connection:
-        count, row = _pending(connection)
+        count, row, deferred = _pending(connection, held)
     return {
         "adapter": ADAPTER,
         "pending": count,
         "oldest": _metadata(row) if row else None,
         "supported_target": row is not None and row["scope"] == "private",
-        "scope": "OLDEST_EXISTING_PRIVATE_RECORD_ONLY",
+        "scope": "OLDEST_ELIGIBLE_PRIVATE_RECORD_ONLY",
+        "review_required_pending": deferred,
     }
 
 
@@ -248,8 +294,9 @@ def repair_notebook_index(principal: CollectivePrincipal, gap_id: str, expected_
             or not isinstance(scope["memory_id"], str)
         ):
             raise CollectiveDenied("the prepared plan is outside the fixed index adapter scope")
+        held = _review_required_targets(board, principal, environment)
         with closing(_connection(notebooks.path)) as connection:
-            _, oldest = _pending(connection)
+            _, oldest, _ = _pending(connection, held)
         if oldest is None or oldest["memory_id"] != scope["memory_id"]:
             raise CollectiveConflict("planned record is no longer the oldest pending index target")
         if oldest["scope"] != "private":
