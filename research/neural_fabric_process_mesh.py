@@ -115,32 +115,37 @@ def main(root):
             restarted = invoke(root, "receive", request)["results"]
             assert restarted == [{"status": "REPLAY", "decisions": []}] * 32
             wrong_key = dict(request, key=secrets.token_hex(32), packets=packets[:1])
-            assert invoke(root, "receive", wrong_key)["results"] == [
-                {"status": "AUTH_REJECTED", "decisions": []}
-            ]
-            results.append({
-                "source": source,
-                "target": target,
-                "admitted": len(received),
-                "restart_replays_rejected": len(restarted),
-                "wrong_key_rejected": 1,
-                "correct": correct,
-                "cases": 256,
-            })
-    print(json.dumps({
-        "scope": "separate local subprocesses, stdin/stdout transport, disposable receiver databases",
-        "production_qualified": False,
-        "all_process_gates": True,
-        "directions": len(results),
-        "source_sha256": digests,
-        "auth_revision": admission.AUTH_REVISION,
-        "unique_semantic_cases": 256,
-        "totals": {
-            name: sum(row[name] for row in results)
-            for name in ("admitted", "restart_replays_rejected", "wrong_key_rejected", "correct", "cases")
-        },
-        "results": results,
-    }, sort_keys=True))
+            assert invoke(root, "receive", wrong_key)["results"] == [{"status": "AUTH_REJECTED", "decisions": []}]
+            results.append(
+                {
+                    "source": source,
+                    "target": target,
+                    "admitted": len(received),
+                    "restart_replays_rejected": len(restarted),
+                    "wrong_key_rejected": 1,
+                    "correct": correct,
+                    "cases": 256,
+                }
+            )
+    print(
+        json.dumps(
+            {
+                "scope": "separate local subprocesses, stdin/stdout transport, disposable receiver databases",
+                "production_qualified": False,
+                "all_process_gates": True,
+                "directions": len(results),
+                "source_sha256": digests,
+                "auth_revision": admission.AUTH_REVISION,
+                "unique_semantic_cases": 256,
+                "totals": {
+                    name: sum(row[name] for row in results)
+                    for name in ("admitted", "restart_replays_rejected", "wrong_key_rejected", "correct", "cases")
+                },
+                "results": results,
+            },
+            sort_keys=True,
+        )
+    )
 
 
 if __name__ == "__main__":
