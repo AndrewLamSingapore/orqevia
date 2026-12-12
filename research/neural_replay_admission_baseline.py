@@ -15,8 +15,16 @@ IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,64}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 NONCE = re.compile(r"[0-9a-f]{32}")
 FIELDS = {
-    "issuer", "recipient", "grant_id", "nonce", "scope", "model_revision",
-    "codec", "payload_sha256", "issued_at", "expires_at",
+    "issuer",
+    "recipient",
+    "grant_id",
+    "nonce",
+    "scope",
+    "model_revision",
+    "codec",
+    "payload_sha256",
+    "issued_at",
+    "expires_at",
 }
 
 
@@ -159,7 +167,9 @@ def run():
         race = dict(metadata, nonce="1" * 32)
         ctx = multiprocessing.get_context("spawn")
         start, output = ctx.Event(), ctx.Queue()
-        processes = [ctx.Process(target=worker, args=(path, race, payload, grant, now, start, output)) for _ in range(4)]
+        processes = [
+            ctx.Process(target=worker, args=(path, race, payload, grant, now, start, output)) for _ in range(4)
+        ]
         for process in processes:
             process.start()
         start.set()
