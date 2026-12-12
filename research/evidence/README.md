@@ -68,7 +68,7 @@ Preserve the narrower evidence independently of experimental branches. Do not ac
 
 ## Consolidated follow-up results
 
-[Eight follow-up reports](heterogeneous_lm_bridge_followups.json) archive complete JSON result records with PR, exact code head, workflow run and job IDs. The record is a transcription of hosted logs, not a signature or independent verification of artifact bytes.
+[Ten follow-up reports](heterogeneous_lm_bridge_followups.json) archive complete JSON result records with PR, exact code head, workflow run and job IDs. The record is a transcription of hosted logs, not a signature or independent verification of artifact bytes.
 
 | Experiment | Verified qualification outcome |
 | --- | --- |
@@ -80,5 +80,7 @@ Preserve the narrower evidence independently of experimental branches. Do not ac
 | Explicit number extraction | Both aggregate gates and all eight family gates |
 | Numerical end-to-end | Both directions, all families and retention gates; 360/384 soft |
 | Compositional V1 | 0/4 joint gates; distractor joint accuracy 4/64 each direction |
+| Contextual entity binding | 0/2 aggregate mode gates; only 1/8 family/mode/direction combinations qualified |
+| Explicitly segmented entity retrieval | 1,152/1,152 exact-name retrieval; 0/4 full joint gates; lexical control 1,152/1,152 |
 
-The later experiments demonstrate restricted semantic-label communication, not a shared arbitrary latent space. Conventional lexical controls are perfect for the explicit-number and compositional fixtures. Payload sizes omit codebooks, labels, framing and network overhead. PR #694 evaluates contextual entity binding; its result is not yet included because the run has not completed at inspection. No research runtime is activated and no production qualification is claimed.
+The later experiments demonstrate restricted semantic-label communication, not a shared arbitrary latent space. Conventional lexical controls are perfect for the explicit-number and compositional fixtures. Payload sizes omit codebooks, labels, framing and network overhead. [PR #694](https://github.com/AndrewLamSingapore/orqevia/pull/694) completed: full-query soft joint recovery 19/256 and 18/256; explicit-span soft recovery 192/256 and 164/256. Full-query paired recovery was zero in every family; the lexical control was perfect. Explicit span routing is a conventional hybrid, not learned entity selection. The next experiment, [PR #705](https://github.com/AndrewLamSingapore/orqevia/pull/705) ([run 48938220012](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48938220012)), isolated entity retrieval from attribute recovery. Raw token embeddings selected the correct explicitly segmented candidate in all 1,152 trials, but joint attribute recovery was 195/288 and 228/288 for llama, and 222/288 and 240/288 for GPT-2. All four full joint gates failed, including all-three-query group requirements. Lexical control was exact. Rotations repeat scenes; these are not independent observations. No autonomous binding or receiver transfer was tested. The next research decision should compare token-level attribute extraction against the exact lexical baseline before further bridge work. No research runtime is activated and no production qualification is claimed.
