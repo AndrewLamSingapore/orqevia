@@ -175,9 +175,18 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
         template=service.template,
         financials=calculate_financials(INPUTS, ScenarioParameters()),
     )
+    original_report = service._report
+
+    def report_during_finalization(*args):
+        assert service.cancel(run["run_id"])["state"] == "FINALIZING"
+        assert not store.run(run["run_id"])["cancel_requested"]
+        return original_report(*args)
+
+    monkeypatch.setattr(service, "_report", report_during_finalization)
     service._advance(run["run_id"])
     status = service.status(run["run_id"])
     assert status["state"] == "AWAITING_RESTART_VERIFICATION"
+    assert sum(event["event"] == "workflow_finalizing" for event in store.events(run["run_id"])) == 1
     assert status["summary"]["completed"] == 21
     assert status["summary"]["handoffs"] == 21
     assert len(status["artifacts"]) == 6
@@ -328,3 +337,43 @@ def test_cancellation_during_queue_acceptance_preserves_job_for_recovery(tmp_pat
     service._advance(run_id)
     assert service.status(run_id)["state"] == "CANCELLED"
     assert all(task["status"] == "cancelled" for task in store.tasks(run_id))
+
+
+def test_finalization_boundary_recovery_and_cancellation_precedence(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-FINAL",
+        title="Finalization recovery boundary",
+        idempotency_key="test-final-boundary-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+    service._finalize(run_id)
+    assert store.run(run_id)["state"] == "QUEUED"
+    fake = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: fake)
+    assert service.cancel(run_id)["state"] == "CANCELLING"
+    service._finalize(run_id)
+    assert store.run(run_id)["state"] == "CANCELLED"
+    assert not store.artifacts(run_id)
+
+    second = store.create(
+        request.model_copy(update={"idempotency_key": "test-final-boundary-02"}),
+        actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+    with store.transaction() as db:
+        db.execute("UPDATE project_runs SET state='FINALIZING' WHERE run_id=?", (second,))
+        db.execute("UPDATE project_tasks SET status='completed' WHERE run_id=?", (second,))
+    resumed = []
+    monkeypatch.setattr(service, "_finalize", resumed.append)
+    monkeypatch.setattr(service, "start", service._advance)
+    assert service.recover_pending() == [second]
+    assert resumed == [second]
+    assert not fake.jobs
+    assert not store.handoffs(second)
