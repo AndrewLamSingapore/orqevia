@@ -3,6 +3,7 @@
 import copy
 import importlib.util
 import json
+import re
 import struct
 from pathlib import Path
 
@@ -60,9 +61,7 @@ def target_span(prompt):
     scene, report = scene.rsplit(". Report ", 1)
     if report != target + ".":
         raise ValueError("inconsistent query")
-    import re
-
-    matched = [part for part in scene.split(" | ") if re.search(r"\\b" + re.escape(target) + r"\\b", part)]
+    matched = [part for part in scene.split(" | ") if re.search(r"\b" + re.escape(target) + r"\b", part)]
     if len(matched) != 1:
         raise ValueError("ambiguous target span")
     return matched[0]
