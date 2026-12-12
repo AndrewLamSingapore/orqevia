@@ -293,3 +293,39 @@ def test_mutation_checks_chain_inside_write_transaction(tmp_path, monkeypatch):
     monkeypatch.setattr(ledger, "_verify_chain_in_snapshot", check)
     item.claim("new evidence", idempotency_key="claim:transaction")
     assert calls == [item.action_id]
+
+
+def test_legacy_creation_history_readable_but_unverified_replay_denied(tmp_path, monkeypatch):
+    ledger = EvidenceLedger(tmp_path / "legacy.db")
+    request = dict(
+        namespace="demo",
+        objective="historical synthetic fixture",
+        actor={"type": "SERVICE", "id": "fixture"},
+        authority={"scope": "test", "source": "iam"},
+        idempotency_key="create:legacy",
+    )
+    original_append = ledger._append
+
+    def append_legacy(db, action_id, key, event_type, created_at, payload):
+        # Reproduce the old creation event shape before hashing, rather than
+        # modifying a protected event after the fact.
+        legacy_payload = dict(payload)
+        if event_type == "ACTION_CREATED":
+            legacy_payload.pop("creation_request_digest", None)
+        return original_append(db, action_id, key, event_type, created_at, legacy_payload)
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(ledger, "_append", append_legacy)
+        first = ledger.create(**request)
+
+    reopened = EvidenceLedger(ledger.path)
+    action_id = first["action_id"]
+    before = reopened.events(action_id, namespace="demo")
+    assert "creation_request_digest" not in json.loads(before[0]["payload_json"])
+    assert reopened.get(action_id, namespace="demo") == first
+    assert reopened.verify_chain(action_id, namespace="demo")["verdict"] == "VALID"
+    with pytest.raises(ValueError, match="legacy_creation_replay_unverified"):
+        reopened.create(**request)
+    assert reopened.events(action_id, namespace="demo") == before
+    assert reopened.get(action_id, namespace="demo") == first
+    assert reopened.verify_chain(action_id, namespace="demo")["verdict"] == "VALID"
