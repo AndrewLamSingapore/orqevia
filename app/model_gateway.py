@@ -130,9 +130,10 @@ class ModelGateway:
                     }, {}, timeout,
                 )
                 latency = int((time.monotonic() - started) * 1000)
-                text = str(data.get("response") or "").strip()
-                if not text or data.get('done') is not True:
-                    raise RuntimeError("local model returned an empty response")
+                response = data.get("response") if isinstance(data, dict) else None
+                if not isinstance(response, str) or not response.strip() or data.get("done") is not True:
+                    raise RuntimeError("local model returned an invalid or incomplete response")
+                text = response.strip()
                 complete()
             usage = {
                 key: data.get(key) for key in (
