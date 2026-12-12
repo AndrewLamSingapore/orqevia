@@ -11,9 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location(
-    "mutual", Path(__file__).with_name("neural_fabric_mutual_tls.py")
-)
+spec = importlib.util.spec_from_file_location("mutual", Path(__file__).with_name("neural_fabric_mutual_tls.py"))
 if spec is None or spec.loader is None:
     raise RuntimeError("missing mutual TLS experiment")
 mutual = importlib.util.module_from_spec(spec)
@@ -116,7 +114,8 @@ def main(root):
                 tests["revoked_certificate_rejected_even_with_current_hmac"] = False
             stale = old_sender.sign(activation, tls.NOW)
             tests["old_key_session_rejected_with_new_certificate"] = request(port, "new", stale) == {
-                "status": "AUTH_REJECTED", "decisions": []
+                "status": "AUTH_REJECTED",
+                "decisions": [],
             }
             old_key_new_session = auth.Channel(
                 old_key, new_policy["issuer"], new_policy["recipient"], new_policy["session"]
@@ -128,20 +127,18 @@ def main(root):
             mac = hmac.new(new_key, auth.canonical(body), hashlib.sha256).hexdigest()
             rebound = auth.canonical({"body": body, "mac": mac})
             tests["old_nonce_conflict_under_rotated_key"] = request(port, "new", rebound) == {
-                "status": "NONCE_CONFLICT", "decisions": []
+                "status": "NONCE_CONFLICT",
+                "decisions": [],
             }
             response = request(port, "new", fresh)
-            tests["new_certificate_and_key_admitted"] = (
-                response["status"] == "ADMITTED"
-                and response["decisions"] == [1 <= c for c in mesh.CAPACITIES]
-            )
+            tests["new_certificate_and_key_admitted"] = response["status"] == "ADMITTED" and response["decisions"] == [
+                1 <= c for c in mesh.CAPACITIES
+            ]
         finally:
             close(process, stop)
         process, stop, port = launch()
         try:
-            tests["rotated_key_restart_replay"] = request(port, "new", fresh) == {
-                "status": "REPLAY", "decisions": []
-            }
+            tests["rotated_key_restart_replay"] = request(port, "new", fresh) == {"status": "REPLAY", "decisions": []}
         finally:
             close(process, stop)
     assert all(tests.values())
