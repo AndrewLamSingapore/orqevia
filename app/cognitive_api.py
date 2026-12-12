@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from .meta_review import MetaReviewer
+from .portfolio_producer_policy import ProducerGrant, authorize_event
 from .evaluation import evaluate
 from .release_gate import release_gates
 from .runtime import memory, ledger, events, orchestrator, multi, authority
@@ -74,10 +75,55 @@ def multi_invoke(request:MultiInvocationRequest,authorization:str|None=Header(de
                                        budget=budget,permitted_parallel=1)}
     except ValueError as e:raise HTTPException(status_code=422,detail=str(e)) from e
     except RuntimeError as e:raise HTTPException(status_code=503,detail=str(e)) from e
+# Narrow qualification scope, not a credential for arbitrary domain records.
+_PUBLIC_FIXTURE_GRANT = ProducerGrant(
+    "portal-public-fixture", "the-portal", frozenset({"portal.experiment.completed"}),
+    "public-synthetic", "E1"
+)
+
+def _authorize_event_ingress(value, authorization):
+    owner = os.getenv("ORQEVIA_SPINE_TOKEN", "").strip()
+    producer = os.getenv("ORQEVIA_PORTAL_FIXTURE_TOKEN", "").strip()
+    supplied = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else ""
+    # The fixture path cannot enable event ingress when owner authentication
+    # is disabled. Reject non-ASCII configuration and headers before compare_digest.
+    if not owner or not owner.isascii() or (producer and not producer.isascii()):
+        raise HTTPException(status_code=503, detail="Event authentication configuration invalid")
+    if not supplied.isascii():
+        raise HTTPException(status_code=401, detail="Cognitive authorization required")
+    # A colliding configuration must never silently grant owner authority.
+    if producer and hmac.compare_digest(producer, owner):
+        raise HTTPException(status_code=503, detail="Event authentication configuration conflict")
+    if producer and supplied and hmac.compare_digest(supplied, producer):
+        if len(producer) < 32:
+            raise HTTPException(status_code=503, detail="Producer authentication configuration invalid")
+        try:
+            authorized = authorize_event(value, principal=_PUBLIC_FIXTURE_GRANT.principal,
+                                         tenant=_PUBLIC_FIXTURE_GRANT.tenant, grants=(_PUBLIC_FIXTURE_GRANT,))
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail="Producer event not authorized") from exc
+        # v1 has no tenant field. Limit this path to a fixed public synthetic
+        # envelope; do not admit private domain payloads under this credential.
+        import re
+        event_id = authorized["event_id"]
+        if (
+            not re.fullmatch(r"portal-public-fixture:[a-f0-9]{32}", event_id)
+            or authorized.get("subject_id") is not None
+            or authorized["correlation_id"] != event_id
+            or authorized["provenance"] != ["synthetic:portal-public-fixture"]
+            or set(authorized["payload"]) != {"synthetic"}
+            or authorized["payload"]["synthetic"] is not True
+        ):
+            raise HTTPException(status_code=403, detail="Producer fixture scope exceeded")
+        return authorized
+    require_token(authorization)
+    return value
+
 @router.post("/events")
 def ingest_event(request:EventRequest,authorization:str|None=Header(default=None)):
-    require_token(authorization)
-    try:return {"ok":True,**events.ingest(request.model_dump())}
+    try:
+        value = _authorize_event_ingress(request.model_dump(), authorization)
+        return {"ok":True,**events.ingest(value)}
     except ValueError as e:raise HTTPException(status_code=422,detail=str(e)) from e
 @router.get("/events")
 def recent_events(limit:int=50,authorization:str|None=Header(default=None)): require_token(authorization); return {"events":events.recent(limit)}
