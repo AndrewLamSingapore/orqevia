@@ -193,6 +193,36 @@ class JobQueue:
         c.execute("INSERT INTO compute_events VALUES(?,?,?,?,?)",
                   (str(uuid.uuid4()), job_id, event, json.dumps(details, separators=(",", ":")), utcnow()))
 
+    def record_local_request_completion(self, job_id: str, provider: str, receipt: dict, *, expected_attempt: int) -> bool:
+        """Record request-level response evidence; never release ownership here."""
+        if (type(expected_attempt) is not int or expected_attempt < 1
+                or not isinstance(receipt, dict)
+                or set(receipt) != {'route', 'request_payload_sha256'}
+                or receipt['route'] not in {'/api/chat', '/api/embeddings'}
+                or not isinstance(receipt['request_payload_sha256'], str)
+                or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_payload_sha256'])):
+            raise ValueError("invalid local request completion evidence")
+        details = {**receipt, 'attempt': expected_attempt,
+                   'scope': 'REQUEST_RESPONSE_OBSERVED', 'backend_wide_quiescence': False}
+        try:
+            with self.lock, self.connect() as c:
+                c.execute("BEGIN IMMEDIATE")
+                row = c.execute("SELECT attempts,status,provider,local_inflight,cloud_inflight FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
+                if (row is None or row['attempts'] != expected_attempt or row['provider'] != provider
+                        or row['cloud_inflight'] or (row['status'] != 'running' and not row['local_inflight'])):
+                    return False
+                prior = c.execute("""SELECT details_json FROM compute_events
+                    WHERE job_id=? AND event_type='local_request_completed'
+                    AND json_extract(details_json,'$.attempt')=? LIMIT 1""",
+                    (job_id, expected_attempt)).fetchone()
+                if prior:
+                    return json.loads(prior[0]) == details
+                self._event(c, job_id, 'local_request_completed', details)
+                return True
+        except (OSError, sqlite3.Error):
+            record_counter('orqevia.queue.completion_evidence_failures', 1, {'component':'compute-queue'})
+            return False
+
     def record_execution_failure(self, job_id: str, error: BaseException, provider_kind: str, *, expected_attempt: int | None = None) -> None:
         """Record value-free provenance before terminal mapping changes the stage."""
         from .execution_diagnostics import failure_details
