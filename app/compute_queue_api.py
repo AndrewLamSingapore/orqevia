@@ -203,10 +203,19 @@ def _heartbeat_loop() -> None:
 
 
 def _run_direct(job_id: str) -> None:
-    claimed = queue.claim_direct(job_id, providers())
+    # Claim and execute against the same immutable provider snapshot. A
+    # refreshed catalogue can otherwise change identity after admission.
+    try:
+        available = providers()
+        if len({p.name for p in available}) != len(available):
+            raise ValueError("Duplicate provider identity")
+        claimed = queue.claim_direct(job_id, available)
+    except Exception:
+        record_counter('orqevia.queue.admission_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
+        return
     if not claimed:
         return
-    provider = next(p for p in providers() if p.name == claimed["provider"])
+    provider = next(p for p in available if p.name == claimed["provider"])
     started = time.perf_counter()
     outcome = "ERROR"
     with span('agent.job.execute', {'component': 'compute-queue', 'provider': provider.name,
@@ -289,7 +298,7 @@ def _direct_reap_loop() -> None:
             for row in queue.list(status="queued", limit=500):
                 dispatch(row["id"])
         except Exception:
-            pass
+            record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
         queue.wake.wait(15)
 
 
