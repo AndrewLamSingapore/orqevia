@@ -50,10 +50,14 @@ def test_fair_paging_persistent_failure_and_sweep_restart(caplog):
 
 
 def test_failed_cycle_preserves_cursor_and_redacts_error(caplog):
-    fabric = Fabric([
-        receipt(2, 2, "b"), RuntimeError("private payload"),
-        receipt(0, 0, None), receipt(0, 0, None),
-    ])
+    fabric = Fabric(
+        [
+            receipt(2, 2, "b"),
+            RuntimeError("private payload"),
+            receipt(0, 0, None),
+            receipt(0, 0, None),
+        ]
+    )
     worker = PortfolioRecoveryWorker(fabric, batch_size=2)
     worker.run(StopAfter(4))
     assert [call["after_event_id"] for call in fabric.calls] == ["", "b", "b", ""]
@@ -61,10 +65,17 @@ def test_failed_cycle_preserves_cursor_and_redacts_error(caplog):
     assert "private payload" not in caplog.text
 
 
-@pytest.mark.parametrize("bad", [
-    receipt(2, 3, "b"), receipt(True, 0, None), receipt(2, 2, None),
-    receipt(1, 1, "b"), receipt(2, 2, ""), receipt(0, 0, 42),
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        receipt(2, 3, "b"),
+        receipt(True, 0, None),
+        receipt(2, 2, None),
+        receipt(1, 1, "b"),
+        receipt(2, 2, ""),
+        receipt(0, 0, 42),
+    ],
+)
 def test_bad_receipt_does_not_advance(bad, caplog):
     fabric = Fabric([bad, receipt(0, 0, None)])
     PortfolioRecoveryWorker(fabric, batch_size=2).run(StopAfter(2))
@@ -72,11 +83,17 @@ def test_bad_receipt_does_not_advance(bad, caplog):
     assert "ValueError" in caplog.text
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"interval_seconds": 0}, {"interval_seconds": 301},
-    {"interval_seconds": True}, {"batch_size": 0},
-    {"batch_size": 101}, {"batch_size": True},
-])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"interval_seconds": 0},
+        {"interval_seconds": 301},
+        {"interval_seconds": True},
+        {"batch_size": 0},
+        {"batch_size": 101},
+        {"batch_size": True},
+    ],
+)
 def test_invalid_bounds(kwargs):
     with pytest.raises(ValueError):
         PortfolioRecoveryWorker(Fabric([]), **kwargs)
@@ -113,11 +130,15 @@ def test_actual_event_fabric_recovery_without_transport(tmp_path, monkeypatch):
     path = str(tmp_path / "events.db")
     fabric = EventFabric(path)
     event = {
-        "schema_version": "1.0.0", "event_id": "recovery-worker-fixture",
-        "event_type": "velyqua.observation.recorded", "source": "velyqua",
+        "schema_version": "1.0.0",
+        "event_id": "recovery-worker-fixture",
+        "event_type": "velyqua.observation.recorded",
+        "source": "velyqua",
         "occurred_at": "2026-12-06T00:00:00Z",
-        "correlation_id": "recovery-worker-synthetic", "subject_id": None,
-        "evidence_level": "E1", "provenance": ["synthetic-fixture:no-physical-observation"],
+        "correlation_id": "recovery-worker-synthetic",
+        "subject_id": None,
+        "evidence_level": "E1",
+        "provenance": ["synthetic-fixture:no-physical-observation"],
         "payload": {"synthetic": True, "observation_available": False},
     }
 
@@ -185,11 +206,15 @@ def test_configured_service_runs_actual_local_recovery(tmp_path, monkeypatch):
     monkeypatch.setenv("ORQEVIA_PORTFOLIO_RECOVERY_ENABLED", "1")
     fabric = EventFabric(str(tmp_path / "portfolio-events.db"))
     event = {
-        "schema_version": "1.0.0", "event_id": "configured-recovery-fixture",
-        "event_type": "velyqua.observation.recorded", "source": "velyqua",
+        "schema_version": "1.0.0",
+        "event_id": "configured-recovery-fixture",
+        "event_type": "velyqua.observation.recorded",
+        "source": "velyqua",
         "occurred_at": "2026-12-06T00:00:00Z",
-        "correlation_id": "configured-recovery-synthetic", "subject_id": None,
-        "evidence_level": "E1", "provenance": ["synthetic-fixture:no-physical-observation"],
+        "correlation_id": "configured-recovery-synthetic",
+        "subject_id": None,
+        "evidence_level": "E1",
+        "provenance": ["synthetic-fixture:no-physical-observation"],
         "payload": {"synthetic": True, "observation_available": False},
     }
 
@@ -207,9 +232,7 @@ def test_configured_service_runs_actual_local_recovery(tmp_path, monkeypatch):
         deadline = time.monotonic() + 5
         while True:
             with closing(fabric.connect()) as db:
-                completed = db.execute(
-                    "select count(*) from event_projections where status='projected'"
-                ).fetchone()[0]
+                completed = db.execute("select count(*) from event_projections where status='projected'").fetchone()[0]
             if completed == 4 or time.monotonic() >= deadline:
                 break
             time.sleep(0.02)
