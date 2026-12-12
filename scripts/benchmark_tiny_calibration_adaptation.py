@@ -139,8 +139,7 @@ def benchmark():
         "candidate_artifact_hash": model["model_artifact_hash"],
         "candidate_diagnostics": diagnostics,
         "control_validation": [
-            {"name": name, "mode": adaptation, "mae": value}
-            for (name, adaptation), value in control_validation.items()
+            {"name": name, "mode": adaptation, "mae": value} for (name, adaptation), value in control_validation.items()
         ],
         "selected_control": {"name": control_name, "mode": control_mode},
         "test_candidate_mae": candidate_mae,
