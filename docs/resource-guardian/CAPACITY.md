@@ -52,3 +52,16 @@ All inspected GitHub Actions workflows select ubuntu-latest or windows-latest ho
 | Large concurrent repository builds | ABEX if explicitly invoked | Unqualified; start one heavy build with measured budgets, not a repository-wide fan-out |
 
 Per-agent concurrency, priority, retry bounds, cancellation, cost ceilings, locality and durable records remain owned by the existing queue. Modes never increase a qualified ceiling or resume paused inference.
+
+
+### CPU embedding admission candidate
+
+A configured guardian requires a separately measured `cpu_embedding` envelope
+(`model_sha256`, `threads`, `memory_bytes`) for the existing pinned ONNX CPU
+backend. No production values are invented or enabled by default. The CPU path
+uses the same inference slot and reservation table, with no Ollama resident
+credit. A missing/mismatched envelope denies before loading the encoder. The
+legacy unconfigured path is unchanged. Ambiguous failure retains the permit;
+expiry alone never proves native computation ended. Actual ONNX peak-memory,
+thread configuration and recovery must be measured before enabling this envelope
+on an installed host. The synthetic regression is not hardware qualification.

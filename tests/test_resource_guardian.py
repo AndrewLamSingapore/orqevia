@@ -1043,3 +1043,85 @@ def test_document_generation_uses_shared_inference_ledger(tmp_path, monkeypatch,
     with queue.connect() as db:
         states = db.execute("SELECT state FROM compute_resource_permits").fetchall()
         assert [row[0] for row in states] == ([] if expected is None else [expected])
+
+
+def test_cpu_embedding_shares_inference_slot_and_denies_unqualified_runtime(tmp_path, monkeypatch):
+    from app.resource_guardian import cpu_embedding_permit, local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024,
+                cpu_embedding={"model_sha256": "a"*64, "threads": 2, "memory_bytes": 128*MIB})
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
+        with cpu_embedding_permit("a"*64, 2):
+            pytest.fail("owner-paused CPU embedding admitted")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    for digest, threads in (("b"*64,2), ("a"*64,3)):
+        with pytest.raises(PermissionError, match="unqualified"):
+            with cpu_embedding_permit(digest,threads):
+                pytest.fail("unqualified CPU embedding admitted")
+    with cpu_embedding_permit("a"*64, 2) as complete:
+        with queue.connect() as db:
+            assert tuple(db.execute("SELECT lane,memory_bytes,cpu_threads FROM compute_resource_permits").fetchone()) == ("inference",128*MIB,2)
+        with pytest.raises(PermissionError, match="QUALIFIED_LANE_CAPACITY"):
+            with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+                pytest.fail("overlapping Ollama admission")
+        complete()
+    with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as complete:
+        with pytest.raises(PermissionError, match="QUALIFIED_LANE_CAPACITY"):
+            with cpu_embedding_permit("a"*64,2):
+                pytest.fail("overlapping CPU admission")
+        complete()
+    with queue.connect() as db:
+        assert not g.status(db)["active_inference_permits"]
+
+
+def test_document_cpu_embedding_acquires_permit_before_encoder_load(tmp_path, monkeypatch):
+    import numpy as np
+    from app import local_knowledge, compute_profile
+
+    data = copy.deepcopy(profile().data)
+    data["cpu_embedding"] = {"model_sha256":"a"*64, "threads":2, "memory_bytes":128*MIB}
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setenv("ORQEVIA_MINILM_BACKEND", "onnx")
+    monkeypatch.setenv("ORQEVIA_MINILM_ONNX_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MINILM_ONNX_SHA256", "a"*64)
+    monkeypatch.setenv("ORQEVIA_MINILM_ONNX_THREADS", "2")
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    monkeypatch.setattr(compute_profile, "require_bounded_work_capacity", lambda: None)
+    engine = local_knowledge.KnowledgeEngine(tmp_path / "knowledge")
+    calls = []
+
+    class Encoder:
+        def encode(self, texts, **kwargs):
+            return np.asarray([[1.,0.] for _ in texts])
+
+    def load():
+        calls.append(True)
+        with queue.connect() as db:
+            assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == "RUNNING"
+        return Encoder()
+
+    monkeypatch.setattr(engine, "_encoder", load)
+    with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
+        engine._embed(["fixture"])
+    assert not calls
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    assert engine._embed(["fixture"]).shape == (1,2)
+    assert calls == [True]
+    with queue.connect() as db:
+        assert not g.status(db)["active_inference_permits"]

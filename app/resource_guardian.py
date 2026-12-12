@@ -113,6 +113,17 @@ class Profile:
         for model, value in data.get("model_memory_bytes", {}).items():
             if not isinstance(model, str) or not model or type(value) is not int or value < 1:
                 raise ValueError("Explicit qualified model memory budget required")
+        cpu_embedding = data.get("cpu_embedding")
+        if cpu_embedding is not None:
+            if (not isinstance(cpu_embedding, dict)
+                    or set(cpu_embedding) != {"model_sha256", "threads", "memory_bytes"}
+                    or not isinstance(cpu_embedding["model_sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", cpu_embedding["model_sha256"])
+                    or type(cpu_embedding["threads"]) is not int
+                    or not 1 <= cpu_embedding["threads"] <= min(8, hardware["logical_processors"])
+                    or type(cpu_embedding["memory_bytes"]) is not int
+                    or not 0 < cpu_embedding["memory_bytes"] <= hardware["runtime_memory_bytes"]):
+                raise ValueError("Explicit pinned CPU embedding envelope required")
         for model, value in data.get("model_digests", {}).items():
             if (
                 model not in data.get("model_memory_bytes", {})
@@ -617,6 +628,34 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
     budget = data.get("model_memory_bytes", {}).get(model, 0)
     if not budget:
         raise PermissionError("Model memory budget unqualified")
+    with _shared_inference_permit(guardian, Workload("inference", int(budget), priority=25,
+                                                     inference=True, model=model), timeout_seconds) as complete:
+        yield complete
+
+
+@contextmanager
+def cpu_embedding_permit(model_sha256, threads, *, timeout_seconds=75):
+    """Reserve the existing inference slot for explicitly measured pinned CPU work."""
+    if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
+        yield lambda: None
+        return
+    guardian = ResourceGuardian.from_environment()
+    if guardian is None:
+        raise PermissionError("Configured resource guardian unavailable")
+    scope = guardian.profile.data.get("cpu_embedding")
+    if (not scope or model_sha256 != scope["model_sha256"]
+            or type(threads) is not int or threads != scope["threads"]):
+        raise PermissionError("CPU embedding runtime envelope unqualified")
+    # CPU embedding is not an Ollama model; never grant Ollama resident credit.
+    with _shared_inference_permit(guardian, Workload("inference", scope["memory_bytes"],
+                                                    cpu_threads=threads, priority=25,
+                                                    inference=True), timeout_seconds) as complete:
+        yield complete
+
+
+@contextmanager
+def _shared_inference_permit(guardian, workload, timeout_seconds):
+    data = guardian.profile.data
     number(timeout_seconds, minimum=0.001, maximum=86400)
     path = Path(os.getenv("ORQEVIA_COMPUTE_QUEUE_DB", str(Path(os.getenv("ORQEVIA_DATA_DIR", "/data")) / "compute-queue.db")))
     uri = path.resolve().as_uri() + "?mode=rw"
@@ -639,7 +678,7 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
                 raise PermissionError("Resource policy unavailable")
             active, reserved = shared_inference_accounting(db, data.get("model_memory_bytes", {}))
             decision = guardian.profile.decide(
-                guardian.observe(), Workload("inference", int(budget), priority=25, inference=True, model=model),
+                guardian.observe(), workload,
                 mode=state[0], active=active, reserved_bytes=reserved, owner_paused=background_paused(db),
                 recovering=bool(state[1]), now=guardian.clock(),
             )
@@ -648,7 +687,7 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
                 now = guardian.clock()
                 # No local PID can establish the remote backend has stopped.
                 db.execute("INSERT INTO compute_resource_permits VALUES(?,?,?,?,NULL,NULL,?,?,?)",
-                           (permit, "inference", int(budget), 1, "RUNNING", now+timeout_seconds, now))
+                           (permit, "inference", workload.peak_memory_bytes, workload.cpu_threads, "RUNNING", now+timeout_seconds, now))
         if not decision.admitted:
             raise PermissionError("Shared inference held: " + decision.reason)
     except sqlite3.Error as exc:

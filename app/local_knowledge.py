@@ -91,6 +91,7 @@ class KnowledgeEngine:
         self.encoder=encoder;self.generator=generator;self.lock=threading.RLock()
         self.embedding_backend='INJECTED' if encoder is not None else 'LAZY_AUTO'
         self.embedding_identity=None
+        self._onnx_threads=None
         self.extractor=extractor
         self.last_generation=None;self.last_error=None
 
@@ -156,6 +157,7 @@ class KnowledgeEngine:
                 self.encoder=OnnxMiniLMEncoder(model_dir,model_sha256,model_name=EMBEDDING_MODEL,threads=threads)
                 self.embedding_backend='ONNX_CPU'
                 self.embedding_identity=self.encoder.identity
+                self._onnx_threads=threads
                 return self.encoder
             # Existing downloaded model only. No credentials, downloads, custom
             # remote code or external embedding service are required.
@@ -174,15 +176,32 @@ class KnowledgeEngine:
         import numpy as np
         from .compute_profile import require_bounded_work_capacity
         require_bounded_work_capacity()
-        started=time.monotonic();parts=[];encoder=self._encoder()
-        for start in range(0,len(texts),16):
-            if time.monotonic()-started>75:raise TimeoutError('Embedding operation exceeded its processing budget')
-            parts.append(np.asarray(encoder.encode(texts[start:start+16],normalize_embeddings=True,batch_size=16,show_progress_bar=False),dtype='float32'))
-        vectors=np.concatenate(parts,axis=0)
-        if (vectors.ndim!=2 or vectors.shape[0]!=len(texts) or vectors.shape[1]==0
-                or not np.isfinite(vectors).all() or not np.any(vectors,axis=1).all()):
-            raise ValueError('Invalid embedding output')
-        return vectors
+        from .resource_guardian import cpu_embedding_permit
+        digest=None;threads=None
+        if os.getenv('ORQEVIA_RESOURCE_GUARDIAN_PROFILE','').strip():
+            backend=os.getenv('ORQEVIA_MINILM_BACKEND','auto').strip().lower()
+            digest=os.getenv('ORQEVIA_MINILM_ONNX_SHA256','').strip().lower()
+            directory=os.getenv('ORQEVIA_MINILM_ONNX_DIR','').strip()
+            if backend not in {'auto','onnx','onnx-cpu'} or not directory or not re.fullmatch('[a-f0-9]{64}',digest):
+                raise PermissionError('Guarded CPU embedding requires pinned ONNX configuration')
+            try:threads=int(os.getenv('ORQEVIA_MINILM_ONNX_THREADS','2'))
+            except ValueError:raise PermissionError('CPU embedding thread count unqualified') from None
+            if self.encoder is not None and (
+                self.embedding_backend!='ONNX_CPU' or not self.embedding_identity
+                or self.embedding_identity.get('model_sha256')!=digest or self._onnx_threads!=threads
+            ):
+                raise PermissionError('Loaded CPU embedding runtime differs from qualified configuration')
+        with cpu_embedding_permit(digest,threads) as complete:
+            started=time.monotonic();parts=[];encoder=self._encoder()
+            for start in range(0,len(texts),16):
+                if time.monotonic()-started>75:raise TimeoutError('Embedding operation exceeded its processing budget')
+                parts.append(np.asarray(encoder.encode(texts[start:start+16],normalize_embeddings=True,batch_size=16,show_progress_bar=False),dtype='float32'))
+            vectors=np.concatenate(parts,axis=0)
+            if (vectors.ndim!=2 or vectors.shape[0]!=len(texts) or vectors.shape[1]==0
+                    or not np.isfinite(vectors).all() or not np.any(vectors,axis=1).all()):
+                raise ValueError('Invalid embedding output')
+            complete()
+            return vectors
 
     def health(self):
         with self.lock:
