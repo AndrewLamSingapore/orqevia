@@ -77,7 +77,7 @@ def prepare(rows, vocab):
     xs = torch.zeros((len(rows), width), dtype=torch.long)
     ys = []
     for i, ((words, candidates), (_, gold)) in enumerate(zip(parsed, rows, strict=True)):
-        xs[i, :len(words)] = torch.tensor([vocab.get(word, 1) for word in words])
+        xs[i, : len(words)] = torch.tensor([vocab.get(word, 1) for word in words])
         ys.append([values.index(value) for values, value in zip(candidates, gold, strict=True)])
     return xs, torch.tensor(ys)
 
@@ -150,8 +150,7 @@ def run(config, seed, vocab, train, validation, test):
                 elapsed.append((time.perf_counter() - start) * 1000 / len(tx))
             report["median_forward_ms"] = statistics.median(elapsed)
             report["joint_pair_gate"] = (
-                report["joint"] / len(ty) >= 0.75
-                and report["both_contrasts"] / (len(ty) // 2) >= 0.75
+                report["joint"] / len(ty) >= 0.75 and report["both_contrasts"] / (len(ty) // 2) >= 0.75
             )
             reports.append(report)
     aggregate_pairs = sum(r["both_contrasts"] for r in reports)
@@ -180,8 +179,7 @@ def main():
     assert not train_pairs.intersection(gold for rows in test_rows for _, gold in rows)
     assert not {text for text, _ in train_rows}.intersection(text for rows in test_rows for text, _ in rows)
     vocab = {
-        token: i + 2
-        for i, token in enumerate(sorted({token for text, _ in train_rows for token in parse(text)[0]}))
+        token: i + 2 for i, token in enumerate(sorted({token for text, _ in train_rows for token in parse(text)[0]}))
     }
     train = prepare(train_rows, vocab)
     validation = prepare(val_rows, vocab)
