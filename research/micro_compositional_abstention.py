@@ -115,7 +115,7 @@ def gate(results):
     )
 
 
-def train_one(hidden, seed, vocab, train_rows, validation_rows, test_scenes):
+def train_one(hidden, seed, vocab, train_rows, validation_rows, test_scenes, export=None):
     torch.manual_seed(seed)
     inputs = len(vocab) + 1
     model = (
@@ -169,6 +169,8 @@ def train_one(hidden, seed, vocab, train_rows, validation_rows, test_scenes):
             for clauses in sample:
                 choose([selected(clause) for clause in clauses])
             timings.append((time.perf_counter() - start) * 1000 / len(sample))
+    if export is not None:
+        export(model, threshold)
     count = sum(p.numel() for p in model.parameters())
     return {
         "seed": seed,
