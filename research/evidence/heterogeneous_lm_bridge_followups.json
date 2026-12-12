@@ -4272,6 +4272,937 @@
         },
         "unique_semantic_cases": 256
       }
+    },
+    {
+      "version": "authenticated_process_mesh",
+      "source": {
+        "pull_request": 715,
+        "workflow_run_id": 48944750035,
+        "job_id": 150537795936,
+        "head_sha": "cdf520a5b0cfe181e020e9f7e9d56efd9d54b30a"
+      },
+      "report": {
+        "all_process_gates": true,
+        "auth_revision": "2e39db932b12b2788c18a00b2656e77aee5cd831",
+        "directions": 90,
+        "production_qualified": false,
+        "results": [
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "orqevia",
+            "target": "the-portal",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "orqevia",
+            "target": "velyqua",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "orqevia",
+            "target": "living-worlds",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "orqevia",
+            "target": "sky-tablet",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "orqevia",
+            "target": "maxwell-operations-toolkit",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "orqevia",
+            "target": "authority-engine",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "orqevia",
+            "target": "velyqua-website",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "orqevia",
+            "target": "AndrewLamSingapore",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "orqevia",
+            "target": "lam-flask-portfolio",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "the-portal",
+            "target": "orqevia",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "the-portal",
+            "target": "velyqua",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "the-portal",
+            "target": "living-worlds",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "the-portal",
+            "target": "sky-tablet",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "the-portal",
+            "target": "maxwell-operations-toolkit",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "the-portal",
+            "target": "authority-engine",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "the-portal",
+            "target": "velyqua-website",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "the-portal",
+            "target": "AndrewLamSingapore",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "the-portal",
+            "target": "lam-flask-portfolio",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua",
+            "target": "orqevia",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua",
+            "target": "the-portal",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua",
+            "target": "living-worlds",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua",
+            "target": "sky-tablet",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua",
+            "target": "maxwell-operations-toolkit",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua",
+            "target": "authority-engine",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua",
+            "target": "velyqua-website",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua",
+            "target": "AndrewLamSingapore",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua",
+            "target": "lam-flask-portfolio",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "living-worlds",
+            "target": "orqevia",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "living-worlds",
+            "target": "the-portal",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "living-worlds",
+            "target": "velyqua",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "living-worlds",
+            "target": "sky-tablet",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "living-worlds",
+            "target": "maxwell-operations-toolkit",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "living-worlds",
+            "target": "authority-engine",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "living-worlds",
+            "target": "velyqua-website",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "living-worlds",
+            "target": "AndrewLamSingapore",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "living-worlds",
+            "target": "lam-flask-portfolio",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "sky-tablet",
+            "target": "orqevia",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "sky-tablet",
+            "target": "the-portal",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "sky-tablet",
+            "target": "velyqua",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "sky-tablet",
+            "target": "living-worlds",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "sky-tablet",
+            "target": "maxwell-operations-toolkit",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "sky-tablet",
+            "target": "authority-engine",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "sky-tablet",
+            "target": "velyqua-website",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "sky-tablet",
+            "target": "AndrewLamSingapore",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "sky-tablet",
+            "target": "lam-flask-portfolio",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "maxwell-operations-toolkit",
+            "target": "orqevia",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "maxwell-operations-toolkit",
+            "target": "the-portal",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "maxwell-operations-toolkit",
+            "target": "velyqua",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "maxwell-operations-toolkit",
+            "target": "living-worlds",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "maxwell-operations-toolkit",
+            "target": "sky-tablet",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "maxwell-operations-toolkit",
+            "target": "authority-engine",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "maxwell-operations-toolkit",
+            "target": "velyqua-website",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "maxwell-operations-toolkit",
+            "target": "AndrewLamSingapore",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "maxwell-operations-toolkit",
+            "target": "lam-flask-portfolio",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "authority-engine",
+            "target": "orqevia",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "authority-engine",
+            "target": "the-portal",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "authority-engine",
+            "target": "velyqua",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "authority-engine",
+            "target": "living-worlds",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "authority-engine",
+            "target": "sky-tablet",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "authority-engine",
+            "target": "maxwell-operations-toolkit",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "authority-engine",
+            "target": "velyqua-website",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "authority-engine",
+            "target": "AndrewLamSingapore",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "authority-engine",
+            "target": "lam-flask-portfolio",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua-website",
+            "target": "orqevia",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua-website",
+            "target": "the-portal",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua-website",
+            "target": "velyqua",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua-website",
+            "target": "living-worlds",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua-website",
+            "target": "sky-tablet",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua-website",
+            "target": "maxwell-operations-toolkit",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua-website",
+            "target": "authority-engine",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua-website",
+            "target": "AndrewLamSingapore",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "velyqua-website",
+            "target": "lam-flask-portfolio",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "AndrewLamSingapore",
+            "target": "orqevia",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "AndrewLamSingapore",
+            "target": "the-portal",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "AndrewLamSingapore",
+            "target": "velyqua",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "AndrewLamSingapore",
+            "target": "living-worlds",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "AndrewLamSingapore",
+            "target": "sky-tablet",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "AndrewLamSingapore",
+            "target": "maxwell-operations-toolkit",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "AndrewLamSingapore",
+            "target": "authority-engine",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "AndrewLamSingapore",
+            "target": "velyqua-website",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "AndrewLamSingapore",
+            "target": "lam-flask-portfolio",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "lam-flask-portfolio",
+            "target": "orqevia",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "lam-flask-portfolio",
+            "target": "the-portal",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "lam-flask-portfolio",
+            "target": "velyqua",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "lam-flask-portfolio",
+            "target": "living-worlds",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "lam-flask-portfolio",
+            "target": "sky-tablet",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "lam-flask-portfolio",
+            "target": "maxwell-operations-toolkit",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "lam-flask-portfolio",
+            "target": "authority-engine",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "lam-flask-portfolio",
+            "target": "velyqua-website",
+            "wrong_key_rejected": 1
+          },
+          {
+            "admitted": 32,
+            "cases": 256,
+            "correct": 253,
+            "restart_replays_rejected": 32,
+            "source": "lam-flask-portfolio",
+            "target": "AndrewLamSingapore",
+            "wrong_key_rejected": 1
+          }
+        ],
+        "scope": "separate local subprocesses, stdin/stdout transport, disposable receiver databases",
+        "source_sha256": {
+          "AndrewLamSingapore": "2995f469f7d3421c14c1f85332fa50d6353c3f82e8287126a8aaa7217e58d218",
+          "authority-engine": "a428e7e8e805c0faad09f4f3762f281c202ab7eb5ec90fb2032dbb28f858d056",
+          "lam-flask-portfolio": "e34f4d207cc3b7e1f846cb8ecb4aa7baadf5c8d2c114ac9eb3b8fdd0efbd2390",
+          "living-worlds": "ee9d677f3bab6d172c6d1d47cfa664368fe93754fc05bca29137a3c4abdf920a",
+          "maxwell-operations-toolkit": "32cdc6c2536f1097bb2e2fd38bce92fb104dd91f9c3eebcf0eb0f49ce9f93407",
+          "orqevia": "acaaef7927310c4505f9ede1a439932460aa1cd42de48389d40426e0e70918d8",
+          "sky-tablet": "0c6dd59f9e94314245d59f5269ddb082eae2ca8545482c140ad17c9a26502c4f",
+          "the-portal": "65b1a87f8b233f9da2fa615c8908586ccd15540414171af8398800ec9660b636",
+          "velyqua": "d8b69500bccda0718b2676cbc860c44cea4b8e08295aa85449ebada2dc308b1b",
+          "velyqua-website": "40372f7c3ca5499c21c09a7ad8373689753fac712f480a674ca7ccae25ba00aa"
+        },
+        "totals": {
+          "admitted": 2880,
+          "cases": 23040,
+          "correct": 22770,
+          "restart_replays_rejected": 2880,
+          "wrong_key_rejected": 90
+        },
+        "unique_semantic_cases": 256
+      }
+    },
+    {
+      "version": "loopback_tls",
+      "source": {
+        "pull_request": 717,
+        "workflow_run_id": 48945153255,
+        "job_id": 150539096736,
+        "head_sha": "623a77eb346a7113617b4a8b56c198471e2337f4"
+      },
+      "report": {
+        "admissions": 32,
+        "all_tls_gates": true,
+        "cases": 256,
+        "correct": 253,
+        "production_qualified": false,
+        "restart_replays_rejected": 32,
+        "scope": "one pinned peer direction, separate receiver process, loopback TCP/TLS, ephemeral test CA",
+        "tests": {
+          "all_restart_replays_rejected": true,
+          "all_valid_admissions": true,
+          "oversize_frame": true,
+          "semantic_accuracy_preserved": true,
+          "tampered_message": true,
+          "truncated_frame": true,
+          "untrusted_ca": true,
+          "wrong_hostname": true
+        },
+        "tls_versions": [
+          "TLSv1.3"
+        ]
+      }
+    },
+    {
+      "version": "mutual_tls",
+      "source": {
+        "pull_request": 718,
+        "workflow_run_id": 48945616975,
+        "job_id": 150540614987,
+        "head_sha": "c76267aa5c97b08ca28aec54d3fbd78571d4e889"
+      },
+      "report": {
+        "admissions": 32,
+        "all_mutual_tls_gates": true,
+        "cases": 256,
+        "correct": 253,
+        "production_qualified": false,
+        "restart_replays_rejected": 32,
+        "scope": "one pinned peer direction; loopback mTLS, test CA, exact client SAN to grant identity, HMAC and durable replay",
+        "tests": {
+          "correct_certificate_wrong_hmac": true,
+          "missing_client_certificate": true,
+          "restart_and_certificate_reissue_replays_rejected": true,
+          "semantic_accuracy_preserved": true,
+          "trusted_wrong_peer_identity": true,
+          "untrusted_client_certificate": true,
+          "valid_and_reissued_identity_admitted": true
+        },
+        "tls_versions": [
+          "TLSv1.3"
+        ]
+      }
+    },
+    {
+      "version": "certificate_lifecycle",
+      "source": {
+        "pull_request": 721,
+        "workflow_run_id": 48946187139,
+        "job_id": 150542448984,
+        "head_sha": "8985e869c78d9af96e96a49e12cef4faea29bf44"
+      },
+      "report": {
+        "all_lifecycle_gates": true,
+        "production_qualified": false,
+        "scope": "local signed CRL leaf enforcement and offline preprovisioned key/session rollover",
+        "tests": {
+          "new_certificate_and_key_admitted": true,
+          "old_key_rejected_under_new_session": true,
+          "old_key_session_rejected_with_new_certificate": true,
+          "old_nonce_conflict_under_rotated_key": true,
+          "revoked_certificate_rejected_even_with_current_hmac": true,
+          "rotated_key_restart_replay": true
+        }
+      }
     }
   ]
 }
