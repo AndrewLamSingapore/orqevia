@@ -1,6 +1,15 @@
 const $ = id => document.getElementById(id);
 let selectedRun = null, selectedAgent = null, session = null;
 let notebookGeneration = 0, searchGeneration = 0, notebookReady = false, notebookWritePending = false;
+let selectedProfile = null;
+function showConditioning(profile) {
+  if (!profile || typeof profile.enabled !== 'boolean' || typeof profile.profile_id !== 'string' || !['balanced','analytical','empathetic'].includes(profile.decision_style) || !['constructive','skeptical','none'].includes(profile.challenge_style) || !['verbosity','directness','exploration','collaboration'].every(key => typeof profile[key] === 'number' && Number.isFinite(profile[key]) && profile[key] >= 0 && profile[key] <= 1) || (profile.mbti_tag !== null && typeof profile.mbti_tag !== 'string')) throw new Error('Conditioning profile unavailable or invalid.');
+  const fields = $("conditioning-form").elements;
+  for (const key of ['decision_style','challenge_style','verbosity','mbti_tag']) fields[key].value = String(profile[key] ?? '');
+  selectedProfile = profile;
+  $("conditioning-state").textContent = profile.enabled ? 'Enabled' : 'Disabled';
+  $("conditioning-state").className = 'pill ' + (profile.enabled ? 'warn' : '');
+}
 const currentNotebook = (agent, generation) => selectedAgent === agent && notebookGeneration === generation;
 function notebookMessage(text) {
   $("notebook-search-results").textContent = text;
@@ -254,6 +263,7 @@ async function openNotebook(agentId, button) {
   ++searchGeneration;
   selectedAgent = agentId;
   notebookReady = false;
+  selectedProfile = null;
   for (const item of document.querySelectorAll(".agent-button")) item.classList.remove("active");
   button?.classList.add("active");
   $("notebook-title").textContent = agentId.toUpperCase();
@@ -268,9 +278,8 @@ async function openNotebook(agentId, button) {
     if (!currentNotebook(agentId, generation)) return;
     const profile = await request(`/pwa/api/notebooks/conditioning/${encodeURIComponent(agentId)}`);
     if (!currentNotebook(agentId, generation)) return;
+    showConditioning(profile.profile);
     renderRecords(value.records || []);
-    $("conditioning-state").textContent = profile.profile.enabled ? "Enabled" : "Disabled by default";
-    $("conditioning-state").className = "pill " + (profile.profile.enabled ? "warn" : "");
     notebookReady = true;
     $("export-notebook").disabled = false;
     $("record-form").classList.remove("hidden");
@@ -367,26 +376,25 @@ $("export-notebook").addEventListener("click", () => {
 });
 
 async function setConditioning(enabled) {
-  if (!selectedAgent || !notebookReady || notebookWritePending) return;
-  const agent = selectedAgent, generation = notebookGeneration;
+  if (!selectedAgent || !notebookReady || notebookWritePending || !selectedProfile) return;
+  const agent = selectedAgent, generation = notebookGeneration, profile = selectedProfile;
   const form = new FormData($("conditioning-form"));
   const mbti = String(form.get("mbti_tag") || "").trim().toUpperCase() || null;
   notebookWritePending = true;
   try {
-    await mutate(`/pwa/api/notebooks/conditioning/${encodeURIComponent(agent)}`, "PUT", {
+    const saved = await mutate(`/pwa/api/notebooks/conditioning/${encodeURIComponent(agent)}`, "PUT", {
       enabled,
-      profile_id: enabled ? "owner-configured" : "neutral",
-      decision_style: String(form.get("decision_style")),
-      challenge_style: String(form.get("challenge_style")),
-      directness: 0.5,
-      exploration: 0.5,
-      collaboration: 0.5,
-      verbosity: Number(form.get("verbosity")),
-      mbti_tag: mbti,
+      profile_id: enabled && profile.profile_id === 'neutral' ? 'owner-configured' : profile.profile_id,
+      decision_style: enabled ? String(form.get('decision_style')) : profile.decision_style,
+      challenge_style: enabled ? String(form.get('challenge_style')) : profile.challenge_style,
+      directness: profile.directness,
+      exploration: profile.exploration,
+      collaboration: profile.collaboration,
+      verbosity: enabled ? Number(form.get('verbosity')) : profile.verbosity,
+      mbti_tag: enabled ? mbti : profile.mbti_tag,
     });
     if (!currentNotebook(agent, generation)) return;
-    $("conditioning-state").textContent = enabled ? "Enabled" : "Disabled by default";
-    $("conditioning-state").className = "pill " + (enabled ? "warn" : "");
+    showConditioning(saved);
   } catch (error) {
     if (currentNotebook(agent, generation)) notebookMessage(error.message);
   } finally {
