@@ -1,4 +1,5 @@
 """Offline paired dispatch benchmark; no real model or network calls."""
+
 from __future__ import annotations
 
 import json
@@ -88,22 +89,24 @@ def evaluate():
             if budget == 10000:
                 assert candidate["calls"] == 0
                 assert candidate["correct"] == count
-            results.append({
-                "node_budget": budget,
-                "gateway_fixture": mode,
-                "evaluations_per_method": count,
-                "avoided_gateway_calls": baseline["calls"] - candidate["calls"],
-                "methods": {
-                    name: {
-                        "gateway_calls": row["calls"],
-                        "correct": row["correct"],
-                        "unknown": row["unknown"],
-                        "wall": timing(row["wall"]),
-                        "cpu": timing(row["cpu"]),
-                    }
-                    for name, row in metrics.items()
-                },
-            })
+            results.append(
+                {
+                    "node_budget": budget,
+                    "gateway_fixture": mode,
+                    "evaluations_per_method": count,
+                    "avoided_gateway_calls": baseline["calls"] - candidate["calls"],
+                    "methods": {
+                        name: {
+                            "gateway_calls": row["calls"],
+                            "correct": row["correct"],
+                            "unknown": row["unknown"],
+                            "wall": timing(row["wall"]),
+                            "cpu": timing(row["cpu"]),
+                        }
+                        for name, row in metrics.items()
+                    },
+                }
+            )
     return {
         "schema": "paired_constraint_dispatch.v1",
         "scope": "27 existing synthetic fixtures, five repeated timings per scenario",
