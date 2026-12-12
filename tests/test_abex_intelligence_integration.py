@@ -126,8 +126,8 @@ def test_ui_health_uses_the_authenticated_companion_and_error_is_not_empty_map()
 def test_runtime_image_copies_every_gods_eye_asset():
     root=Path(__file__).resolve().parents[1]
     dockerfile=(root/'Dockerfile').read_text(encoding='utf-8')
-    required=('intelligence.mjs','intelligence.css','command-center.css','knowledge.mjs',
-        'knowledge.css','workspace-tools.mjs','command-map.mjs','command-map.css',
+    required=('intelligence.mjs','style.css','knowledge.mjs',
+        'workspace-tools.mjs','command-map.mjs','command-map.css',
         'agent-readiness.json','clients/pwa/vendor')
     assert all(asset in dockerfile for asset in required)
 
