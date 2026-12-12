@@ -987,3 +987,59 @@ def test_offqueue_settlement_failure_preserves_reservation(tmp_path, monkeypatch
         with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
             pytest.fail("failed settlement must not release the reservation")
 
+
+
+@pytest.mark.parametrize("payload,paused,expected", [
+    ({"response": "Fixture [1]", "done": True}, False, "COMPLETED"),
+    ({"response": "Fixture [1]", "done": False}, False, "RUNNING"),
+    ({"response": 123, "done": True}, False, "RUNNING"),
+    ({"response": "Fixture [1]", "done": True}, True, None),
+])
+def test_document_generation_uses_shared_inference_ledger(tmp_path, monkeypatch, payload, paused, expected):
+    import io
+    from app import local_knowledge, compute_profile
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    if not paused:
+        with queue.connect() as db:
+            db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    monkeypatch.setattr(compute_profile, "require_compute_capacity", lambda *args, **kwargs: None)
+    monkeypatch.setattr(local_knowledge, "GENERATION_MODEL", "gemma3:12b")
+    monkeypatch.setattr(local_knowledge, "generation_base_url", lambda: SETTINGS.ollama_base_url)
+    engine = local_knowledge.KnowledgeEngine(tmp_path / "knowledge")
+    monkeypatch.setattr(engine, "retrieve", lambda *args: {"results": [
+        {"citation": "[1]", "source": "fixture", "passage": "Synthetic evidence"}
+    ]})
+    calls = []
+
+    class Opener:
+        def open(self, request, timeout):
+            calls.append(request.full_url)
+            with queue.connect() as db:
+                assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == "RUNNING"
+            return io.BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(local_knowledge.urllib.request, "build_opener", lambda *args: Opener())
+    if paused:
+        with pytest.raises(PermissionError):
+            engine.answer("fixture")
+        assert not calls
+    elif expected == "COMPLETED":
+        assert engine.answer("fixture")["citations_valid"]
+        assert len(calls) == 1
+    else:
+        with pytest.raises(RuntimeError, match="invalid or incomplete"):
+            engine.answer("fixture")
+        assert len(calls) == 1
+    with queue.connect() as db:
+        states = db.execute("SELECT state FROM compute_resource_permits").fetchall()
+        assert [row[0] for row in states] == ([] if expected is None else [expected])
