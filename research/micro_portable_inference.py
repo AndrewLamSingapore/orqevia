@@ -1,0 +1,203 @@
+"""Portable synthetic 119-parameter classifier; stdlib-only inference subprocess."""
+
+import hashlib
+import importlib.util
+import json
+import math
+import re
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+def decode(package):
+    values = bytes.fromhex(package["weights"])
+    if hashlib.sha256(values).hexdigest() != package["sha256"]:
+        raise ValueError("weight digest mismatch")
+    size = len(package["vocab"]) + 1
+    counts = (4 * size, 4, 12, 3)
+    if sum(counts) != 119 or package["codec"] not in ("fp32", "int8"):
+        raise ValueError("unexpected architecture")
+    if package["codec"] == "fp32":
+        weights = struct.unpack("<119f", values)
+    else:
+        scale = package["scale"]
+        if not math.isfinite(scale) or scale <= 0:
+            raise ValueError("invalid quantization scale")
+        weights = tuple(v * scale for v in struct.unpack("<119b", values))
+    if not all(math.isfinite(v) for v in weights):
+        raise ValueError("nonfinite weights")
+    a, b, c, d = counts
+    first = weights[:a]
+    bias = weights[a : a + b]
+    second = weights[a + b : a + b + c]
+    out_bias = weights[-d:]
+    vocab = package["vocab"]
+    labels = set(package["labels"])
+    cutoff = package["threshold"]
+
+    def predict(text):
+        words = [
+            "@candidate" if word in labels else word
+            for word in re.findall(r"[a-z]+", text.lower())
+        ]
+        ids = [vocab.get(word, size - 1) for word in words]
+        hidden = [
+            math.tanh(bias[i] + sum(first[i * size + j] for j in ids))
+            for i in range(4)
+        ]
+        logits = [
+            out_bias[i] + sum(second[4 * i + j] * hidden[j] for j in range(4))
+            for i in range(3)
+        ]
+        winner = max(range(3), key=logits.__getitem__)
+        confidence = 1.0 / sum(math.exp(v - logits[winner]) for v in logits)
+        return winner if confidence >= cutoff else 2
+
+    return predict
+
+
+def choose(roles):
+    return roles.index(0) if sorted(roles) == [0, 1] else -1
+
+
+def runtime(path):
+    assert "torch" not in sys.modules
+    request = json.loads(path.read_text(encoding="utf-8"))
+    scenes = request["scenes"]
+    reports = []
+    for item in request["models"]:
+        for package in item["packages"]:
+            predict = decode(package)
+            expected = item["reference_roles"]
+            roles = [[predict(clause) for clause in clauses] for _, clauses, _ in scenes]
+            decisions = [choose(pair) for pair in roles]
+            reference = [choose(pair) for pair in expected]
+            correct = sum(int(value == row[2]) for value, row in zip(decisions, scenes, strict=True))
+            wrong_answered = sum(
+                int(value != -1 and value != row[2])
+                for value, row in zip(decisions, scenes, strict=True)
+            )
+            elapsed = []
+            for _ in range(3):
+                start = time.perf_counter()
+                for _, clauses, _ in scenes:
+                    choose([predict(clause) for clause in clauses])
+                elapsed.append((time.perf_counter() - start) * 1000 / len(scenes))
+            reports.append(
+                {
+                    "seed": item["seed"],
+                    "codec": package["codec"],
+                    "weight_bytes": len(bytes.fromhex(package["weights"])),
+                    "json_package_bytes": len(json.dumps(package, separators=(",", ":")).encode()),
+                    "clause_role_agreement": sum(
+                        int(a == b)
+                        for pair, ref in zip(roles, expected, strict=True)
+                        for a, b in zip(pair, ref, strict=True)
+                    ),
+                    "decision_agreement": sum(
+                        int(a == b) for a, b in zip(decisions, reference, strict=True)
+                    ),
+                    "correct": correct,
+                    "wrong_answered": wrong_answered,
+                    "median_scene_ms": statistics.median(elapsed),
+                    "weight_sha256": package["sha256"],
+                    "qualified": correct == len(scenes) and wrong_answered == 0 and roles == expected,
+                }
+            )
+    assert "torch" not in sys.modules
+    print(json.dumps({"stdlib_only": True, "reports": reports}, sort_keys=True))
+
+
+def main():
+    import torch
+
+    spec = importlib.util.spec_from_file_location(
+        "baseline", Path(__file__).with_name("micro_compositional_abstention.py")
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("missing baseline")
+    base = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(base)
+    torch.set_num_threads(2)
+    train, validation, test = (base.fixture(split) for split in ("train", "validation", "test"))
+    vocab = {word: i for i, word in enumerate(sorted({w for text, _ in train for w in base.tokens(text)}))}
+    scenes = base.scenes(test, 901)
+    models = []
+    for seed in base.SEEDS:
+        snapshot = {}
+
+        def export(model, threshold):
+            weights = [v for tensor in model.parameters() for v in tensor.detach().flatten().tolist()]
+            assert len(weights) == 119
+            common = {"vocab": vocab, "labels": base.COLORS + base.COUNTS, "threshold": threshold}
+            scale = max(abs(v) for v in weights) / 127
+            packages = []
+            for codec, raw in (
+                ("fp32", struct.pack("<119f", *weights)),
+                ("int8", struct.pack("<119b", *(round(v / scale) for v in weights))),
+            ):
+                package = dict(common, codec=codec, weights=raw.hex(), sha256=hashlib.sha256(raw).hexdigest())
+                if codec == "int8":
+                    package["scale"] = scale
+                packages.append(package)
+
+            def reference(text):
+                score, label = model(base.encode(text, vocab)).softmax(-1).max(0)
+                return int(label) if float(score) >= threshold else 2
+
+            with torch.inference_mode():
+                snapshot["reference_roles"] = [[reference(text) for text in clauses] for _, clauses, _ in scenes]
+            snapshot["packages"] = packages
+
+        result = base.train_one(4, seed, vocab, train, validation, scenes, export=export)
+        assert result["qualified"] and result["parameters"] == 119
+        models.append(dict(snapshot, seed=seed, torch_median_scene_ms=result["median_scene_ms"]))
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "request.json"
+        path.write_text(json.dumps({"models": models, "scenes": scenes}), encoding="utf-8")
+        process = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(Path(__file__).resolve()), "--runtime", str(path)],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+        result = json.loads(process.stdout)
+    timings = []
+    for _ in range(3):
+        start = time.perf_counter()
+        for _, clauses, _ in scenes:
+            choose([base.rule(clause) for clause in clauses])
+        timings.append((time.perf_counter() - start) * 1000 / len(scenes))
+    baseline_ms = statistics.median(timings)
+    for report in result["reports"]:
+        report["faster_than_deterministic"] = report["median_scene_ms"] < baseline_ms
+    print(
+        json.dumps(
+            {
+                "scope": "retrained qualified synthetic classifier; portable inference in isolated stdlib subprocess",
+                "production_qualified": False,
+                "stdlib_only": result["stdlib_only"],
+                "cases_per_seed": len(scenes),
+                "reference_torch_ms": [m["torch_median_scene_ms"] for m in models],
+                "deterministic_median_scene_ms": baseline_ms,
+                "reports": result["reports"],
+                "all_fp32_parity_gates": all(r["qualified"] for r in result["reports"] if r["codec"] == "fp32"),
+                "all_int8_parity_gates": all(r["qualified"] for r in result["reports"] if r["codec"] == "int8"),
+                "limitations": "same authored fixtures, fresh deterministic-seed training, parameter package excludes interpreter and process memory",
+            },
+            sort_keys=True,
+        )
+    )
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--runtime":
+        runtime(Path(sys.argv[2]))
+    else:
+        main()
