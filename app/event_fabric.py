@@ -16,6 +16,7 @@ class EventFabric:
         with self.connect() as db:
             db.executescript("""
         create table if not exists portfolio_events(event_id text primary key,schema_version text not null,event_type text not null,source text not null,occurred_at text not null,evidence_level text not null,correlation_id text not null,subject_id text,provenance_json text not null,payload_json text not null,received_at text not null);
+        create table if not exists portfolio_recovery_v1(event_id text primary key references portfolio_events(event_id));
         create table if not exists event_projections(event_id text not null,projector text not null,status text not null,details_json text not null,projected_at text not null,primary key(event_id,projector));
         create table if not exists semantic_graph_nodes(node_id text primary key,node_type text not null,label text not null,attributes_json text not null,last_event_id text not null,updated_at text not null);
         create table if not exists cognitive_review_queue(review_id text primary key,event_id text not null unique,status text not null,priority integer not null,reason text not null,created_at text not null,reviewed_at text);
@@ -31,15 +32,54 @@ class EventFabric:
         if existing and existing["status"]=="projected":return {"projector":projector,"status":existing["status"],"details":json.loads(existing["details_json"]),"replayed":True}
         try:details=action() or {};status="projected"
         except Exception as exc:details={"error":type(exc).__name__,"message":str(exc)[:500]};status="failed"
-        with self.connect() as db:db.execute("insert into event_projections(event_id,projector,status,details_json,projected_at) values(?,?,?,?,?) on conflict(event_id,projector) do update set status=excluded.status,details_json=excluded.details_json,projected_at=excluded.projected_at",(event_id,projector,status,json.dumps(details,sort_keys=True),now()))
-        return {"projector":projector,"status":status,"details":details,"replayed":bool(existing)}
+        with self.connect() as db:
+            db.execute("insert into event_projections(event_id,projector,status,details_json,projected_at) values(?,?,?,?,?) on conflict(event_id,projector) do update set status=excluded.status,details_json=excluded.details_json,projected_at=excluded.projected_at where event_projections.status!='projected'",(event_id,projector,status,json.dumps(details,sort_keys=True),now()))
+            stored=db.execute("select status,details_json from event_projections where event_id=? and projector=?",(event_id,projector)).fetchone()
+        return {"projector":projector,"status":stored["status"],"details":json.loads(stored["details_json"]),"replayed":bool(existing)}
     def _memory(self,event:Mapping[str,Any])->dict[str,Any]:
-        episode=self.memory.record_episode(event_type=f"portfolio.{event['event_type']}",content={"event_id":event["event_id"],"payload":dict(event["payload"]),"provenance":list(event.get("provenance") or []),"evidence_level":event["evidence_level"]},source=f"portfolio:{event['source']}",salience=SALIENCE[event["evidence_level"]])
+        episode=self.memory.record_episode(event_type=f"portfolio.{event['event_type']}",content={"event_id":event["event_id"],"payload":dict(event["payload"]),"provenance":list(event.get("provenance") or []),"evidence_level":event["evidence_level"]},source=f"portfolio:{event['source']}",salience=SALIENCE[event["evidence_level"]],episode_id=str(uuid.uuid5(uuid.NAMESPACE_URL,f"orqevia:portfolio-episode:v1:{event['event_id']}")))
         return {"episode_id":episode["episode_id"],"authority":"candidate-only","auto_promoted":False}
-    def _graph(self,event:Mapping[str,Any])->dict[str,Any]:
-        payload=event["payload"];node_id=str(event.get("subject_id") or payload.get("entity_id") or payload.get("hypothesis_id") or payload.get("simulation_id") or f"event:{event['event_id']}");node_type=str(payload.get("entity_type") or event["event_type"].split(".",1)[0]);label=str(payload.get("title") or payload.get("name") or payload.get("label") or node_id);attributes={"source":event["source"],"event_type":event["event_type"],"evidence_level":event["evidence_level"],"payload":payload}
-        with self.connect() as db:db.execute("insert into semantic_graph_nodes(node_id,node_type,label,attributes_json,last_event_id,updated_at) values(?,?,?,?,?,?) on conflict(node_id) do update set node_type=excluded.node_type,label=excluded.label,attributes_json=excluded.attributes_json,last_event_id=excluded.last_event_id,updated_at=excluded.updated_at",(node_id,node_type,label,json.dumps(attributes,sort_keys=True),event["event_id"],now()))
-        return {"node_id":node_id,"node_type":node_type}
+    def _graph(self, event: Mapping[str, Any]) -> dict[str, Any]:
+        payload = event["payload"]
+        node_id = str(event.get("subject_id") or payload.get("entity_id") or payload.get("hypothesis_id")
+                      or payload.get("simulation_id") or f"event:{event['event_id']}")
+        node_type = str(payload.get("entity_type") or event["event_type"].split(".", 1)[0])
+        label = str(payload.get("title") or payload.get("name") or payload.get("label") or node_id)
+        attributes = {"source": event["source"], "event_type": event["event_type"],
+                      "evidence_level": event["evidence_level"], "payload": payload}
+
+        def ordering(occurred_at, event_id):
+            timestamp = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                raise ValueError("graph event requires timezone-aware occurrence time")
+            return timestamp.astimezone(timezone.utc), event_id
+
+        incoming = ordering(event["occurred_at"], event["event_id"])
+        with self.connect() as db:
+            # Serialize the read/compare/write across SQLite connections.
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT n.last_event_id, n.attributes_json, e.source, e.occurred_at "
+                "FROM semantic_graph_nodes n LEFT JOIN portfolio_events e ON e.event_id=n.last_event_id "
+                "WHERE n.node_id=?", (node_id,)
+            ).fetchone()
+            if existing:
+                if existing["source"] != event["source"]:
+                    raise ValueError("graph subject ownership conflict; explicit reconciliation required")
+                if json.loads(existing["attributes_json"]).get("source") != existing["source"]:
+                    raise ValueError("graph subject provenance conflict")
+                prior = ordering(existing["occurred_at"], existing["last_event_id"])
+                if incoming < prior:
+                    return {"node_id": node_id, "node_type": node_type, "applied": False,
+                            "reason": "superseded_by_newer_event"}
+            db.execute(
+                "insert into semantic_graph_nodes(node_id,node_type,label,attributes_json,last_event_id,updated_at) "
+                "values(?,?,?,?,?,?) on conflict(node_id) do update set node_type=excluded.node_type,"
+                "label=excluded.label,attributes_json=excluded.attributes_json,"
+                "last_event_id=excluded.last_event_id,updated_at=excluded.updated_at",
+                (node_id, node_type, label, json.dumps(attributes, sort_keys=True), event["event_id"], now()),
+            )
+        return {"node_id": node_id, "node_type": node_type, "applied": True}
     def _review(self,event:Mapping[str,Any])->dict[str,Any]:
         level=event["evidence_level"];required=level in {"E2","E3","E4","E5"};status="pending" if required else "not_required";priority={"E0":0,"E1":10,"E2":30,"E3":50,"E4":70,"E5":90}[level];review_id=str(uuid.uuid5(uuid.NAMESPACE_URL,f"prime-review:{event['event_id']}"))
         with self.connect() as db:db.execute("insert or ignore into cognitive_review_queue(review_id,event_id,status,priority,reason,created_at) values(?,?,?,?,?,?)",(review_id,event["event_id"],status,priority,f"{level} {event['event_type']} from {event['source']}",now()))
@@ -56,12 +96,58 @@ class EventFabric:
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
         with self.connect() as db:
             inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
-            if not inserted:
+            if inserted:
+                db.execute("insert into portfolio_recovery_v1(event_id) values(?)",(value["event_id"],))
+            else:
                 existing=db.execute("select schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?",(value["event_id"],)).fetchone()
                 incoming=row[1:-1]
                 if not existing or tuple(existing)!=incoming:raise ValueError("event_id already exists with a different canonical event")
         projections=self.project(value)
         return {"accepted":True,"inserted":inserted,"event_id":value["event_id"],"projections":projections,"projected":all(item["status"]=="projected" for item in projections)}
+    def recover_pending(self, *, limit: int = 20, after_event_id: str = "") -> dict[str, Any]:
+        """Explicit, bounded local recovery of events admitted by this revision.
+
+        Historical unmarked events require separate reconciliation because an
+        older projector could have committed a randomly keyed memory episode.
+        No transport, authority grant, durable memory promotion or automatic scheduling.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("recovery limit must be an integer from 1 to 100")
+        if not isinstance(after_event_id, str):
+            raise ValueError("recovery cursor must be a string")
+        with self.connect() as db:
+            rows = db.execute("""
+                select e.* from portfolio_events e
+                join portfolio_recovery_v1 r on r.event_id=e.event_id
+                where e.event_id > ? and (
+                    select count(*) from event_projections p
+                    where p.event_id=e.event_id and p.status='projected'
+                    and p.projector in ('governed_memory_candidate','semantic_graph',
+                                        'bounded_cognitive_review','evaluation_record')
+                ) < 4
+                order by e.event_id limit ?
+            """, (after_event_id, limit)).fetchall()
+        results = []
+        for row in rows:
+            event_id = row["event_id"]
+            try:
+                event = {key: row[key] for key in (
+                    "schema_version", "event_id", "event_type", "source",
+                    "occurred_at", "correlation_id", "subject_id", "evidence_level"
+                )}
+                event["provenance"] = json.loads(row["provenance_json"])
+                event["payload"] = json.loads(row["payload_json"])
+                receipt = self.ingest(event)
+                results.append({"event_id": event_id, "projected": receipt["projected"]})
+            except Exception as exc:
+                results.append({"event_id": event_id, "projected": False, "error": type(exc).__name__})
+        return {
+            "attempted": len(results),
+            "projected": sum(item["projected"] for item in results),
+            "results": results,
+            "next_after_event_id": rows[-1]["event_id"] if len(rows) == limit else None,
+        }
+
     def recent(self,limit:int=50)->list[dict[str,Any]]:
         with self.connect() as db:rows=db.execute("select * from portfolio_events order by received_at desc limit ?",(max(1,min(limit,200)),)).fetchall()
         output=[]
