@@ -163,7 +163,9 @@ def main(root):
                     tests[name] = False
             response, _ = request(port, "other", packets[0])
             tests["trusted_wrong_peer_identity"] = response == {"status": "IDENTITY_REJECTED", "decisions": []}
-            wrong_sender = auth.Channel(secrets.token_bytes(32), policy["issuer"], policy["recipient"], policy["session"])
+            wrong_sender = auth.Channel(
+                secrets.token_bytes(32), policy["issuer"], policy["recipient"], policy["session"]
+            )
             response, _ = request(port, "client", wrong_sender.sign(source.send(1, "orqevia")["activation"], tls.NOW))
             tests["correct_certificate_wrong_hmac"] = response == {"status": "AUTH_REJECTED", "decisions": []}
             for quantity, packet in enumerate(packets, 1):
