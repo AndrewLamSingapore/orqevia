@@ -40,14 +40,17 @@ def trial(workers):
             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
             assert {row[0] for row in db.execute("SELECT event_id FROM portfolio_events")} == expected_ids
             assert db.execute("SELECT count(*) FROM event_projections").fetchone()[0] == UNIQUE * 4
-            assert db.execute(
-                "SELECT count(*) FROM event_projections WHERE status='projected'"
-            ).fetchone()[0] == UNIQUE * 4
+            assert (
+                db.execute("SELECT count(*) FROM event_projections WHERE status='projected'").fetchone()[0]
+                == UNIQUE * 4
+            )
             assert db.execute("SELECT count(*) FROM semantic_graph_nodes").fetchone()[0] == UNIQUE
             assert db.execute("SELECT count(*) FROM event_evaluations").fetchone()[0] == UNIQUE
         with closing(fabric.memory.connect()) as db:
             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-            episodes = [json.loads(row[0])["event_id"] for row in db.execute("SELECT content_json FROM episodic_memory")]
+            episodes = [
+                json.loads(row[0])["event_id"] for row in db.execute("SELECT content_json FROM episodic_memory")
+            ]
             assert len(episodes) == UNIQUE and set(episodes) == expected_ids
             assert db.execute("SELECT count(*) FROM durable_memory").fetchone()[0] == 0
         return {
@@ -61,7 +64,13 @@ def trial(workers):
 
 
 if __name__ == "__main__":
-    print(json.dumps({
-        "scope": "synthetic threaded SQLite baseline; not live distributed throughput",
-        "trials": [trial(workers) for workers in WORKERS],
-    }, sort_keys=True, allow_nan=False))
+    print(
+        json.dumps(
+            {
+                "scope": "synthetic threaded SQLite baseline; not live distributed throughput",
+                "trials": [trial(workers) for workers in WORKERS],
+            },
+            sort_keys=True,
+            allow_nan=False,
+        )
+    )
