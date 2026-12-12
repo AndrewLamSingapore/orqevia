@@ -65,3 +65,20 @@ V4 remains tracked in PR #679; no promotion or production deployment is implied.
 - Explicit eight-label number recognition: both directions passed all predeclared aggregate, template-family and quantization-retention gates. Hard 355/384 (92.45%) at 1 byte; UINT8 soft 360/384 (93.75%) at 8 bytes; FP32 soft 360/384 at 32 bytes. Lexical control 384/384. Shared labels, codebooks and framing excluded. No general latent semantic transfer or compute advantage established.
 
 Preserve the narrower evidence independently of experimental branches. Do not activate any research runtime or add production dependencies. Require an independently authored semantic benchmark and measured cost against deterministic baselines before advancing general deployment claims.
+
+## Consolidated follow-up results
+
+[Eight follow-up reports](heterogeneous_lm_bridge_followups.json) archive complete JSON result records with PR, exact code head, workflow run and job IDs. The record is a transcription of hosted logs, not a signature or independent verification of artifact bytes.
+
+| Experiment | Verified qualification outcome |
+| --- | --- |
+| V4 receiver-aware | 0/4 receiver and 0/4 absolute compression gates |
+| Native KV | 8/8 native reconstruction and mismatch-rejection cases |
+| Mapped heterogeneous KV | 0/2 gates; 29/64 and 37/64 correct |
+| Readout diagnostics | 2/4 sender gates; 0/4 receiver oracle and soft gates |
+| Receiver codebook | 3/4 hard and soft gates; all learned oracles and retention gates |
+| Explicit number extraction | Both aggregate gates and all eight family gates |
+| Numerical end-to-end | Both directions, all families and retention gates; 360/384 soft |
+| Compositional V1 | 0/4 joint gates; distractor joint accuracy 4/64 each direction |
+
+The later experiments demonstrate restricted semantic-label communication, not a shared arbitrary latent space. Conventional lexical controls are perfect for the explicit-number and compositional fixtures. Payload sizes omit codebooks, labels, framing and network overhead. PR #694 evaluates contextual entity binding; its result is not yet included because the run has not completed at inspection. No research runtime is activated and no production qualification is claimed.
