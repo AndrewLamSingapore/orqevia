@@ -19,7 +19,7 @@ permissions:
   contents: read
 jobs:
   synthetic:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'genesis/mve-001-contract-v3' || github.head_ref == 'maturity/sql-python-fabric-20261212'
+    # Existing pull_request paths select relevant source changes; no branch-name exceptions.
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
