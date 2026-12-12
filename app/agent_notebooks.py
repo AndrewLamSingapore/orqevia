@@ -533,7 +533,7 @@ class AgentNotebookStore:
 
         settings = PrimeSettings.from_env()
         base, model = settings.ollama_base_url, settings.embedding_model
-        require_compute_capacity(model, base)
+        require_compute_capacity(model, base, context_tokens=settings.context_tokens)
         request = Request(
             base + "/api/embed",
             data=canonical_json({
