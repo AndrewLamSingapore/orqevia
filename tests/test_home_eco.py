@@ -474,3 +474,28 @@ def test_completed_dispatch_allows_client_settlement(tmp_path):
     assert queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=1)
     queue.finish(active["id"], result="fixture", expected_attempt=1)
     assert queue.claim("replacement", [MODEL]) is not None
+
+
+def test_expired_dispatched_request_is_not_a_runnable_retry(tmp_path):
+    queue = queue_at(tmp_path / "jobs.db")
+    job = queue.submit(agent="a17", prompt="fixture", model=MODEL.model, max_retries=1)
+    queue.claim("worker", [MODEL])
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert queue.record_local_request_dispatch(job["id"], MODEL.name, receipt, expected_attempt=1)
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, job["id"]))
+    restarted = queue_at(tmp_path / "jobs.db")
+    assert restarted.recover_expired() == 1
+    assert restarted.get(job["id"])["status"] == "failed"
+    assert restarted.get(job["id"])["lifecycle_state"] == "SETTLEMENT_REQUIRED"
+    assert restarted.metrics()["oldest_queued_at"] is None
+    assert restarted.metrics()["local_settlement_required"] == 1
+    assert restarted.claim("replacement", [MODEL]) is None
+    before = restarted.get(job["id"])
+    restarted.settle_local(job["id"], expected_attempt=1)
+    assert restarted.get(job["id"]) == before
+    with restarted.connect() as db:
+        assert db.execute(
+            "SELECT count(*) FROM compute_events WHERE job_id=? AND event_type='local_backend_settlement_required'",
+            (job["id"],),
+        ).fetchone()[0] == 1
