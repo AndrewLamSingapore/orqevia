@@ -20,7 +20,7 @@ import threading
 from typing import Any, Iterator
 import uuid
 
-from .agent_notebooks import NotebookPermissionDenied, NotebookPrincipal, get_notebook_store
+from .agent_notebooks import PENDING_INDEX_PREDICATE, NotebookPermissionDenied, NotebookPrincipal, get_notebook_store
 from .agent_registry import registered_agent_ids
 from .collective_intelligence import CollectiveConflict, CollectiveDenied, CollectivePrincipal, canonical_json
 
@@ -42,11 +42,11 @@ def _connection(path: Path) -> sqlite3.Connection:
 
 def _pending(connection: sqlite3.Connection) -> tuple[int, dict | None]:
     count = connection.execute(
-        "SELECT count(*) FROM agent_memory_records WHERE embedding_json IS NULL AND deleted_at IS NULL"
+        f"SELECT count(*) FROM agent_memory_records WHERE {PENDING_INDEX_PREDICATE}"
     ).fetchone()[0]
-    # Keep the selection identical to the existing index_pending(limit=1).
+    # Select the oldest live pending record with the same eligibility and tie-break as indexing.
     row = connection.execute(
-        "SELECT * FROM agent_memory_records WHERE embedding_json IS NULL AND deleted_at IS NULL ORDER BY updated_at LIMIT 1"
+        f"SELECT * FROM agent_memory_records WHERE {PENDING_INDEX_PREDICATE} ORDER BY updated_at,memory_id LIMIT 1"
     ).fetchone()
     return count, dict(row) if row is not None else None
 
@@ -162,6 +162,7 @@ def _vector_valid(row: dict, notebooks) -> bool:
         isinstance(values, list)
         and 0 < len(values) <= 8192
         and all(type(value) in {int, float} and math.isfinite(value) for value in values)
+        and 0 < math.hypot(*values) < math.inf
         and row["embedding_status"] == "indexed"
         and row["embedding_model"] == notebooks._embedding_identity()
     )
@@ -254,6 +255,17 @@ def repair_notebook_index(principal: CollectivePrincipal, gap_id: str, expected_
         if oldest["scope"] != "private":
             raise CollectiveDenied("this bounded repair supports existing private notebook records only")
         before = _snapshot(notebooks.path, oldest["memory_id"])
+        target = before["row"]
+        metadata = _metadata(target)
+        observations = []
+        for identifier in plan["data"]["evidence_ids"]:
+            evidence = board.query(principal, "evidence", identifier)["data"]
+            if evidence["kind"] == "OBSERVATION" and evidence["environment"] == environment:
+                observed = evidence["content"]
+                if isinstance(observed, dict):
+                    observations.append(observed.get("oldest", observed))
+        if metadata not in observations or metadata != _metadata(oldest):
+            raise CollectiveConflict("prepared repair lacks the exact current observed record snapshot")
         if not before["sqlite_quick_check"]:
             raise CollectiveConflict("notebook integrity must pass before repair")
         execution_id = str(uuid.uuid4())
@@ -269,7 +281,10 @@ def repair_notebook_index(principal: CollectivePrincipal, gap_id: str, expected_
 
         failure_class = None
         try:
-            result = notebooks.index_pending(limit=1)
+            result = notebooks.index_pending(
+                limit=1,
+                _expected_target=(target["memory_id"], target["version"], target["content_hash"], target["content_json"]),
+            )
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
             failure_class = type(error).__name__
             result = {"indexed": 0, "failed": 1, "examined": 1, "pending": None}
