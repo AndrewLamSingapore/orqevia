@@ -85,8 +85,14 @@ def _authorize_event_ingress(value, authorization):
     owner = os.getenv("ORQEVIA_SPINE_TOKEN", "").strip()
     producer = os.getenv("ORQEVIA_PORTAL_FIXTURE_TOKEN", "").strip()
     supplied = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else ""
+    # The fixture path cannot enable event ingress when owner authentication
+    # is disabled. Reject non-ASCII configuration and headers before compare_digest.
+    if not owner or not owner.isascii() or (producer and not producer.isascii()):
+        raise HTTPException(status_code=503, detail="Event authentication configuration invalid")
+    if not supplied.isascii():
+        raise HTTPException(status_code=401, detail="Cognitive authorization required")
     # A colliding configuration must never silently grant owner authority.
-    if producer and owner and hmac.compare_digest(producer, owner):
+    if producer and hmac.compare_digest(producer, owner):
         raise HTTPException(status_code=503, detail="Event authentication configuration conflict")
     if producer and supplied and hmac.compare_digest(supplied, producer):
         if len(producer) < 32:

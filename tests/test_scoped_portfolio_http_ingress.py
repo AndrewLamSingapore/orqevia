@@ -63,3 +63,13 @@ def test_scoped_fixture_credential_and_owner_isolation(tmp_path, monkeypatch):
     assert client.post(path, json=event, headers={"Authorization": f"Bearer {owner}"}).status_code == 503
     monkeypatch.setenv("ORQEVIA_PORTAL_FIXTURE_TOKEN", "short-fixture")
     assert client.post(path, json=event, headers={"Authorization": "Bearer short-fixture"}).status_code == 503
+
+    monkeypatch.setenv("ORQEVIA_PORTAL_FIXTURE_TOKEN", producer)
+    monkeypatch.delenv("ORQEVIA_SPINE_TOKEN")
+    assert client.post(path, json=event, headers=headers).status_code == 503
+    monkeypatch.setenv("ORQEVIA_SPINE_TOKEN", owner)
+    monkeypatch.setenv("ORQEVIA_PORTAL_FIXTURE_TOKEN", "non-ascii-\u00e9-token-" + "x" * 32)
+    assert client.post(path, json=event, headers=headers).status_code == 503
+    monkeypatch.setenv("ORQEVIA_PORTAL_FIXTURE_TOKEN", producer)
+    assert client.post(path, json=event, headers=[(b"Authorization", b"Bearer \xe9")]).status_code == 401
+    assert len(fabric.memory.recent_episodes()) == 1
