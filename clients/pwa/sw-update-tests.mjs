@@ -151,3 +151,47 @@ test('a changed file selection defers an update without persisting filenames',as
   const event=new Event('change');Object.defineProperty(event,'target',{value:field});r.document.dispatchEvent(event);
   r.changeController(nextRelease);await flush();assert.equal(r.reloads,0);assert.equal(r.values.size,0);
 });
+
+
+test('offline shell includes the actual language module and supports cached fallback',async()=>{
+  const w=worker();await w.lifecycle('install');
+  assert.ok(w.assets.includes('/pwa/i18n.mjs'));
+  let returned;w.listeners.get('fetch')({request:{method:'GET',url:'https://candidate.invalid/pwa/i18n.mjs'},respondWith(p){returned=p;}});
+  assert.equal((await returned).cached,'/pwa/i18n.mjs');
+});
+
+test('connection, dictation and resume dialogs identify their visible headings',()=>{
+  const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+  for(const id of ['account-dialog','voice-dialog','resume-dialog']){
+    assert.ok(html.includes('id="'+id+'" aria-labelledby="'+id+'-title"'),id);
+    assert.ok(html.includes('<h2 id="'+id+'-title">'),id);
+  }
+  assert.ok(html.includes('aria-describedby="voice-dialog-description"'));
+  assert.ok(html.includes('<p id="voice-dialog-description">'));
+});
+
+
+test('language choice remains consistent when preference reads or writes fail',()=>{
+  const source=readFileSync(new URL('./i18n.mjs',import.meta.url),'utf8').replace(/\bexport function /g,'function ');
+  for(const mode of ['denied','write-fails','silent-write','available']){
+    let stored='en';
+    const storage={getItem(){if(mode==='denied')throw Error('storage denied');return stored;},setItem(key,value){assert.equal(key,'orqevia-lang');if(mode==='denied'||mode==='write-fails')throw Error('write denied');if(mode==='available')stored=value;}};
+    const attributes=new Map(),handlers=new Map(),events=[];
+    const toggle={setAttribute(key,value){attributes.set(key,value);},addEventListener(name,handler){handlers.set(name,handler);}};
+    const document={readyState:'complete',documentElement:{dataset:{}},querySelectorAll(){return [];},querySelector(){return null;},getElementById(id){return id==='lang-toggle'?toggle:null;}};
+    const context=vm.createContext({document,localStorage:storage,window:{dispatchEvent(event){events.push(event.detail.lang);}},CustomEvent});
+    vm.runInContext(source,context);
+    assert.equal(document.documentElement.lang,'en',mode);
+    handlers.get('click')();
+    assert.equal(document.documentElement.lang,'zh-CN',mode);
+    assert.equal(attributes.get('aria-pressed'),'true',mode);
+    assert.equal(toggle.textContent,'EN',mode);
+    assert.equal(vm.runInContext("t('offline')",context),'离线',mode);
+    handlers.get('click')();
+    assert.equal(document.documentElement.lang,'en',mode);
+    assert.equal(attributes.get('aria-pressed'),'false',mode);
+    assert.equal(toggle.textContent,'中文',mode);
+    assert.equal(vm.runInContext("t('offline')",context),'Offline',mode);
+    assert.deepEqual(events,['zh','en'],mode);
+  }
+});
