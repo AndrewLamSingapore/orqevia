@@ -340,3 +340,46 @@ def test_postcommit_embedding_outage_preserves_authoritative_record(tmp_path):
     assert record["embedding_status"] == "pending:OSError"
     assert store.get_record(a01, record["memory_id"])["content"] == record["content"]
     assert store.search(a01, "outage")["results"][0]["memory_id"] == record["memory_id"]
+
+
+def test_notebook_embedding_uses_configured_retention_and_admission(tmp_path, monkeypatch):
+    import io
+    import json
+    from app import agent_notebooks, compute_profile
+
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://ollama:11434")
+    monkeypatch.setenv("ORQEVIA_MODEL_KEEP_ALIVE", "0")
+    monkeypatch.setenv("ORQEVIA_CONTEXT_TOKENS", "4096")
+    calls = []
+    monkeypatch.setattr(compute_profile, "require_compute_capacity", lambda *args: calls.append(args))
+
+    def response(request, timeout):
+        assert request.full_url == "http://ollama:11434/api/embed"
+        payload = json.loads(request.data)
+        assert payload["keep_alive"] == 0
+        assert payload["options"] == {"num_ctx": 4096}
+        assert payload["input"] == "fixture"
+        assert calls == [(payload["model"], "http://ollama:11434")]
+        return io.BytesIO(b'{"embeddings":[[1,2,3]]}')
+
+    monkeypatch.setattr(agent_notebooks, "urlopen", response)
+    store = AgentNotebookStore(tmp_path / "memory.db")
+    assert store._default_embedder("fixture") == [1.0, 2.0, 3.0]
+
+
+def test_notebook_admission_denial_preserves_committed_content(tmp_path, monkeypatch):
+    from app import agent_notebooks, compute_profile
+
+    def held(*args):
+        raise PermissionError("fixture admission held")
+
+    monkeypatch.setattr(compute_profile, "require_compute_capacity", held)
+    monkeypatch.setattr(agent_notebooks, "urlopen", lambda *args, **kwargs: pytest.fail("held inference"))
+    store = AgentNotebookStore(tmp_path / "memory.db")
+    a01 = NotebookPrincipal("a01", "AGENT", "a01")
+    record = store.add_record(
+        a01, agent_id="a01", section="lessons_learned",
+        content={"lesson": "Admission held fixture"}, source="test",
+    )
+    assert record["embedding_status"] == "pending:PermissionError"
+    assert store.get_record(a01, record["memory_id"])["content"] == record["content"]
