@@ -440,3 +440,20 @@ def test_exact_submission_cancellation_after_admission_retains_receipt(tmp_path)
     assert q.submission_receipt(agent=agent, idempotency_key=key, request_sha256=digest)["status"] == "cancelled"
     assert q.submit(agent=agent, prompt="fixture", idempotency_key=key)["id"] == job["id"]
     assert len(q.list()) == 1
+
+
+def test_direct_recovery_scan_excludes_occupied_jobs_before_limit(tmp_path):
+    q = queue(tmp_path)
+    local = q.submit(agent="a02", prompt="local owner", priority="critical")
+    cloud = q.submit(agent="a04", prompt="cloud owner", priority="critical")
+    ready = q.submit(agent="a01", prompt="eligible", priority="low")
+    with q.connect() as db:
+        db.execute("UPDATE compute_jobs SET local_inflight=1 WHERE id=?", (local["id"],))
+        db.execute("UPDATE compute_jobs SET cloud_inflight=1 WHERE id=?", (cloud["id"],))
+    assert q.dispatchable_ids(limit=1) == [ready["id"]]
+    assert len(q.list(status="queued")) == 3
+    assert q.dispatchable_ids(limit=0) == []
+    assert q.dispatchable_ids(limit=-1) == []
+    q.settle_local(local["id"], expected_attempt=0)
+    assert q.dispatchable_ids(limit=1) == [local["id"]]
+    assert q.dispatchable_ids() == [local["id"], ready["id"]]
