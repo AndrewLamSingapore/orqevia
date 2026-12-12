@@ -1087,6 +1087,10 @@ class ProjectWorkflowService:
         financials = json.loads(run["financials_json"])
         completed = [item for item in tasks if item["status"] == "completed" and item["result"]]
         failed = [item for item in tasks if item["status"] != "completed"]
+        independent = calculate_financials(request.inputs, request.scenarios, currency=request.currency)
+        financial_ok = canonical_json(financials) == canonical_json(independent)
+        workflow_ok = not failed and len(completed) == 21 and len(handoffs) == 21
+        decision_eligible = financial_ok and workflow_ok
         run_dir = self.store.output / run["project_key"] / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         matrix = {
@@ -1151,7 +1155,8 @@ class ProjectWorkflowService:
             "run_id": run_id,
             "title": run["title"],
             "scenario_parameters": request.scenarios.model_dump(),
-            "status": "CALCULATED" if not failed else "PARTIAL",
+            "status": "CALCULATED" if decision_eligible else "PARTIAL",
+            "decision_memory_eligible": decision_eligible,
         }
         results_path = run_dir / f"{run['project_key']}-results.json"
         results_path.write_text(json.dumps(results_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -1166,17 +1171,19 @@ class ProjectWorkflowService:
             "hypothetical": True,
             "recorded_at": utcnow(),
         }
-        memory_store = MemoryStore(os.getenv("ORQEVIA_MEMORY_DB", "/data/orqevia-memory.db"))
         memory_key = f"project.{run['project_key']}.decision"
-        memory_store.put_governed(
-            memory_class="semantic",
-            key=memory_key,
-            value=decision,
-            authority="owner",
-            confidence=1.0,
-        )
-        memory_read = memory_store.get("semantic", memory_key)
-        memory_expected = decision
+        memory_read = None
+        if decision_eligible:
+            memory_store = MemoryStore(os.getenv("ORQEVIA_MEMORY_DB", "/data/orqevia-memory.db"))
+            memory_store.put_governed(
+                memory_class="semantic",
+                key=memory_key,
+                value=decision,
+                authority="owner",
+                confidence=1.0,
+            )
+            memory_read = memory_store.get("semantic", memory_key)
+        memory_expected = decision if decision_eligible else None
         memory_test = {
             "schema_version": "orqevia.project-memory-test.v1",
             "project_id": run["project_key"],
@@ -1185,8 +1192,19 @@ class ProjectWorkflowService:
             "memory_key": memory_key,
             "expected_record": memory_expected,
             "pre_restart_read": memory_read,
-            "restart_test": {"required": True, "completed": False, "pre_read_process_instance": _process_instance()},
-            "status": "WRITE_AND_PRE_RESTART_READ_ONLY",
+            "restart_test": {
+                "required": decision_eligible,
+                "completed": False,
+                "pre_read_process_instance": _process_instance() if decision_eligible else None,
+            },
+            "status": "WRITE_AND_PRE_RESTART_READ_ONLY" if decision_eligible else "SKIPPED_UNQUALIFIED_WORKFLOW",
+            "decision_memory_eligible": decision_eligible,
+            "withheld_reasons": [
+                reason for ok, reason in (
+                    (workflow_ok, "WORKFLOW_INCOMPLETE"),
+                    (financial_ok, "FINANCIAL_RECOMPUTATION_MISMATCH"),
+                ) if not ok
+            ],
         }
         memory_path = run_dir / f"{run['project_key']}-memory-test.json"
         memory_path.write_text(json.dumps(memory_test, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -1198,24 +1216,24 @@ class ProjectWorkflowService:
         execution_path = run_dir / f"{run['project_key']}-execution-log.json"
         execution_path.write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         verification_path = run_dir / f"{run['project_key']}-verification.md"
-        financial_ok = Decimal(str(financials["baseline"]["total_expenses"])) == sum(
-            Decimal(str(value)) for value in financials["baseline"]["expense_lines"].values()
-        ) and Decimal(str(financials["baseline"]["monthly_profit"])) == Decimal(
-            str(financials["baseline"]["revenue"])
-        ) - Decimal(str(financials["baseline"]["total_expenses"]))
-        workflow_ok = not failed and len(completed) == 21 and len(handoffs) == 21
-        provisional = "PASS" if financial_ok and workflow_ok else "FAIL"
+        provisional = "PASS" if decision_eligible else "FAIL"
+        persistence = "PENDING" if decision_eligible else "NOT APPLICABLE — decision write withheld"
+        explanation = (
+            "The final verdict remains pending until a different backend process retrieves the durable decision."
+            if decision_eligible else
+            "The workflow did not meet the decision-write gate. Diagnostic artifacts are retained; governed decision memory was not changed."
+        )
         verification_path.write_text(
-            f"""# {run["project_key"]} — Verification Pending Restart
+            f"""# {run["project_key"]} — Workflow Verification
 
 **Provisional workflow result:** {provisional}  
 **Run:** `{run_id}`  
 **Agents completed:** {len(completed)}/21  
 **Handoffs recorded:** {len(handoffs)}/21  
 **Financial checks:** {"PASS" if financial_ok else "FAIL"}  
-**Restart persistence:** PENDING
+**Restart persistence:** {persistence}
 
-The final verdict remains pending until the backend restarts and the durable project decision is retrieved again.
+{explanation}
 """,
             encoding="utf-8",
         )
