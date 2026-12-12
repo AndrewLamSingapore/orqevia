@@ -1,5 +1,7 @@
 """Connect pinned synthetic HMAC verification to offline durable replay admission."""
 
+import hashlib
+import hmac
 import importlib.util
 import json
 import multiprocessing
@@ -27,7 +29,7 @@ baseline = load("replay", Path(__file__).with_name("neural_replay_admission_base
 def receive(auth, path, packet, key, policy, now):
     """No external entry point: policy and key are independently provisioned."""
     try:
-        if policy.get("enabled") is not True:
+        if type(policy) is not dict or policy.get("enabled") is not True:
             return "DENIED"
         channel = auth.Channel(key, policy["issuer"], policy["recipient"], policy["session"])
         verified = channel.verify(packet, now)
@@ -40,6 +42,7 @@ def receive(auth, path, packet, key, policy, now):
         metadata = {
             "issuer": verified["source"],
             "recipient": verified["target"],
+            "session": body["session"],
             "grant_id": policy["grant_id"],
             "nonce": body["nonce"],
             "scope": "synthetic-read-only",
@@ -50,7 +53,7 @@ def receive(auth, path, packet, key, policy, now):
             "expires_at": body["expires"],
         }
         return baseline.admit(path, metadata, payload, policy, now)
-    except (ValueError, TypeError, KeyError, OverflowError):
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
         return "AUTH_REJECTED"
 
 
@@ -113,7 +116,23 @@ def run(auth_path):
         )
         check("revoked_policy", receive(auth, path, packet, key, dict(policy, enabled=False), now), "DENIED")
         check("expired", receive(auth, path, packet, key, policy, now + 30), "AUTH_REJECTED")
-        check("clock_rollback", receive(auth, path, packet, key, policy, now - 1), "AUTH_REJECTED")
+        check("future_packet", receive(auth, path, packet, key, policy, now - 1), "AUTH_REJECTED")
+        older = sender.sign(activation, now - 2)
+        check("durable_clock_rollback", receive(auth, path, older, key, policy, now - 1), "CLOCK_ROLLBACK")
+        # Reuse a nonce in a separately authenticated session with test-only keys.
+        # The issuer-wide unique key must reject it, and the receipt binding must differ.
+        other_policy = dict(policy, session=secrets.token_hex(16))
+        other_key = secrets.token_bytes(32)
+        other_body = dict(json.loads(packet)["body"], session=other_policy["session"])
+        other_mac = hmac.new(other_key, auth.canonical(other_body), hashlib.sha256).hexdigest()
+        other_packet = auth.canonical({"body": other_body, "mac": other_mac})
+        check(
+            "cross_session_nonce_conflict",
+            receive(auth, path, other_packet, other_key, other_policy, now),
+            "NONCE_CONFLICT",
+        )
+        check("malformed_policy", receive(auth, path, packet, key, None, now), "DENIED")
+        check("malformed_packet", receive(auth, path, b"[" * 1500, key, policy, now), "AUTH_REJECTED")
         fresh = sender.sign(activation, now)
         check(
             "expired_grant",
