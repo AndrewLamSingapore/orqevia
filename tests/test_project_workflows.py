@@ -202,3 +202,74 @@ def test_workflow_rejects_unknown_template():
     except ValueError:
         return
     raise AssertionError("unknown workflow template must be rejected")
+
+
+def test_settled_workflow_cancellation_preserves_state_and_evidence(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-CANCEL",
+        title="Cancellation integrity test",
+        idempotency_key="test-cancel-settled-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+
+    def unexpected_queue():
+        raise AssertionError("settled cancellation must not touch the queue")
+
+    monkeypatch.setattr(project_workflows, "_live_queue", unexpected_queue)
+    for state in ("COMPLETED", "FAILED", "CANCELLED", "PARTIAL", "AWAITING_RESTART_VERIFICATION"):
+        with store.transaction() as db:
+            db.execute("UPDATE project_runs SET state=? WHERE run_id=?", (state, run_id))
+        before = store.run(run_id)
+        events = store.events(run_id)
+        assert service.cancel(run_id)["state"] == state
+        service._advance(run_id)
+        assert store.run(run_id) == before
+        assert store.events(run_id) == events
+
+
+def test_restart_recovers_cancellation_without_requeueing_jobs(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-RECOVER",
+        title="Interrupted cancellation test",
+        idempotency_key="test-cancel-recovery-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+    fake = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: fake)
+    task_ids = [task["task_id"] for task in store.tasks(run_id)]
+    fake.jobs["fixture-active"] = {"status": "running"}
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE project_tasks SET status='running',queue_job_id=? WHERE run_id=? AND task_id=?",
+            ("fixture-active", run_id, task_ids[0]),
+        )
+        db.execute(
+            "UPDATE project_tasks SET status='retry_wait' WHERE run_id=? AND task_id=?",
+            (run_id, task_ids[1]),
+        )
+    assert service.cancel(run_id)["state"] == "CANCELLING"
+    events = store.events(run_id)
+    assert service.cancel(run_id)["state"] == "CANCELLING"
+    assert store.events(run_id) == events
+    # Simulate restart without launching a real worker or requeueing cancelled jobs.
+    monkeypatch.setattr(service, "start", service._advance)
+    assert service.recover_pending() == [run_id]
+    assert service.status(run_id)["state"] == "CANCELLED"
+    assert all(task["status"] == "cancelled" for task in store.tasks(run_id))
+    assert fake.jobs["fixture-active"]["status"] == "cancelled"
+    assert not store.handoffs(run_id)
+    assert service.recover_pending() == []
