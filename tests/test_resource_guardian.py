@@ -748,3 +748,60 @@ def test_legacy_queue_reservation_uses_conservative_qualified_budget(tmp_path):
         rows = active_queue_reservations(db, {"gemma3:12b": 128 * MIB, "large:fixture": GIB})
         assert rows[0]["memory_bytes"] == GIB
         assert rows[0]["source"] == "LEGACY_CONSERVATIVE"
+
+
+def test_offqueue_and_queue_share_one_guarded_inference_slot(tmp_path, monkeypatch):
+    from app.resource_guardian import local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "jobs.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
+    job = queue.submit(agent="a17", prompt="fixture", model=provider.model, priority="high", ram_mb=128)
+    args = (provider.model, SETTINGS.ollama_base_url)
+    with local_inference_permit(*args, context_tokens=4096) as complete:
+        assert queue.claim_direct(job["id"], [provider]) is None
+        with pytest.raises(PermissionError):
+            with local_inference_permit(*args, context_tokens=4096):
+                pytest.fail("overlapping off-queue admission")
+        complete()
+    assert queue.claim_direct(job["id"], [provider])
+    with pytest.raises(PermissionError):
+        with local_inference_permit(*args, context_tokens=4096):
+            pytest.fail("overlapping queue admission")
+    queue.finish(job["id"], result="fixture")
+    with pytest.raises(RuntimeError, match="fixture disconnect"):
+        with local_inference_permit(*args, context_tokens=4096):
+            raise RuntimeError("fixture disconnect")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_resource_permits SET lease_until=0 WHERE lane='inference'")
+        assert len(g.status(db)["active_inference_permits"]) == 1
+    with pytest.raises(PermissionError):
+        with local_inference_permit(*args, context_tokens=4096):
+            pytest.fail("uncertain request still owns its slot")
+
+
+def test_offqueue_guardian_does_not_create_an_independent_database(tmp_path, monkeypatch):
+    from app.resource_guardian import local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "missing.db"
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    with pytest.raises(PermissionError, match="ledger unavailable"):
+        with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+            pytest.fail("missing shared ledger must deny")
+    assert not path.exists()
