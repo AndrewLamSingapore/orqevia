@@ -42,6 +42,8 @@ jobs:
           python scripts/run_canonical_ci.py
       - name: Grouped ultra-small calibration research and deterministic controls
         run: python -B -m scripts.benchmark_tiny_calibration
+      - name: Fresh grouped calibration with equal labeled support controls
+        run: python -B -m scripts.benchmark_tiny_calibration_adaptation
       - name: Portfolio release qualification and planning reference contracts
         run: python -B -m unittest discover -s tests -p 'test_portfolio_release_*.py' -v
       - name: Explicit scaffolding regression and independent generated application qualification
