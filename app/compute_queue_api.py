@@ -203,10 +203,19 @@ def _heartbeat_loop() -> None:
 
 
 def _run_direct(job_id: str) -> None:
-    claimed = queue.claim_direct(job_id, providers())
+    # Claim and execute against the same immutable provider snapshot. A
+    # refreshed catalogue can otherwise change identity after admission.
+    try:
+        available = providers()
+        if len({p.name for p in available}) != len(available):
+            raise ValueError("Duplicate provider identity")
+        claimed = queue.claim_direct(job_id, available)
+    except Exception:
+        record_counter('orqevia.queue.admission_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
+        return
     if not claimed:
         return
-    provider = next(p for p in providers() if p.name == claimed["provider"])
+    provider = next(p for p in available if p.name == claimed["provider"])
     started = time.perf_counter()
     outcome = "ERROR"
     with span('agent.job.execute', {'component': 'compute-queue', 'provider': provider.name,
@@ -219,7 +228,7 @@ def _run_direct(job_id: str) -> None:
                     result = future.result(timeout=deadline + 30)
                 except FutureTimeout as exc:
                     queue.record_execution_failure(claimed['id'], exc, provider.kind)
-                    queue.abort(claimed["id"], "LOCAL_EXECUTION_TIMEOUT")
+                    queue.abort(claimed["id"], "EXTERNAL_EXECUTION_TIMEOUT" if provider.kind == "cloud" else "LOCAL_EXECUTION_TIMEOUT")
                     outcome = "TIMEOUT"
                     current.set_attribute('status', 'TIMEOUT')
                     return
@@ -251,6 +260,13 @@ def _run_direct(job_id: str) -> None:
                 except ValueError:
                     pass
         finally:
+            # The executor context has settled before releasing a timed-out
+            # external request. Billing remains unknown until reconciled.
+            if outcome == "TIMEOUT" and provider.kind == "cloud":
+                try:
+                    queue.finish(claimed['id'], actual_cost_usd=None, input_tokens=None, output_tokens=None)
+                except Exception:
+                    record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
             attributes = {'component': 'compute-queue', 'provider': provider.name,
                           'job_type': claimed.get('task_class', 'auto'), 'status': outcome}
             record_counter('orqevia.agent.jobs', 1, attributes)
@@ -289,7 +305,7 @@ def _direct_reap_loop() -> None:
             for row in queue.list(status="queued", limit=500):
                 dispatch(row["id"])
         except Exception:
-            pass
+            record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
         queue.wake.wait(15)
 
 

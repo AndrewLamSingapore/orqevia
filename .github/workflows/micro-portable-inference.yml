@@ -4,6 +4,7 @@ on:
     paths:
       - 'research/micro_compositional_abstention.py'
       - 'research/micro_portable_inference.py'
+      - 'research/micro_ood_abstention.py'
       - '.github/workflows/micro-portable-inference.yml'
 permissions:
   contents: read

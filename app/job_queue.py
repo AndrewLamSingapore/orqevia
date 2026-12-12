@@ -315,13 +315,13 @@ class JobQueue:
             self._event(c,job_id,'cancelled',{'reason':'client cancellation'})
 
     def abort(self, job_id: str, error: str) -> dict:
-        """Mark a deadline-exceeded local job terminal without an executor claim."""
+        """Mark a deadline-exceeded job terminal without claiming executor cleanup."""
         with self.lock, self.connect() as c:
             row = c.execute("SELECT status FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
             if not row: raise KeyError(job_id)
             if row["status"] == "running":
                 ts = utcnow()
-                c.execute("UPDATE compute_jobs SET status='failed',error=?,lease_until=CASE WHEN local_inflight=1 THEN lease_until ELSE NULL END,cloud_inflight=0,updated_at=?,completed_at=? WHERE id=?",
+                c.execute("UPDATE compute_jobs SET status='failed',error=?,lease_until=CASE WHEN local_inflight=1 OR cloud_inflight=1 THEN lease_until ELSE NULL END,updated_at=?,completed_at=? WHERE id=?",
                           (error, ts, ts, job_id))
                 self._event(c, job_id, "aborted_deadline", {"error": error})
                 if self.policy.coordinated:
@@ -861,7 +861,7 @@ class WorkerPool:
             try:
                 self.queue.recover_expired()
             except Exception:
-                pass
+                record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
             self.stop_event.wait(15)
 
     def stop(self) -> None:
@@ -873,7 +873,15 @@ class WorkerPool:
     def _run(self, worker_id: str) -> None:
         while not self.stop_event.is_set():
             self.queue.wake.clear()
-            self.queue.recover_expired();job=self.queue.claim(worker_id,self.providers)
+            try:
+                self.queue.recover_expired()
+                job=self.queue.claim(worker_id,self.providers)
+            except Exception:
+                # A transient admission/database error must not kill the only
+                # worker. Preserve queue state; retry after bounded backoff.
+                record_counter('orqevia.queue.admission_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
+                self.stop_event.wait(1)
+                continue
             if not job:
                 self.queue.wake.wait(5 if self.queue.policy.coordinated else .5)
                 continue
@@ -896,7 +904,7 @@ class WorkerPool:
                             result=future.result(timeout=deadline+30)
                         except FutureTimeout as exc:
                             self.queue.record_execution_failure(job['id'], exc, provider.kind)
-                            self.queue.abort(job["id"],'LOCAL_EXECUTION_TIMEOUT')
+                            self.queue.abort(job["id"], 'EXTERNAL_EXECUTION_TIMEOUT' if provider.kind == 'cloud' else 'LOCAL_EXECUTION_TIMEOUT')
                             outcome='TIMEOUT'
                             current.set_attribute('status','TIMEOUT')
                             continue
@@ -930,6 +938,14 @@ class WorkerPool:
                         except ValueError:
                             pass
                 finally:
+                    # ThreadPoolExecutor shutdown has completed before this
+                    # finally block. A timed-out cloud call is not replayable;
+                    # its actual charge is unknown, not zero.
+                    if outcome == 'TIMEOUT' and provider.kind == 'cloud':
+                        try:
+                            self.queue.finish(job['id'], actual_cost_usd=None, input_tokens=None, output_tokens=None)
+                        except Exception:
+                            record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
                     self.queue.settle_local(job['id'])
                     attributes={'component':'compute-queue','provider':provider.name,
                                 'job_type':job.get('task_class','auto'),'status':outcome}
