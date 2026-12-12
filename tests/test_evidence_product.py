@@ -264,3 +264,32 @@ def test_creation_key_cannot_replay_mutation(tmp_path):
                       actor={"type":"SERVICE","id":"deploy-bot"},
                       authority={"scope":"staging.deploy","source":"iam:role/deployer"},
                       idempotency_key="invoke:17")
+
+
+def test_creation_replay_rejects_corrupted_record(tmp_path):
+    ledger = EvidenceLedger(tmp_path / "replay.db")
+    request = dict(namespace="demo", objective="first", actor={"type": "SERVICE", "id": "x"},
+                   authority={"scope": "test", "source": "iam"}, idempotency_key="create:req")
+    first = ledger.create(**request)
+    with sqlite3.connect(ledger.path) as db:
+        db.execute("update evidence_actions set envelope_json='{}' where action_id=?", (first["action_id"],))
+    with pytest.raises(ValueError, match="creation_replay_denied"):
+        ledger.create(**request)
+
+
+def test_mutation_checks_chain_inside_write_transaction(tmp_path, monkeypatch):
+    ledger, item, _ = build(tmp_path)
+    original = ledger._verify_chain_in_snapshot
+    calls = []
+
+    def check(db, action_id, *, namespace):
+        assert db.in_transaction
+        with sqlite3.connect(ledger.path, timeout=0) as other:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("begin immediate")
+        calls.append(action_id)
+        return original(db, action_id, namespace=namespace)
+
+    monkeypatch.setattr(ledger, "_verify_chain_in_snapshot", check)
+    item.claim("new evidence", idempotency_key="claim:transaction")
+    assert calls == [item.action_id]
