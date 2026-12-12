@@ -161,6 +161,7 @@ async def infer(
     cancelled=lambda: False,
     progress=lambda _text: None,
     stage=lambda _phase: None,
+    completion=lambda _receipt: None,
 ):
     coordinated = job.get("lifecycle_state") == "ADMITTED"
     started_at = time.monotonic()
@@ -240,6 +241,8 @@ async def infer(
                 async for line in response.aiter_lines():
                     if not line:
                         continue
+                    if final is not None:
+                        raise RuntimeError("Unexpected data after terminal model response")
                     # Capacity is an admission check, performed before the
                     # request. Loading/active inference consumes its reserved
                     # RAM; reapplying that reserve would cancel accepted work.
@@ -335,7 +338,15 @@ async def infer(
                     if first_token_at is not None and now - first_token_at > budget.active:
                         raise TimeoutError("ACTIVE_INFERENCE_BUDGET_EXCEEDED")
                 await asyncio.wait({task}, timeout=0.05)
-            return await task
+            result = await task
+            # This callback runs only after the successful response context
+            # has exited. It observes one request, not global runtime idleness.
+            receipt = result["inference_receipt"]
+            completion({
+                "route": receipt.get("request_route", "/api/chat"),
+                "request_payload_sha256": receipt["request_payload_sha256"],
+            })
+            return result
     finally:
         if not task.done():
             task.cancel()
