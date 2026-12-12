@@ -522,3 +522,23 @@ def test_real_failed_event_does_not_starve_later_eligible_event(tmp_path, monkey
     PortfolioRecoveryWorker(fabric, batch_size=1, interval_seconds=5).run(StopAfter(2))
     assert fabric.recover_pending()["attempted"] == 0
     assert len(fabric.memory.recent_episodes()) == 2
+
+
+def test_projector_failure_receipt_does_not_persist_exception_text(tmp_path):
+    from contextlib import closing
+
+    from app.event_fabric import EventFabric
+
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    private_marker = "synthetic-sensitive-exception-content"
+
+    def fail():
+        raise RuntimeError(private_marker)
+
+    receipt = fabric._once("synthetic-event", "governed_memory_candidate", fail)
+    assert receipt["status"] == "failed"
+    assert receipt["details"] == {"error": "RuntimeError"}
+    with closing(fabric.connect()) as db:
+        stored = db.execute("select details_json from event_projections").fetchone()[0]
+    assert private_marker not in stored
+    assert fabric._once("synthetic-event", "governed_memory_candidate", lambda: {"ok": True})["status"] == "projected"

@@ -32,7 +32,7 @@ class EventFabric:
         with closing(self.connect()) as db, db:existing=db.execute("select * from event_projections where event_id=? and projector=?",(event_id,projector)).fetchone()
         if existing and existing["status"]=="projected":return {"projector":projector,"status":existing["status"],"details":json.loads(existing["details_json"]),"replayed":True}
         try:details=action() or {};status="projected"
-        except Exception as exc:details={"error":type(exc).__name__,"message":str(exc)[:500]};status="failed"
+        except Exception as exc:details={"error":type(exc).__name__};status="failed"
         with closing(self.connect()) as db, db:
             db.execute("insert into event_projections(event_id,projector,status,details_json,projected_at) values(?,?,?,?,?) on conflict(event_id,projector) do update set status=excluded.status,details_json=excluded.details_json,projected_at=excluded.projected_at where event_projections.status!='projected'",(event_id,projector,status,json.dumps(details,sort_keys=True),now()))
             stored=db.execute("select status,details_json from event_projections where event_id=? and projector=?",(event_id,projector)).fetchone()
