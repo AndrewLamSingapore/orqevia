@@ -175,19 +175,45 @@ def test_local_volume_ownership_and_takeover(tmp_path):
 
 
 def test_configured_service_runs_actual_local_recovery(tmp_path, monkeypatch):
+    import time
+
+    from app.event_fabric import EventFabric
     from app.portfolio_recovery_service import start_configured_recovery
 
     monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "orqevia-memory.db"))
     monkeypatch.setenv("ORQEVIA_PORTFOLIO_RECOVERY_ENABLED", "1")
+    fabric = EventFabric(str(tmp_path / "portfolio-events.db"))
+    event = {
+        "schema_version": "1.0.0", "event_id": "configured-recovery-fixture",
+        "event_type": "velyqua.observation.recorded", "source": "velyqua",
+        "occurred_at": "2026-12-06T00:00:00Z",
+        "correlation_id": "configured-recovery-synthetic", "subject_id": None,
+        "evidence_level": "E1", "provenance": ["synthetic-fixture:no-physical-observation"],
+        "payload": {"synthetic": True, "observation_available": False},
+    }
+
+    def unavailable(_event):
+        raise RuntimeError("simulated interruption")
+
+    monkeypatch.setattr(fabric, "_memory", unavailable)
+    assert fabric.ingest(event)["projected"] is False
     service = start_configured_recovery()
     assert service is not None
     try:
-        # Wait for actual initialization, not a mocked lifecycle.
-        import time
+        # Observe the durable receipt without manually invoking recovery.
+        from contextlib import closing
+
         deadline = time.monotonic() + 5
-        while not (tmp_path / "portfolio-events.db").exists() and time.monotonic() < deadline:
+        while True:
+            with closing(fabric.connect()) as db:
+                completed = db.execute(
+                    "select count(*) from event_projections where status='projected'"
+                ).fetchone()[0]
+            if completed == 4 or time.monotonic() >= deadline:
+                break
             time.sleep(0.02)
-        assert (tmp_path / "portfolio-events.db").exists()
+        assert completed == 4
+        assert len(fabric.memory.recent_episodes()) == 1
     finally:
         assert service.stop()
