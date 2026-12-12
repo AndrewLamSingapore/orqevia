@@ -377,3 +377,53 @@ def test_finalization_boundary_recovery_and_cancellation_precedence(tmp_path, mo
     assert resumed == [second]
     assert not fake.jobs
     assert not store.handoffs(second)
+
+
+def test_permanent_upstream_failure_blocks_dependents_and_finishes(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-BLOCK",
+        title="Failed upstream dependency recovery",
+        idempotency_key="test-upstream-block-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET max_attempts=1 WHERE run_id=?", (run_id,))
+
+    class OneFailureQueue(CompletedQueue):
+        def submit(self, **kwargs):
+            job = super().submit(**kwargs)
+            if kwargs["agent"] == "a01":
+                job["status"] = "failed"
+                job["error"] = "fixture permanent failure"
+            return job
+
+    fake = OneFailureQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: fake)
+    cycles = []
+
+    def bounded_sleep(_seconds):
+        cycles.append(1)
+        assert len(cycles) <= 5, "workflow failed to settle"
+
+    monkeypatch.setattr(project_workflows.time, "sleep", bounded_sleep)
+    service._advance(run_id)
+    result = service.status(run_id)
+    assert result["state"] == "FAILED"
+    tasks = {task["agent_id"]: task for task in result["tasks"]}
+    assert tasks["a01"]["status"] == "failed"
+    assert tasks["a26"]["status"] == tasks["a29"]["status"] == "blocked"
+    assert tasks["a26"]["error"] == tasks["a29"]["error"] == "UPSTREAM_TASK_FAILED"
+    assert all(task["status"] == "completed" for agent, task in tasks.items() if agent not in {"a01", "a26", "a29"})
+    assert len(fake.jobs) == 19
+    blocked = [event for event in store.events(run_id) if event["event"] == "task_blocked"]
+    assert len(blocked) == 2
+    assert all("agent.a01" in event["details"]["upstream_task_ids"] for event in blocked)
+    assert service.recover_pending() == []
