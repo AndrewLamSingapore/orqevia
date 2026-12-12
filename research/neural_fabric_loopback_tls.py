@@ -35,12 +35,52 @@ def modules(root):
 def make_certs(directory):
     directory = Path(directory)
     args = [
-        ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.crt",
-         "-days", "1", "-subj", "/CN=Disposable Test CA", "-addext", "basicConstraints=critical,CA:TRUE"],
-        ["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "server.key", "-out", "server.csr",
-         "-subj", "/CN=localhost"],
-        ["x509", "-req", "-in", "server.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial",
-         "-out", "server.crt", "-days", "1", "-extfile", "server.ext"],
+        [
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            "ca.key",
+            "-out",
+            "ca.crt",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=Disposable Test CA",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+        ],
+        [
+            "req",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            "server.key",
+            "-out",
+            "server.csr",
+            "-subj",
+            "/CN=localhost",
+        ],
+        [
+            "x509",
+            "-req",
+            "-in",
+            "server.csr",
+            "-CA",
+            "ca.crt",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-out",
+            "server.crt",
+            "-days",
+            "1",
+            "-extfile",
+            "server.ext",
+        ],
     ]
     (directory / "server.ext").write_text(
         "basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n"
@@ -95,9 +135,9 @@ def server(root, directory, store, key, policy, ready, stop):
                         status = admission.receive(auth, store, packet, key, policy, NOW)
                         decisions = []
                         if status == "ADMITTED":
-                            verified = auth.Channel(key, policy["issuer"], policy["recipient"], policy["session"]).verify(
-                                packet, NOW
-                            )
+                            verified = auth.Channel(
+                                key, policy["issuer"], policy["recipient"], policy["session"]
+                            ).verify(packet, NOW)
                             decisions = [peer.receive(verified, c) for c in mesh.CAPACITIES]
                         conn.sendall(frame(json.dumps({"status": status, "decisions": decisions}).encode("ascii")))
                 except (OSError, EOFError, ValueError):
@@ -175,14 +215,26 @@ def main(root):
         process, stop, port = launch()
         correct = 0
         try:
-            rejected("untrusted_ca", lambda: request(port, untrusted, "localhost", frame(packets[0])),
-                     ssl.SSLCertVerificationError)
-            rejected("wrong_hostname", lambda: request(port, trusted, "wrong.invalid", frame(packets[0])),
-                     ssl.SSLCertVerificationError)
-            rejected("oversize_frame", lambda: request(port, trusted, "localhost", struct.pack("!I", MAX_PACKET + 1)),
-                     (OSError, EOFError))
-            rejected("truncated_frame", lambda: request(port, trusted, "localhost", struct.pack("!I", 32) + b"x"),
-                     (OSError, EOFError))
+            rejected(
+                "untrusted_ca",
+                lambda: request(port, untrusted, "localhost", frame(packets[0])),
+                ssl.SSLCertVerificationError,
+            )
+            rejected(
+                "wrong_hostname",
+                lambda: request(port, trusted, "wrong.invalid", frame(packets[0])),
+                ssl.SSLCertVerificationError,
+            )
+            rejected(
+                "oversize_frame",
+                lambda: request(port, trusted, "localhost", struct.pack("!I", MAX_PACKET + 1)),
+                (OSError, EOFError),
+            )
+            rejected(
+                "truncated_frame",
+                lambda: request(port, trusted, "localhost", struct.pack("!I", 32) + b"x"),
+                (OSError, EOFError),
+            )
             altered = json.loads(packets[0])
             altered["body"]["activation"] = "0000000000000000"
             response, version = request(port, trusted, "localhost", frame(auth.canonical(altered)))
@@ -208,17 +260,22 @@ def main(root):
         finally:
             close(process, stop)
     assert all(tests.values()) and versions <= {"TLSv1.2", "TLSv1.3"}
-    print(json.dumps({
-        "scope": "one pinned peer direction, separate receiver process, loopback TCP/TLS, ephemeral test CA",
-        "production_qualified": False,
-        "all_tls_gates": True,
-        "admissions": 32,
-        "restart_replays_rejected": 32,
-        "correct": correct,
-        "cases": 256,
-        "tls_versions": sorted(versions),
-        "tests": tests,
-    }, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "scope": "one pinned peer direction, separate receiver process, loopback TCP/TLS, ephemeral test CA",
+                "production_qualified": False,
+                "all_tls_gates": True,
+                "admissions": 32,
+                "restart_replays_rejected": 32,
+                "correct": correct,
+                "cases": 256,
+                "tls_versions": sorted(versions),
+                "tests": tests,
+            },
+            sort_keys=True,
+        )
+    )
 
 
 if __name__ == "__main__":
