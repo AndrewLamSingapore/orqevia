@@ -55,3 +55,79 @@ class ObjectiveTests(AgentDispatchTests):
         loaded=self.client.get('/api/agents/objectives/'+body['id'],headers=self.headers)
         assert loaded.status_code==200
         assert self.client.get('/api/agents/objectives/'+body['id']).status_code==401
+
+
+    def test_objective_queue_identity_distinguishes_same_owner_capabilities_and_revisions(self):
+        from app import agent_dispatch_api, compute_queue_api
+        from app.agent_dispatch_api import AgentRequest
+        import uuid
+
+        parent = str(uuid.uuid4())
+        request = AgentRequest(capability='responsibility.a02', objective='Classify yes or no.',
+                               task_class='classification')
+        kwargs = {'parent_task_id': parent, 'parent_revision': 0}
+        first = agent_dispatch_api.dispatch_request(request, self.headers['Authorization'], **kwargs)
+        replay = agent_dispatch_api.dispatch_request(request, self.headers['Authorization'], **kwargs)
+        assert first['job']['id'] == replay['job']['id']
+        assert first['correlation_id'] == replay['correlation_id']
+        with pytest.raises(ValueError, match='idempotency_key conflicts'):
+            agent_dispatch_api.dispatch_request(request.model_copy(update={'objective': 'Classify red or blue.'}),
+                                                self.headers['Authorization'], **kwargs)
+        sibling = agent_dispatch_api.dispatch_request(request.model_copy(update={'capability': 'responsibility.a03'}),
+                                                      self.headers['Authorization'], **kwargs)
+        later = agent_dispatch_api.dispatch_request(request, self.headers['Authorization'],
+                                                    parent_task_id=parent, parent_revision=1)
+        assert first['job']['agent'] == sibling['job']['agent'] == later['job']['agent'] == 'a02'
+        assert len({item['job']['id'] for item in (first, sibling, later)}) == 3
+        assert len({item['correlation_id'] for item in (first, sibling, later)}) == 3
+        assert len(compute_queue_api.queue.list()) == 3
+
+    def test_objective_dispatch_passes_stable_revision_zero_identity(self):
+        with patch.object(objective_api, 'dispatch_request', wraps=objective_api.dispatch_request) as dispatch:
+            response = self.client.post('/api/agents/objectives', headers=self.headers, json={
+                'objective': 'Classify yes or no.', 'task_class': 'classification',
+                'capabilities': ['responsibility.a02', 'responsibility.a03']})
+        assert response.status_code == 202, response.text
+        assert dispatch.call_count == 2
+        for call in dispatch.call_args_list:
+            assert call.kwargs['parent_task_id'] == response.json()['id']
+            assert call.kwargs['parent_revision'] == 0
+
+
+    def test_direct_compute_api_cannot_claim_internal_objective_key(self):
+        from app import compute_queue_api
+        from app.agent_dispatch_api import objective_inference_identity
+        import uuid
+
+        key, _ = objective_inference_identity(str(uuid.uuid4()), 0, 'responsibility.a02')
+        body = {'agent': 'a02', 'prompt': 'fixture', 'idempotency_key': key}
+        assert self.client.post('/api/compute-queue/jobs', json=body).status_code == 401
+        denied = self.client.post('/api/compute-queue/jobs', headers=self.headers, json=body)
+        assert denied.status_code == 422
+        assert compute_queue_api.queue.list() == []
+        body['idempotency_key'] = 'ordinary-fixture'
+        accepted = self.client.post('/api/compute-queue/jobs', headers=self.headers, json=body)
+        assert accepted.status_code == 202, accepted.text
+
+
+    def test_persisted_intent_matches_committed_receipt_for_each_capability(self):
+        from app import compute_queue_api
+
+        response = self.client.post('/api/agents/objectives', headers=self.headers, json={
+            'objective': 'Classify yes or no.', 'task_class': 'classification',
+            'capabilities': ['responsibility.a02', 'responsibility.a03']})
+        assert response.status_code == 202, response.text
+        value = response.json()
+        db = objective_api.connect(read_only=True)
+        try:
+            rows = db.execute('SELECT capability,agent,submission_key,request_sha256 FROM objective_inference_intents '
+                              'WHERE task=? AND revision=0 ORDER BY capability', (value['id'],)).fetchall()
+        finally:
+            db.close()
+        assert len(rows) == 2
+        jobs = {step['capability']: step['dispatch']['job']['id'] for step in value['steps']}
+        for capability, agent, key, digest in rows:
+            receipt = compute_queue_api.queue.submission_receipt(
+                agent=agent, idempotency_key=key, request_sha256=digest)
+            assert receipt['job_id'] == jobs[capability]
+        assert len(compute_queue_api.queue.list()) == 2
