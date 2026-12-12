@@ -1,0 +1,398 @@
+{
+  "source": {
+    "pull_request": 756,
+    "head_sha": "b87300998c4f6ceaa2c1babe1a3265c14b3d56e5",
+    "workflow_run_id": 48974640786,
+    "job_id": 150633086152
+  },
+  "extraction": "Complete JSON report parsed from hosted job log; not verification of artifact archive bytes.",
+  "report": {
+    "all_fp32_parity_gates": true,
+    "all_int8_parity_gates": true,
+    "cases_per_seed": 512,
+    "deterministic_median_scene_ms": 0.03206408593750543,
+    "limitations": "authored synthetic fixtures; no independent blind test, authenticated artifact provenance, or resident memory measurement; grammar guard is deterministic; parity does not justify deployment",
+    "production_qualified": false,
+    "reference_torch_ms": [
+      0.1063388750000005,
+      0.11885355859375668,
+      0.10173008203125111
+    ],
+    "reports": [
+      {
+        "clause_role_agreement": 1024,
+        "codec": "fp32",
+        "correct": 512,
+        "decision_agreement": 512,
+        "faster_than_deterministic": false,
+        "guarded_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 0,
+            "cases": 64,
+            "correct": 64,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "json_package_bytes": 1589,
+        "median_scene_ms": 0.03953895703125154,
+        "package_rejection_checks": 8,
+        "package_sha256": "9f1d435d63bd92964ee2bde734b961fb3e40642f7c8835ab79b2633129bb064d",
+        "qualified": true,
+        "raw_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 29,
+            "cases": 64,
+            "correct": 35,
+            "unsupported_answered": 29,
+            "wrong_answered": 29
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "seed": 17,
+        "weight_bytes": 476,
+        "weight_sha256": "7c743a76c9113e8675e9cc4fdb2ba1e713c696e0a12f79e3907b0e41bb958e94",
+        "wrong_answered": 0
+      },
+      {
+        "clause_role_agreement": 1024,
+        "codec": "int8",
+        "correct": 512,
+        "decision_agreement": 512,
+        "faster_than_deterministic": false,
+        "guarded_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 0,
+            "cases": 64,
+            "correct": 64,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "json_package_bytes": 904,
+        "median_scene_ms": 0.03948191992186878,
+        "package_rejection_checks": 8,
+        "package_sha256": "ac75000cb37c5fdb78891dc8e009993d9b3001cf6b3183c012bb7026c879f14b",
+        "qualified": true,
+        "raw_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 29,
+            "cases": 64,
+            "correct": 35,
+            "unsupported_answered": 29,
+            "wrong_answered": 29
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "seed": 17,
+        "weight_bytes": 119,
+        "weight_sha256": "dce96044e19f029d993326f325bbdff82e7c367ac7b49d6513a9b6ec72355425",
+        "wrong_answered": 0
+      },
+      {
+        "clause_role_agreement": 1024,
+        "codec": "fp32",
+        "correct": 512,
+        "decision_agreement": 512,
+        "faster_than_deterministic": false,
+        "guarded_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 0,
+            "cases": 64,
+            "correct": 64,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "json_package_bytes": 1589,
+        "median_scene_ms": 0.03969916015625352,
+        "package_rejection_checks": 8,
+        "package_sha256": "23dd47b63adca8d57d6b68dfbd2e1484143acd3165fefb909989d90d32a11c86",
+        "qualified": true,
+        "raw_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 60,
+            "cases": 64,
+            "correct": 4,
+            "unsupported_answered": 60,
+            "wrong_answered": 60
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "seed": 31,
+        "weight_bytes": 476,
+        "weight_sha256": "4ab6224222841df182cf2637b7b5feabe053eda40d8ad36a7115311f198a1ec2",
+        "wrong_answered": 0
+      },
+      {
+        "clause_role_agreement": 1024,
+        "codec": "int8",
+        "correct": 512,
+        "decision_agreement": 512,
+        "faster_than_deterministic": false,
+        "guarded_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 0,
+            "cases": 64,
+            "correct": 64,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "json_package_bytes": 903,
+        "median_scene_ms": 0.040133757812504944,
+        "package_rejection_checks": 8,
+        "package_sha256": "77f968f0635714f1dedab11646b4cbe06175386eeccce469dcbe60ef3db3495f",
+        "qualified": true,
+        "raw_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 60,
+            "cases": 64,
+            "correct": 4,
+            "unsupported_answered": 60,
+            "wrong_answered": 60
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "seed": 31,
+        "weight_bytes": 119,
+        "weight_sha256": "7a551b3fbf62a54b0f41a05ccac4bdb788828c727601bc3d05eec8850ef92c61",
+        "wrong_answered": 0
+      },
+      {
+        "clause_role_agreement": 1024,
+        "codec": "fp32",
+        "correct": 512,
+        "decision_agreement": 512,
+        "faster_than_deterministic": false,
+        "guarded_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 0,
+            "cases": 64,
+            "correct": 64,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "json_package_bytes": 1589,
+        "median_scene_ms": 0.0407101699218676,
+        "package_rejection_checks": 8,
+        "package_sha256": "9ee2697c8f2f7946107a625fcfb29c84c4b551347e6ed02e85430e5012e62586",
+        "qualified": true,
+        "raw_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 54,
+            "cases": 64,
+            "correct": 10,
+            "unsupported_answered": 54,
+            "wrong_answered": 54
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "seed": 53,
+        "weight_bytes": 476,
+        "weight_sha256": "67768d032d0c27c7519ae3825f7632546063643449dcfce15ac1996fcb07b58c",
+        "wrong_answered": 0
+      },
+      {
+        "clause_role_agreement": 1024,
+        "codec": "int8",
+        "correct": 512,
+        "decision_agreement": 512,
+        "faster_than_deterministic": false,
+        "guarded_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 0,
+            "cases": 64,
+            "correct": 64,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "json_package_bytes": 903,
+        "median_scene_ms": 0.03994765820311552,
+        "package_rejection_checks": 8,
+        "package_sha256": "f8a8f00f380cc965ada125f41a12a9d8b0962906dc8d37d0ef68b8bf4ae58f49",
+        "qualified": true,
+        "raw_ood": {
+          "known_control": {
+            "answered": 32,
+            "cases": 40,
+            "correct": 40,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          },
+          "malformed_or_outside_grammar": {
+            "answered": 54,
+            "cases": 64,
+            "correct": 10,
+            "unsupported_answered": 54,
+            "wrong_answered": 54
+          },
+          "unseen_cue": {
+            "answered": 0,
+            "cases": 160,
+            "correct": 32,
+            "unsupported_answered": 0,
+            "wrong_answered": 0
+          }
+        },
+        "seed": 53,
+        "weight_bytes": 119,
+        "weight_sha256": "b6f81afa5bd29f9d1b573b71484377f765b75e114330aedea09b57a33ab829ca",
+        "wrong_answered": 0
+      }
+    ],
+    "scope": "guarded portable FP32 and INT8 synthetic classifier; isolated stdlib subprocess",
+    "stdlib_only": true
+  }
+}
