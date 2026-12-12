@@ -68,7 +68,7 @@ Preserve the narrower evidence independently of experimental branches. Do not ac
 
 ## Consolidated follow-up results
 
-[Twenty follow-up reports](heterogeneous_lm_bridge_followups.json) archive complete JSON result records with PR, exact code head, workflow run and job IDs. The record is a transcription of hosted logs, not a signature or independent verification of artifact bytes.
+[Twenty-four follow-up reports](heterogeneous_lm_bridge_followups.json) archive complete JSON result records with PR, exact code head, workflow run and job IDs. The record is a transcription of hosted logs, not a signature or independent verification of artifact bytes.
 
 | Experiment | Verified qualification outcome |
 | --- | --- |
@@ -104,3 +104,15 @@ Use the existing model-selection policy and routing modules rather than a compet
 ## Transport qualification boundary
 
 The archived reports from #715, #717, #718 and #721 preserve the original executed code heads and complete JSON outputs. The process mesh repeats 256 synthetic cases across 90 directions; TLS, mutual TLS and certificate lifecycle each exercise a single peer direction on one host. The certificate lifecycle experiment uses a disposable CA and independently provisioned replacement credentials at restart, not distributed revocation, hot reload or production key management. The deterministic semantic baseline remains authoritative. These reports do not establish independent cross-host operation or production deployment. Workflow success and source integration must be tracked separately.
+
+## Micro-model negative result
+
+[PR #724](https://github.com/AndrewLamSingapore/orqevia/pull/724) ([executed run](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48947043818)) trained three bidirectional GRU sizes, 1,188, 10,372 and 76,676 parameters, across three seeds each. Joint held-out totals across seeds were 128/1,536, 0/1,536 and 256/1,536 respectively. None qualified; none beat the strongest fixed position control. Masking all label values reduces 1,024 training rows to at most 16 distinct token sequences (eight templates times two objects), and both unseen test object names map to the same unknown token, leaving one encoded sequence per held-out template. The nominal number of rows therefore overstates linguistic diversity; matched contrasts are not independent. Parameter storage is not measured resident memory. Do not promote these models. A future test should use diverse independently authored constructions, compositional holdouts, abstention, and a comparable deterministic baseline. No runtime changes.
+
+## Compact compositional and portable inference results
+
+[PR #729](https://github.com/AndrewLamSingapore/orqevia/pull/729) qualifies 119- and 467-parameter nonlinear models on three seeds each, with 512/512 decisions per seed and no false accepted decisions. The 78-parameter linear model abstains on all scenes. Deterministic rules are exact and faster. There are 345/116/115 distinct train/validation/test bag features, no train-test bag overlap, and 497 unique ordered test scenes. [PR #732](https://github.com/AndrewLamSingapore/orqevia/pull/732) preserves all clause roles and decisions across three seeds and both portable codecs, with 3,072/3,072 scene decisions. FP32/INT8 raw weights are 476/119 bytes; JSON packages are 1,505/819–820 bytes. Median warm latency across seeds is approximately 104 microseconds for PyTorch, 15.3 for portable FP32, 15.1 for INT8 and 9.4 for the deterministic rule. No practical advantage over the deterministic baseline; no total resident memory measurement. Both tests use synthetic explicit segmented clauses and known cue vocabulary, repeated scenes across seeds, and no independent blind evaluation or production activation. The exact reports are archived separately from runtime changes.
+
+## Unseen vocabulary and explicit capability boundary
+
+[PR #734](https://github.com/AndrewLamSingapore/orqevia/pull/734) ([corrected execution](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48952418528)) passed the strict grammar guard across three seeds. Unguarded neural classifiers answered 143/192 malformed cases incorrectly (29, 60 and 54 of 64); the guard reduced this to zero, preserving 120/120 known controls and rejecting 672/672 unsupported inputs. The deterministic rule alone answered 8/64 malformed clauses incorrectly; its guarded version rejected all 64 and retained all 40 known controls. All models abstained on all unseen synonyms; neutral and abstention share a label, so the result does not establish comprehension. Synthetic repeated fixtures, original PyTorch classifier rather than portable INT8 OOD inference, no independent blind evaluation and no production activation. Exact report retained.
