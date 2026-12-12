@@ -293,3 +293,46 @@ def test_all_registered_agents_dispatch_execute_persist_and_observe(tmp_path, ag
         ]
     assert "ADMITTED" in {x["phase"] for x in events}
     assert "COMPLETED" in {x["phase"] for x in events}
+
+
+def test_recovered_attempt_rejects_stale_output_and_cleanup_across_connections(tmp_path):
+    original = queue_at(tmp_path / "jobs.db")
+    job = original.submit(
+        agent="a17", prompt="isolated recovery fixture", model=MODEL.model,
+        max_retries=1, idempotency_key="fenced-recovery",
+    )
+    old = original.claim("old-worker", [MODEL])
+    assert old["attempts"] == 1
+    with original.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time() - 1, job["id"]))
+    replacement = queue_at(tmp_path / "jobs.db")
+    assert replacement.recover_expired() == 1
+    fresh = replacement.claim("replacement", [MODEL])
+    assert fresh["id"] == old["id"] and fresh["attempts"] == 2
+    replacement.transition(job["id"], "INFERENCING", expected_attempt=2)
+    assert replacement.update_progress(job["id"], "fresh progress", expected_attempt=2)
+    before = replacement.get(job["id"])
+
+    assert not original.update_progress(job["id"], "obsolete output", expected_attempt=1)
+    original.transition(job["id"], "PERSISTING", expected_attempt=1)
+    original.abort(job["id"], "STALE_TIMEOUT", expected_attempt=1)
+    original.settle_local(job["id"], expected_attempt=1)
+    with pytest.raises(ValueError, match="stale execution attempt"):
+        original.finish(job["id"], result="obsolete result", expected_attempt=1)
+    assert replacement.get(job["id"]) == before
+    assert replacement.metrics()["actual_local_slot_owners"] == 1
+
+    replacement.finish(job["id"], result="verified fixture result", expected_attempt=2)
+    repeated = replacement.submit(
+        agent="a17", prompt="isolated recovery fixture", model=MODEL.model,
+        max_retries=1, idempotency_key="fenced-recovery",
+    )
+    assert repeated["id"] == job["id"]
+    assert repeated["result"] == "verified fixture result"
+    assert repeated["status"] == "completed" and repeated["attempts"] == 2
+    assert replacement.metrics()["actual_local_slot_owners"] == 0
+    assert len(replacement.list()) == 1
+    with replacement.connect() as db:
+        assert db.execute(
+            "SELECT count(*) FROM compute_events WHERE job_id=? AND event_type='completed'", (job["id"],)
+        ).fetchone()[0] == 1
