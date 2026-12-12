@@ -192,6 +192,7 @@ def main():
     signatures = [{tuple(tokens(text)) for text, _ in rows} for rows in (train, validation, test)]
     assert not signatures[0].intersection(signatures[1] | signatures[2])
     assert not signatures[1].intersection(signatures[2])
+    bag_signatures = [{tuple(sorted(tokens(text))) for text, _ in rows} for rows in (train, validation, test)]
     vocab = {token: i for i, token in enumerate(sorted({word for text, _ in train for word in tokens(text)}))}
     # Explicitly report novel masked structures and repeated scenes.
     test_scenes = scenes(test, 901)
@@ -219,6 +220,8 @@ def main():
                 "scope": "synthetic explicit clause cues, known vocabulary, held-out cue/wrapper combinations",
                 "production_qualified": False,
                 "unique_masked_clauses": [len(s) for s in signatures],
+                "unique_bag_features": [len(s) for s in bag_signatures],
+                "test_bags_seen_in_train": len(bag_signatures[2].intersection(bag_signatures[0])),
                 "scene_cases_per_model": len(test_scenes),
                 "unique_ordered_test_scenes": len({tuple(clauses) for _, clauses, _ in test_scenes}),
                 "deterministic": baseline,
