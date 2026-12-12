@@ -5203,6 +5203,1201 @@
           "rotated_key_restart_replay": true
         }
       }
+    },
+    {
+      "version": "micro_contextual_selector",
+      "source": {
+        "pull_request": 724,
+        "workflow_run_id": 48947043818,
+        "job_id": 150545226334,
+        "head_sha": "13071e53207c05e0cec5ddfc5a53240b033caab8"
+      },
+      "report": {
+        "limitations": "authored templates, known label vocabulary, masked contrast pairs share identical features, not independent blind reasoning",
+        "production_qualified": false,
+        "reports": [
+          {
+            "beats_fixed_position": false,
+            "embedding": 8,
+            "families": [
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.5486568749999976
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.6987890546875097
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.674064093749982
+              },
+              {
+                "both_contrasts": 64,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 128,
+                "joint_pair_gate": true,
+                "median_forward_ms": 0.7504040703125159
+              }
+            ],
+            "fp32_parameter_bytes": 4752,
+            "hidden": 8,
+            "parameters": 1188,
+            "qualified": false,
+            "seed": 17,
+            "selected_epoch": 1,
+            "training_ms": 2673.832874999995,
+            "validation_joint": 64
+          },
+          {
+            "beats_fixed_position": false,
+            "embedding": 8,
+            "families": [
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.5703086562499626
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7461105000000079
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7178978046874507
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7944447187499537
+              }
+            ],
+            "fp32_parameter_bytes": 4752,
+            "hidden": 8,
+            "parameters": 1188,
+            "qualified": false,
+            "seed": 31,
+            "selected_epoch": 2,
+            "training_ms": 2821.212568,
+            "validation_joint": 64
+          },
+          {
+            "beats_fixed_position": false,
+            "embedding": 8,
+            "families": [
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.5570692578124592
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7089961874999773
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.6836109218750219
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7590867578124993
+              }
+            ],
+            "fp32_parameter_bytes": 4752,
+            "hidden": 8,
+            "parameters": 1188,
+            "qualified": false,
+            "seed": 53,
+            "selected_epoch": 13,
+            "training_ms": 2651.2066610000034,
+            "validation_joint": 64
+          },
+          {
+            "beats_fixed_position": false,
+            "embedding": 16,
+            "families": [
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.5785481328124953
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7356715546875114
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7096963359375374
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7950714609375464
+              }
+            ],
+            "fp32_parameter_bytes": 41488,
+            "hidden": 32,
+            "parameters": 10372,
+            "qualified": false,
+            "seed": 17,
+            "selected_epoch": 3,
+            "training_ms": 3317.340876000003,
+            "validation_joint": 64
+          },
+          {
+            "beats_fixed_position": false,
+            "embedding": 16,
+            "families": [
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.5811367187499861
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7368606875000072
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7076166796875505
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7894822578125016
+              }
+            ],
+            "fp32_parameter_bytes": 41488,
+            "hidden": 32,
+            "parameters": 10372,
+            "qualified": false,
+            "seed": 31,
+            "selected_epoch": 1,
+            "training_ms": 3218.383545000002,
+            "validation_joint": 64
+          },
+          {
+            "beats_fixed_position": false,
+            "embedding": 16,
+            "families": [
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.5768873593750001
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7464639609374712
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7148602656249503
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7804781328125676
+              }
+            ],
+            "fp32_parameter_bytes": 41488,
+            "hidden": 32,
+            "parameters": 10372,
+            "qualified": false,
+            "seed": 53,
+            "selected_epoch": 3,
+            "training_ms": 3201.2412810000087,
+            "validation_joint": 128
+          },
+          {
+            "beats_fixed_position": false,
+            "embedding": 32,
+            "families": [
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.7237221406249938
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.901889687500046
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.8499763437500585
+              },
+              {
+                "both_contrasts": 64,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 128,
+                "joint_pair_gate": true,
+                "median_forward_ms": 0.9498617578125312
+              }
+            ],
+            "fp32_parameter_bytes": 306704,
+            "hidden": 96,
+            "parameters": 76676,
+            "qualified": false,
+            "seed": 17,
+            "selected_epoch": 1,
+            "training_ms": 7054.320525999998,
+            "validation_joint": 0
+          },
+          {
+            "beats_fixed_position": false,
+            "embedding": 32,
+            "families": [
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.6889902500000211
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.8816574531249621
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.8500524843750856
+              },
+              {
+                "both_contrasts": 64,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 128,
+                "joint_pair_gate": true,
+                "median_forward_ms": 0.9499433437499816
+              }
+            ],
+            "fp32_parameter_bytes": 306704,
+            "hidden": 96,
+            "parameters": 76676,
+            "qualified": false,
+            "seed": 31,
+            "selected_epoch": 1,
+            "training_ms": 6841.987835000012,
+            "validation_joint": 0
+          },
+          {
+            "beats_fixed_position": false,
+            "embedding": 32,
+            "families": [
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.6911740468750205
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.8820646874999616
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.8477731171875336
+              },
+              {
+                "both_contrasts": 0,
+                "cases": 128,
+                "fixed_position_controls": [
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  },
+                  {
+                    "both_contrasts": 64,
+                    "cases": 128,
+                    "joint": 128
+                  },
+                  {
+                    "both_contrasts": 0,
+                    "cases": 128,
+                    "joint": 0
+                  }
+                ],
+                "joint": 0,
+                "joint_pair_gate": false,
+                "median_forward_ms": 0.9593311406249638
+              }
+            ],
+            "fp32_parameter_bytes": 306704,
+            "hidden": 96,
+            "parameters": 76676,
+            "qualified": false,
+            "seed": 53,
+            "selected_epoch": 1,
+            "training_ms": 6865.938635999995,
+            "validation_joint": 0
+          }
+        ],
+        "scope": "task-specific trained position selector on explicit lexical candidates; no pretrained model",
+        "seeds": [
+          17,
+          31,
+          53
+        ],
+        "smallest_all_seed_qualified_parameters": null,
+        "test_cases_per_seed": 512,
+        "train_cases": 1024,
+        "validation_cases": 128
+      }
     }
   ]
 }
