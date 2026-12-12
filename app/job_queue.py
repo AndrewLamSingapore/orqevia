@@ -158,6 +158,9 @@ class JobQueue:
             CREATE TABLE IF NOT EXISTS compute_events(
               id TEXT PRIMARY KEY, job_id TEXT, event_type TEXT NOT NULL,
               details_json TEXT NOT NULL, created_at TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS idx_compute_request_evidence
+              ON compute_events(job_id,event_type) WHERE event_type IN
+                ('local_request_dispatched','local_request_completed');
             CREATE TABLE IF NOT EXISTS compute_submission_keys(
               agent TEXT NOT NULL, key_sha256 TEXT NOT NULL, request_sha256 TEXT NOT NULL,
               job_id TEXT NOT NULL, PRIMARY KEY(agent,key_sha256));
@@ -196,9 +199,21 @@ class JobQueue:
         c.execute("INSERT INTO compute_events VALUES(?,?,?,?,?)",
                   (str(uuid.uuid4()), job_id, event, json.dumps(details, separators=(",", ":")), utcnow()))
 
+    @staticmethod
+    def _validate_local_request_binding(receipt, expected_attempt):
+        if (type(expected_attempt) is not int or expected_attempt < 1
+                or not isinstance(receipt, dict)
+                or set(receipt) != {'route', 'request_payload_sha256'}
+                or receipt['route'] not in ('/api/chat', '/api/embeddings')
+                or not isinstance(receipt['request_payload_sha256'], str)
+                or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_payload_sha256'])):
+            raise ValueError("invalid local request evidence")
+
     def _local_request_evidence(self, c, job_id, attempt, event):
         prior = c.execute("""SELECT details_json FROM compute_events
-            WHERE job_id=? AND event_type=? AND json_extract(details_json,'$.attempt')=?
+            WHERE job_id=? AND event_type=? AND event_type IN
+                ('local_request_dispatched','local_request_completed')
+            AND json_extract(details_json,'$.attempt')=?
             LIMIT 1""", (job_id, event, attempt)).fetchone()
         return json.loads(prior[0]) if prior else None
 
@@ -211,15 +226,21 @@ class JobQueue:
             dispatched[key] != completed.get(key) for key in ('route','request_payload_sha256')
         ))
 
+    def _hold_uncertain_local(self, c, row):
+        """Keep uncertain physical ownership distinct from retryable work."""
+        if row['lifecycle_state'] == 'SETTLEMENT_REQUIRED' and row['status'] in TERMINAL:
+            return
+        ts = utcnow()
+        c.execute("""UPDATE compute_jobs SET
+            status=CASE WHEN status IN ('running','queued') THEN 'failed' ELSE status END,
+            error=CASE WHEN status IN ('running','queued') THEN 'LOCAL_BACKEND_SETTLEMENT_REQUIRED' ELSE error END,
+            lifecycle_state='SETTLEMENT_REQUIRED',lease_until=NULL,
+            completed_at=COALESCE(completed_at,?),updated_at=? WHERE id=?""", (ts,ts,row['id']))
+        self._event(c, row['id'], 'local_backend_settlement_required', {'attempt': row['attempts']})
+
     def record_local_request_dispatch(self, job_id, provider, receipt, *, expected_attempt):
         """Commit an exclusive dispatch intent before any backend network request."""
-        if (type(expected_attempt) is not int or expected_attempt < 1
-                or not isinstance(receipt, dict)
-                or set(receipt) != {'route', 'request_payload_sha256'}
-                or receipt['route'] not in {'/api/chat', '/api/embeddings'}
-                or not isinstance(receipt['request_payload_sha256'], str)
-                or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_payload_sha256'])):
-            raise ValueError("invalid local dispatch evidence")
+        self._validate_local_request_binding(receipt, expected_attempt)
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT attempts,status,provider,cloud_inflight FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
@@ -233,13 +254,7 @@ class JobQueue:
 
     def record_local_request_completion(self, job_id: str, provider: str, receipt: dict, *, expected_attempt: int) -> bool:
         """Record request-level response evidence; never release ownership here."""
-        if (type(expected_attempt) is not int or expected_attempt < 1
-                or not isinstance(receipt, dict)
-                or set(receipt) != {'route', 'request_payload_sha256'}
-                or receipt['route'] not in {'/api/chat', '/api/embeddings'}
-                or not isinstance(receipt['request_payload_sha256'], str)
-                or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_payload_sha256'])):
-            raise ValueError("invalid local request completion evidence")
+        self._validate_local_request_binding(receipt, expected_attempt)
         details = {**receipt, 'attempt': expected_attempt,
                    'scope': 'REQUEST_RESPONSE_OBSERVED', 'backend_wide_quiescence': False}
         try:
@@ -837,13 +852,7 @@ class JobQueue:
             if uncertain:
                 # Client cleanup does not establish server-side termination.
                 # Keep the slot even when the logical result is terminal.
-                c.execute("""UPDATE compute_jobs SET
-                    status=CASE WHEN status='running' OR status='queued' THEN 'failed' ELSE status END,
-                    error=CASE WHEN status='running' OR status='queued' THEN 'LOCAL_BACKEND_SETTLEMENT_REQUIRED' ELSE error END,
-                    lifecycle_state='SETTLEMENT_REQUIRED',lease_until=NULL,
-                    completed_at=COALESCE(completed_at,?),updated_at=? WHERE id=?""",
-                    (utcnow(),utcnow(),job_id))
-                self._event(c, job_id, 'local_backend_settlement_required', {'attempt': row['attempts']})
+                self._hold_uncertain_local(c, row)
                 return dict(c.execute('SELECT * FROM compute_jobs WHERE id=?', (job_id,)).fetchone())
             if row['status'] == 'cancelled' or (row['cloud_inflight'] and row['status'] in TERMINAL):
                 # Only the trusted worker/executor calls finish after its HTTP
@@ -921,7 +930,12 @@ class JobQueue:
                           (status,utcnow(),utcnow() if status=="failed" else None,row["id"]))
                 self._event(c,row["id"],"lease_expired",{"next_status":status,"local_settlement_required":bool(row["local_inflight"])})
                 if row['local_inflight']:
-                    c.execute("UPDATE compute_jobs SET lifecycle_state='SETTLEMENT_REQUIRED' WHERE id=?", (row['id'],))
+                    if self._uncertain_local_request(c, row):
+                        # Re-read the logical state after the lease transition.
+                        current = c.execute("SELECT * FROM compute_jobs WHERE id=?", (row['id'],)).fetchone()
+                        self._hold_uncertain_local(c, current)
+                    else:
+                        c.execute("UPDATE compute_jobs SET lifecycle_state='SETTLEMENT_REQUIRED' WHERE id=?", (row['id'],))
                 elif self.policy.coordinated and not row['cloud_inflight']:
                     c.execute('UPDATE compute_jobs SET lifecycle_state=? WHERE id=?',
                               ('RECOVERING' if status == 'queued' else 'FAILED', row['id']))
@@ -964,12 +978,15 @@ class JobQueue:
             running=[dict(r) for r in c.execute("SELECT id,agent,provider,ram_mb,vram_mb,started_at FROM compute_jobs WHERE status='running'")]
             inflight=[dict(r) for r in c.execute("SELECT id,agent,provider,status,lease_until FROM compute_jobs WHERE cloud_inflight=1")]
             stages=[dict(r) for r in c.execute("SELECT id,agent,lifecycle_state,local_inflight,timings_json FROM compute_jobs WHERE status IN ('queued','running') OR local_inflight=1")]
-            oldest=c.execute("SELECT min(created_at) FROM compute_jobs WHERE status='queued'").fetchone()[0]
+            oldest=c.execute("SELECT min(created_at) FROM compute_jobs WHERE status='queued' AND local_inflight=0 AND cloud_inflight=0").fetchone()[0]
+            settlement_required = c.execute("""SELECT count(*) FROM compute_jobs
+                WHERE local_inflight=1 AND lifecycle_state='SETTLEMENT_REQUIRED'""").fetchone()[0]
             resource_guardian = self.guardian.status(c) if self.guardian is not None else {'configured': False}
             resource_estimates = self.guardian.estimates(c) if self.guardian is not None else []
         return {"statuses":statuses,"running":running,"cloud_inflight":inflight,"daily_spend_usd":spend,"policy":asdict(self.policy),
                 'inference_lifecycle': stages, 'actual_local_slot_owners': sum(r['local_inflight'] for r in stages),
-                'oldest_queued_at': oldest, 'resource_guardian': resource_guardian, 'resource_estimates': resource_estimates}
+                'oldest_queued_at': oldest, 'local_settlement_required': settlement_required,
+                'resource_guardian': resource_guardian, 'resource_estimates': resource_estimates}
 
     def transition(self, job_id: str, phase: str, *, expected_attempt: int | None = None) -> None:
         if not self.policy.coordinated:
@@ -999,7 +1016,7 @@ class JobQueue:
             if row['lifecycle_state'] == 'SETTLEMENT_REQUIRED' and expected_attempt is None:
                 raise ValueError("exact execution attempt required for expired ownership")
             if self._uncertain_local_request(c, row):
-                c.execute("UPDATE compute_jobs SET lifecycle_state='SETTLEMENT_REQUIRED' WHERE id=?", (job_id,))
+                self._hold_uncertain_local(c, row)
                 return
             c.execute("""UPDATE compute_jobs SET local_inflight=0,
                 provider=CASE WHEN status='queued' THEN NULL ELSE provider END,
