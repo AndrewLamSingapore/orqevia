@@ -4,6 +4,7 @@ A dedicated SQLite write transaction fences concurrent processes sharing the
 same local data volume. It is not a distributed lease across separate volumes.
 No network transport or additional evidence authority is introduced.
 """
+
 from __future__ import annotations
 
 import logging
@@ -25,9 +26,7 @@ class RecoveryService:
         self._factory = fabric_factory
         self._retry = retry_seconds
         self._stop = threading.Event()
-        self._thread = threading.Thread(
-            target=self._run, name="orqevia-portfolio-recovery", daemon=True
-        )
+        self._thread = threading.Thread(target=self._run, name="orqevia-portfolio-recovery", daemon=True)
 
     def start(self) -> None:
         self._thread.start()
@@ -44,9 +43,7 @@ class RecoveryService:
         while not self._stop.is_set():
             try:
                 self._root.mkdir(parents=True, exist_ok=True)
-                with closing(sqlite3.connect(
-                    self._root / "portfolio-recovery-owner.db", timeout=0
-                )) as lock:
+                with closing(sqlite3.connect(self._root / "portfolio-recovery-owner.db", timeout=0)) as lock:
                     # Keep the connection and its write lock until the worker
                     # really exits, including a slow shutdown. Process exit
                     # releases the operating-system SQLite lock.
@@ -72,8 +69,6 @@ def start_configured_recovery() -> RecoveryService | None:
     from .memory import MemoryStore
 
     root = Path(os.getenv("ORQEVIA_DATA_DIR", "/data").strip() or "/data").resolve()
-    service = RecoveryService(
-        root, lambda: EventFabric(str(root / "portfolio-events.db"), memory=MemoryStore())
-    )
+    service = RecoveryService(root, lambda: EventFabric(str(root / "portfolio-events.db"), memory=MemoryStore()))
     service.start()
     return service
