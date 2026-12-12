@@ -106,7 +106,7 @@ def frame(payload):
     return struct.pack("!I", len(payload)) + payload
 
 
-def server(root, directory, store, key, policy, ready, stop, mutual=False):
+def server(root, directory, store, key, policy, ready, stop, mutual=False, crl=False):
     admission, auth, mesh = modules(root)
     peer = mesh.load("orqevia", root / "orqevia/research/neural_fabric_peer.py")
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -115,6 +115,11 @@ def server(root, directory, store, key, policy, ready, stop, mutual=False):
     if mutual:
         tls.load_verify_locations(cafile=str(directory / "ca.crt"))
         tls.verify_mode = ssl.CERT_REQUIRED
+        if crl:
+            tls.load_verify_locations(cafile=str(directory / "client.crl"))
+            tls.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
+    elif crl:
+        raise ValueError("CRL requires mutual TLS")
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(4)
