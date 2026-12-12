@@ -39,10 +39,47 @@ class EventFabric:
     def _memory(self,event:Mapping[str,Any])->dict[str,Any]:
         episode=self.memory.record_episode(event_type=f"portfolio.{event['event_type']}",content={"event_id":event["event_id"],"payload":dict(event["payload"]),"provenance":list(event.get("provenance") or []),"evidence_level":event["evidence_level"]},source=f"portfolio:{event['source']}",salience=SALIENCE[event["evidence_level"]],episode_id=str(uuid.uuid5(uuid.NAMESPACE_URL,f"orqevia:portfolio-episode:v1:{event['event_id']}")))
         return {"episode_id":episode["episode_id"],"authority":"candidate-only","auto_promoted":False}
-    def _graph(self,event:Mapping[str,Any])->dict[str,Any]:
-        payload=event["payload"];node_id=str(event.get("subject_id") or payload.get("entity_id") or payload.get("hypothesis_id") or payload.get("simulation_id") or f"event:{event['event_id']}");node_type=str(payload.get("entity_type") or event["event_type"].split(".",1)[0]);label=str(payload.get("title") or payload.get("name") or payload.get("label") or node_id);attributes={"source":event["source"],"event_type":event["event_type"],"evidence_level":event["evidence_level"],"payload":payload}
-        with self.connect() as db:db.execute("insert into semantic_graph_nodes(node_id,node_type,label,attributes_json,last_event_id,updated_at) values(?,?,?,?,?,?) on conflict(node_id) do update set node_type=excluded.node_type,label=excluded.label,attributes_json=excluded.attributes_json,last_event_id=excluded.last_event_id,updated_at=excluded.updated_at",(node_id,node_type,label,json.dumps(attributes,sort_keys=True),event["event_id"],now()))
-        return {"node_id":node_id,"node_type":node_type}
+    def _graph(self, event: Mapping[str, Any]) -> dict[str, Any]:
+        payload = event["payload"]
+        node_id = str(event.get("subject_id") or payload.get("entity_id") or payload.get("hypothesis_id")
+                      or payload.get("simulation_id") or f"event:{event['event_id']}")
+        node_type = str(payload.get("entity_type") or event["event_type"].split(".", 1)[0])
+        label = str(payload.get("title") or payload.get("name") or payload.get("label") or node_id)
+        attributes = {"source": event["source"], "event_type": event["event_type"],
+                      "evidence_level": event["evidence_level"], "payload": payload}
+
+        def ordering(occurred_at, event_id):
+            timestamp = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                raise ValueError("graph event requires timezone-aware occurrence time")
+            return timestamp.astimezone(timezone.utc), event_id
+
+        incoming = ordering(event["occurred_at"], event["event_id"])
+        with self.connect() as db:
+            # Serialize the read/compare/write across SQLite connections.
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT n.last_event_id, n.attributes_json, e.source, e.occurred_at "
+                "FROM semantic_graph_nodes n LEFT JOIN portfolio_events e ON e.event_id=n.last_event_id "
+                "WHERE n.node_id=?", (node_id,)
+            ).fetchone()
+            if existing:
+                if existing["source"] != event["source"]:
+                    raise ValueError("graph subject ownership conflict; explicit reconciliation required")
+                if json.loads(existing["attributes_json"]).get("source") != existing["source"]:
+                    raise ValueError("graph subject provenance conflict")
+                prior = ordering(existing["occurred_at"], existing["last_event_id"])
+                if incoming < prior:
+                    return {"node_id": node_id, "node_type": node_type, "applied": False,
+                            "reason": "superseded_by_newer_event"}
+            db.execute(
+                "insert into semantic_graph_nodes(node_id,node_type,label,attributes_json,last_event_id,updated_at) "
+                "values(?,?,?,?,?,?) on conflict(node_id) do update set node_type=excluded.node_type,"
+                "label=excluded.label,attributes_json=excluded.attributes_json,"
+                "last_event_id=excluded.last_event_id,updated_at=excluded.updated_at",
+                (node_id, node_type, label, json.dumps(attributes, sort_keys=True), event["event_id"], now()),
+            )
+        return {"node_id": node_id, "node_type": node_type, "applied": True}
     def _review(self,event:Mapping[str,Any])->dict[str,Any]:
         level=event["evidence_level"];required=level in {"E2","E3","E4","E5"};status="pending" if required else "not_required";priority={"E0":0,"E1":10,"E2":30,"E3":50,"E4":70,"E5":90}[level];review_id=str(uuid.uuid5(uuid.NAMESPACE_URL,f"prime-review:{event['event_id']}"))
         with self.connect() as db:db.execute("insert or ignore into cognitive_review_queue(review_id,event_id,status,priority,reason,created_at) values(?,?,?,?,?,?)",(review_id,event["event_id"],status,priority,f"{level} {event['event_type']} from {event['source']}",now()))
