@@ -123,7 +123,12 @@ def test_timeout_pull():
 @pytest.mark.parametrize("offline", ["0", "1"])
 @pytest.mark.parametrize(
     "models",
-    [("one", "one", "one", "one"), ("one", "two", "three", "four"), ("one", "two", "one", "two"), ("one", "two", "three", "one")],
+    [
+        ("one", "one", "one", "one"),
+        ("one", "two", "three", "four"),
+        ("one", "two", "one", "two"),
+        ("one", "two", "three", "one"),
+    ],
 )
 def test_unique_model_operations(offline, models):
     p = run(
