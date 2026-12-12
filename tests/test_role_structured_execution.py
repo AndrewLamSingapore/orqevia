@@ -138,3 +138,49 @@ def test_generation_option_strings_are_not_published_in_receipts():
     assert 'private-value-placeholder' not in json.dumps(receipt)
     assert receipt['effective_options']['temperature'] == 0.2
     assert receipt['non_public_option_count'] == 1
+
+
+@pytest.mark.parametrize("keep_alive", [0, "2m", -1])
+def test_embedding_request_receipt_matches_actual_wire_payload(keep_alive):
+    settings = SimpleNamespace(
+        ollama_base_url="http://fixture", keep_alive=keep_alive,
+        context_tokens=128, max_output_tokens=32,
+    )
+    provider = SimpleNamespace(name="ollama-embedding", model="fixture-embedding")
+    job = {"prompt": "fixture", "timeout_seconds": 5}
+    seen, option_reads, admissions = [], [], []
+
+    def options():
+        option_reads.append(True)
+        return {"num_ctx": 999999, "num_predict": 999999, "seed": 4, "stop": ["private"]}
+
+    def reply(request):
+        seen.append(json.loads(request.content))
+        assert request.url.path == "/api/embeddings"
+        return httpx.Response(200, json={"embedding": [0.2, 0.5], "prompt_eval_count": 3})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+    with patch("app.direct_stream.httpx.AsyncClient", return_value=client):
+        result = asyncio.run(infer(job, provider, settings=settings, capacity=admissions.append, options=options))
+    assert option_reads == [True]
+    assert admissions == [provider.model]
+    assert seen == [{"model": provider.model, "prompt": "fixture", "keep_alive": keep_alive,
+                     "options": {"num_ctx": 128, "seed": 4}}]
+    receipt = result["inference_receipt"]
+    assert receipt["request_route"] == "/api/embeddings"
+    assert receipt["message_roles"] == []
+    assert receipt["effective_options"] == seen[0]["options"]
+    assert receipt["request_payload_sha256"] == hashlib.sha256(
+        json.dumps(seen[0], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+    assert json.loads(result["result"]) == {"embedding": [0.2, 0.5], "dimensions": 2}
+
+
+def test_embedding_cannot_claim_arbitrary_schema_qualification():
+    provider = SimpleNamespace(name="ollama-embedding", model="fixture-embedding")
+    settings = SimpleNamespace(keep_alive=0, context_tokens=128, max_output_tokens=32)
+    with pytest.raises(PermissionError, match="cannot fulfill arbitrary response schemas"):
+        inference_request(
+            {"prompt": "fixture", "response_format": "strict_json", "response_schema": isolated_schema()},
+            provider, settings=settings, options=lambda: pytest.fail("unsupported route must fail before options"),
+        )
