@@ -520,9 +520,13 @@ class AgentNotebookStore:
         return item
 
     def _embedding_dimensions(self, vector: list[float]) -> list[float]:
-        if not vector or any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in vector):
+        if type(vector) is not list or not vector or any(type(value) not in (int, float) for value in vector):
             raise ValueError("embedding vector is empty or invalid")
-        return [float(value) for value in vector]
+        result = [float(value) for value in vector]
+        norm = math.hypot(*result)
+        if not math.isfinite(norm) or norm <= 0:
+            raise ValueError("embedding vector is nonfinite or zero")
+        return result
 
     def _default_embedder(self, text: str) -> list[float]:
         base = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/")
@@ -538,7 +542,7 @@ class AgentNotebookStore:
         embeddings = payload.get("embeddings") or []
         if not embeddings:
             raise RuntimeError("embedding service returned no vector")
-        return self._embedding_dimensions([float(value) for value in embeddings[0]])
+        return self._embedding_dimensions(embeddings[0])
 
     def _embedding_identity(self) -> str:
         return os.getenv("ORQEVIA_EMBED_MODEL", "embeddinggemma:300m-qat-q4_0").strip()
@@ -548,8 +552,11 @@ class AgentNotebookStore:
     ) -> tuple[str | None, str | None, str]:
         text = f"{section} {record_type} {canonical_json(content)}"
         try:
-            vector = self._embedder(text)
-            return canonical_json(vector), self._embedding_identity(), "indexed"
+            identity = self._embedding_identity()
+            vector = self._embedding_dimensions(self._embedder(text))
+            if self._embedding_identity() != identity:
+                raise ValueError("embedding model identity changed")
+            return canonical_json(vector), identity, "indexed"
         except Exception as exc:
             return None, None, f"pending:{type(exc).__name__}"
 
@@ -1262,7 +1269,9 @@ class AgentNotebookStore:
         wanted = set(sections or SECTIONS)
         if not wanted.issubset(SECTIONS):
             raise ValueError("unknown notebook section filter")
-        indexing = self.index_pending(limit=64)
+        # Search never runs global maintenance or exposes its backlog counts.
+        # Explicit owner indexing and the existing repair loop retain that work.
+        indexing = {"indexed": 0, "failed": 0, "pending": None, "examined": 0, "state": "DEFERRED_TO_MAINTENANCE"}
         with self._lock, self._transaction() as db:
             if agent_id:
                 canonical = self._require_notebook(db, agent_id)
@@ -1308,15 +1317,30 @@ class AgentNotebookStore:
                 except sqlite3.OperationalError:
                     fts_ids = set()
             query_tokens = set(terms)
-            semantic_enabled = True
-            try:
-                query_vector = self._embedder(query)
-            except Exception as exc:
-                query_vector = []
-                semantic_enabled = False
-                embedding_error = type(exc).__name__
-            else:
-                embedding_error = None
+            identity = self._embedding_identity()
+            query_vector = []
+            vectors = {}
+            for row in rows:
+                if row["embedding_model"] != identity or not row["embedding_json"]:
+                    continue
+                try:
+                    vectors[row["memory_id"]] = self._embedding_dimensions(json.loads(row["embedding_json"]))
+                except (ValueError, TypeError, OverflowError, RecursionError):
+                    continue
+            embedding_error = "NO_COMPATIBLE_INDEXED_VECTORS"
+            if vectors:
+                try:
+                    query_vector = self._embedding_dimensions(self._embedder(query))
+                    if self._embedding_identity() != identity:
+                        raise ValueError("embedding model identity changed")
+                    embedding_error = None
+                except Exception as exc:
+                    query_vector = []
+                    embedding_error = type(exc).__name__
+            compatible_count = sum(len(vector) == len(query_vector) for vector in vectors.values()) if query_vector else 0
+            semantic_enabled = compatible_count > 0
+            if query_vector and not semantic_enabled:
+                embedding_error = "EMBEDDING_DIMENSION_MISMATCH"
             ranked: list[tuple[float, dict[str, Any]]] = []
             for row in rows:
                 item = self._public_record(row)
@@ -1327,16 +1351,12 @@ class AgentNotebookStore:
                 if item["memory_id"] in fts_ids:
                     lexical = max(lexical, 0.25)
                 semantic = 0.0
-                if query_vector and row["embedding_json"]:
-                    try:
-                        vector = self._embedding_dimensions(json.loads(row["embedding_json"]))
-                        if len(vector) == len(query_vector):
-                            dot = sum(a * b for a, b in zip(query_vector, vector))
-                            qnorm = math.sqrt(sum(value * value for value in query_vector))
-                            vnorm = math.sqrt(sum(value * value for value in vector))
-                            semantic = dot / (qnorm * vnorm) if qnorm and vnorm else 0.0
-                    except (TypeError, ValueError, json.JSONDecodeError):
-                        semantic = 0.0
+                vector = vectors.get(row["memory_id"])
+                if query_vector and vector and len(vector) == len(query_vector):
+                    qnorm, vnorm = math.hypot(*query_vector), math.hypot(*vector)
+                    semantic = max(-1.0, min(1.0, math.fsum(
+                        (a / qnorm) * (b / vnorm) for a, b in zip(query_vector, vector)
+                    )))
                 confidence = float(item["confidence"])
                 score = 0.60 * semantic + 0.25 * lexical + 0.15 * confidence
                 if lexical or semantic >= 0.2:
@@ -1370,8 +1390,9 @@ class AgentNotebookStore:
                 "results": results,
                 "retrieval": {
                     "mode": "hybrid" if semantic_enabled else "lexical_fallback",
-                    "degraded": not semantic_enabled,
-                    "reason": embedding_error,
+                    "degraded": not semantic_enabled or compatible_count < len(rows),
+                    "reason": embedding_error or ("PARTIAL_INDEX_COVERAGE" if compatible_count < len(rows) else None),
+                    "compatible_vector_count": compatible_count,
                     "fts": self._fts,
                     "candidate_count": len(rows),
                     "result_count": len(results),
