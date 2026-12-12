@@ -432,7 +432,19 @@ def capture_runtime_identity(profile):
 
         if read("/api/version").get("version") != data["qualified_runtime_version"]:
             return False
-        installed = {model["name"]: model["digest"] for model in read("/api/tags")["models"]}
+        models = read("/api/tags")["models"]
+        if not isinstance(models, list):
+            return False
+        installed = {}
+        for model in models:
+            if not isinstance(model, dict):
+                return False
+            name, digest = model.get("name"), model.get("digest")
+            if not isinstance(name, str) or not name or name in installed:
+                return False
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                return False
+            installed[name] = digest
         return all(installed.get(name) == digest for name, digest in data["model_digests"].items())
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
@@ -447,19 +459,29 @@ def resident_credit(profile, before, after, current, memory_stat, *, now=None):
     if not isinstance(model, dict):
         return None, 0
     name = model.get("name")
-    if name not in data.get("model_memory_bytes", {}) or model.get("digest") != data.get("model_digests", {}).get(name):
+    if not isinstance(name, str) or name not in data.get("model_memory_bytes", {}):
+        return None, 0
+    pinned_digest = data.get("model_digests", {}).get(name)
+    if not isinstance(pinned_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", pinned_digest):
+        return None, 0
+    if model.get("digest") != pinned_digest:
         return None, 0
     context = model.get("context_length")
     if type(context) is not int or not 0 < context <= data.get("qualified_context_tokens", 0):
         return None, 0
     try:
-        expiry = datetime.fromisoformat(model["expires_at"].replace("Z", "+00:00"))
+        expiry_value = model["expires_at"]
+        if not isinstance(expiry_value, str):
+            return None, 0
+        expiry = datetime.fromisoformat(expiry_value.replace("Z", "+00:00"))
         if expiry.tzinfo is None or expiry.utcoffset() is None:
             return None, 0
         expires = expiry.timestamp()
         if expires <= (time.time() if now is None else now) + 5:
             return None, 0
-    except (ValueError, TypeError, KeyError, OverflowError):
+    except (ValueError, TypeError, KeyError, OverflowError, OSError):
+        return None, 0
+    if not isinstance(memory_stat, dict):
         return None, 0
     inactive = memory_stat.get("inactive_file")
     if (
