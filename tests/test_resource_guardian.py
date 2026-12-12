@@ -703,3 +703,48 @@ def test_tool_admission_accounts_for_active_role_routed_model_budget(tmp_path):
     queue.finish(job["id"], result="fixture complete")
     with queue.connect() as db:
         assert active_queue_memory_bytes(db, data["model_memory_bytes"]) == 0
+
+
+def test_resolved_reservation_survives_profile_change_and_restart(tmp_path):
+    from app.resource_guardian import active_queue_reservations
+
+    data = copy.deepcopy(profile().data)
+    data["model_memory_bytes"] = {"gemma3:12b": 128 * MIB, "larger:fixture": 3 * GIB}
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "jobs.db"
+    queue = JobQueue(path, guardian=g)
+    provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
+    job = queue.submit(agent="a17", prompt="fixture", model_role="deep", priority="high", ram_mb=64)
+    claimed = queue.claim_direct(job["id"], [provider])
+    assert claimed and claimed["attempts"] == 1
+    with queue.connect() as db:
+        reservations = active_queue_reservations(db, data["model_memory_bytes"])
+        assert reservations == [{
+            "job_id": job["id"], "attempt": 1, "model": "gemma3:12b",
+            "memory_bytes": 128 * MIB, "admission_profile_sha256": g.profile.digest,
+            "source": "ADMISSION_BOUND",
+        }]
+        assert active_queue_reservations(db, {"gemma3:12b": 64 * MIB})[0]["memory_bytes"] == 128 * MIB
+        assert active_queue_reservations(db, {"gemma3:12b": 256 * MIB})[0]["memory_bytes"] == 256 * MIB
+    restarted = JobQueue(path, guardian=g)
+    with restarted.connect() as db:
+        assert g.status(db)["active_queue_reservations"] == reservations
+    restarted.finish(job["id"], result="fixture complete", expected_attempt=1)
+    with restarted.connect() as db:
+        assert active_queue_reservations(db, data["model_memory_bytes"]) == []
+        assert db.execute("SELECT count(*) FROM compute_resource_job_reservations").fetchone()[0] == 1
+
+
+def test_legacy_queue_reservation_uses_conservative_qualified_budget(tmp_path):
+    from app.resource_guardian import active_queue_reservations
+
+    g = guardian()
+    queue = JobQueue(tmp_path / "jobs.db", guardian=g)
+    provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
+    job = queue.submit(agent="a17", prompt="fixture", model_role="deep", priority="high", ram_mb=128)
+    assert queue.claim_direct(job["id"], [provider])
+    with queue.connect() as db:
+        db.execute("DELETE FROM compute_resource_job_reservations WHERE job_id=?", (job["id"],))
+        rows = active_queue_reservations(db, {"gemma3:12b": 128 * MIB, "large:fixture": GIB})
+        assert rows[0]["memory_bytes"] == GIB
+        assert rows[0]["source"] == "LEGACY_CONSERVATIVE"
