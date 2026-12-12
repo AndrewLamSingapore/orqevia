@@ -3,6 +3,12 @@
   "default": "responsibility.a02",
   "scope": "ONE_ADVISORY_CAPABILITY_NO_AUTHORITY_TRANSFER",
   "routes": [
+    {"capability": "responsibility.a01", "terms": ["strategic framing", "strategic reasoning", "strategy"], "zh_terms": ["战略规划", "战略定位"]},
+    {"capability": "responsibility.a06", "terms": ["research direction", "research question"], "zh_terms": ["研究方向", "研究问题"]},
+    {"capability": "responsibility.a10", "terms": ["pipeline coordination", "data pipeline"], "zh_terms": ["数据管道", "数据协调"]},
+    {"capability": "responsibility.a15", "terms": ["technical execution", "engineering coordination"], "zh_terms": ["工程协调", "技术执行"]},
+    {"capability": "responsibility.a20", "terms": ["economic analysis", "economic feasibility"], "zh_terms": ["经济分析", "经济可行性"]},
+    {"capability": "responsibility.a25", "terms": ["quality governance", "assurance plan"], "zh_terms": ["质量治理", "质量保障"]},
     {"capability": "responsibility.a11", "terms": ["metric", "metrics", "measure", "baseline", "kpi"], "zh_terms": ["指标定义", "关键绩效指标"]},
     {"capability": "responsibility.a12", "terms": ["data", "dataset", "anomalies", "statistical analysis"], "zh_terms": ["统计分析", "数据分析"]},
     {"capability": "responsibility.a13", "terms": ["forecast", "scenario", "projection"], "zh_terms": ["预测", "情景预测"]},
@@ -25,12 +31,6 @@
     {"capability": "responsibility.a02", "terms": ["plan", "planning", "sequence", "objective"], "zh_terms": ["任务分解", "任务规划"]},
     {"capability": "responsibility.a03", "terms": ["roadmap", "milestone", "dependency"], "zh_terms": ["路线图", "里程碑"]},
     {"capability": "responsibility.a04", "terms": ["decision", "option", "trade off", "choose"], "zh_terms": ["决策评估", "选项评估"]},
-    {"capability": "responsibility.a05", "terms": ["portfolio", "initiative", "priority"], "zh_terms": ["项目组合", "项目优先级"]},
-    {"capability": "responsibility.a01", "terms": ["strategic framing", "strategic reasoning", "strategy"], "zh_terms": ["战略规划", "战略定位"]},
-    {"capability": "responsibility.a06", "terms": ["research direction", "research question"], "zh_terms": ["研究方向", "研究问题"]},
-    {"capability": "responsibility.a10", "terms": ["pipeline coordination", "data pipeline"], "zh_terms": ["数据管道", "数据协调"]},
-    {"capability": "responsibility.a15", "terms": ["technical execution", "engineering coordination"], "zh_terms": ["工程协调", "技术执行"]},
-    {"capability": "responsibility.a20", "terms": ["economic analysis", "economic feasibility"], "zh_terms": ["经济分析", "经济可行性"]},
-    {"capability": "responsibility.a25", "terms": ["quality governance", "assurance plan"], "zh_terms": ["质量治理", "质量保障"]}
+    {"capability": "responsibility.a05", "terms": ["portfolio", "initiative", "priority"], "zh_terms": ["项目组合", "项目优先级"]}
   ]
 }
