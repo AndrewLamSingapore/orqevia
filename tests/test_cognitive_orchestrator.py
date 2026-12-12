@@ -1,4 +1,10 @@
-from app.cognitive_orchestrator import CognitiveOrchestrator
+from types import SimpleNamespace
+
+import pytest
+
+from app.cognitive_orchestrator import CognitiveOrchestrator, CognitivePlan
+from app.model_gateway import ModelResult
+from app.routing_policy import RoutingPolicy
 from app.memory import MemoryStore
 
 
@@ -62,3 +68,88 @@ def test_low_confidence_plan_holds_without_frontier(tmp_path):
     assert plan.reasoning_route["selected_stage"] == "confidence_hold"
     assert plan.reasoning_route["frontier_available"] is False
     assert "held at the confidence gate" in plan.gaps[-1]
+
+
+@pytest.mark.parametrize(
+    "local_pass,allowed,available,frontier_pass,expected_stage,expected_release",
+    [
+        (True, True, True, False, "local_ai", True),
+        (False, False, True, True, "confidence_hold", False),
+        (False, True, False, True, "confidence_hold", False),
+        (False, True, True, True, "frontier_ai", True),
+        (False, True, True, False, "frontier_ai", False),
+    ],
+)
+def test_post_local_escalation_preserves_actual_route(
+    monkeypatch, local_pass, allowed, available, frontier_pass, expected_stage, expected_release
+):
+    calls = []
+    stages = []
+
+    def local(**kwargs):
+        calls.append("local_ai")
+        return ModelResult("trace", "local_ai", "ollama", "local", "local draft", 1, {})
+
+    def frontier(**kwargs):
+        calls.append("frontier_ai")
+        return ModelResult("trace", "frontier_ai", "frontier", "remote", "frontier draft", 1, {})
+
+    def evaluate(**kwargs):
+        passed = local_pass if kwargs["answer"] == "local draft" else frontier_pass
+        return {"released": passed, "score": 0.9 if passed else 0.6,
+                "blocking_metrics": [], "evidence_gaps": [] if passed else ["unverified"]}
+
+    monkeypatch.setattr("app.cognitive_orchestrator.evaluate_generated_answer", evaluate)
+    engine = CognitiveOrchestrator.__new__(CognitiveOrchestrator)
+    engine.routing = RoutingPolicy()
+    engine.gateway = SimpleNamespace(local=local, frontier=frontier, frontier_available=available)
+    engine.authority_runtime = SimpleNamespace(
+        begin_path=lambda *args, **kwargs: "trace",
+        stage=lambda **kwargs: stages.append(kwargs),
+    )
+    plan = CognitivePlan(
+        intent="Review proposal", specialist="engineering", route_reason="fixture",
+        agent_path=["a01"], memory_context=[], portal_context=[], needs_approval=True,
+        proposed_action={"action": "proposal"}, confidence="limited", gaps=[], reasoning_route={},
+    )
+    monkeypatch.setattr(engine, "plan", lambda **kwargs: plan)
+    outcome = engine.execute(intent=plan.intent, allow_frontier=allowed)
+    escalated = expected_stage == "frontier_ai"
+    assert calls == (["local_ai", "frontier_ai"] if escalated else ["local_ai"])
+    assert outcome["plan"]["reasoning_route"]["selected_stage"] == expected_stage
+    assert outcome["plan"]["reasoning_route"]["local_confidence"] == ("strong" if local_pass else "partial")
+    assert outcome["plan"]["result_stage"] == ("frontier_ai" if escalated else "local_ai")
+    assert outcome["escalated"] is escalated
+    assert outcome["confidence_hold"]["held"] is not expected_release
+    assert (outcome["result"] is not None) is expected_release
+    assert outcome["approval_required"] is True
+    assert outcome["executed_external_action"] is False
+    assert stages[-1]["status"] == ("completed" if expected_release else "withheld")
+    if not expected_release:
+        assert "text" not in outcome["withheld_result"]
+    if escalated and not expected_release:
+        assert "frontier result did not pass" in outcome["confidence_hold"]["reason"]
+
+
+def test_canonical_policy_can_hold_even_when_frontier_is_available(monkeypatch):
+    # Prove execution consults the injected policy, not a parallel boolean gate.
+    engine = CognitiveOrchestrator.__new__(CognitiveOrchestrator)
+    engine.routing = SimpleNamespace(
+        decide=lambda **kwargs: RoutingPolicy().decide(**dict(kwargs, frontier_allowed=False))
+    )
+    engine.gateway = SimpleNamespace(
+        local=lambda **kwargs: ModelResult("trace", "local_ai", "ollama", "local", "draft", 1, {}),
+        frontier=lambda **kwargs: pytest.fail("canonical hold must prevent frontier execution"),
+        frontier_available=True,
+    )
+    engine.authority_runtime = SimpleNamespace(begin_path=lambda *args, **kwargs: "trace", stage=lambda **kwargs: None)
+    plan = CognitivePlan("Review", "engineering", "fixture", ["a01"], [], [], False, None, "limited", [], {})
+    monkeypatch.setattr(engine, "plan", lambda **kwargs: plan)
+    monkeypatch.setattr(
+        "app.cognitive_orchestrator.evaluate_generated_answer",
+        lambda **kwargs: {"released": False, "score": 0.4, "blocking_metrics": [], "evidence_gaps": []},
+    )
+    result = engine.execute(intent="Review", allow_frontier=True)
+    assert result["result"] is None
+    assert result["plan"]["reasoning_route"]["selected_stage"] == "confidence_hold"
+    assert result["escalated"] is False
