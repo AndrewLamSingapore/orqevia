@@ -238,7 +238,8 @@ def test_content_mutation_during_embedding_prevents_closure(environment):
 
     environment.notebooks._embedder = mutate_source
     result = run(environment, gap)
-    assert result["gap"]["state"] == "VERIFYING"
+    assert result["gap"]["state"] == "BLOCKED"
+    assert not result["checks"]["outcome"]
     assert not result["checks"]["regression"] and not result["checks"]["security"]
     assert "changed while indexing" not in json.dumps(result)
 
@@ -272,3 +273,42 @@ def test_inspection_exposes_digests_without_memory_content_or_path(environment):
     assert "content_json" not in text and "source_ref" not in text
     assert str(environment.notebooks.path) not in text
     assert len(result["oldest"]["protected_fields_sha256"]) == 64
+
+
+def test_superseded_pending_record_does_not_block_live_repair(environment):
+    before = repair.inspect_pending_index()
+    target = before["oldest"]["memory_id"]
+    with environment.notebooks.connect() as db:
+        db.execute("UPDATE agent_memory_records SET superseded_by=? WHERE memory_id=?", (target, target))
+    after = repair.inspect_pending_index()
+    assert after["pending"] == before["pending"] - 1
+    assert after["oldest"]["memory_id"] != target
+    gap, _ = environment.plan()
+    assert run(environment, gap)["status"] == "VERIFIED_REPAIRED"
+    assert len(environment.calls) == 1
+
+
+def test_prepared_plan_rejects_changed_record_version(environment):
+    gap, target = environment.plan()
+    with environment.notebooks.connect() as db:
+        db.execute("UPDATE agent_memory_records SET version=version+1 WHERE memory_id=?", (target["memory_id"],))
+    with pytest.raises(CollectiveConflict, match="exact current observed"):
+        run(environment, gap)
+    assert environment.calls == []
+
+
+def test_dispatch_does_not_retarget_when_selected_record_changes(environment, monkeypatch):
+    gap, target = environment.plan()
+    original = environment.notebooks.index_pending
+
+    def superseded_before_dispatch(**kwargs):
+        with environment.notebooks.connect() as db:
+            db.execute("UPDATE agent_memory_records SET superseded_by=? WHERE memory_id=?",
+                       (target["memory_id"], target["memory_id"]))
+        return original(**kwargs)
+
+    monkeypatch.setattr(environment.notebooks, "index_pending", superseded_before_dispatch)
+    result = run(environment, gap)
+    assert result["gap"]["state"] == "BLOCKED"
+    assert not result["checks"]["outcome"]
+    assert environment.calls == []
