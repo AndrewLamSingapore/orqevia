@@ -8,3 +8,7 @@ Run the synthetic contract tests from the repository root:
 `python -m unittest discover -s tests -p test_portfolio_release_qualification.py -v`
 
 Next: authenticated read-only inventory/check adapters with pagination, protected policy configuration, immutable artifact receipts and negative integration tests. No bypass of existing repository protections or external deployment.
+
+## v2 candidate
+
+The existing evaluator now requires a separate reviewed required-check policy (`required_checks_by_repository`) and explicit assessment, isolated artifact-bound canary and compatible recovery evidence. The recovery target must match the observed deployed artifact. Missing policy or evidence yields HOLD, including through planning and reservation. This remains a normalized-input reference: policy and receipt authenticity must be independently established. Non-Vercel targets remain outside this evaluator's release scope. No production mutation or automatic promotion is implemented.

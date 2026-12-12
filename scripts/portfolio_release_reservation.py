@@ -65,7 +65,7 @@ def _result(decision, reservation_id=None):
     }
 
 
-def reserve(path, inventory, observed, candidates, *, now, max_age=900):
+def reserve(path, inventory, observed, candidates, *, now, max_age=900, required_checks_by_repository=None):
     """Re-evaluate inputs and atomically reserve at most one review slot.
 
     Normalized evidence is not authenticated here. A reservation is merely
@@ -78,7 +78,8 @@ def reserve(path, inventory, observed, candidates, *, now, max_age=900):
             return _result("HOLD_ACTIVE_REVIEW")
         # Remove previously reviewed artifacts from selection only after
         # evaluating the original batch (including conflicting observations).
-        proposal = plan(inventory, observed, candidates, now=now, max_age=max_age)
+        proposal = plan(inventory, observed, candidates, now=now, max_age=max_age,
+                        required_checks_by_repository=required_checks_by_repository)
         first = proposal["review_candidate"]
         if first is None:
             return _result("HOLD_OR_NO_CHANGE")
