@@ -68,7 +68,7 @@ Preserve the narrower evidence independently of experimental branches. Do not ac
 
 ## Consolidated follow-up results
 
-[Twenty follow-up reports](heterogeneous_lm_bridge_followups.json) archive complete JSON result records with PR, exact code head, workflow run and job IDs. The record is a transcription of hosted logs, not a signature or independent verification of artifact bytes.
+[Twenty-one follow-up reports](heterogeneous_lm_bridge_followups.json) archive complete JSON result records with PR, exact code head, workflow run and job IDs. The record is a transcription of hosted logs, not a signature or independent verification of artifact bytes.
 
 | Experiment | Verified qualification outcome |
 | --- | --- |
@@ -104,3 +104,7 @@ Use the existing model-selection policy and routing modules rather than a compet
 ## Transport qualification boundary
 
 The archived reports from #715, #717, #718 and #721 preserve the original executed code heads and complete JSON outputs. The process mesh repeats 256 synthetic cases across 90 directions; TLS, mutual TLS and certificate lifecycle each exercise a single peer direction on one host. The certificate lifecycle experiment uses a disposable CA and independently provisioned replacement credentials at restart, not distributed revocation, hot reload or production key management. The deterministic semantic baseline remains authoritative. These reports do not establish independent cross-host operation or production deployment. Workflow success and source integration must be tracked separately.
+
+## Micro-model negative result
+
+[PR #724](https://github.com/AndrewLamSingapore/orqevia/pull/724) ([executed run](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48947043818)) trained three bidirectional GRU sizes, 1,188, 10,372 and 76,676 parameters, across three seeds each. Joint held-out totals across seeds were 128/1,536, 0/1,536 and 256/1,536 respectively. None qualified; none beat the strongest fixed position control. Masking all label values reduces 1,024 training rows to at most 16 distinct token sequences (eight templates times two objects), and both unseen test object names map to the same unknown token, leaving one encoded sequence per held-out template. The nominal number of rows therefore overstates linguistic diversity; matched contrasts are not independent. Parameter storage is not measured resident memory. Do not promote these models. A future test should use diverse independently authored constructions, compositional holdouts, abstention, and a comparable deterministic baseline. No runtime changes.
