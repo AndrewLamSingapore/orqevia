@@ -240,3 +240,102 @@ def test_configured_service_runs_actual_local_recovery(tmp_path, monkeypatch):
         assert len(fabric.memory.recent_episodes()) == 1
     finally:
         assert service.stop()
+
+
+def test_process_death_releases_local_volume_ownership(tmp_path):
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    from app.portfolio_recovery_service import RecoveryService
+
+    # Independent interpreter owns the actual service lock, not a mock lock.
+    child_code = """
+import sys
+import threading
+from pathlib import Path
+from app.portfolio_recovery_service import RecoveryService
+
+root = Path(sys.argv[1])
+
+class Fabric:
+    def recover_pending(self, **kwargs):
+        (root / "child-ready").touch()
+        return dict(attempted=0, projected=0, next_after_event_id=None)
+
+service = RecoveryService(root, Fabric, retry_seconds=1)
+service.start()
+threading.Event().wait()
+"""
+    child = subprocess.Popen(
+        [sys.executable, "-B", "-c", child_code, str(tmp_path)],
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    contender_ready = threading.Event()
+
+    class Contender:
+        def recover_pending(self, **kwargs):
+            contender_ready.set()
+            return receipt(0, 0, None)
+
+    contender = RecoveryService(tmp_path, Contender, retry_seconds=1)
+    started = False
+    try:
+        deadline = time.monotonic() + 10
+        while not (tmp_path / "child-ready").exists() and time.monotonic() < deadline:
+            assert child.poll() is None
+            time.sleep(0.02)
+        assert (tmp_path / "child-ready").exists()
+        contender.start()
+        started = True
+        assert not contender_ready.wait(1.2)
+        assert child.poll() is None
+        child.kill()
+        child.wait(timeout=10)
+        assert contender_ready.wait(10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+        child.wait(timeout=10)
+        if started:
+            assert contender.stop()
+
+
+def test_shutdown_timeout_retains_fence_until_worker_exits(tmp_path, caplog):
+    from app.portfolio_recovery_service import RecoveryService
+
+    entered = threading.Event()
+    release = threading.Event()
+    contender_ready = threading.Event()
+
+    class Blocked:
+        def recover_pending(self, **kwargs):
+            entered.set()
+            assert release.wait(10)
+            return receipt(0, 0, None)
+
+    class Contender:
+        def recover_pending(self, **kwargs):
+            contender_ready.set()
+            return receipt(0, 0, None)
+
+    owner = RecoveryService(tmp_path, Blocked, retry_seconds=1)
+    contender = RecoveryService(tmp_path, Contender, retry_seconds=1)
+    started = False
+    owner.start()
+    try:
+        assert entered.wait(5)
+        assert owner.stop(timeout=0.01) is False
+        assert "portfolio_recovery_shutdown_timeout" in caplog.text
+        contender.start()
+        started = True
+        assert not contender_ready.wait(1.2)
+        release.set()
+        assert owner.stop()
+        assert contender_ready.wait(5)
+    finally:
+        release.set()
+        assert owner.stop()
+        if started:
+            assert contender.stop()
