@@ -1,10 +1,10 @@
-> Portfolio status authority: [STATUS.md](https://github.com/AndrewLamSingapore/orqevia/blob/main/STATUS.md) in the private ORQEVIA repository. This document describes this repository only; it cannot override the canonical architecture or establish live deployment status.
+> Portfolio status authority: [STATUS.md](https://github.com/AndrewLamSingapore/orqevia/blob/main/STATUS.md) in the public ORQEVIA repository. This document describes this repository only; it cannot override the canonical architecture or establish live deployment status.
 
 # ORQEVIA mobile PWA
 
 ORQEVIA (奥启维亚) was born in Singapore in 2026 — together with its 21 canonical agents.
 
-Canonical mobile/voice client for v1. This is a static, dependency-free browser client of the existing ABEX Interface Node. PRIME orchestration, provider credentials and execution remain on ABEX. Native iOS tooling is not a v1 dependency.
+Browser-based mobile and voice client of the existing ORQEVIA Interface Node. Orchestration, provider credentials and execution remain server-side. Native iOS tooling is not required.
 
 ## Hosting contract
 
@@ -35,9 +35,7 @@ readiness. Host utilization and balances remain unavailable without collectors.
 Session validation rejects superseded responses. Task, history, upload and
 artifact rendering carry the originating client and session generation, so an
 account change cannot render an earlier account's late response. Ordinary
-same-client refresh preserves its owned result. The functional candidate uses
-shell `orqevia-shell-v30` while preserving `/pwa/`, the manifest and icon identity,
-cookie names and existing client-scoped IndexedDB references. A shell update is
+same-client refresh preserves its owned result. The shell release is defined by [sw.js](sw.js) and [release.mjs](release.mjs), while preserving `/pwa/`, manifest identity, cookie names and existing client-scoped IndexedDB references. A shell update is
 source readiness until an installed browser/PWA update is observed.
 
 ## Recovery and integrity
@@ -60,21 +58,13 @@ Dictation begins only after a visible consent dialog explains that the browser m
 
 On iPhone, open the trusted LAN HTTPS URL in Safari, enter the device enrollment code, then Share → Add to Home Screen. Launch it, send an objective, verify/save its file and disconnect/reconnect to retrieve the same task. Browser speech/installation behavior depends on device support; the physical phone acceptance step remains separate evidence. No Mac, Apple developer membership or native signing is required.
 
-## Executed portable validation
+## Portable validation
 
-```sh
-node clients/pwa/tests.mjs
-```
-
-11 tests cover retry identity, result selection, bounded SSE, retry bounds, cookie/CSRF request shape, artifact corruption, task/protocol mismatch, safe error presentation, offline-cache scope, atomic-storage source and explicit voice consent. All 11 passed on the available Windows runtime. Browser and physical-phone acceptance are performed separately against the integrated backend; these Node tests do not claim microphone/device qualification.
-
-Focused candidate continuation tests: `node clients/pwa/followup-tests.mjs` — 6 passing tests for terminal/revision preconditions, exact request schema, task/revision-bound retry identity, wrong acknowledgment rejection, non-retried conflicts and explicit composer/voice integration. These are not a deployed or physical-device acceptance claim. The shell cache version is incremented for the updated composer/core assets.
+Run the complete unit suite and browser suite below. Historical test counts are not current acceptance evidence. See [current CI runs](https://github.com/AndrewLamSingapore/orqevia/actions) for the exact revision and test outcomes. Mocked browser tests do not establish authenticated runtime, microphone or physical-device qualification.
 
 ## Browser assurance
 
-`clients/pwa` pins Node 26 in `.nvmrc`, pnpm 12.18.0 in `package.json`,
-Playwright 1.64.1 in the lockfile, and the service-worker shell as
-`orqevia-shell-v30`.
+Use the Node version in [`.nvmrc`](.nvmrc), package-manager and Playwright versions in [`package.json`](package.json), and the frozen lockfile. The shell generation is recorded in the worker and release modules, not duplicated here.
 
 ```powershell
 corepack pnpm install --frozen-lockfile
@@ -90,7 +80,7 @@ behavior where the Playwright engines support it, and a complete mocked
 objective submission. Traces, videos, screenshots and JSON/HTML reports are
 written under `browser-results/`, which is intentionally excluded from Git.
 
-`make-icons.mjs` reproduces every committed `icons/orqevia-command-v1-*.png` (the ORQEVIA command install icon: dark master, PWA sizes, maskable, apple-touch, favicons and the light variant) from pure geometry, and assembles `icons/favicon.ico` — without external assets or dependencies. `icons/orqevia-command-v1.svg` carries the same geometry as the vector source. `icons/orqevia-official-v1-192.png` is the in-app ORQEVIA brand mark (unchanged by the icon script). None of this is required at runtime.
+The current install icon paths are defined by [manifest.webmanifest](manifest.webmanifest); favicon and in-app logo paths are defined by [index.html](index.html). The v1 icon generator and its assets are historical and are not the current v2 install icon source.
 
-The Command Center uses that official 192px fallback and a responsive 1254px master for high-density displays. `icons/orqevia-official-v1-master.png` preserves the exact bytes of `app/orqevia/static/assets/orqevia/generated-original.png` from GitHub main `5814d3c18aba5143c7aed2260f34ab1838cde121` (blob `accb39978851a9c882fa31558412a15bffcfbfd2`, SHA-256 `b3bdd53cc38b24c8be2896f1174b4d5f083be20f94f2042770224c72e2501844`). No resizing or redrawing is involved. Both logo variants are included in shell v48 for offline consistency; the master adds 1,531,581 bytes to an installation/update. The geometric navigation and installed-app icons retain their separate roles.
+The Command Center uses that official 192px fallback and a responsive 1254px master for high-density displays. `icons/orqevia-official-v1-master.png` preserves the exact bytes of `app/orqevia/static/assets/orqevia/generated-original.png` from GitHub main `5814d3c18aba5143c7aed2260f34ab1838cde121` (blob `accb39978851a9c882fa31558412a15bffcfbfd2`, SHA-256 `b3bdd53cc38b24c8be2896f1174b4d5f083be20f94f2042770224c72e2501844`). No resizing or redrawing is involved. Both logo variants are included in the shell allowlist for offline consistency; the master adds 1,531,581 bytes to an installation/update. The geometric navigation and installed-app icons retain their separate roles.
 
