@@ -27,6 +27,7 @@ CAPABILITIES = frozenset({
 MAX_ARTIFACT_BYTES = 2_000_000
 MAX_TRAIN_MULTIPLIES = 2_000_000
 MAX_INFER_MULTIPLIES = 2_000_000
+BASELINE_EPOCHS = 200
 _VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -181,20 +182,40 @@ def _metrics(task: str, actual: list[float], predicted: list[float]) -> dict[str
             "confusion_matrix": [[tn, fp], [fn, tp]]}
 
 
+def _training_dense_multiplies(config: MLPConfig, train_rows: int, validation_rows: int, test_rows: int) -> int:
+    """Bound dense learning/evaluation multiplications, not total CPU operations.
+
+    Includes forward passes, propagated deltas, activation derivatives, weight
+    and bias updates, and the fixed linear comparator. Excludes preprocessing,
+    metrics, serialization, transcendental functions and interpreter overhead.
+    """
+    widths = [len(config.features), *config.hidden_layers, config.output_dimensions]
+    weights = sum(a * b for a, b in zip(widths, widths[1:]))
+    hidden = sum(config.hidden_layers)
+    biases = sum(widths[1:])
+    propagated = weights - widths[0] * widths[1]
+    derivative = hidden * (2 if config.activation == "tanh" else 1)
+    # One learning-rate multiplication per neuron, reused for each weight update.
+    per_row = 2 * weights + propagated + derivative + biases
+    baseline = BASELINE_EPOCHS * train_rows * (2 * widths[0] + 1) + test_rows * widths[0]
+    return train_rows * config.epochs * per_row + (validation_rows + test_rows) * weights + baseline
+
+
 def _linear_baseline(task: str, x: list[list[float]], y: list[float],
                      train_ids: list[int], test_ids: list[int], prep: dict[str, Any]) -> list[float]:
     """Train a linear/logistic comparator on the same training partition."""
     weights = [0.0] * len(x[0])
     bias = 0.0
-    for _ in range(200):
+    for _ in range(BASELINE_EPOCHS):
         for i in train_ids:
             values = _transform(x[i], prep)
             score = sum(weight * value for weight, value in zip(weights, values)) + bias
             prediction = _sigmoid(score) if task == "classification" else score
             error = max(-100.0, min(100.0, prediction - y[i]))
+            step = 0.01 * error
             for j, value in enumerate(values):
-                weights[j] -= 0.01 * error * value
-            bias -= 0.01 * error
+                weights[j] -= step * value
+            bias -= step
     output = []
     for i in test_ids:
         score = sum(weight * value for weight, value in zip(weights, _transform(x[i], prep))) + bias
@@ -219,11 +240,10 @@ def train_candidate(config: MLPConfig, rows: list[dict[str, float]], labels: lis
     train_ids, validation_ids, test_ids = indices[:train_end], indices[train_end:validation_end], indices[validation_end:]
     if config.task == "classification" and len({y[i] for i in train_ids}) != 2:
         raise ValueError("training partition requires both classes")
+    if _training_dense_multiplies(config, len(train_ids), len(validation_ids), len(test_ids)) > MAX_TRAIN_MULTIPLIES:
+        raise ValueError("training compute budget exceeded")
     prep = _preprocess_fit([x[i] for i in train_ids])
     widths = [len(config.features), *config.hidden_layers, config.output_dimensions]
-    parameter_count = sum(widths[k] * widths[k + 1] for k in range(len(widths) - 1))
-    if len(train_ids) * config.epochs * parameter_count > MAX_TRAIN_MULTIPLIES:
-        raise ValueError("training compute budget exceeded")
     layers = [{"weights": [[rng.uniform(-1, 1) / math.sqrt(widths[k]) for _ in range(widths[k])]
                            for _ in range(widths[k + 1])], "biases": [0.0] * widths[k + 1]}
               for k in range(len(widths) - 1)]
@@ -240,9 +260,10 @@ def train_candidate(config: MLPConfig, rows: list[dict[str, float]], labels: lis
                                _derivative(previous[h], config.activation) for h in range(len(previous))]
                               if k else [])
                 for j, weights in enumerate(layer["weights"]):
+                    step = config.learning_rate * delta[j]
                     for h in range(len(weights)):
-                        weights[h] -= config.learning_rate * delta[j] * previous[h]
-                    layer["biases"][j] -= config.learning_rate * delta[j]
+                        weights[h] -= step * previous[h]
+                    layer["biases"][j] -= step
                 delta = next_delta
     predictions = {name: [_forward(_transform(x[i], prep), layers, config.task, config.activation)[-1][0]
                           for i in ids]
