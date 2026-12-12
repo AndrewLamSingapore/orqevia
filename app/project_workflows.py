@@ -622,14 +622,14 @@ class ProjectWorkflowService:
             ids = [
                 row["run_id"]
                 for row in db.execute(
-                    "SELECT run_id FROM project_runs WHERE state IN ('QUEUED','RUNNING','RETRYING') ORDER BY created_at"
+                    "SELECT run_id FROM project_runs WHERE state IN ('QUEUED','RUNNING','RETRYING','CANCELLING') ORDER BY created_at"
                 ).fetchall()
             ]
             job_ids = [
                 row["queue_job_id"]
                 for run_id in ids
                 for row in db.execute(
-                    "SELECT queue_job_id FROM project_tasks WHERE run_id=? AND status IN ('submitted','running') AND queue_job_id IS NOT NULL",
+                    "SELECT queue_job_id FROM project_tasks WHERE run_id=? AND status IN ('submitted','running') AND queue_job_id IS NOT NULL AND EXISTS (SELECT 1 FROM project_runs WHERE project_runs.run_id=project_tasks.run_id AND cancel_requested=0 AND state!='CANCELLING')",
                     (run_id,),
                 ).fetchall()
             ]
@@ -640,17 +640,25 @@ class ProjectWorkflowService:
         return ids
 
     def cancel(self, run_id: str) -> dict[str, Any]:
-        self.store.run(run_id)
+        active = []
         with self.store.transaction() as db:
-            db.execute(
-                "UPDATE project_runs SET cancel_requested=1,state='CANCELLING',updated_at=? WHERE run_id=?",
-                (utcnow(), run_id),
-            )
-            active = db.execute(
-                "SELECT queue_job_id FROM project_tasks WHERE run_id=? AND status IN ('submitted','running')",
-                (run_id,),
-            ).fetchall()
-            self.store.event(db, run_id, "cancel_requested")
+            run = db.execute("SELECT state,cancel_requested FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+            if run is None:
+                raise KeyError(run_id)
+            if run["state"] in {"QUEUED", "RUNNING", "RETRYING", "CANCELLING"}:
+                if not run["cancel_requested"] or run["state"] != "CANCELLING":
+                    db.execute(
+                        "UPDATE project_runs SET cancel_requested=1,state='CANCELLING',updated_at=? WHERE run_id=?",
+                        (utcnow(), run_id),
+                    )
+                    if not run["cancel_requested"]:
+                        self.store.event(db, run_id, "cancel_requested")
+                active = db.execute(
+                    "SELECT queue_job_id FROM project_tasks WHERE run_id=? AND status IN ('submitted','running') AND queue_job_id IS NOT NULL",
+                    (run_id,),
+                ).fetchall()
+        if not active:
+            return self.status(run_id)
         queue = _live_queue()
         for row in active:
             if row["queue_job_id"]:
@@ -922,12 +930,15 @@ class ProjectWorkflowService:
 
     def _advance(self, run_id: str) -> None:
         run = self.store.run(run_id)
-        if run["state"] in {"COMPLETED", "FAILED", "CANCELLED"}:
+        if run["state"] in {"COMPLETED", "FAILED", "CANCELLED", "PARTIAL", "AWAITING_RESTART_VERIFICATION"}:
+            return
+        if run["cancel_requested"] or run["state"] == "CANCELLING":
+            self._finish_cancelled(run_id)
             return
         self._create_handoffs(run_id)
         with self.store.transaction() as db:
             db.execute(
-                "UPDATE project_runs SET state='RUNNING',started_at=COALESCE(started_at,?),updated_at=? WHERE run_id=?",
+                "UPDATE project_runs SET state='RUNNING',started_at=COALESCE(started_at,?),updated_at=? WHERE run_id=? AND cancel_requested=0 AND state IN ('QUEUED','RUNNING','RETRYING')",
                 (utcnow(), utcnow(), run_id),
             )
             self.store.event(db, run_id, "workflow_started")
@@ -979,7 +990,7 @@ class ProjectWorkflowService:
         queue = _live_queue()
         with self.store.transaction() as db:
             for task in self.store.tasks(run_id):
-                if task["status"] in {"pending", "submitted", "running"}:
+                if task["status"] in {"pending", "submitted", "running", "retry_wait"}:
                     if task["queue_job_id"]:
                         try:
                             queue.cancel(task["queue_job_id"])
