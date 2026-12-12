@@ -24,7 +24,7 @@ def write(memory, key, text):
 
 
 def defer_index(memory, monkeypatch):
-    monkeypatch.setattr(memory, "index_pending", lambda: {"indexed": 0, "pending": 1, "model": "fixture"})
+    monkeypatch.setattr(memory, "index_pending", lambda **kwargs: {"indexed": 0, "pending": 1, "model": "fixture"})
 
 
 def test_stale_vector_cannot_retrieve_replaced_sql_content(memory, monkeypatch):
@@ -123,3 +123,58 @@ def test_valid_row_survives_corrupt_neighbor(memory, monkeypatch):
     defer_index(memory, monkeypatch)
     results = memory.search("unrelated")
     assert [row["memory_key"] for row in results] == ["valid"]
+
+
+def test_empty_corpus_requires_no_embedding_inference(memory, monkeypatch):
+    monkeypatch.setattr(memory, "_embed", lambda _: pytest.fail("empty corpus must not invoke inference"))
+    assert memory.search("unrelated") == []
+    assert memory.last_status["query_inference_attempted"] is False
+    assert memory.last_status["indexed"] == 0
+
+
+def test_foreground_index_repair_is_bounded_and_converges(memory, monkeypatch):
+    for i in range(4):
+        write(memory, f"item-{i}", f"fixture evidence {i}")
+    calls = []
+
+    def embed(text):
+        calls.append(text)
+        return [1.0, 0.0]
+
+    monkeypatch.setattr(memory, "_embed", embed)
+    for pending in (3, 2, 1, 0):
+        calls.clear()
+        memory.search("fixture")
+        assert len(calls) == 2
+        assert memory.last_status["indexed"] == 1
+        assert memory.last_status["pending"] == pending
+        assert memory.last_status["degraded"] is (pending > 0)
+    calls.clear()
+    memory.search("fixture")
+    assert calls == ["fixture"]
+    assert memory.last_status["compatible_vectors"] == 4
+
+
+def test_failed_repair_does_not_discard_valid_semantic_index(memory, monkeypatch):
+    write(memory, "valid", "emerald")
+    memory.index_pending()
+    write(memory, "pending", "cobalt")
+
+    def embed(text):
+        if text != "unrelated":
+            raise PermissionError("fixture pressure")
+        return [1.0, 0.0]
+
+    monkeypatch.setattr(memory, "_embed", embed)
+    results = memory.search("unrelated")
+    assert [row["memory_key"] for row in results] == ["valid"]
+    assert memory.last_status["degraded"] is True
+    assert memory.last_status["reason"] == "PermissionError"
+
+
+def test_unavailable_current_vectors_skip_query_inference(memory, monkeypatch):
+    write(memory, "item", "emerald")
+    defer_index(memory, monkeypatch)
+    monkeypatch.setattr(memory, "_embed", lambda _: pytest.fail("no usable vectors"))
+    assert memory.search("emerald")[0]["semantic_score"] == 0.0
+    assert memory.last_status["query_inference_attempted"] is False
