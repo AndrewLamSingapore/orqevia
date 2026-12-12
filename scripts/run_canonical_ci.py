@@ -130,6 +130,7 @@ def main():
     names.append('agent_cert_hf_case_provider')
     names.append('backend_fault_diagnostics')
     names.append('mlp_fabric')
+    names.append('mlp_evaluation_partitions')
     names.append('hf_admission')
     names.append('hf_prompt_scope')
     names.append('agent_cert_a19_cases')
