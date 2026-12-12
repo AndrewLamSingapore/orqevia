@@ -96,3 +96,34 @@ def select_capability_route(
         return CapabilityRoute("VERIFY_REQUIRED", wanted, "No model passed strict JSON; use deterministic schema enforcement and verify before acceptance")
     privacy = " for private data" if classification in PRIVATE_CLASSES else ""
     return CapabilityRoute("UNAVAILABLE", wanted, f"No available benchmark-verified backend satisfies this capability{privacy}")
+
+
+def select_runtime_capability_candidate(
+    backends: tuple[CapabilityBackend, ...],
+    *,
+    capability: str,
+    classification: str,
+    configured_models: tuple[str, ...],
+    observed_models: tuple[str, ...],
+    local_saturated: bool = False,
+) -> CapabilityRoute:
+    """Intersect historical benchmark evidence with runtime role and observed tag availability.
+
+    A READY candidate is not proof of current model digest, general competence,
+    or execution authority. The caller must preserve its existing release gates.
+    """
+    if (
+        type(local_saturated) is not bool
+        or type(configured_models) is not tuple
+        or type(observed_models) is not tuple
+        or any(type(model) is not str or not model.strip() for model in configured_models + observed_models)
+    ):
+        return CapabilityRoute("DENIED", capability, "Invalid runtime eligibility metadata")
+    eligible = tuple(
+        backend for backend in backends
+        if backend.model in configured_models and backend.model in observed_models
+        and backend.available is True
+    )
+    return select_capability_route(
+        eligible, capability=capability, classification=classification, local_saturated=local_saturated
+    )
