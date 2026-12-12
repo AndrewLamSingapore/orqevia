@@ -53,6 +53,12 @@ jobs:
           ref: bd7ad5d6797b483d29853591d5f3f0f1cfadbb0a
           path: mve_sources/authority
           persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/living-worlds
+          ref: 1f88ee0d69829c99c5fbcb72fb9a9f7f753eb3f2
+          path: mve_sources/living-worlds
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '22'
@@ -99,12 +105,29 @@ jobs:
             }
             console.log('SYNTHETIC scenario=' + scenario + ' state=' + expected + ' authority=quarantined');
           }
+          // The repository name is living-worlds; its existing event source remains game-platform.
+          const { simulateScenario, asPortfolioEvent } = await import(pathToFileURL(root + '/mve_sources/living-worlds/server/services/portfolioSimulation.js'));
+          const spec = { seed: 'MVE-001-synthetic-game', iterations: 100, baseline: 10, volatility: 2 };
+          const simulation = simulateScenario(spec);
+          assert.deepEqual(simulation, simulateScenario(spec));
+          const game = asPortfolioEvent(simulation, 'MVE-001-synthetic-game');
+          assert.equal(game.source, 'game-platform');
+          assert.equal(game.event_type, 'game.simulation.completed');
+          assert.equal(game.evidence_level, 'E1');
+          assert.equal(game.payload.authoritative, false);
+          assert.equal(game.payload.real_world_proof, false);
+          const gameAssessment = assessPortfolioEvent(game);
+          assert.equal(gameAssessment.accepted, true);
+          assert.equal(gameAssessment.status, 'quarantined');
+          assert.equal(gameAssessment.reviewable, false);
+          assert.throws(() => decideCandidate({_type:'portfolioEvidenceCandidate',reviewable:false}, 'approve'), /below E2/);
+          events.push(game);
           const unsafe = structuredClone(events[0]);
           unsafe.payload.api_key = 'synthetic-test-marker';
           assert.equal(assessPortfolioEvent(unsafe).accepted, false);
           assert.equal(assessPortfolioEvent({...events[0], source:'prime'}).accepted, false);
           writeFileSync(temp + '/events.json', JSON.stringify(events));
-          console.log('Decision states 5/5; Authority quarantine 10/10; unsafe and legacy cases rejected.');
+          console.log('Decision states 5/5; Authority quarantine 11/11; Living Worlds deterministic simulation passed; unsafe and legacy cases rejected.');
           JS
           python -B - <<'PY'
           import json
@@ -137,18 +160,23 @@ jobs:
               return Response({"ok": True, "acknowledged": len(body["event_ids"])})
 
           poller = PortfolioRelayPoller(fabric, url="https://portal.example.invalid/api/portfolio-relay", token="synthetic-test-only", opener=opener)
-          expected = {"claimed": 12, "ingested": 10, "acknowledged": 10}
+          expected = {"claimed": 13, "ingested": 11, "acknowledged": 11}
           assert poller.pull_once() == expected
           assert poller.pull_once() == expected
           assert acks == [[e["event_id"] for e in events]] * 2
-          assert len(fabric.recent()) == 10
-          assert all(e["payload"]["synthetic"] is True and e["evidence_level"] == "E1" for e in fabric.recent())
+          assert len(fabric.recent()) == 11
+          assert all(e["evidence_level"] == "E1" for e in fabric.recent())
+          games = [e for e in fabric.recent() if e["source"] == "game-platform"]
+          assert len(games) == 1
+          assert games[0]["payload"]["real_world_proof"] is False
+          assert games[0]["payload"]["authoritative"] is False
+          assert all(e["payload"]["synthetic"] is True for e in fabric.recent() if e["source"] != "game-platform")
           with fabric.connect() as db:
-              assert db.execute("SELECT count(*) FROM event_projections WHERE status='projected'").fetchone()[0] == 40
+              assert db.execute("SELECT count(*) FROM event_projections WHERE status='projected'").fetchone()[0] == 44
               assert db.execute("SELECT count(*) FROM cognitive_review_queue WHERE status='pending'").fetchone()[0] == 0
           with fabric.memory.connect() as db:
-              assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 10
-          print("SYNTHETIC qualification: 10 unique events, 40 projections, 2 replay cycles, 0 pending reviews, invalid and conflicting events rejected.")
+              assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 11
+          print("SYNTHETIC qualification: 11 unique events, 44 projections, 2 replay cycles, 0 pending reviews, invalid and conflicting events rejected.")
           print("BOUNDARY: local simulated transport, no authenticated live services, no physical observations, no publication.")
           PY
 
