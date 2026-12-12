@@ -1,0 +1,35 @@
+name: Micro contextual selector qualification
+on:
+  pull_request:
+    paths:
+      - 'research/micro_contextual_selector.py'
+      - '.github/workflows/micro-contextual-selector.yml'
+permissions:
+  contents: read
+jobs:
+  cpu-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install pinned CPU research dependency
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip freeze
+      - name: Evaluate three model sizes across three prespecified seeds
+        run: |
+          set -euo pipefail
+          python -I -B research/micro_contextual_selector.py | tee "$RUNNER_TEMP/micro-contextual-selector.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: micro-contextual-selector
+          path: ${{ runner.temp }}/micro-contextual-selector.json
+          retention-days: 14
