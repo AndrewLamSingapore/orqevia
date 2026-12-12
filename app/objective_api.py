@@ -393,8 +393,37 @@ def connect(*, read_only=False):
     db.execute('CREATE TABLE IF NOT EXISTS objective_turns (task TEXT NOT NULL, revision INTEGER NOT NULL, idempotency_key TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL, steps_json TEXT NOT NULL, PRIMARY KEY(task,revision), UNIQUE(task,idempotency_key))')
     db.execute('CREATE TABLE IF NOT EXISTS objective_metadata (task TEXT NOT NULL, revision INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(task,revision))')
     db.execute('CREATE TABLE IF NOT EXISTS objective_runtime (task TEXT NOT NULL, revision INTEGER NOT NULL, host_id TEXT NOT NULL, source_revision TEXT NOT NULL, version TEXT NOT NULL, image_digest TEXT, PRIMARY KEY(task,revision))')
+    db.execute('CREATE TABLE IF NOT EXISTS objective_inference_intents (task TEXT NOT NULL, revision INTEGER NOT NULL, capability TEXT NOT NULL, agent TEXT NOT NULL, submission_key TEXT NOT NULL, request_sha256 TEXT NOT NULL, PRIMARY KEY(task,revision,capability))')
     db.commit()
     return db
+
+
+def record_inference_intent(task, revision, capability, agent, submission_key, request_sha256):
+    """Commit immutable intent before queue admission; never persist prompt bytes."""
+    from .agent_dispatch_api import objective_inference_identity
+    key, _ = objective_inference_identity(task, revision, capability)
+    if (submission_key != key or agent != responsibility_owner(capability)
+            or not re.fullmatch(r'[0-9a-f]{64}', request_sha256)):
+        raise ValueError('Invalid objective inference intent')
+    db = connect()
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        parent = (db.execute('SELECT state FROM objectives WHERE id=?', (task,)).fetchone()
+                  if revision == 0 else db.execute(
+                      'SELECT state FROM objective_turns WHERE task=? AND revision=?', (task, revision)).fetchone())
+        if not parent or parent[0] != 'dispatching':
+            raise ValueError('Objective revision is not dispatching')
+        prior = db.execute('SELECT agent,submission_key,request_sha256 FROM objective_inference_intents '
+                           'WHERE task=? AND revision=? AND capability=?', (task, revision, capability)).fetchone()
+        binding = (agent, submission_key, request_sha256)
+        if prior is not None and prior != binding:
+            raise ValueError('Objective inference intent conflict')
+        if prior is None:
+            db.execute('INSERT INTO objective_inference_intents VALUES(?,?,?,?,?,?)',
+                       (task, revision, capability, *binding))
+        db.commit()
+    finally:
+        db.close()
 
 
 def runtime_snapshot():
@@ -470,7 +499,8 @@ def submit(body: ObjectiveRequest,authorization: str | None=Header(default=None)
         def run(capability):
             try:
                 request=AgentRequest(**{**body.transport_dump(exclude={'capabilities'}),'capability':capability})
-                return {'capability':capability,'dispatch':dispatch_request(request,authorization,parent_task_id=task_id,parent_revision=0)}
+                return {'capability':capability,'dispatch':dispatch_request(request,authorization,parent_task_id=task_id,parent_revision=0,
+                    before_admission=lambda agent,key,digest: record_inference_intent(task_id,0,capability,agent,key,digest))}
             except HTTPException as exc:
                 return {'capability':capability,'state':'blocked','reason':exc.detail}
             except Exception as exc:
@@ -656,7 +686,8 @@ def continue_objective(task_id, body, expected_revision, idempotency_key, author
             def run(capability):
                 try:
                     request=AgentRequest(**{**body.transport_dump(exclude={'capabilities'}),'context':context,'capability':capability})
-                    return {'capability':capability,'dispatch':dispatch_request(request,authorization,parent_task_id=task_id,parent_revision=revision)}
+                    return {'capability':capability,'dispatch':dispatch_request(request,authorization,parent_task_id=task_id,parent_revision=revision,
+                        before_admission=lambda agent,key,digest: record_inference_intent(task_id,revision,capability,agent,key,digest))}
                 except HTTPException:return {'capability':capability,'state':'blocked','reason':'STEP_DISPATCH_FAILED'}
                 except Exception:return {'capability':capability,'state':'indeterminate','reason':'STEP_DISPATCH_FAILED'}
             capabilities=weighted_capabilities(body) if weighted else select_capabilities(body.objective)
