@@ -628,14 +628,14 @@ class ProjectWorkflowService:
             ids = [
                 row["run_id"]
                 for row in db.execute(
-                    "SELECT run_id FROM project_runs WHERE state IN ('QUEUED','RUNNING','RETRYING','CANCELLING') ORDER BY created_at"
+                    "SELECT run_id FROM project_runs WHERE state IN ('QUEUED','RUNNING','RETRYING','CANCELLING','FINALIZING') ORDER BY created_at"
                 ).fetchall()
             ]
             job_ids = [
                 row["queue_job_id"]
                 for run_id in ids
                 for row in db.execute(
-                    "SELECT queue_job_id FROM project_tasks WHERE run_id=? AND status IN ('submitted','running') AND queue_job_id IS NOT NULL AND EXISTS (SELECT 1 FROM project_runs WHERE project_runs.run_id=project_tasks.run_id AND cancel_requested=0 AND state!='CANCELLING')",
+                    "SELECT queue_job_id FROM project_tasks WHERE run_id=? AND status IN ('submitted','running') AND queue_job_id IS NOT NULL AND EXISTS (SELECT 1 FROM project_runs WHERE project_runs.run_id=project_tasks.run_id AND cancel_requested=0 AND state IN ('QUEUED','RUNNING','RETRYING'))",
                     (run_id,),
                 ).fetchall()
             ]
@@ -957,6 +957,9 @@ class ProjectWorkflowService:
         if run["cancel_requested"] or run["state"] == "CANCELLING":
             self._finish_cancelled(run_id)
             return
+        if run["state"] == "FINALIZING":
+            self._finalize(run_id)
+            return
         self._create_handoffs(run_id)
         with self.store.transaction() as db:
             db.execute(
@@ -1001,15 +1004,6 @@ class ProjectWorkflowService:
             tasks = self.store.tasks(run_id)
             active = [item for item in tasks if item["status"] in {"pending", "submitted", "running", "retry_wait"}]
             if not active:
-                if self.store.run(run_id)["cancel_requested"]:
-                    self._finish_cancelled(run_id)
-                    return
-                current_phase = max((int(item["phase"]) for item in tasks if item["status"] == "completed"), default=0)
-                with self.store.transaction() as db:
-                    db.execute(
-                        "UPDATE project_runs SET current_phase=?,updated_at=? WHERE run_id=?",
-                        (current_phase, utcnow(), run_id),
-                    )
                 self._finalize(run_id)
                 return
             time.sleep(1)
@@ -1017,6 +1011,11 @@ class ProjectWorkflowService:
     def _finish_cancelled(self, run_id: str) -> None:
         queue = _live_queue()
         with self.store.transaction() as db:
+            run = db.execute("SELECT state,cancel_requested FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+            if run is None or run["state"] not in {"QUEUED", "RUNNING", "RETRYING", "CANCELLING"}:
+                return
+            if not run["cancel_requested"] and run["state"] != "CANCELLING":
+                return
             for task in self.store.tasks(run_id):
                 if task["status"] in {"pending", "submitted", "running", "retry_wait"}:
                     if task["queue_job_id"]:
@@ -1035,6 +1034,32 @@ class ProjectWorkflowService:
             self.store.event(db, run_id, "workflow_cancelled")
 
     def _finalize(self, run_id: str) -> None:
+        # Serialize the decision to cancel or finalize in the workflow database.
+        # FINALIZING is a durable boundary: later cancellation is a no-op,
+        # and recovery resumes finalization without dispatching more tasks.
+        with self.store.transaction() as db:
+            run = db.execute("SELECT state,cancel_requested FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+            if run is None:
+                raise KeyError(run_id)
+            cancelling = run["state"] == "CANCELLING" or bool(run["cancel_requested"])
+            if run["state"] not in {"QUEUED", "RUNNING", "RETRYING", "CANCELLING", "FINALIZING"}:
+                return
+            if not cancelling:
+                unfinished = db.execute(
+                    "SELECT 1 FROM project_tasks WHERE run_id=? AND status NOT IN ('completed','failed','cancelled','blocked') LIMIT 1",
+                    (run_id,),
+                ).fetchone()
+                if unfinished:
+                    return
+                if run["state"] != "FINALIZING":
+                    db.execute(
+                        "UPDATE project_runs SET state='FINALIZING',current_phase=COALESCE((SELECT MAX(phase) FROM project_tasks WHERE run_id=? AND status='completed'),0),updated_at=? WHERE run_id=?",
+                        (run_id, utcnow(), run_id),
+                    )
+                    self.store.event(db, run_id, "workflow_finalizing")
+        if cancelling:
+            self._finish_cancelled(run_id)
+            return
         run = self.store.run(run_id)
         tasks = self.store.tasks(run_id)
         handoffs = self.store.handoffs(run_id)
@@ -1183,6 +1208,9 @@ The final verdict remains pending until the backend restarts and the durable pro
             verification_path.name,
         )
         with self.store.transaction() as db:
+            current = db.execute("SELECT state,cancel_requested FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+            if current["state"] != "FINALIZING" or current["cancel_requested"]:
+                raise ValueError("workflow finalization boundary changed")
             for path in (report_path, results_path, matrix_path, execution_path, memory_path, verification_path):
                 db.execute(
                     """INSERT INTO project_artifacts(run_id,name,media_type,sha256,bytes,created_at)
