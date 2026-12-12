@@ -116,3 +116,26 @@ The archived reports from #715, #717, #718 and #721 preserve the original execut
 ## Unseen vocabulary and explicit capability boundary
 
 [PR #734](https://github.com/AndrewLamSingapore/orqevia/pull/734) ([corrected execution](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48952418528)) passed the strict grammar guard across three seeds. Unguarded neural classifiers answered 143/192 malformed cases incorrectly (29, 60 and 54 of 64); the guard reduced this to zero, preserving 120/120 known controls and rejecting 672/672 unsupported inputs. The deterministic rule alone answered 8/64 malformed clauses incorrectly; its guarded version rejected all 64 and retained all 40 known controls. All models abstained on all unseen synonyms; neutral and abstention share a label, so the result does not establish comprehension. Synthetic repeated fixtures, original PyTorch classifier rather than portable INT8 OOD inference, no independent blind evaluation and no production activation. Exact report retained.
+
+
+## Combined portable package integrity and abstention qualification
+
+[PR #756](https://github.com/AndrewLamSingapore/orqevia/pull/756) at head
+`b87300998c4f6ceaa2c1babe1a3265c14b3d56e5` produced the
+[complete hosted log report](atomic_portable_guard_20261212.json)
+([run 48974640786](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48974640786)).
+Across three seeds and two codecs, 3,072/3,072 scene decisions matched the
+reference, 240/240 known controls were correct, 1,344/1,344 unsupported inputs
+were rejected by the guard, and 48/48 malformed or modified package tests
+were rejected. Unguarded classifiers answered 286/384 malformed fixtures
+incorrectly. These counts repeat authored cases across seeds and codecs.
+
+Guarded deterministic median scene latency was 32.064 microseconds; the six
+portable neural warm medians ranged from 39.482 to 40.710 microseconds.
+None was faster. Serialized FP32 packages were 1,589 bytes; INT8 packages
+were 903–904 bytes, inclusive of the new metadata digest. Raw weights
+remained 476 and 119 bytes, respectively. No measured peak RSS, cold-start
+cost, external blind generalization, or practical performance advantage was
+established. Keep the deterministic route preferred. The digest is integrity
+evidence, not an authenticated signature. This is a dated execution receipt
+for the specified head, not a claim that #756 or a later head is merged.
