@@ -443,6 +443,17 @@ class JobQueue:
             else: rows=c.execute("SELECT * FROM compute_jobs ORDER BY created_at DESC LIMIT ?",(min(limit,500),)).fetchall()
         return [dict(r) for r in rows]
 
+    def dispatchable_ids(self, limit: int = 500) -> list[str]:
+        """Read only eligible identities; never spend scan budget on occupied jobs."""
+        with self.connect(read_only=True) as c:
+            rows = c.execute(
+                """SELECT id FROM compute_jobs
+                WHERE status='queued' AND local_inflight=0 AND cloud_inflight=0
+                ORDER BY priority DESC,created_at,rowid LIMIT ?""",
+                (max(0, min(limit, 500)),),
+            ).fetchall()
+        return [row["id"] for row in rows]
+
     def record_worker_heartbeat(self, source_revision: str, state: str) -> None:
         """Monotonic native worker tick with fixed vocabulary; no free text."""
         if not isinstance(source_revision, str) or not source_revision.strip():
