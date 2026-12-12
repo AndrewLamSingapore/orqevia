@@ -359,3 +359,26 @@ def test_equal_timestamps_tiebreak_keeps_submission_order(tmp_path, monkeypatch)
                  for agent in agents]
     claimed = [q.claim(f"worker-{index}", [backend]) for index in range(len(agents))]
     assert [job["id"] for job in claimed] == [job["id"] for job in submitted]
+
+
+def test_submission_receipt_exact_readback_survives_restart_without_replay(tmp_path):
+    import hashlib
+    q = queue(tmp_path)
+    key = 'objective-inference:v1:fixture'
+    job = q.submit(agent='a02', prompt='fixture', idempotency_key=key)
+    with q.connect(read_only=True) as db:
+        digest = db.execute('SELECT request_sha256 FROM compute_submission_keys WHERE agent=? AND key_sha256=?',
+                            ('a02', hashlib.sha256(key.encode()).hexdigest())).fetchone()[0]
+    restarted = JobQueue(q.db_path, q.policy)
+    expected = {'job_id': job['id'], 'agent': 'a02', 'request_sha256': digest, 'status': 'queued'}
+    assert restarted.submission_receipt(agent='a02', idempotency_key=key, request_sha256=digest) == expected
+    assert restarted.submission_receipt(agent='a04', idempotency_key=key, request_sha256=digest) is None
+    assert restarted.submission_receipt(agent='a02', idempotency_key='missing', request_sha256=digest) is None
+    with pytest.raises(ValueError, match='binding conflict'):
+        restarted.submission_receipt(agent='a02', idempotency_key=key, request_sha256='0' * 64)
+    assert len(restarted.list()) == 1
+    # A dangling binding must not become a successful receipt.
+    with restarted.connect() as db:
+        db.execute('DELETE FROM compute_jobs WHERE id=?', (job['id'],))
+    with pytest.raises(ValueError, match='binding conflict'):
+        restarted.submission_receipt(agent='a02', idempotency_key=key, request_sha256=digest)
