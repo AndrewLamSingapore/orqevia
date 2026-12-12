@@ -301,6 +301,30 @@ jobs:
           with sqlite3.connect("/tmp/qualification.db") as db:
               assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
               assert db.execute("SELECT value FROM fixture").fetchone()[0] == "qualification"
+          # These four manually retained libraries have no direct installed
+          # Debian Depends/Pre-Depends reverse edge. CPython extensions can
+          # still load them outside the Debian package dependency graph.
+          import ctypes
+          import dbm.gnu
+          import curses
+          import readline
+          assert ctypes.sizeof(ctypes.c_int) > 0
+          with dbm.gnu.open("/tmp/native-qualification.gdbm", "c") as db:
+              db[b"fixture"] = b"qualified"
+              assert db[b"fixture"] == b"qualified"
+          assert curses.version
+          readline.parse_and_bind("set editing-mode emacs")
+          native_paths = set()
+          for line in Path("/proc/self/maps").read_text().splitlines():
+              fields = line.split(maxsplit=5)
+              if len(fields) == 6 and fields[5].startswith("/"):
+                  native_paths.add(fields[5])
+          native_library_prefixes = ("libffi.so.", "libgdbm.so.", "libncursesw.so.", "libreadline.so.")
+          native_library_evidence = {
+              prefix: sorted(path for path in native_paths if Path(path).name.startswith(prefix))
+              for prefix in native_library_prefixes
+          }
+          assert all(native_library_evidence.values()), "expected CPython native dependency not observed"
           certs = ssl.create_default_context().cert_store_stats()
           assert certs["x509_ca"] > 0
           assert hashlib.sha256(b"abc").hexdigest() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -309,6 +333,7 @@ jobs:
                             "openssl": ssl.OPENSSL_VERSION, "trusted_ca_count": certs["x509_ca"],
                             "nonroot": True, "network": "loopback_only", "read_only_root": True,
                             "zero_budget": True, "sqlite_integrity": True, "pip_check_exit": result.returncode,
+                            "native_library_evidence": native_library_evidence,
                             "pip_check_output": result.stdout.strip(), "scope": "offline restricted runtime smoke"}))
           assert result.returncode == 0, "installed Python dependency check failed"
           PY
