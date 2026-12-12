@@ -117,3 +117,24 @@ def test_exact_data_is_not_an_action_instruction(engine):
     result = engine.execute(intent="sha256", context=data, deterministic_operation="sha256")
     assert json.loads(result["result"]["text"]) == hashlib.sha256(data.encode()).hexdigest()
     assert result["executed_external_action"] is False
+
+
+def test_authenticated_cognitive_api_dispatches_exact_operation(engine, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app import cognitive_api
+
+    monkeypatch.setenv("ORQEVIA_SPINE_TOKEN", "fixture-owner-token")
+    monkeypatch.setattr(cognitive_api, "orchestrator", engine)
+    app = FastAPI()
+    app.include_router(cognitive_api.router)
+    client = TestClient(app)
+    payload = {"intent": "sha256", "context": "abc", "deterministic_operation": "sha256"}
+    assert client.post("/api/cognitive/reason", json=payload).status_code == 401
+    response = client.post(
+        "/api/cognitive/reason", json=payload, headers={"Authorization": "Bearer fixture-owner-token"}
+    )
+    assert response.status_code == 200
+    assert response.json()["result"]["data"] == hashlib.sha256(b"abc").hexdigest()
+    assert len(engine.receipts) == 1
