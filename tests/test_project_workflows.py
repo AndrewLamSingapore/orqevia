@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from app import project_workflows
 from app.project_workflows import (
     FinancialInputs,
@@ -117,6 +119,22 @@ def test_workflow_store_is_idempotent(tmp_path):
     second = store.create(request, actor="owner", template=template, financials=financials)
     assert first["run_id"] == second["run_id"]
     assert len(store.tasks(first["run_id"])) == 21
+    for changed in (
+        request.model_copy(update={"title": "Changed business analysis"}),
+        request.model_copy(update={"project_key": "ORQ-T2"}),
+        request.model_copy(update={"inputs": INPUTS.model_copy(update={"revenue": 51000})}),
+        request.model_copy(update={"currency": "USD"}),
+        request.model_copy(update={"scenarios": ScenarioParameters(revenue_lift_percent=9)}),
+    ):
+        with pytest.raises(ValueError, match="idempotency key already bound"):
+            store.create(changed, actor="owner", template=template, financials=financials)
+    unchanged = store.create(request, actor="owner", template=template, financials=financials)
+    assert unchanged["run_id"] == first["run_id"]
+    assert unchanged["inputs_json"] == first["inputs_json"]
+    assert len(store.tasks(first["run_id"])) == 21
+
+    other_actor = store.create(request, actor="other-owner", template=template, financials=financials)
+    assert other_actor["run_id"] != first["run_id"]
 
 
 def test_direct_task_assignments_preserve_partial_history_without_reporting_parents(tmp_path, monkeypatch):
@@ -173,18 +191,84 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
         template=service.template,
         financials=calculate_financials(INPUTS, ScenarioParameters()),
     )
+    # Recompute at a deliberately different time from the recorded calculation.
+    # Provenance timestamps must not affect the financial decision gate.
+    with store.transaction() as db:
+        import json
+        financials = json.loads(store.run(run["run_id"])["financials_json"])
+        financials["generated_at"] = "2000-01-01T00:00:00+00:00"
+        db.execute("UPDATE project_runs SET financials_json=? WHERE run_id=?",
+                   (json.dumps(financials), run["run_id"]))
+    original_report = service._report
+
+    def report_during_finalization(*args):
+        assert service.cancel(run["run_id"])["state"] == "FINALIZING"
+        assert not store.run(run["run_id"])["cancel_requested"]
+        return original_report(*args)
+
+    monkeypatch.setattr(service, "_report", report_during_finalization)
     service._advance(run["run_id"])
     status = service.status(run["run_id"])
     assert status["state"] == "AWAITING_RESTART_VERIFICATION"
+    assert sum(event["event"] == "workflow_finalizing" for event in store.events(run["run_id"])) == 1
     assert status["summary"]["completed"] == 21
     assert status["summary"]["handoffs"] == 21
     assert len(status["artifacts"]) == 6
+    memory = project_workflows.MemoryStore(str(tmp_path / "agent-memory.db"))
+    run_key = f"project.ORQ-T2.run.{run['run_id']}.decision"
+    assert memory.get("semantic", run_key) is None
+    assert memory.get("semantic", "project.ORQ-T2.decision") is None
+    staged = memory.get_staged_project_decision(run["run_id"])
+    assert staged["record"]["run_id"] == run["run_id"]
+    assert not memory.search(run["run_id"])
+    with pytest.raises(ValueError, match="different backend process instance"):
+        service.verify_restart(
+            run["run_id"],
+            before="2026-10-20T00:00:00+00:00",
+            after="2026-10-20T00:01:00+00:00",
+        )
+    assert service.status(run["run_id"]) == status
+    # Deterministic simulated process change, not an actual host restart.
+    monkeypatch.setattr(project_workflows, "_process_instance", lambda: "fixture-second-process")
+    artifact = service.artifact_path(run["run_id"], "ORQ-T2-results.json")
+    original = artifact.read_bytes()
+    artifact.write_bytes(original + b" ")
+    with pytest.raises(ValueError, match="artifact integrity"):
+        service.verify_restart(run["run_id"])
+    artifact.write_bytes(original)
+    # A failure during the registration transaction must leave the original
+    # evidence readable, even if promotion and new artifact staging succeeded.
+    originals = {item["name"]: service.artifact_path(run["run_id"], item["name"]).read_bytes()
+                 for item in status["artifacts"]}
+    real_event = store.event
+
+    def interrupt_publication(db, run_id, event, *args, **kwargs):
+        if event == "restart_verification":
+            raise RuntimeError("fixture registration interruption")
+        return real_event(db, run_id, event, *args, **kwargs)
+
+    monkeypatch.setattr(store, "event", interrupt_publication)
+    with pytest.raises(RuntimeError, match="fixture registration interruption"):
+        service.verify_restart(run["run_id"])
+    assert service.status(run["run_id"]) == status
+    assert all(service.artifact_path(run["run_id"], name).read_bytes() == data
+               for name, data in originals.items())
+    first_promotion = memory.get("semantic", run_key)
+    assert first_promotion is not None
+    monkeypatch.setattr(store, "event", real_event)
     verified = service.verify_restart(
         run["run_id"],
         before="2026-10-20T00:00:00+00:00",
         after="2026-10-20T00:01:00+00:00",
     )
+    assert service.verify_restart(run["run_id"]) == verified
     assert verified["state"] == "COMPLETED"
+    qualified = memory.get("semantic", run_key)
+    assert qualified["value"]["record"] == staged["record"]
+    assert qualified == first_promotion
+    assert sum(event["event"] == "restart_verification" for event in store.events(run["run_id"])) == 1
+    assert qualified["value"]["governance"]["qualification"] == "different_backend_process_readback"
+    assert memory.get("semantic", "project.ORQ-T2.decision") is None
     verification = next(item for item in verified["artifacts"] if item["name"].endswith("verification.md"))
     path = service.artifact_path(run["run_id"], verification["name"])
     assert "**Verdict:** **PASS**" in path.read_text(encoding="utf-8")
@@ -202,3 +286,282 @@ def test_workflow_rejects_unknown_template():
     except ValueError:
         return
     raise AssertionError("unknown workflow template must be rejected")
+
+
+def test_settled_workflow_cancellation_preserves_state_and_evidence(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-CANCEL",
+        title="Cancellation integrity test",
+        idempotency_key="test-cancel-settled-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+
+    def unexpected_queue():
+        raise AssertionError("settled cancellation must not touch the queue")
+
+    monkeypatch.setattr(project_workflows, "_live_queue", unexpected_queue)
+    for state in ("COMPLETED", "FAILED", "CANCELLED", "PARTIAL", "AWAITING_RESTART_VERIFICATION"):
+        with store.transaction() as db:
+            db.execute("UPDATE project_runs SET state=? WHERE run_id=?", (state, run_id))
+        before = store.run(run_id)
+        events = store.events(run_id)
+        assert service.cancel(run_id)["state"] == state
+        service._advance(run_id)
+        assert store.run(run_id) == before
+        assert store.events(run_id) == events
+
+
+def test_restart_recovers_cancellation_without_requeueing_jobs(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-RECOVER",
+        title="Interrupted cancellation test",
+        idempotency_key="test-cancel-recovery-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+    fake = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: fake)
+    task_ids = [task["task_id"] for task in store.tasks(run_id)]
+    fake.jobs["fixture-active"] = {"status": "running"}
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE project_tasks SET status='running',queue_job_id=? WHERE run_id=? AND task_id=?",
+            ("fixture-active", run_id, task_ids[0]),
+        )
+        db.execute(
+            "UPDATE project_tasks SET status='retry_wait' WHERE run_id=? AND task_id=?",
+            (run_id, task_ids[1]),
+        )
+    assert service.cancel(run_id)["state"] == "CANCELLING"
+    events = store.events(run_id)
+    assert service.cancel(run_id)["state"] == "CANCELLING"
+    assert store.events(run_id) == events
+    # Simulate restart without launching a real worker or requeueing cancelled jobs.
+    monkeypatch.setattr(service, "start", service._advance)
+    assert service.recover_pending() == [run_id]
+    assert service.status(run_id)["state"] == "CANCELLED"
+    assert all(task["status"] == "cancelled" for task in store.tasks(run_id))
+    assert fake.jobs["fixture-active"]["status"] == "cancelled"
+    assert not store.handoffs(run_id)
+    assert service.recover_pending() == []
+
+
+def test_cancellation_during_queue_acceptance_preserves_job_for_recovery(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-DISPATCH",
+        title="Cancellation during dispatch",
+        idempotency_key="test-cancel-dispatch-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+
+    class CancellingQueue(CompletedQueue):
+        def submit(self, **kwargs):
+            job = super().submit(**kwargs)
+            job["status"] = "running"
+            assert service.cancel(run_id)["state"] == "CANCELLING"
+            return job
+
+    fake = CancellingQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: fake)
+    monkeypatch.setattr(service, "_prompt_for_task", lambda *_: "fixture")
+    tasks = store.tasks(run_id)
+    service._submit(run_id, tasks[0], 1)
+    persisted = next(task for task in store.tasks(run_id) if task["task_id"] == tasks[0]["task_id"])
+    assert persisted["queue_job_id"] in fake.jobs
+    assert fake.jobs[persisted["queue_job_id"]]["status"] == "cancelled"
+    service._submit(run_id, tasks[1], 1)
+    assert len(fake.jobs) == 1
+    service._advance(run_id)
+    assert service.status(run_id)["state"] == "CANCELLED"
+    assert all(task["status"] == "cancelled" for task in store.tasks(run_id))
+
+
+def test_finalization_boundary_recovery_and_cancellation_precedence(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-FINAL",
+        title="Finalization recovery boundary",
+        idempotency_key="test-final-boundary-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+    service._finalize(run_id)
+    assert store.run(run_id)["state"] == "QUEUED"
+    fake = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: fake)
+    assert service.cancel(run_id)["state"] == "CANCELLING"
+    service._finalize(run_id)
+    assert store.run(run_id)["state"] == "CANCELLED"
+    assert not store.artifacts(run_id)
+
+    second = store.create(
+        request.model_copy(update={"idempotency_key": "test-final-boundary-02"}),
+        actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+    with store.transaction() as db:
+        db.execute("UPDATE project_runs SET state='FINALIZING' WHERE run_id=?", (second,))
+        db.execute("UPDATE project_tasks SET status='completed' WHERE run_id=?", (second,))
+    resumed = []
+    monkeypatch.setattr(service, "_finalize", resumed.append)
+    monkeypatch.setattr(service, "start", service._advance)
+    assert service.recover_pending() == [second]
+    assert resumed == [second]
+    assert not fake.jobs
+    assert not store.handoffs(second)
+
+
+def test_permanent_upstream_failure_blocks_dependents_and_finishes(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-BLOCK",
+        title="Failed upstream dependency recovery",
+        idempotency_key="test-upstream-block-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET max_attempts=1 WHERE run_id=?", (run_id,))
+
+    class OneFailureQueue(CompletedQueue):
+        def submit(self, **kwargs):
+            job = super().submit(**kwargs)
+            if kwargs["agent"] == "a01":
+                job["status"] = "failed"
+                job["error"] = "fixture permanent failure"
+            return job
+
+    memory = project_workflows.MemoryStore(str(tmp_path / "agent-memory.db"))
+    key = "project.ORQ-BLOCK.decision"
+    memory.put_governed(memory_class="semantic", key=key, value={"decision": "prior qualified result"}, authority="owner")
+    prior = memory.get("semantic", key)
+    fake = OneFailureQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: fake)
+    cycles = []
+
+    def bounded_sleep(_seconds):
+        cycles.append(1)
+        assert len(cycles) <= 5, "workflow failed to settle"
+
+    monkeypatch.setattr(project_workflows.time, "sleep", bounded_sleep)
+    service._advance(run_id)
+    result = service.status(run_id)
+    assert result["state"] == "FAILED"
+    tasks = {task["agent_id"]: task for task in result["tasks"]}
+    assert tasks["a01"]["status"] == "failed"
+    assert tasks["a26"]["status"] == tasks["a29"]["status"] == "blocked"
+    assert tasks["a26"]["error"] == tasks["a29"]["error"] == "UPSTREAM_TASK_FAILED"
+    assert all(task["status"] == "completed" for agent, task in tasks.items() if agent not in {"a01", "a26", "a29"})
+    assert len(fake.jobs) == 19
+    assert memory.get("semantic", key) == prior
+    import json
+    evidence = json.loads(service.artifact_path(run_id, "ORQ-BLOCK-memory-test.json").read_text(encoding="utf-8"))
+    assert evidence["status"] == "SKIPPED_UNQUALIFIED_WORKFLOW"
+    assert evidence["expected_record"] is None
+    assert not evidence["restart_test"]["required"]
+    assert evidence["withheld_reasons"] == ["WORKFLOW_INCOMPLETE"]
+    blocked = [event for event in store.events(run_id) if event["event"] == "task_blocked"]
+    assert len(blocked) == 2
+    assert all("agent.a01" in event["details"]["upstream_task_ids"] for event in blocked)
+    assert service.recover_pending() == []
+
+
+def test_inconsistent_financials_never_publish_decision_memory(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-MISMATCH",
+        title="Inconsistent financial decision",
+        idempotency_key="test-memory-gate-01",
+        inputs=INPUTS,
+    )
+    financials = calculate_financials(INPUTS, ScenarioParameters())
+    financials["recommendation"]["monthly_profit"] += 1
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=financials,
+    )["run_id"]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET status='completed',result='fixture' WHERE run_id=?", (run_id,))
+    service._create_handoffs(run_id)
+    service._finalize(run_id)
+    assert service.status(run_id)["state"] == "FAILED"
+    memory = project_workflows.MemoryStore(str(tmp_path / "agent-memory.db"))
+    assert memory.get("semantic", "project.ORQ-MISMATCH.decision") is None
+    import json
+    evidence = json.loads(service.artifact_path(run_id, "ORQ-MISMATCH-memory-test.json").read_text(encoding="utf-8"))
+    assert evidence["withheld_reasons"] == ["FINANCIAL_RECOMPUTATION_MISMATCH"]
+    assert not evidence["decision_memory_eligible"]
+
+
+def test_pending_project_runs_have_isolated_staging_and_qualified_records(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    memory = project_workflows.MemoryStore(str(tmp_path / "agent-memory.db"))
+    alias = "project.ORQ-ISOLATED.decision"
+    memory.put_governed(memory_class="semantic", key=alias, value={"decision": "historical"}, authority="owner")
+    prior = memory.get("semantic", alias)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-ISOLATED", title="Isolated provisional decisions",
+        idempotency_key="test-stage-isolation-01", inputs=INPUTS,
+    )
+    ids = []
+    for index in (1, 2):
+        req = request.model_copy(update={"idempotency_key": f"test-stage-isolation-0{index}"})
+        run_id = store.create(req, actor="owner", template=service.template,
+            financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+        ids.append(run_id)
+        with store.transaction() as db:
+            db.execute("UPDATE project_tasks SET status='completed',result='fixture' WHERE run_id=?", (run_id,))
+        service._create_handoffs(run_id)
+        service._finalize(run_id)
+        assert service.status(run_id)["state"] == "AWAITING_RESTART_VERIFICATION"
+    assert memory.get("semantic", alias) == prior
+    staged = [memory.get_staged_project_decision(run_id) for run_id in ids]
+    assert [row["record"]["run_id"] for row in staged] == ids
+    assert not memory.get("semantic", f"project.ORQ-ISOLATED.run.{ids[0]}.decision")
+    assert not memory.get("semantic", f"project.ORQ-ISOLATED.run.{ids[1]}.decision")
+    with pytest.raises(ValueError, match="staged decision differs"):
+        memory.stage_project_decision(ids[0], {**staged[0]["record"], "decision": "changed"})
+    monkeypatch.setattr(project_workflows, "_process_instance", lambda: "fixture-second-process")
+    for run_id in reversed(ids):
+        assert service.verify_restart(run_id)["state"] == "COMPLETED"
+        assert memory.get("semantic", f"project.ORQ-ISOLATED.run.{run_id}.decision")["value"]["record"]["run_id"] == run_id
+    assert memory.get("semantic", alias) == prior
+    assert memory.get("semantic", f"project.ORQ-ISOLATED.run.{ids[0]}.decision")["value"]["record"] == staged[0]["record"]
+    assert memory.get("semantic", f"project.ORQ-ISOLATED.run.{ids[1]}.decision")["value"]["record"] == staged[1]["record"]
