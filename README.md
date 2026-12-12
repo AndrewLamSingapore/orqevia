@@ -12,17 +12,16 @@
 
 ORQEVIA helps people coordinate AI-assisted work while keeping permissions, decisions and evidence separate. For example, a reviewer can inspect a bounded calculation and check whether its receipt has been altered.
 
-[See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
+[See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](ORQEVIA-CURRENT-STATE.md)
 
-**What is established:** The public walkthrough is illustrative; the local synthetic lab is independently runnable. Private execution requires authorization; independent cloud acceptance is not established.
+**Source and deployment boundary:** The public walkthrough is illustrative; the local synthetic lab is independently runnable. Private execution requires authorization; independent cloud acceptance is not established.
 
 [Browse the complete portfolio](https://github.com/AndrewLamSingapore#selected-projects).
 
 ### Local intelligence, useful tools and recoverable missions
 
 [Public walkthrough](https://authority-engine-app.vercel.app/orqevia) ·
-[Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md) ·
-[Current source state](ORQEVIA-CURRENT-STATE.md) ·
+[Current architecture and source state](ORQEVIA-CURRENT-STATE.md) ·
 [Issues](https://github.com/AndrewLamSingapore/orqevia/issues) ·
 [Discussions](https://github.com/AndrewLamSingapore/orqevia/discussions) ·
 [Wiki](https://github.com/AndrewLamSingapore/orqevia/wiki) ·
@@ -41,7 +40,11 @@ durable memory and operational evidence.
 The public walkthrough is open. The owner workspace is protected by Cloudflare
 Access, TLS and server-side session authorization.
 
-## Verifiable agentic intelligence — AI × Web3
+## Qualification and research — not production
+
+The following are optional source candidates, not active production dependencies. A merged implementation or a passing synthetic test is not deployment or independent acceptance. See the [lifecycle boundaries](ORQEVIA-CURRENT-STATE.md#source-lifecycle-boundaries).
+
+### Verifiable agentic intelligence — AI × Web3
 
 **AI that reasons. Agents that act. Evidence that can be independently verified.**
 
@@ -49,17 +52,17 @@ Access, TLS and server-side session authorization.
 
 Existing source components are inspectable; cross-repository interoperability, current runtime signing and blockchain anchoring remain unverified or proposed. No wallet authority is granted. JARVIS PRIME is retired.
 
-## China-native gateway direction · 中国自主智能网关
+### China-native gateway direction · 中国自主智能网关
 
 [Gateway charter and readiness register — 7 December 2026](docs/CHINA-GATEWAY-READINESS-20261207.md). Proposed evolution of the existing workspace into a separately isolated enterprise gateway for Chinese model integration, deterministic workflows and verifiable evidence. This is a qualification programme, not a public commercial API, mainland deployment or production-readiness claim. Existing owner access, offline precedence, domain ownership and release gates remain unchanged.
 
-## Independent AI candidate · 自主人工智能
+### Independent AI candidate · 自主人工智能
 
-The opt-in independent AI profile (`ORQEVIA_INDEPENDENT_AI=1`) forces the existing local-only policy even if a legacy configuration attempts to enable cloud inference. Configure every model role explicitly with reviewed local weights and an exact JSON allowlist. Cloud adapters reject requests before resolving credentials. No American or other hosted AI service is required for the scoped offline execution laboratory. Model name checks do not establish weight provenance; actual isolation, digest, license, quality and capacity qualification remain required. See [independent AI profile](docs/INDEPENDENT-AI-PROFILE.md). No live configuration is changed. An explicit China cloud candidate permits the existing qualified direct DeepSeek route with disclosure and cost authorization, while offline mode takes precedence. Other Chinese cloud adapters require separate qualification.
+Follow the [independent AI profile and China cloud candidate](docs/INDEPENDENT-AI-PROFILE.md) for the current source configuration, adapter inventory, offline precedence and qualification gates. No live configuration or production qualification is implied.
 
-## Local-only inference migration profile
+### Local-only inference migration profile
 
-Set `ORQEVIA_LOCAL_ONLY=1` in an isolated candidate installation to block cloud provider selection, cloud queue execution, direct external inference and HF QA. Existing local Ollama inference remains governed by capacity and authorization checks. Use only the loopback or Compose Ollama endpoint at port 11434 and reviewed locally installed model weights. This is a migration profile, not removal of legacy code from every installation. Configure Ollama cloud features off and enforce OS/container egress restrictions; a hostname check alone is not network isolation. Do not change live hardware settings or replace models before measuring memory, thermal and quality limits. Existing integrations outside inference require separate review. Test with `python -m unittest discover -s tests -p test_local_inference_policy.py -v`.
+The [same profile](docs/INDEPENDENT-AI-PROFILE.md) contains isolation, model review and verification instructions. This is an isolated migration candidate, not removal of legacy code from all installations.
 
 ## Independent local execution laboratory
 
@@ -85,7 +88,7 @@ Authority Engine's live browser evidence pipeline captures its public production
 
 **Decision/data flow:** Task envelope → authority and scope checks → capability selection → execution → verification and artifact receipt → durable decision history.
 
-**Inspect the implementation:** [System architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md), [current source state](ORQEVIA-CURRENT-STATE.md), [status pointer](STATUS.md), [PWA](clients/pwa/README.md).
+**Inspect the implementation:** [Current architecture and source state](ORQEVIA-CURRENT-STATE.md), [status pointer](STATUS.md), [PWA](clients/pwa/README.md).
 
 **Reproduce and understand the limits:** Public walkthrough is illustrative. Follow owning verification procedures; actual execution requires authorized host and runtime receipts. No private tasks, credentials, operational configuration or admission authority are exposed.
 
@@ -107,15 +110,14 @@ runtime authority or gate the current release.
 
 The live ABEX handoff is the workspace-root `ORQEVIA-CURRENT-STATE.md`.
 Deployment receipts, not source documentation, establish what is running.
-Older release/status material below remains dated evidence where its assumptions
-have been superseded by the Owner mission.
+Historical records and parked experiments are not active architecture; consult the lifecycle boundaries in the current source state.
 
 ## Start here
 
 | You want to… | Go to |
 | --- | --- |
 | Explore the product | [Public walkthrough](https://authority-engine-app.vercel.app/orqevia); the operational workspace requires authenticated access |
-| Understand the source | [System map](#system-map), [architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md) and [PWA guide](clients/pwa/README.md) |
+| Understand the source | [System map](#system-map), [architecture](ORQEVIA-CURRENT-STATE.md) and [PWA guide](clients/pwa/README.md) |
 | Inspect evidence | [Source state and status pointers](STATUS.md) and [local verification](#local-verification); source and CI do not establish current deployment |
 
 [Browse the project and source directory](https://github.com/AndrewLamSingapore/AndrewLamSingapore#selected-work) · [About Andrew](https://authority-engine-app.vercel.app/about)
