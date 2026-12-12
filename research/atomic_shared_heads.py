@@ -94,11 +94,11 @@ def timing(model, x):
         for _ in range(5):
             start = time.perf_counter_ns()
             for row in x:
-                model.one(row, 0)
+                model.one(row.unsqueeze(0), 0)
             single.append((time.perf_counter_ns() - start) / len(x))
             start = time.perf_counter_ns()
             for row in x:
-                model(row)
+                model(row.unsqueeze(0))
             all_tasks.append((time.perf_counter_ns() - start) / len(x))
     return {"single_task_median_ns": statistics.median(single), "all_tasks_median_ns": statistics.median(all_tasks)}
 
