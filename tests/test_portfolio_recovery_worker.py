@@ -339,3 +339,71 @@ def test_shutdown_timeout_retains_fence_until_worker_exits(tmp_path, caplog):
         assert owner.stop()
         if started:
             assert contender.stop()
+
+
+@pytest.mark.parametrize("projector", ["memory", "graph", "review", "evaluation"])
+def test_process_crash_after_projector_commit_before_receipt(tmp_path, projector):
+    import subprocess
+    import sys
+    from contextlib import closing
+    from pathlib import Path
+
+    from app.event_fabric import EventFabric
+
+    # Real SQLite side effect commits, then the separate interpreter dies
+    # before EventFabric can record the projection receipt.
+    child_code = """
+import os
+import sys
+from app.event_fabric import EventFabric
+
+fabric = EventFabric(sys.argv[1])
+name = "_" + sys.argv[2]
+original = getattr(fabric, name)
+
+def crash_after_effect(event):
+    original(event)
+    os._exit(73)
+
+setattr(fabric, name, crash_after_effect)
+fabric.ingest({
+    "schema_version": "1.0.0",
+    "event_id": "recovery-crash-fixture",
+    "event_type": "velyqua.observation.recorded",
+    "source": "velyqua",
+    "occurred_at": "2026-12-06T00:00:00Z",
+    "correlation_id": "recovery-crash-synthetic",
+    "subject_id": None,
+    "evidence_level": "E2",
+    "provenance": ["synthetic-fixture:no-physical-observation"],
+    "payload": {"synthetic": True, "observation_available": False},
+})
+"""
+    path = str(tmp_path / "events.db")
+    child = subprocess.run(
+        [sys.executable, "-B", "-c", child_code, path, projector],
+        cwd=Path(__file__).resolve().parents[1],
+        timeout=30,
+        check=False,
+    )
+    assert child.returncode == 73
+    fabric = EventFabric(path)
+    projectors = ("memory", "graph", "review", "evaluation")
+    receipt_count = projectors.index(projector)
+    with closing(fabric.connect()) as db:
+        assert db.execute("select count(*) from portfolio_events").fetchone()[0] == 1
+        assert db.execute("select count(*) from portfolio_recovery_v1").fetchone()[0] == 1
+        assert db.execute("select count(*) from event_projections").fetchone()[0] == receipt_count
+
+    # Capture the already committed memory identity and timestamp to ensure
+    # recovery does not overwrite or duplicate that effect.
+    episodes = fabric.memory.recent_episodes()
+    assert len(episodes) == 1
+    PortfolioRecoveryWorker(fabric, interval_seconds=5).run(StopAfter(2))
+    assert fabric.recover_pending()["attempted"] == 0
+    assert fabric.memory.recent_episodes() == episodes
+    with closing(fabric.connect()) as db:
+        assert db.execute("select count(*) from event_projections where status='projected'").fetchone()[0] == 4
+        assert db.execute("select count(*) from semantic_graph_nodes").fetchone()[0] == 1
+        assert db.execute("select count(*) from cognitive_review_queue").fetchone()[0] == 1
+        assert db.execute("select count(*) from event_evaluations").fetchone()[0] == 1
