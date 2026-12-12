@@ -20,9 +20,7 @@ def memory(tmp_path):
 
 
 def write(memory, key, text):
-    return memory.store.put_governed(
-        memory_class="semantic", key=key, value={"summary": text}, authority="owner"
-    )
+    return memory.store.put_governed(memory_class="semantic", key=key, value={"summary": text}, authority="owner")
 
 
 def defer_index(memory, monkeypatch):
