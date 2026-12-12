@@ -83,11 +83,6 @@ def compile_guard(base):
     return admitted
 
 
-def guarded(base, predict, text):
-    """Compatibility helper for a single clause; bulk callers reuse compile_guard."""
-    return predict(text) if compile_guard(base)(text) else 2
-
-
 def score(rows, predict):
     result = {}
     for family, text, gold, _, _ in rows:
