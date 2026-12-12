@@ -607,3 +607,59 @@ def test_failed_cancellation_retains_ownership_until_process_exit(tmp_path, monk
         psutil.Process(child_pid).wait(timeout=2)
     except psutil.NoSuchProcess:
         pass
+
+
+@pytest.mark.parametrize("change", ["unpinned", "missing_digest", "invalid_name", "invalid_expiry", "invalid_stat"])
+def test_resident_credit_requires_explicit_identity_and_valid_observation(change):
+    p, models, validate = resident_fixture()
+    data = copy.deepcopy(p.data)
+    stat = {"inactive_file": 0}
+    if change == "unpinned":
+        data["model_digests"] = {}
+        models[0].pop("digest")
+        p = Profile(data)
+    elif change == "missing_digest":
+        models[0].pop("digest")
+    elif change == "invalid_name":
+        models[0]["name"] = []
+    elif change == "invalid_expiry":
+        models[0]["expires_at"] = 123
+    elif change == "invalid_stat":
+        stat = None
+    assert validate(p, models, copy.deepcopy(models), 5 * GIB, stat) == (None, 0)
+
+
+@pytest.mark.parametrize("invalid", ["duplicate", "missing", "bad_digest", "not_list", "bad_name"])
+def test_runtime_identity_rejects_ambiguous_inventory(monkeypatch, invalid):
+    from contextlib import contextmanager
+    import io
+    from app.resource_guardian import capture_runtime_identity
+
+    data = copy.deepcopy(profile().data)
+    data.update(
+        require_runtime_identity=True,
+        qualified_runtime_version="measured",
+        qualified_context_tokens=131072,
+        qualified_output_tokens=32768,
+        model_digests={"gemma3:12b": "a" * 64},
+    )
+    policy = Profile(data)
+    models = [{"name": "gemma3:12b", "digest": "a" * 64}]
+    if invalid == "duplicate":
+        models.insert(0, {"name": "gemma3:12b", "digest": "b" * 64})
+    elif invalid == "missing":
+        models[0].pop("digest")
+    elif invalid == "bad_digest":
+        models[0]["digest"] = "not-a-digest"
+    elif invalid == "not_list":
+        models = {}
+    elif invalid == "bad_name":
+        models[0]["name"] = []
+    runtime = {"version": "measured", "models": models}
+
+    @contextmanager
+    def response(url, **kwargs):
+        yield io.BytesIO(json.dumps(runtime).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", response)
+    assert capture_runtime_identity(policy) is False
