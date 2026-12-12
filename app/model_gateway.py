@@ -84,6 +84,26 @@ class ModelGateway:
             "authority": "inference-only",
         }
 
+    def plan_local_capability(self, *, capability: str, classification: str, deep_required: bool = False) -> dict[str, Any]:
+        """Read-only candidate assessment; never changes model roles or calls inference."""
+        from .capability_router import load_capability_profiles, select_runtime_capability_candidate
+
+        if type(deep_required) is not bool:
+            raise ValueError("deep_required must be boolean")
+        readiness = self.settings.ollama_readiness()
+        observed = tuple(readiness["installed_models"]) if not readiness.get("error") else ()
+        configured = (self.local_deep,) if deep_required else tuple(dict.fromkeys((self.local_fast, self.local_deep)))
+        route = select_runtime_capability_candidate(
+            load_capability_profiles(), capability=capability, classification=classification,
+            configured_models=configured, observed_models=observed,
+        )
+        result = asdict(route)
+        if route.backend is not None:
+            result["backend"]["verified_capabilities"] = sorted(route.backend.verified_capabilities)
+        return {**result, "assessment_only": True, "evidence_scope": "historical_benchmark_and_observed_model_tag",
+                "current_model_digest_verified": False, "deep_required": deep_required,
+                "runtime_observation_error": readiness.get("error")}
+
     @staticmethod
     def _post(url: str, payload: dict[str, Any], headers: dict[str, str], timeout: float) -> dict[str, Any]:
         request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", **headers}, method="POST")
