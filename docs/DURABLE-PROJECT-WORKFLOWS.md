@@ -38,8 +38,10 @@ Callers cannot supply arbitrary prompts or select additional agents.
 - Handoffs: existing `/data/agent-authority.db`.
 - Queue submissions use deterministic idempotency keys.
 - Failed tasks use a bounded retry schedule with exponential backoff.
-- On backend startup, unfinished workflows are reloaded. Local queue jobs that
-  belonged to a dead worker process are requeued; cloud jobs are never replayed.
+- On backend startup, unfinished workflows are reloaded and exact committed
+  queue receipts reconciled. Workflow startup alone does not prove executor death.
+  The existing queue lease reaper recovers expired attempts within queue retry
+  limits; active leases are preserved and cloud jobs are never replayed.
 - Cancellation records the request, cancels queued/running jobs where present,
   and marks unfinished tasks rather than reporting completion.
 

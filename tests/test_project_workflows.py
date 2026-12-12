@@ -690,3 +690,63 @@ def test_cancellation_after_intent_before_queue_admission_prevents_late_job(tmp_
     assert len(queue.cancelled_bindings) == 1
     assert not queue.jobs
     assert not queue.payloads
+
+
+@pytest.mark.parametrize("lost_receipt", [False, True])
+def test_workflow_startup_preserves_live_execution_until_queue_lease_expires(tmp_path, monkeypatch, lost_receipt):
+    import time
+    from app.job_queue import JobQueue, QueuePolicy
+
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(project_key="ORQ-LEASE",
+        title="Lease-aware workflow recovery", idempotency_key="test-lease-recover-01", inputs=INPUTS)
+    run_id = store.create(request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+    queue = JobQueue(tmp_path / "queue.db", QueuePolicy(global_concurrency=2,
+        per_agent_concurrency=1, local_ram_mb=8192, local_vram_mb=4096))
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: queue)
+    monkeypatch.setattr(service, "_prompt_for_task", lambda *_: "fixture")
+    task = store.tasks(run_id)[0]
+    original_event = store.event
+
+    def interrupted(db, run_id, event, **kwargs):
+        if event == "task_submitted":
+            raise RuntimeError("fixture receipt write interruption")
+        return original_event(db, run_id, event, **kwargs)
+
+    if lost_receipt:
+        monkeypatch.setattr(store, "event", interrupted)
+        with pytest.raises(RuntimeError, match="receipt write interruption"):
+            service._submit(run_id, task, task["attempt"])
+        monkeypatch.setattr(store, "event", original_event)
+        assert not store.tasks(run_id)[0]["queue_job_id"]
+    else:
+        service._submit(run_id, task, task["attempt"])
+    jobs = queue.list()
+    assert len(jobs) == 1
+    job_id = jobs[0]["id"]
+    # Simulate another live worker with an unexpired execution lease.
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET status='running',attempts=1,lease_until=? WHERE id=?",
+                   (time.time() + 600, job_id))
+    recovered = ProjectWorkflowService(store=store)
+    started = []
+    monkeypatch.setattr(recovered, "start", started.append)
+    assert recovered.recover_pending() == [run_id]
+    assert recovered.recover_pending() == [run_id]
+    assert started == [run_id, run_id]
+    if lost_receipt:
+        recovered._submit(run_id, store.tasks(run_id)[0], task["attempt"])
+    assert store.tasks(run_id)[0]["queue_job_id"] == job_id
+    assert queue.recover_expired() == 0
+    assert queue.get(job_id)["status"] == "running"
+    assert queue.get(job_id)["attempts"] == 1
+    # The queue, not the workflow supervisor, owns expired execution recovery.
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time() - 1, job_id))
+    assert queue.recover_expired() == 1
+    assert queue.get(job_id)["status"] == "queued"
+    assert len(queue.list()) == 1
+    assert store.tasks(run_id)[0]["queue_job_id"] == job_id

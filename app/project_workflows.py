@@ -645,16 +645,10 @@ class ProjectWorkflowService:
                     "SELECT run_id FROM project_runs WHERE state IN ('QUEUED','RUNNING','RETRYING','CANCELLING','FINALIZING') ORDER BY created_at"
                 ).fetchall()
             ]
-            job_ids = [
-                row["queue_job_id"]
-                for run_id in ids
-                for row in db.execute(
-                    "SELECT queue_job_id FROM project_tasks WHERE run_id=? AND status IN ('submitted','running') AND queue_job_id IS NOT NULL AND EXISTS (SELECT 1 FROM project_runs WHERE project_runs.run_id=project_tasks.run_id AND cancel_requested=0 AND state IN ('QUEUED','RUNNING','RETRYING'))",
-                    (run_id,),
-                ).fetchall()
-            ]
-        if job_ids:
-            _live_queue().requeue_orphaned_local(job_ids, reason="project workflow backend restarted")
+        # A workflow/backend startup is not proof the queue executor died.
+        # Resume observation and receipt reconciliation; the existing queue
+        # lease reaper owns bounded recovery of expired execution attempts.
+        # This also covers admitted jobs whose workflow receipt was lost.
         for run_id in ids:
             self.start(run_id)
         return ids
