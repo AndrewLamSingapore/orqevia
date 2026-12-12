@@ -351,7 +351,7 @@ def test_notebook_embedding_uses_configured_retention_and_admission(tmp_path, mo
     monkeypatch.setenv("ORQEVIA_MODEL_KEEP_ALIVE", "0")
     monkeypatch.setenv("ORQEVIA_CONTEXT_TOKENS", "4096")
     calls = []
-    monkeypatch.setattr(compute_profile, "require_compute_capacity", lambda *args: calls.append(args))
+    monkeypatch.setattr(compute_profile, "require_compute_capacity", lambda *args, **kwargs: calls.append((args, kwargs)))
 
     def response(request, timeout):
         assert request.full_url == "http://ollama:11434/api/embed"
@@ -359,7 +359,7 @@ def test_notebook_embedding_uses_configured_retention_and_admission(tmp_path, mo
         assert payload["keep_alive"] == 0
         assert payload["options"] == {"num_ctx": 4096}
         assert payload["input"] == "fixture"
-        assert calls == [(payload["model"], "http://ollama:11434")]
+        assert calls == [((payload["model"], "http://ollama:11434"), {"context_tokens": 4096})]
         return io.BytesIO(b'{"embeddings":[[1,2,3]]}')
 
     monkeypatch.setattr(agent_notebooks, "urlopen", response)
@@ -370,7 +370,7 @@ def test_notebook_embedding_uses_configured_retention_and_admission(tmp_path, mo
 def test_notebook_admission_denial_preserves_committed_content(tmp_path, monkeypatch):
     from app import agent_notebooks, compute_profile
 
-    def held(*args):
+    def held(*args, **kwargs):
         raise PermissionError("fixture admission held")
 
     monkeypatch.setattr(compute_profile, "require_compute_capacity", held)
