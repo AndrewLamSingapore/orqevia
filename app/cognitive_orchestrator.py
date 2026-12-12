@@ -179,8 +179,13 @@ Rules:
             evaluation = evaluate_generated_answer(gateway=self.gateway, task_id=local.task_id, intent=intent,
                                                    answer=local.text, memory_context=plan.memory_context,
                                                    portal_context=plan.portal_context, consequential=plan.needs_approval)
+            local_confidence = "strong" if evaluation["released"] else "partial" if evaluation["score"] >= 0.55 else "limited"
+            escalation_route = self.routing.decide(
+                local_confidence=local_confidence, frontier_allowed=allow_frontier,
+                frontier_available=self.gateway.frontier_available, consequential=plan.needs_approval,
+            ).as_dict()
             escalated = False
-            if not evaluation["released"] and allow_frontier and self.gateway.frontier_available:
+            if escalation_route["selected_stage"] == "frontier_ai":
                 self.authority_runtime.stage(trace_id=trace_id, agent_id=agent_id, stage="frontier_escalation", status="started",
                                              consequential=plan.needs_approval)
                 frontier_started = time.perf_counter()
@@ -202,11 +207,17 @@ Rules:
             raise
 
         post_confidence = "strong" if evaluation["released"] else "partial" if evaluation["score"] >= 0.55 else "limited"
-        final_route = self.routing.decide(local_confidence=post_confidence, frontier_allowed=allow_frontier,
-                                          frontier_available=self.gateway.frontier_available,
-                                          consequential=plan.needs_approval).as_dict()
-        plan_dict = plan.as_dict(); plan_dict["pre_inference_confidence"] = plan.confidence
-        plan_dict["confidence"] = post_confidence; plan_dict["reasoning_route"] = final_route
+        # Retain the actual post-local decision, not a new route calculated
+        # from frontier confidence. Release is a separate terminal decision.
+        plan_dict = plan.as_dict()
+        plan_dict["pre_inference_confidence"] = plan.confidence
+        plan_dict["confidence"] = post_confidence
+        plan_dict["reasoning_route"] = escalation_route
+        plan_dict["result_stage"] = result.stage
+        hold_reason = (
+            "The frontier result did not pass the post-generation confidence gate; return evidence gaps."
+            if escalated else escalation_route["reason"]
+        )
         final_status = "completed" if evaluation["released"] else "withheld"
         self.authority_runtime.stage(
             trace_id=trace_id, agent_id=agent_id, stage="reasoning", status=final_status,
@@ -216,7 +227,7 @@ Rules:
             metadata = {key: value for key, value in result.as_dict().items() if key != "text"}
             return {"trace_id": trace_id, "plan": plan_dict, "result": None, "withheld_result": metadata,
                     "evaluation": evaluation,
-                    "confidence_hold": {"held": True, "reason": final_route["reason"], "blocking_metrics": evaluation["blocking_metrics"], "evidence_gaps": evaluation["evidence_gaps"]},
+                    "confidence_hold": {"held": True, "reason": hold_reason, "blocking_metrics": evaluation["blocking_metrics"], "evidence_gaps": evaluation["evidence_gaps"]},
                     "escalated": escalated, "approval_required": plan.needs_approval, "executed_external_action": False}
         return {"trace_id": trace_id, "plan": plan_dict, "result": result.as_dict(),
                 "local_result": local.as_dict() if escalated else None, "evaluation": evaluation,
