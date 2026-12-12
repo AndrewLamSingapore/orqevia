@@ -327,6 +327,39 @@ jobs:
           assert all(native_library_evidence.values()), "expected CPython native dependency not observed"
           certs = ssl.create_default_context().cert_store_stats()
           assert certs["x509_ca"] > 0
+          # Attribute mapped core libraries to their installed binary/source
+          # versions. Unowned paths remain unresolved, not cleared.
+          core_prefixes = ("libsqlite3.so.", "libc.so.", "libssl.so.", "libcrypto.so.")
+          core_library_evidence = {}
+          for prefix in core_prefixes:
+              mapped = sorted(path for path in native_paths if Path(path).name.startswith(prefix))
+              assert mapped, "expected core native dependency not observed: " + prefix
+              records = []
+              for path in mapped:
+                  owners = set()
+                  alternatives = [path]
+                  if path.startswith("/usr/lib/"):
+                      alternatives.append(path.removeprefix("/usr"))
+                  for candidate in alternatives:
+                      lookup = subprocess.run(["dpkg-query", "-S", candidate], capture_output=True, text=True, check=False)
+                      if lookup.returncode not in (0, 1):
+                          raise SystemExit("Package ownership query failed")
+                      for line in lookup.stdout.splitlines():
+                          names, sep, recorded = line.partition(": ")
+                          if sep and os.path.realpath(recorded) == os.path.realpath(path):
+                              owners.update(names.split(", "))
+                  packages = []
+                  for owner in sorted(owners):
+                      fmt = "-f=" + chr(9).join(("${db:Status-Status}", "${binary:Package}", "${Version}", "${source:Package}", "${source:Version}")) + chr(10)
+                      query = subprocess.run(["dpkg-query", "-W", fmt, owner], capture_output=True, text=True, check=True)
+                      state, binary, version, source, source_version = query.stdout.rstrip(chr(10)).split(chr(9))
+                      if state != "installed" or not all((binary, version, source, source_version)):
+                          raise SystemExit("Incomplete mapped library package metadata")
+                      packages.append({"binary": binary, "version": version, "source": source,
+                                       "source_version": source_version})
+                  records.append({"path": path, "packages": packages,
+                                  "ownership": "mapped" if packages else "unresolved"})
+              core_library_evidence[prefix] = records
           assert hashlib.sha256(b"abc").hexdigest() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
           result = subprocess.run([sys.executable, "-m", "pip", "check"], capture_output=True, text=True, check=False)
           print(json.dumps({"python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version,
@@ -334,6 +367,7 @@ jobs:
                             "nonroot": True, "network": "loopback_only", "read_only_root": True,
                             "zero_budget": True, "sqlite_integrity": True, "pip_check_exit": result.returncode,
                             "native_library_evidence": native_library_evidence,
+                            "core_library_evidence": core_library_evidence,
                             "pip_check_output": result.stdout.strip(), "scope": "offline restricted runtime smoke"}))
           assert result.returncode == 0, "installed Python dependency check failed"
           PY
