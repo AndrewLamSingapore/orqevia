@@ -1,6 +1,7 @@
 """Durable, idempotent portfolio inbox plus governed ORQEVIA projectors."""
 from __future__ import annotations
 import json, os, sqlite3, uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -13,7 +14,7 @@ def now()->str:return datetime.now(timezone.utc).isoformat()
 class EventFabric:
     def __init__(self,path:str|None=None,memory:MemoryStore|None=None):
         data=os.getenv("ORQEVIA_DATA_DIR","/data").strip() or "/data";self.path=path or str(Path(data)/"portfolio-events.db");self.memory=memory or MemoryStore(str(Path(self.path).with_name("orqevia-memory.db")));Path(self.path).parent.mkdir(parents=True,exist_ok=True)
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.executescript("""
         create table if not exists portfolio_events(event_id text primary key,schema_version text not null,event_type text not null,source text not null,occurred_at text not null,evidence_level text not null,correlation_id text not null,subject_id text,provenance_json text not null,payload_json text not null,received_at text not null);
         create table if not exists portfolio_recovery_v1(event_id text primary key references portfolio_events(event_id));
@@ -28,11 +29,11 @@ class EventFabric:
     def connect(self)->sqlite3.Connection:
         db=sqlite3.connect(self.path);db.row_factory=sqlite3.Row;return db
     def _once(self,event_id:str,projector:str,action)->dict[str,Any]:
-        with self.connect() as db:existing=db.execute("select * from event_projections where event_id=? and projector=?",(event_id,projector)).fetchone()
+        with closing(self.connect()) as db, db:existing=db.execute("select * from event_projections where event_id=? and projector=?",(event_id,projector)).fetchone()
         if existing and existing["status"]=="projected":return {"projector":projector,"status":existing["status"],"details":json.loads(existing["details_json"]),"replayed":True}
         try:details=action() or {};status="projected"
         except Exception as exc:details={"error":type(exc).__name__,"message":str(exc)[:500]};status="failed"
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute("insert into event_projections(event_id,projector,status,details_json,projected_at) values(?,?,?,?,?) on conflict(event_id,projector) do update set status=excluded.status,details_json=excluded.details_json,projected_at=excluded.projected_at where event_projections.status!='projected'",(event_id,projector,status,json.dumps(details,sort_keys=True),now()))
             stored=db.execute("select status,details_json from event_projections where event_id=? and projector=?",(event_id,projector)).fetchone()
         return {"projector":projector,"status":stored["status"],"details":json.loads(stored["details_json"]),"replayed":bool(existing)}
@@ -55,7 +56,7 @@ class EventFabric:
             return timestamp.astimezone(timezone.utc), event_id
 
         incoming = ordering(event["occurred_at"], event["event_id"])
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             # Serialize the read/compare/write across SQLite connections.
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
@@ -82,11 +83,11 @@ class EventFabric:
         return {"node_id": node_id, "node_type": node_type, "applied": True}
     def _review(self,event:Mapping[str,Any])->dict[str,Any]:
         level=event["evidence_level"];required=level in {"E2","E3","E4","E5"};status="pending" if required else "not_required";priority={"E0":0,"E1":10,"E2":30,"E3":50,"E4":70,"E5":90}[level];review_id=str(uuid.uuid5(uuid.NAMESPACE_URL,f"prime-review:{event['event_id']}"))
-        with self.connect() as db:db.execute("insert or ignore into cognitive_review_queue(review_id,event_id,status,priority,reason,created_at) values(?,?,?,?,?,?)",(review_id,event["event_id"],status,priority,f"{level} {event['event_type']} from {event['source']}",now()))
+        with closing(self.connect()) as db, db:db.execute("insert or ignore into cognitive_review_queue(review_id,event_id,status,priority,reason,created_at) values(?,?,?,?,?,?)",(review_id,event["event_id"],status,priority,f"{level} {event['event_type']} from {event['source']}",now()))
         return {"review_id":review_id,"status":status,"priority":priority}
     def _evaluation(self,event:Mapping[str,Any])->dict[str,Any]:
         required=event["evidence_level"] in {"E2","E3","E4","E5"};count=len(event.get("provenance") or [])
-        with self.connect() as db:db.execute("insert or ignore into event_evaluations(event_id,evidence_level,provenance_count,payload_fields,review_required,created_at) values(?,?,?,?,?,?)",(event["event_id"],event["evidence_level"],count,len(event["payload"]),int(required),now()))
+        with closing(self.connect()) as db, db:db.execute("insert or ignore into event_evaluations(event_id,evidence_level,provenance_count,payload_fields,review_required,created_at) values(?,?,?,?,?,?)",(event["event_id"],event["evidence_level"],count,len(event["payload"]),int(required),now()))
         return {"evidence_level":event["evidence_level"],"provenance_count":count,"review_required":required}
     def project(self,event:Mapping[str,Any])->list[dict[str,Any]]:
         event_id=event["event_id"]
@@ -94,7 +95,7 @@ class EventFabric:
     def ingest(self,event:Mapping[str,Any])->dict[str,Any]:
         value=dict(assert_contract("portfolio-event-v1",dict(event)))
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
             if inserted:
                 db.execute("insert into portfolio_recovery_v1(event_id) values(?)",(value["event_id"],))
@@ -115,7 +116,7 @@ class EventFabric:
             raise ValueError("recovery limit must be an integer from 1 to 100")
         if not isinstance(after_event_id, str):
             raise ValueError("recovery cursor must be a string")
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             rows = db.execute("""
                 select e.* from portfolio_events e
                 join portfolio_recovery_v1 r on r.event_id=e.event_id
@@ -149,15 +150,15 @@ class EventFabric:
         }
 
     def recent(self,limit:int=50)->list[dict[str,Any]]:
-        with self.connect() as db:rows=db.execute("select * from portfolio_events order by received_at desc limit ?",(max(1,min(limit,200)),)).fetchall()
+        with closing(self.connect()) as db, db:rows=db.execute("select * from portfolio_events order by received_at desc limit ?",(max(1,min(limit,200)),)).fetchall()
         output=[]
         for row in rows:
             item=dict(row);item["provenance"]=json.loads(item.pop("provenance_json"));item["payload"]=json.loads(item.pop("payload_json"));output.append(item)
         return output
     def reviews(self,limit:int=50)->list[dict[str,Any]]:
-        with self.connect() as db:return [dict(row) for row in db.execute("select * from cognitive_review_queue order by priority desc,created_at asc limit ?",(max(1,min(limit,200)),)).fetchall()]
+        with closing(self.connect()) as db, db:return [dict(row) for row in db.execute("select * from cognitive_review_queue order by priority desc,created_at asc limit ?",(max(1,min(limit,200)),)).fetchall()]
     def graph(self,limit:int=100)->list[dict[str,Any]]:
-        with self.connect() as db:rows=db.execute("select * from semantic_graph_nodes order by updated_at desc limit ?",(max(1,min(limit,500)),)).fetchall()
+        with closing(self.connect()) as db, db:rows=db.execute("select * from semantic_graph_nodes order by updated_at desc limit ?",(max(1,min(limit,500)),)).fetchall()
         output=[]
         for row in rows:
             item=dict(row);item["attributes"]=json.loads(item.pop("attributes_json"));output.append(item)

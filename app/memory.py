@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -47,7 +48,7 @@ class MemoryStore:
         return db
 
     def _init(self) -> None:
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.executescript("""
             create table if not exists episodic_memory (
               episode_id text primary key,
@@ -101,7 +102,7 @@ class MemoryStore:
         }
         if not row["event_type"] or not row["source"]:
             raise ValueError("event_type and source are required")
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute("insert into episodic_memory(episode_id,event_type,content_json,source,salience,durable_kind,durable_key,status,created_at) values(:episode_id,:event_type,:content_json,:source,:salience,:durable_kind,:durable_key,:status,:created_at) on conflict(episode_id) do nothing", row)
             stored = dict(db.execute("select * from episodic_memory where episode_id=?", (episode_id,)).fetchone())
             identity_fields = ("event_type", "content_json", "source", "salience", "durable_kind", "durable_key")
@@ -111,7 +112,7 @@ class MemoryStore:
 
     def consolidate(self, *, minimum_salience: float = 0.6, limit: int = 100) -> dict[str, int]:
         """Promote explicitly keyed episodes; never infer durable facts from raw logs."""
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             rows = db.execute(
                 "select * from episodic_memory where status='RAW' and durable_kind is not null and durable_key is not null and salience>=? order by created_at asc limit ?",
                 (max(0.0, min(float(minimum_salience), 1.0)), max(1, min(int(limit), 500))),
@@ -139,7 +140,7 @@ class MemoryStore:
         if not key.strip():
             raise ValueError("memory key is required")
         payload = {"record": dict(value), "governance": {"class": memory_class, "retention": MEMORY_POLICIES[memory_class]["retention"], "authority": required, "written_by": authority}}
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute(
                 "insert into durable_memory(memory_kind,memory_key,value_json,source_episode_id,confidence,updated_at) values(?,?,?,?,?,?) on conflict(memory_kind,memory_key) do update set value_json=excluded.value_json,source_episode_id=excluded.source_episode_id,confidence=excluded.confidence,updated_at=excluded.updated_at",
                 (memory_class, key.strip(), json.dumps(payload, sort_keys=True), source_episode_id, max(0.0, min(float(confidence), 1.0)), now()),
@@ -147,7 +148,7 @@ class MemoryStore:
         return self.get(memory_class, key.strip()) or {}
 
     def get(self, kind: str, key: str) -> dict[str, Any] | None:
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             row = db.execute("select * from durable_memory where memory_kind=? and memory_key=?", (kind, key)).fetchone()
         if not row:
             return None
@@ -169,7 +170,7 @@ class MemoryStore:
         if not q:
             return []
         placeholders = ",".join("?" for _ in wanted)
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             rows = db.execute(
                 f"select * from durable_memory where memory_kind in ({placeholders}) order by updated_at desc limit 500",
                 tuple(sorted(wanted)),
@@ -194,7 +195,7 @@ class MemoryStore:
         if not wanted:
             return []
         placeholders = ",".join("?" for _ in wanted)
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             rows = db.execute(
                 f"select * from durable_memory where memory_kind in ({placeholders}) order by updated_at desc limit ?",
                 (*sorted(wanted), max(1, min(int(limit), 2000))),
@@ -207,7 +208,7 @@ class MemoryStore:
         return output
 
     def recent_episodes(self, limit: int = 50) -> list[dict[str, Any]]:
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             rows = db.execute("select * from episodic_memory order by created_at desc limit ?", (max(1, min(limit, 200)),)).fetchall()
         output = []
         for row in rows:
