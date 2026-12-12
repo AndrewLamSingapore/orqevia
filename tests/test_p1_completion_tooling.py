@@ -50,6 +50,20 @@ class P1CompletionToolingTests(unittest.TestCase):
         self.assertIn("--generate-safe-smoke", runner)
         self.assertIn("portal-smoke-result.json", runner)
 
+    def test_active_launchers_select_only_managed_orqevia_backend(self):
+        for name in ("BENCHMARK-ORQEVIA.cmd", "PORTAL-SMOKE-ORQEVIA.cmd"):
+            with self.subTest(name=name):
+                source = (ROOT / name).read_text(encoding="utf-8")
+                for required in ('set "PROJECT=orqevia"', "COMPOSE_PROJECT_NAME",
+                                 "label=com.docker.compose.project=!PROJECT!",
+                                 "label=com.docker.compose.service=backend",
+                                 "label=com.orqevia.managed=true",
+                                 "label=com.orqevia.role=backend",
+                                 "if defined CONTAINER", "if not defined CONTAINER"):
+                    self.assertIn(required, source)
+                self.assertNotIn("label=com.docker.compose.project=prime", source)
+                self.assertNotIn("label=com.docker.compose.service=prime", source)
+
     def test_p1_verifier_requires_immutable_image_and_rollback(self):
         source = (ROOT / "scripts" / "verify_p1_runtime.ps1").read_text(encoding="utf-8")
         self.assertIn("ExpectedImageTag", source)
