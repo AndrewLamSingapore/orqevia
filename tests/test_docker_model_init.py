@@ -67,7 +67,7 @@ def test_normal():
 def test_no_pull(flag):
     p = run(**{flag: "1"})
     assert p.returncode == 0
-    assert p.stderr.splitlines() == ["show fast", "show deep", "show deep", "show embed"]
+    assert p.stderr.splitlines() == ["show fast", "show deep", "show embed"]
 
 
 def test_missing_local():
@@ -118,3 +118,21 @@ def test_timeout_pull():
     p = run(TIMEOUT_CALL="ollama pull")
     assert p.returncode == 124
     assert not p.stderr
+
+
+@pytest.mark.parametrize("offline", ["0", "1"])
+@pytest.mark.parametrize(
+    "models",
+    [("one", "one", "one", "one"), ("one", "two", "three", "four"), ("one", "two", "one", "two"), ("one", "two", "three", "one")],
+)
+def test_unique_model_operations(offline, models):
+    p = run(
+        ORQEVIA_LOCAL_ONLY=offline,
+        ORQEVIA_FAST_MODEL=models[0],
+        ORQEVIA_DEEP_MODEL=models[1],
+        ORQEVIA_EVALUATOR_MODEL=models[2],
+        ORQEVIA_EMBED_MODEL=models[3],
+    )
+    assert p.returncode == 0
+    operation = "show" if offline == "1" else "pull"
+    assert p.stderr.splitlines() == [f"{operation} {model}" for model in dict.fromkeys(models)]
