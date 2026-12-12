@@ -213,13 +213,13 @@ class JobQueue:
                model_role: str = "auto", model: str = "", ram_mb: int = 1024,
                vram_mb: int = 0, timeout_seconds: int = 300, max_retries: int = 2,
                max_cost_usd: float = 0.0, allow_cloud: bool = False,
-               external_execution: bool = False, harness_envelope: dict | None = None, classification: str = "R0", preferred_provider: str | None = None, data_classification: str = 'LOCAL_ONLY', task_class: str = 'auto', response_format: str = 'text', response_schema: dict | None = None, response_schema_order: str = 'canonical', idempotency_key: str | None = None, request_digest: str | None = None, reservation_seconds: int = 0) -> dict:
+               external_execution: bool = False, harness_envelope: dict | None = None, classification: str = "R0", preferred_provider: str | None = None, data_classification: str = 'LOCAL_ONLY', task_class: str = 'auto', response_format: str = 'text', response_schema: dict | None = None, response_schema_order: str = 'canonical', idempotency_key: str | None = None, request_digest: str | None = None, reservation_seconds: int = 0, before_admission=None) -> dict:
         # Bind the complete submitted request before local normalization. Reusing
         # a key with a changed request must never disclose or dispatch a new job.
         if idempotency_key is not None:
             if not isinstance(idempotency_key,str) or not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}',idempotency_key):
                 raise ValueError('invalid idempotency_key')
-            submitted={key:value for key,value in locals().items() if key not in {'self','idempotency_key','request_digest'}
+            submitted={key:value for key,value in locals().items() if key not in {'self','idempotency_key','request_digest','before_admission'}
                        and not (key == 'response_schema' and value is None)
                        and not (key == 'response_schema_order' and value == 'canonical')
                        and not (key == 'reservation_seconds' and value == 0)}
@@ -250,6 +250,13 @@ class JobQueue:
         job_cap = min(max(0.0, float(max_cost_usd)), self.policy.max_job_cost_usd)
         status = "held" if reservation_seconds else "queued"
         approval = "not_required"  # retained database column; never a prerequisite
+        if before_admission is not None:
+            if (not callable(before_admission) or idempotency_key is None
+                    or request_digest is not None):
+                raise ValueError('invalid admission intent callback')
+            # Persist the exact queue-computed digest before the job transaction.
+            # Failure here leaves no new queue job or submission binding.
+            before_admission(canonical_agent, idempotency_key, request_hash)
         jid, ts = str(uuid.uuid4()), utcnow()
         with self.lock, self.connect() as c:
             if self.policy.coordinated:
