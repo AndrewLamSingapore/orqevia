@@ -130,3 +130,64 @@ def test_actual_event_fabric_recovery_without_transport(tmp_path, monkeypatch):
     PortfolioRecoveryWorker(reopened, interval_seconds=5).run(StopAfter(2))
     assert reopened.recover_pending()["attempted"] == 0
     assert len(reopened.memory.recent_episodes()) == 1
+
+
+def test_service_is_disabled_without_explicit_configuration(tmp_path, monkeypatch):
+    from app.portfolio_recovery_service import start_configured_recovery
+
+    root = tmp_path / "unused"
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(root))
+    monkeypatch.delenv("ORQEVIA_PORTFOLIO_RECOVERY_ENABLED", raising=False)
+    assert start_configured_recovery() is None
+    monkeypatch.setenv("ORQEVIA_PORTFOLIO_RECOVERY_ENABLED", "invalid")
+    assert start_configured_recovery() is None
+    assert not root.exists()
+
+
+def test_local_volume_ownership_and_takeover(tmp_path):
+    from app.portfolio_recovery_service import RecoveryService
+
+    first_ready = threading.Event()
+    second_ready = threading.Event()
+
+    class ReadyFabric:
+        def __init__(self, ready):
+            self.ready = ready
+
+        def recover_pending(self, **kwargs):
+            self.ready.set()
+            return receipt(0, 0, None)
+
+    first = RecoveryService(tmp_path, lambda: ReadyFabric(first_ready), retry_seconds=1)
+    second = RecoveryService(tmp_path, lambda: ReadyFabric(second_ready), retry_seconds=1)
+    first.start()
+    try:
+        assert first_ready.wait(5)
+        second.start()
+        try:
+            assert not second_ready.wait(0.2)
+            assert first.stop()
+            assert second_ready.wait(5)
+        finally:
+            assert second.stop()
+    finally:
+        assert first.stop()
+
+
+def test_configured_service_runs_actual_local_recovery(tmp_path, monkeypatch):
+    from app.portfolio_recovery_service import start_configured_recovery
+
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "orqevia-memory.db"))
+    monkeypatch.setenv("ORQEVIA_PORTFOLIO_RECOVERY_ENABLED", "1")
+    service = start_configured_recovery()
+    assert service is not None
+    try:
+        # Wait for actual initialization, not a mocked lifecycle.
+        import time
+        deadline = time.monotonic() + 5
+        while not (tmp_path / "portfolio-events.db").exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert (tmp_path / "portfolio-events.db").exists()
+    finally:
+        assert service.stop()
