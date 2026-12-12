@@ -293,7 +293,8 @@ def test_allowlisted_network_reconciliation_executes_once(shell, monkeypatch):
     assert calls == [target]
 
 
-def test_production_lifespan_owns_recovery_service(shell, monkeypatch):
+@pytest.mark.parametrize("stopped", [True, False])
+def test_production_lifespan_owns_recovery_service(shell, monkeypatch, stopped):
     entry, _ = shell
     from app import portfolio_recovery_service
 
@@ -302,14 +303,23 @@ def test_production_lifespan_owns_recovery_service(shell, monkeypatch):
     class Recovery:
         def stop(self):
             calls.append("stop")
+            return stopped
 
     def start():
         calls.append("start")
         return Recovery()
 
     monkeypatch.setattr(portfolio_recovery_service, "start_configured_recovery", start)
-    with TestClient(entry.app, base_url="http://127.0.0.1:8000",
-                    client=("127.0.0.1", 40000)) as client:
-        assert client.get("/health").status_code == 200
-        assert calls == ["start"]
+
+    def run_lifespan():
+        with TestClient(entry.app, base_url="http://127.0.0.1:8000",
+                        client=("127.0.0.1", 40000)) as client:
+            assert client.get("/health").status_code == 200
+            assert calls == ["start"]
+
+    if stopped:
+        run_lifespan()
+    else:
+        with pytest.raises(RuntimeError, match="Portfolio recovery shutdown incomplete"):
+            run_lifespan()
     assert calls == ["start", "stop"]

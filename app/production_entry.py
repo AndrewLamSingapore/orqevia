@@ -106,7 +106,9 @@ async def _lifespan(application):
             try:
                 if recovery:
                     import asyncio
-                    await asyncio.to_thread(recovery.stop)
+                    stopped = await asyncio.to_thread(recovery.stop)
+                    if stopped is False:
+                        raise RuntimeError('Portfolio recovery shutdown incomplete')
             finally:
                 if worker:
                     worker.stop()

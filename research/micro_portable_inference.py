@@ -152,15 +152,14 @@ def runtime(path):
     # The fixture producer is trusted only within this local research process.
     grammar = SimpleNamespace(**{key: tuple(value) for key, value in request["grammar"].items()})
     ood = load_ood()
+    admitted = ood.compile_guard(grammar)
     reports = []
     for item in request["models"]:
         for package in item["packages"]:
             raw_predict = decode(package)
             rejection_checks = check_package_rejections(package)
             def predict(text):
-                if not isinstance(text, str) or len(text) > 256:
-                    return 2
-                return ood.guarded(grammar, raw_predict, text)
+                return raw_predict(text) if admitted(text) else 2
             ood_report = ood.score(request["ood_rows"], predict)
             raw_ood_report = ood.score(request["ood_rows"], raw_predict)
             assert ood_report["known_control"]["correct"] == 40
@@ -268,11 +267,12 @@ def main():
         result = json.loads(process.stdout)
     assert all(report["qualified"] for report in result["reports"])
     ood = load_ood()
+    admitted = ood.compile_guard(base)
     timings = []
     for _ in range(3):
         start = time.perf_counter()
         for _, clauses, _ in scenes:
-            choose([ood.guarded(base, base.rule, clause) for clause in clauses])
+            choose([base.rule(clause) if admitted(clause) else 2 for clause in clauses])
         timings.append((time.perf_counter() - start) * 1000 / len(scenes))
     baseline_ms = statistics.median(timings)
     for report in result["reports"]:
