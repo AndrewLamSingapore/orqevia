@@ -212,6 +212,26 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
     with pytest.raises(ValueError, match="artifact integrity"):
         service.verify_restart(run["run_id"])
     artifact.write_bytes(original)
+    # A failure during the registration transaction must leave the original
+    # evidence readable, even if promotion and new artifact staging succeeded.
+    originals = {item["name"]: service.artifact_path(run["run_id"], item["name"]).read_bytes()
+                 for item in status["artifacts"]}
+    real_event = store.event
+
+    def interrupt_publication(db, run_id, event, *args, **kwargs):
+        if event == "restart_verification":
+            raise RuntimeError("fixture registration interruption")
+        return real_event(db, run_id, event, *args, **kwargs)
+
+    monkeypatch.setattr(store, "event", interrupt_publication)
+    with pytest.raises(RuntimeError, match="fixture registration interruption"):
+        service.verify_restart(run["run_id"])
+    assert service.status(run["run_id"]) == status
+    assert all(service.artifact_path(run["run_id"], name).read_bytes() == data
+               for name, data in originals.items())
+    first_promotion = memory.get("semantic", run_key)
+    assert first_promotion is not None
+    monkeypatch.setattr(store, "event", real_event)
     verified = service.verify_restart(
         run["run_id"],
         before="2026-10-20T00:00:00+00:00",
@@ -221,6 +241,8 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
     assert verified["state"] == "COMPLETED"
     qualified = memory.get("semantic", run_key)
     assert qualified["value"]["record"] == staged["record"]
+    assert qualified == first_promotion
+    assert sum(event["event"] == "restart_verification" for event in store.events(run["run_id"])) == 1
     assert qualified["value"]["governance"]["qualification"] == "different_backend_process_readback"
     assert memory.get("semantic", "project.ORQ-T2.decision") is None
     verification = next(item for item in verified["artifacts"] if item["name"].endswith("verification.md"))
