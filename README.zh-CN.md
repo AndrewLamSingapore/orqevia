@@ -12,7 +12,7 @@
 
 ORQEVIA（奥启维亚）帮助用户协调 AI 辅助工作，同时明确区分权限、决策与证据。例如，审查者可以检查一个有界计算及其回执是否遭到篡改。
 
-[公开演示](https://authority-engine-app.vercel.app/orqevia) · [本地执行实验室](README.md#independent-local-execution-laboratory) · [系统架构](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
+[公开演示](https://authority-engine-app.vercel.app/orqevia) · [本地执行实验室](README.md#independent-local-execution-laboratory) · [系统架构](ORQEVIA-CURRENT-STATE.md)
 
 **当前边界：** 公开演示为说明性体验；本地合成实验可独立运行。私有执行需要授权；独立云端验收尚未确立。
 
@@ -22,8 +22,7 @@ ORQEVIA（奥启维亚）帮助用户协调 AI 辅助工作，同时明确区分
 ### 本地智能、实用工具与可恢复任务
 
 [公开演示](https://authority-engine-app.vercel.app/orqevia) ·
-[架构](docs/TOTAL-INTEGRATION-ARCHITECTURE.md) ·
-[当前源码状态](ORQEVIA-CURRENT-STATE.md) ·
+[当前架构与源码状态](ORQEVIA-CURRENT-STATE.md) ·
 [问题](https://github.com/AndrewLamSingapore/orqevia/issues) ·
 [讨论](https://github.com/AndrewLamSingapore/orqevia/discussions) ·
 [Wiki](https://github.com/AndrewLamSingapore/orqevia/wiki) ·
@@ -38,7 +37,11 @@ ORQEVIA 是一个智能与执行工作区。它将“观察到的事实”“模
 
 公开演示完全开放。所有者工作区受 Cloudflare Access、TLS 与服务器端会话授权保护。
 
-## 可验证的智能体智能 —— AI × Web3
+## 资质验证与研究 —— 非生产组件
+
+以下内容为可选源码候选方案，不是现行生产依赖。源码合并或合成测试通过不等于部署或独立验收。参见[生命周期边界](ORQEVIA-CURRENT-STATE.md#source-lifecycle-boundaries)。
+
+### 可验证的智能体智能 —— AI × Web3
 
 **能够推理的 AI。能够行动的智能体。可被独立验证的证据。**
 
@@ -46,13 +49,13 @@ ORQEVIA 是一个智能与执行工作区。它将“观察到的事实”“模
 
 现有源码组件可供审查；跨仓库互操作、当前运行时签名与区块链锚定仍属未验证或仅为提案。不授予任何钱包权限。JARVIS PRIME 已退役。
 
-## 独立 AI 候选 · 自主人工智能
+### 独立 AI 候选 · 自主人工智能
 
-可选的独立 AI 配置（`ORQEVIA_INDEPENDENT_AI=1`）会强制执行既有的仅本地策略，即使旧配置试图启用云端推理也是如此。请为每个模型角色显式配置经过审查的本地权重与精确的 JSON 允许清单。云端适配器在解析凭证之前即拒绝请求。该有界离线执行实验室无需任何美国或其他托管 AI 服务。仅凭模型名称检查不能确立权重来源；实际的隔离、摘要、许可证、质量与容量资质仍需验证。参见[独立 AI 配置](docs/INDEPENDENT-AI-PROFILE.md)。不会更改任何在线配置。一个明确的中国云端候选方案允许既有且已具备资质的 DeepSeek 直连路由，但需披露并授权成本；离线模式始终优先。其他中国云端适配器需另行资质验证。
+参见[独立 AI 配置及中国云端候选方案](docs/INDEPENDENT-AI-PROFILE.md)，以了解当前源码配置、适配器清单、离线优先规则及资质验证门槛。不代表在线配置变更或生产验收。
 
-## 仅本地推理迁移配置
+### 仅本地推理迁移配置
 
-在隔离的候选安装中设置 `ORQEVIA_LOCAL_ONLY=1`，以阻止云端模型选择、云端队列执行、直接外部推理与 HF QA。既有的本地 Ollama 推理仍受容量与授权检查约束。仅使用端口 11434 上的回环或 Compose Ollama 端点以及经过审查的本地安装模型权重。这是一个迁移配置，并非从所有安装中删除旧代码。请关闭 Ollama 云端功能并强制操作系统/容器出口限制；仅凭主机名检查并不等于网络隔离。在测量内存、热与质量限制之前，请勿更改在线硬件设置或替换模型。推理之外的既有集成需另行审查。用 `python -m unittest discover -s tests -p test_local_inference_policy.py -v` 进行测试。
+[同一配置文档](docs/INDEPENDENT-AI-PROFILE.md)包含隔离、模型审查和验证说明。这是隔离迁移候选方案，不代表所有安装中的旧代码已被删除。
 
 ## 独立本地执行实验室
 
@@ -78,7 +81,7 @@ Authority Engine 的在线浏览器证据流水线使用 Chromium 与 WebKit 捕
 
 **决策/数据流：** 任务信封 → 权限与范围检查 → 能力选择 → 执行 → 验证与产物回执 → 持久决策历史。
 
-**查看实现：** [系统架构](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)、[当前源码状态](ORQEVIA-CURRENT-STATE.md)、[状态指针](STATUS.md)、[PWA](clients/pwa/README.md)。
+**查看实现：** [当前架构与源码状态](ORQEVIA-CURRENT-STATE.md)、[状态指针](STATUS.md)、[PWA](clients/pwa/README.md)。
 
 **复现并理解其边界：** 公开演示仅作说明用途。请遵循所属验证流程；实际执行需要经授权的主机与运行时回执。不暴露任何私有任务、凭证、运营配置或准入权限。
 
@@ -92,14 +95,14 @@ Authority Engine 的在线浏览器证据流水线使用 Chromium 与 WebKit 捕
 
 普通授权目标使用直接任务派发、任务限定模型、共享知识与可恢复的执行记录。能力身份是一份清单，而非强制的管理层级。有界认证、密钥、后果性操作权限与资源容量仍是技术边界。源码发布检查会校验组件哈希与能力身份；历史作品集清单与生成的检查点并不授予运行时权限，也不充当当前发布的关卡。
 
-在线 ABEX 交接文件为工作区根目录下的 `ORQEVIA-CURRENT-STATE.md`。部署回执（而非源码文档）才确立实际运行内容。下方较旧的发布/状态材料在其假设已被所有者任务取代的范围内，仍作为带日期的证据保留。
+在线 ABEX 交接文件为工作区根目录下的 `ORQEVIA-CURRENT-STATE.md`。部署回执（而非源码文档）才确立实际运行内容。历史记录与暂存实验不属于现行架构；参见当前源码状态中的生命周期边界。
 
 ## 从这里开始
 
 | 你想…… | 前往 |
 | --- | --- |
 | 了解产品 | [公开演示](https://authority-engine-app.vercel.app/orqevia)；运营工作区需要认证访问 |
-| 理解源码 | [系统图](#system-map)、[架构](docs/TOTAL-INTEGRATION-ARCHITECTURE.md) 与 [PWA 指南](clients/pwa/README.md) |
+| 理解源码 | [系统图](#system-map)、[架构](ORQEVIA-CURRENT-STATE.md) 与 [PWA 指南](clients/pwa/README.md) |
 | 查看证据 | [源码状态与状态指针](STATUS.md) 与[本地验证](#local-verification)；源码与 CI 不确立当前部署 |
 
 [浏览项目与源码目录](https://github.com/AndrewLamSingapore/AndrewLamSingapore#selected-work) · [关于 Andrew](https://authority-engine-app.vercel.app/about)
