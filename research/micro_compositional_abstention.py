@@ -51,10 +51,7 @@ def fixture(split):
 
 
 def tokens(text):
-    return [
-        "@candidate" if word in COLORS + COUNTS else word
-        for word in re.findall(r"[a-z]+", text.lower())
-    ]
+    return ["@candidate" if word in COLORS + COUNTS else word for word in re.findall(r"[a-z]+", text.lower())]
 
 
 def encode(text, vocab):
@@ -146,6 +143,7 @@ def train_one(hidden, seed, vocab, train_rows, validation_rows, test_scenes):
         candidates = []
         validation_scenes = scenes(validation_rows, 601)
         for threshold in thresholds:
+
             def predict(text, cutoff=threshold):
                 probs = model(encode(text, vocab)).softmax(-1)
                 score, label = probs.max(0)
@@ -204,11 +202,7 @@ def main():
         for _, clauses, _ in test_scenes:
             choose([rule(clause) for clause in clauses])
         timings.append((time.perf_counter() - start) * 1000 / len(test_scenes))
-    models = [
-        train_one(hidden, seed, vocab, train, validation, test_scenes)
-        for hidden in (0, 4, 16)
-        for seed in SEEDS
-    ]
+    models = [train_one(hidden, seed, vocab, train, validation, test_scenes) for hidden in (0, 4, 16) for seed in SEEDS]
     qualified = []
     for hidden in (0, 4, 16):
         group = [r for r in models if r["hidden"] == hidden]
