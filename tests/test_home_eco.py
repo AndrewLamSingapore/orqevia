@@ -410,3 +410,31 @@ def test_workflow_restart_does_not_requeue_live_local_owner(tmp_path):
     assert restarted.requeue_orphaned_local([active["id"]]) == 0
     assert restarted.get(active["id"])["status"] == "running"
     assert restarted.metrics()["actual_local_slot_owners"] == 1
+
+
+def test_request_completion_is_attempt_bound_and_does_not_settle_ownership(tmp_path):
+    queue = queue_at(tmp_path / "jobs.db")
+    active = submit(queue)
+    submit(queue, "a18")
+    claimed = queue.claim("worker", [MODEL])
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert not queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=2)
+    assert not queue.record_local_request_completion(active["id"], "wrong-provider", receipt, expected_attempt=1)
+    assert queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=claimed["attempts"])
+    assert queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=1)
+    assert not queue.record_local_request_completion(
+        active["id"], MODEL.name, {**receipt, "request_payload_sha256": "b" * 64}, expected_attempt=1
+    )
+    assert queue.metrics()["actual_local_slot_owners"] == 1
+    assert queue.claim("replacement", [MODEL]) is None
+    with queue.connect() as db:
+        rows = db.execute(
+            "SELECT details_json FROM compute_events WHERE job_id=? AND event_type='local_request_completed'",
+            (active["id"],),
+        ).fetchall()
+    assert len(rows) == 1
+    assert json.loads(rows[0][0]) == {
+        **receipt, "attempt": 1, "scope": "REQUEST_RESPONSE_OBSERVED", "backend_wide_quiescence": False,
+    }
+    queue.finish(active["id"], result="fixture", expected_attempt=1)
+    assert queue.claim("replacement", [MODEL]) is not None
