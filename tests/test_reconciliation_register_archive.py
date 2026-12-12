@@ -1,4 +1,5 @@
 """The compressed register must preserve every original evidence byte."""
+
 import gzip
 import hashlib
 import json
@@ -17,9 +18,10 @@ class ReconciliationRegisterArchiveTests(unittest.TestCase):
         data = read_register(archive)
         self.assertEqual(len(data), SIZE)
         self.assertEqual(hashlib.sha256(data).hexdigest(), SHA256)
-        self.assertEqual(hashlib.sha1(b"blob " + str(SIZE).encode() + b"\x00" + data,
-                                     usedforsecurity=False).hexdigest(),
-                         "cb5bdcd059ae2171cbc670efb91b8534148b4425")
+        self.assertEqual(
+            hashlib.sha1(b"blob " + str(SIZE).encode() + b"\x00" + data, usedforsecurity=False).hexdigest(),
+            "cb5bdcd059ae2171cbc670efb91b8534148b4425",
+        )
         register = json.loads(data)
         expected = {"UNVERIFIED": 9656, "RETIRE": 11, "BLOCKED": 11, "COMPLETE": 5, "SUPERSEDE": 1}
         self.assertEqual(len(register["items"]), 9684)
@@ -29,7 +31,9 @@ class ReconciliationRegisterArchiveTests(unittest.TestCase):
         hashes = json.loads((REGISTER.parent / "EVIDENCE-HASHES.json").read_text(encoding="utf-8"))
         entry = next(x for x in hashes if x["file"] == REGISTER.name)
         self.assertEqual(entry["published_sha256"], SHA256)
-        self.assertEqual(entry["pre_normalization_sha256"], "1683c85450ae9a8b98ced6dbb0c2b67d513ae9cdc0105a631ee27b3455fbd6d4")
+        self.assertEqual(
+            entry["pre_normalization_sha256"], "1683c85450ae9a8b98ced6dbb0c2b67d513ae9cdc0105a631ee27b3455fbd6d4"
+        )
 
     def test_offline_restore_and_no_overwrite(self):
         archive = REGISTER.with_suffix(".json.gz")
