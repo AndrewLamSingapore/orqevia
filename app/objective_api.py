@@ -669,7 +669,8 @@ def recover_inference_steps(db, task, revision, steps, *, interrupted=False):
     if set(intents) - set(plan):
         return steps, False
     pinned = {}
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='objective_inference_receipts'").fetchone():
+    has_pins = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='objective_inference_receipts'").fetchone() is not None
+    if has_pins:
         pinned = {row[0]: row[1:] for row in db.execute(
             'SELECT capability,job_id,request_sha256 FROM objective_inference_receipts WHERE task=? AND revision=?',
             (task, revision))}
@@ -694,6 +695,12 @@ def recover_inference_steps(db, task, revision, steps, *, interrupted=False):
             job_id = receipt['job_id']
             if capability in pinned and pinned[capability] != (job_id, digest):
                 raise ValueError('Recovered job conflicts with first observed receipt')
+            if has_pins:
+                owner = db.execute(
+                    'SELECT task,revision,capability,request_sha256 FROM objective_inference_receipts WHERE job_id=?',
+                    (job_id,)).fetchone()
+                if owner is not None and owner != (task, revision, capability, digest):
+                    raise ValueError('Recovered job belongs to another pinned objective binding')
             if (str(uuid.UUID(job_id)) != job_id or job_id in used_jobs
                     or receipt['agent'] != agent or receipt['request_sha256'] != digest
                     or receipt['status'] not in {'queued','running','completed','failed','cancelled','budget_blocked'}):
