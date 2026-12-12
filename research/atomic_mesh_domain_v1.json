@@ -1,0 +1,56 @@
+{
+  "schema": "atomic-mesh-domain-candidate.v1",
+  "repository": "AndrewLamSingapore/orqevia",
+  "qualification_status": "candidate_only",
+  "production_qualified": false,
+  "execution_authority": false,
+  "existing_peer": "research/neural_fabric_peer.py",
+  "atom": {
+    "id": "memory_revision_match",
+    "operation": "equal",
+    "purpose": "source revision and receipt revision must match",
+    "boundary": "owner-scoped synthetic receipts only",
+    "implementation_status": "reference_fixture_only",
+    "selection": "deterministic_first",
+    "neural_candidate": null,
+    "unsupported_input": "abstain",
+    "fixtures": [
+      {
+        "inputs": [
+          "rev-a",
+          "rev-a"
+        ],
+        "expected": true
+      },
+      {
+        "inputs": [
+          "rev-a",
+          "rev-b"
+        ],
+        "expected": false
+      },
+      {
+        "inputs": [
+          null,
+          null
+        ],
+        "expected": null
+      }
+    ]
+  },
+  "promotion_gates": [
+    "domain-owned implementation and authorization",
+    "independent held-out and negative fixtures",
+    "strongest equivalent deterministic comparator",
+    "end-to-end quality, latency, peak RSS and resource measurements",
+    "source and artifact digests plus independently authenticated receipts",
+    "domain isolation, replay, rollback and runtime acceptance"
+  ],
+  "observability": {
+    "runtime_metrics": "not_measured",
+    "source_binding": "require pinned revision at qualification",
+    "private_data_transfer": false,
+    "automatic_execution": false,
+    "provider_activation": false
+  }
+}
