@@ -34,7 +34,14 @@ class HybridMemory:
                 updated_at text not null, primary key(memory_kind,memory_key,model))""")
 
     def _embed(self, text: str) -> list[float]:
-        payload = json.dumps({"model": self.embedding_model, "input": text}).encode("utf-8")
+        from .compute_profile import require_compute_capacity
+
+        require_compute_capacity(self.embedding_model, self.ollama_url)
+        payload = json.dumps({
+            "model": self.embedding_model, "input": text,
+            "keep_alive": self.settings.keep_alive,
+            "options": {"num_ctx": self.settings.context_tokens},
+        }).encode("utf-8")
         request = urllib.request.Request(f"{self.ollama_url}/api/embed", data=payload,
                                          headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=15) as response:
@@ -105,13 +112,32 @@ class HybridMemory:
     def search(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
         lexical = self.store.search(query, limit=max(limit * 3, 20))
         try:
-            indexing = self.index_pending()
-            qv = self._validate_vector(self._embed(query))
+            # Preserve incremental index recovery, but keep a foreground search
+            # to at most one repair inference and one query inference.
+            indexing = {"indexed": 0, "pending": None, "model": self.embedding_model}
+            repair_error = None
+            try:
+                indexing = self.index_pending(limit=1)
+            except Exception as exc:
+                repair_error = type(exc).__name__
             stored = self._stored_vectors()
             candidates = self.store.all_durable(limit=2000)
+            usable = any(
+                stored.get((item["memory_kind"], item["memory_key"]), ("", []))[0]
+                == self._hash(self._text(item))
+                for item in candidates
+            )
+            qv = []
+            query_error = None
+            if usable:
+                try:
+                    qv = self._validate_vector(self._embed(query))
+                except Exception as exc:
+                    query_error = type(exc).__name__
             lexical_by_key = {(x["memory_kind"], x["memory_key"]): x for x in lexical}
             reranked = []
             unavailable = 0
+            compatible_count = 0
             for item in candidates:
                 key = (item["memory_kind"], item["memory_key"])
                 current_hash = self._hash(self._text(item))
@@ -119,9 +145,11 @@ class HybridMemory:
                 # Only the exact current SQL content can supply semantic evidence.
                 # Unindexed, changed, corrupt or dimension-mismatched records
                 # remain eligible for deterministic lexical retrieval.
-                compatible = digest == current_hash and len(vector) == len(qv)
+                compatible = bool(qv) and digest == current_hash and len(vector) == len(qv)
                 if not compatible:
                     unavailable += 1
+                else:
+                    compatible_count += 1
                 semantic = self._cosine(qv, vector) if compatible else 0.0
                 lexical_item = lexical_by_key.get(key)
                 lexical_score = (
@@ -134,7 +162,14 @@ class HybridMemory:
                 if semantic > 0 or lexical_score > 0:
                     reranked.append((score, {**item, "retrieval_score": lexical_score, "semantic_score": round(semantic, 4), "hybrid_score": round(score, 4), "retrieval_mode": "persistent_hybrid" if compatible else "lexical_fallback"}))
             reranked.sort(key=lambda pair: pair[0], reverse=True)
-            self.last_status = {"mode": "persistent_hybrid", "degraded": unavailable > 0, "reason": "content_or_vector_unavailable" if unavailable else None, **indexing, "indexed_vectors": len(stored), "unavailable_vectors": unavailable}
+            self.last_status = {
+                "mode": "persistent_hybrid" if compatible_count else "lexical_fallback",
+                "degraded": bool(unavailable or repair_error or query_error),
+                "reason": query_error or repair_error or ("content_or_vector_unavailable" if unavailable else None),
+                **indexing, "indexed_vectors": len(stored), "unavailable_vectors": unavailable,
+                "compatible_vectors": compatible_count, "foreground_repair_limit": 1,
+                "query_inference_attempted": usable,
+            }
             return [item for _, item in reranked[:limit]]
         except Exception as exc:
             self.last_status = {"mode": "lexical_fallback", "degraded": True, "reason": type(exc).__name__, "model": self.embedding_model}
