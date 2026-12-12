@@ -550,3 +550,39 @@ def test_expired_request_with_conflicting_completion_stays_held(tmp_path):
     assert queue.recover_expired() == 1
     assert queue.metrics()["actual_local_slot_owners"] == 1
     assert queue.recover_expired() == 0
+
+
+def test_expired_fenced_pre_dispatch_attempt_can_recover_without_old_executor(tmp_path):
+    queue = queue_at(tmp_path / "jobs.db")
+    job = queue.submit(agent="a17", prompt="fixture", model=MODEL.model, max_retries=1)
+    assert queue.claim("worker", [MODEL])["attempts"] == 1
+    assert queue.enter_local_dispatch_protocol(job["id"], MODEL.name, expected_attempt=1)
+    assert not queue.enter_local_dispatch_protocol(job["id"], MODEL.name, expected_attempt=1)
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, job["id"]))
+    restarted = queue_at(tmp_path / "jobs.db")
+    assert restarted.recover_expired() == 1
+    assert restarted.metrics()["actual_local_slot_owners"] == 0
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert not queue.record_local_request_dispatch(job["id"], MODEL.name, receipt, expected_attempt=1)
+    assert restarted.claim("replacement", [MODEL])["attempts"] == 2
+    assert not queue.record_local_request_dispatch(job["id"], MODEL.name, receipt, expected_attempt=1)
+    assert restarted.enter_local_dispatch_protocol(job["id"], MODEL.name, expected_attempt=2)
+    assert restarted.record_local_request_dispatch(job["id"], MODEL.name, receipt, expected_attempt=2)
+    assert restarted.record_local_request_completion(job["id"], MODEL.name, receipt, expected_attempt=2)
+    restarted.finish(job["id"], result="fixture", expected_attempt=2)
+
+
+def test_expired_fenced_attempt_with_dispatch_remains_held(tmp_path):
+    queue = queue_at(tmp_path / "jobs.db")
+    job = queue.submit(agent="a17", prompt="fixture", model=MODEL.model, max_retries=1)
+    assert queue.claim("worker", [MODEL])
+    assert queue.enter_local_dispatch_protocol(job["id"], MODEL.name, expected_attempt=1)
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert queue.record_local_request_dispatch(job["id"], MODEL.name, receipt, expected_attempt=1)
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, job["id"]))
+    assert queue.recover_expired() == 1
+    assert queue.get(job["id"])["status"] == "failed"
+    assert queue.metrics()["actual_local_slot_owners"] == 1
+    assert queue.claim("replacement", [MODEL]) is None
