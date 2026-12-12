@@ -76,7 +76,9 @@ def benchmark():
             started = time.perf_counter()
             model = train_candidate(
                 MLPConfig("regression", ("reading",), hidden_layers=(width,), seed=seed, epochs=250),
-                train_x, train_y, dataset_reference="fictional:grouped-sensor-calibration-v2",
+                train_x,
+                train_y,
+                dataset_reference="fictional:grouped-sensor-calibration-v2",
             )
             elapsed_ms = (time.perf_counter() - started) * 1000
             validate_artifact(model)
@@ -84,13 +86,15 @@ def benchmark():
             key = (width, seed)
             models[key] = model
             diagnostic[key] = {
-                "width": width, "seed": seed, "parameters": 3 * width + 1,
+                "width": width,
+                "seed": seed,
+                "parameters": 3 * width + 1,
                 "validation_mae": mae(lambda row: predict(model, row), val_x, val_y),
                 "artifact_bytes": len(json.dumps(model, sort_keys=True, allow_nan=False).encode()),
-                "artifact_sha256": model["model_artifact_hash"], "training_ms": elapsed_ms,
+                "artifact_sha256": model["model_artifact_hash"],
+                "training_ms": elapsed_ms,
             }
-    mean_val = {w: statistics.mean(diagnostic[w, s]["validation_mae"] for s in TRAINING_SEEDS)
-                for w in WIDTHS}
+    mean_val = {w: statistics.mean(diagnostic[w, s]["validation_mae"] for s in TRAINING_SEEDS) for w in WIDTHS}
     selected_width = min(w for w in WIDTHS if mean_val[w] <= 1.05 * min(mean_val.values()))
     # The test rows are not constructed until selection is frozen.
     test_x, test_y = combine(TEST)
@@ -104,34 +108,48 @@ def benchmark():
             return predict(model, row)
 
         val_errors = sorted(errors(candidate, val_x, val_y))
-        radius = val_errors[math.ceil(.9 * len(val_errors)) - 1]
+        radius = val_errors[math.ceil(0.9 * len(val_errors)) - 1]
         test_errors = errors(candidate, test_x, test_y)
         test_mae = statistics.mean(test_errors)
         groups = []
         for group_seed in TEST:
             x, y = group(group_seed)
-            groups.append({"seed": group_seed, "candidate_mae": mae(candidate, x, y),
-                           "control_mae": mae(comparator, x, y)})
+            groups.append(
+                {"seed": group_seed, "candidate_mae": mae(candidate, x, y), "control_mae": mae(comparator, x, y)}
+            )
         coverage = sum(error <= radius for error in test_errors) / len(test_errors)
         candidate_ns = timing(candidate, test_x)
         gates = {
-            "mae_improvement_10pct": test_mae <= .9 * control_test[selected_control],
+            "mae_improvement_10pct": test_mae <= 0.9 * control_test[selected_control],
             "no_group_regression": all(g["candidate_mae"] <= g["control_mae"] for g in groups),
-            "interval_empirical_coverage_90pct": coverage >= .9,
+            "interval_empirical_coverage_90pct": coverage >= 0.9,
             "warm_latency_not_slower": candidate_ns <= baseline_ns,
         }
-        results.append({"seed": seed, "mae": test_mae, "groups": groups,
-                        "validation_radius": radius, "test_empirical_coverage": coverage,
-                        "warm_prediction_median_ns": candidate_ns, "gates": gates})
+        results.append(
+            {
+                "seed": seed,
+                "mae": test_mae,
+                "groups": groups,
+                "validation_radius": radius,
+                "test_empirical_coverage": coverage,
+                "warm_prediction_median_ns": candidate_ns,
+                "gates": gates,
+            }
+        )
     return {
         "scope": "synthetic calibration v2; fresh generated groups, not independently authored",
-        "production_qualified": False, "action_authorized": False,
+        "production_qualified": False,
+        "action_authorized": False,
         "groups": {"train": TRAIN, "validation": VALIDATION, "test": TEST},
-        "training_seeds": TRAINING_SEEDS, "selection": "smallest width within 5% of best mean validation MAE",
-        "candidate_diagnostics": list(diagnostic.values()), "mean_validation_mae": mean_val,
-        "control_validation_mae": control_val, "control_test_mae": control_test,
+        "training_seeds": TRAINING_SEEDS,
+        "selection": "smallest width within 5% of best mean validation MAE",
+        "candidate_diagnostics": list(diagnostic.values()),
+        "mean_validation_mae": mean_val,
+        "control_validation_mae": control_val,
+        "control_test_mae": control_test,
         "table_serialized_knot_bytes": control_bytes,
-        "selected_control": selected_control, "selected_width": selected_width,
+        "selected_control": selected_control,
+        "selected_width": selected_width,
         "selected_parameter_count": 3 * selected_width + 1,
         "control_warm_prediction_median_ns": baseline_ns,
         "test_results": results,
