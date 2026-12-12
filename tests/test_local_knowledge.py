@@ -107,3 +107,59 @@ def test_pdf_and_docx_extraction(engine,tmp_path):
     from docx import Document
     doc=Document();doc.add_paragraph('Beta DOCX actual extraction fixture.');path=tmp_path/'sample.docx';doc.save(path)
     assert engine.ingest('sample.docx',path.read_bytes())['status']=='INDEXED'
+
+
+def test_empty_document_observation_does_not_load_encoder(tmp_path, monkeypatch):
+    empty = KnowledgeEngine(tmp_path)
+    monkeypatch.setattr(empty, "_encoder", lambda: pytest.fail("empty index must not load encoder"))
+    assert empty.health()["index"] == {
+        "status": "READY", "chunks": 0, "documents": 0, "dimensions": None,
+    }
+    assert empty.health()["embedding_state"] == "CACHED_MODEL_REQUIRED_ON_FIRST_REQUEST"
+    assert empty.list_documents() == {"documents": []}
+    assert empty.retrieve("alpha")["status"] == "NO_EVIDENCE"
+    assert empty.answer("alpha")["model_invoked"] is False
+    assert empty.reindex()["status"] == "EMPTY"
+    assert not list(tmp_path.iterdir())
+
+
+def test_ineligible_document_selection_skips_embedding(engine, monkeypatch):
+    monkeypatch.setattr(engine, "_embed", lambda _: pytest.fail("no eligible document"))
+    assert engine.retrieve("alpha", document_ids=["0" * 64])["status"] == "NO_EVIDENCE"
+
+
+def test_cpu_embedding_admission_precedes_encoder_load(tmp_path, monkeypatch):
+    from app import compute_profile
+
+    def held():
+        raise PermissionError("fixture memory reserve")
+
+    monkeypatch.setattr(compute_profile, "require_bounded_work_capacity", held)
+    fresh = KnowledgeEngine(tmp_path)
+    monkeypatch.setattr(fresh, "_encoder", lambda: pytest.fail("held inference must not load encoder"))
+    with pytest.raises(PermissionError, match="fixture memory reserve"):
+        fresh._embed(["fixture"])
+
+
+@pytest.mark.parametrize("vectors", [[[0., 0.]], [[1., 0.], [0., 1.]], [[float("nan"), 1.]]])
+def test_document_embedding_rejects_invalid_vector_batch(engine, monkeypatch, vectors):
+    monkeypatch.setattr(engine.encoder, "encode", lambda *args, **kwargs: np.asarray(vectors))
+    with pytest.raises(ValueError, match="Invalid embedding output"):
+        engine._embed(["fixture"])
+
+
+def test_document_generation_respects_measured_admission(engine, monkeypatch):
+    from app import compute_profile, local_knowledge
+
+    engine.generator = None
+    calls = []
+
+    def held(model, endpoint):
+        calls.append((model, endpoint))
+        raise PermissionError("fixture generation held")
+
+    monkeypatch.setattr(compute_profile, "require_compute_capacity", held)
+    monkeypatch.setattr(local_knowledge.urllib.request, "build_opener", lambda *args: pytest.fail("held generation must not contact runtime"))
+    with pytest.raises(PermissionError, match="fixture generation held"):
+        engine.answer("alpha access")
+    assert calls == [(local_knowledge.GENERATION_MODEL, local_knowledge.generation_base_url())]
