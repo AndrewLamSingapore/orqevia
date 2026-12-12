@@ -229,8 +229,10 @@ class Profile:
             credit = min(
                 observation.resident_credit_bytes, self.data.get("model_memory_bytes", {}).get(workload.model, 0)
             )
-        required = max(0, workload.peak_memory_bytes - credit) + max(0, reserved_bytes)
-        host_required = required
+        workload_required = max(0, workload.peak_memory_bytes - credit)
+        reserved = max(0, reserved_bytes)
+        required = workload_required + reserved
+        host_required = workload_required
         # Windows already charges resident WSL physical pages. Linux model
         # allocations can reuse them; their growth cannot exceed the verified
         # VM ceiling plus an explicit host overhead reserve. Keep the entire
@@ -240,7 +242,7 @@ class Profile:
         overhead = self.data.get("runtime_host_overhead_reserve_bytes", 0)
         if workload.inference and workload.model is not None and ceiling is not None:
             if type(resident) is int and 0 <= resident <= ceiling + overhead:
-                host_required = min(required, max(0, ceiling + overhead - resident))
+                host_required = min(workload_required, max(0, ceiling + overhead - resident))
                 # MemAvailable includes reusable guest cache/free pages. Any
                 # resident host pages above the guest's nonavailable memory
                 # and overhead reserve are already charged reusable capacity.
@@ -249,7 +251,10 @@ class Profile:
                 if type(available) is int and 0 <= available <= capacity["runtime_memory_bytes"]:
                     used = capacity["runtime_memory_bytes"] - available
                     reusable = max(0, resident - used - overhead)
-                    host_required = min(host_required, max(0, required - reusable))
+                    host_required = min(host_required, max(0, workload_required - reusable))
+        # Guest reuse applies only to this qualified model, not other active
+        # reservations whose physical placement has not been established.
+        host_required += reserved
         if observation.host_available_bytes - host_required < host_reserve:
             return decision(False, "WAITING_FOR_HOST_MEMORY", True)
         if observation.commit_available_bytes is not None and host_required > observation.commit_available_bytes:
@@ -527,6 +532,27 @@ def capture_resident_credit(profile):
         return None, 0  # Unknown residency retains the conservative full budget.
 
 
+def active_queue_memory_bytes(db, model_budgets):
+    """Conservatively account for live queue ownership, including cleanup.
+
+    A requested model is not always populated for role-routed jobs. Until
+    resolved footprints are persisted, charge the maximum qualified model
+    budget for such local jobs rather than assuming their requested RAM is
+    the complete footprint.
+    """
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_jobs'").fetchone():
+        return 0
+    maximum = max(model_budgets.values(), default=0)
+    total = 0
+    for row in db.execute(
+        "SELECT ram_mb,model,cloud_inflight FROM compute_jobs WHERE status='running' OR local_inflight=1"
+    ):
+        requested = int(row[0]) * 1048576
+        budget = 0 if row[2] else model_budgets.get(row[1], maximum)
+        total += max(requested, int(budget))
+    return total
+
+
 class ResourceGuardian:
     def __init__(self, profile, *, sampler=capture, clock=time.time):
         self.profile, self.sampler, self.clock = profile, sampler, clock
@@ -628,6 +654,7 @@ class ResourceGuardian:
         reserved = db.execute(
             "SELECT coalesce(sum(memory_bytes),0) FROM compute_resource_permits WHERE state IN ('RESERVED','RUNNING')"
         ).fetchone()[0]
+        reserved += active_queue_memory_bytes(db, self.profile.data.get("model_memory_bytes", {}))
         decision = self.profile.decide(
             observation,
             workload,
