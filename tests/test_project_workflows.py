@@ -175,6 +175,14 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
         template=service.template,
         financials=calculate_financials(INPUTS, ScenarioParameters()),
     )
+    # Recompute at a deliberately different time from the recorded calculation.
+    # Provenance timestamps must not affect the financial decision gate.
+    with store.transaction() as db:
+        import json
+        financials = json.loads(store.run(run["run_id"])["financials_json"])
+        financials["generated_at"] = "2000-01-01T00:00:00+00:00"
+        db.execute("UPDATE project_runs SET financials_json=? WHERE run_id=?",
+                   (json.dumps(financials), run["run_id"]))
     original_report = service._report
 
     def report_during_finalization(*args):
