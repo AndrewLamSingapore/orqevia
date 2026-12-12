@@ -114,6 +114,22 @@ def main():
     assert not set(POS + NEG + NEUTRAL).intersection(vocab)
     rows = fixtures(base)
     admitted = compile_guard(base)
+    # Independent grammar oracle: enumerate the finite admitted vocabulary.
+    # Compare the compiled recognizer to exact membership for the existing
+    # in-domain, held-out and malformed fixtures before training.
+    admitted_clauses = {
+        wrapper.format(label=label, cue=prefix + negation + cue)
+        for wrapper in base.WRAPPERS
+        for label in base.COLORS + base.COUNTS
+        for prefix in ("", "currently ", "explicitly ", "formally ")
+        for negation in ("", "not ")
+        for cue in base.POSITIVE + base.NEGATIVE + base.NEUTRAL
+    }
+    probes = {text for text, _ in train + validation + test}
+    probes.update(text for _, text, _, _, _ in rows)
+    probes.update(admitted_clauses)
+    assert all(admitted(text) == (text in admitted_clauses) for text in probes)
+    assert not admitted(None) and not admitted("x" * 257)
     reports = []
     for seed in base.SEEDS:
         captured = {}
@@ -149,6 +165,7 @@ def main():
                 "deterministic": control,
                 "guarded_deterministic": guarded_control,
                 "all_guarded_abstention_gates": True,
+                "grammar_oracle_cases": len(probes),
                 "limitations": "synthetic authored examples; unseen synonyms have semantic labels but are outside admitted grammar; no independent blind test",
             },
             sort_keys=True,
