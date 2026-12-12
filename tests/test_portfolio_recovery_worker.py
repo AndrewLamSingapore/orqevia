@@ -407,3 +407,59 @@ fabric.ingest({
         assert db.execute("select count(*) from semantic_graph_nodes").fetchone()[0] == 1
         assert db.execute("select count(*) from cognitive_review_queue").fetchone()[0] == 1
         assert db.execute("select count(*) from event_evaluations").fetchone()[0] == 1
+
+
+def test_concurrent_ingress_and_recovery_preserve_one_effect_per_event(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+
+    from app.event_fabric import EventFabric
+
+    path = str(tmp_path / "events.db")
+    fabric = EventFabric(path)
+    event = {
+        "schema_version": "1.0.0",
+        "event_id": "recovery-concurrent-fixture",
+        "event_type": "velyqua.observation.recorded",
+        "source": "velyqua",
+        "occurred_at": "2026-12-06T00:00:00Z",
+        "correlation_id": "recovery-concurrent-synthetic",
+        "subject_id": None,
+        "evidence_level": "E2",
+        "provenance": ["synthetic-fixture:no-physical-observation"],
+        "payload": {"synthetic": True, "observation_available": False},
+    }
+
+    def unavailable(_event):
+        raise RuntimeError("synthetic interruption")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(fabric, "_memory", unavailable)
+        assert fabric.ingest(event)["projected"] is False
+
+    ingress = EventFabric(path)
+    recovery = EventFabric(path)
+    barrier = threading.Barrier(2, timeout=10)
+    for instance in (ingress, recovery):
+        original = instance._memory
+
+        def overlap(value, action=original):
+            barrier.wait()
+            return action(value)
+
+        monkeypatch.setattr(instance, "_memory", overlap)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replay = pool.submit(ingress.ingest, event)
+        recover = pool.submit(recovery.recover_pending)
+        assert replay.result(timeout=20)["projected"] is True
+        result = recover.result(timeout=20)
+        assert result["attempted"] == result["projected"] == 1
+    assert recovery.recover_pending()["attempted"] == 0
+    assert len(recovery.memory.recent_episodes()) == 1
+    with closing(recovery.connect()) as db:
+        assert db.execute("select count(*) from portfolio_events").fetchone()[0] == 1
+        assert db.execute("select count(*) from event_projections where status='projected'").fetchone()[0] == 4
+        assert db.execute("select count(*) from semantic_graph_nodes").fetchone()[0] == 1
+        assert db.execute("select count(*) from cognitive_review_queue").fetchone()[0] == 1
+        assert db.execute("select count(*) from event_evaluations").fetchone()[0] == 1
