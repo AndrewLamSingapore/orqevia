@@ -66,12 +66,15 @@ def frame(payload):
     return struct.pack("!I", len(payload)) + payload
 
 
-def server(root, directory, store, key, policy, ready, stop):
+def server(root, directory, store, key, policy, ready, stop, mutual=False):
     admission, auth, mesh = modules(root)
     peer = mesh.load("orqevia", root / "orqevia/research/neural_fabric_peer.py")
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(directory / "server.crt", directory / "server.key")
+    if mutual:
+        tls.load_verify_locations(cafile=str(directory / "ca.crt"))
+        tls.verify_mode = ssl.CERT_REQUIRED
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(4)
@@ -88,6 +91,12 @@ def server(root, directory, store, key, policy, ready, stop):
                 raw.settimeout(2)
                 try:
                     with tls.wrap_socket(raw, server_side=True) as conn:
+                        if mutual:
+                            expected = (("URI", "urn:orqevia:peer:" + policy["issuer"]),)
+                            presented = conn.getpeercert().get("subjectAltName", ())
+                            if presented != expected:
+                                conn.sendall(frame(json.dumps({"status": "IDENTITY_REJECTED", "decisions": []}).encode("ascii")))
+                                continue
                         size = struct.unpack("!I", read_exact(conn, 4))[0]
                         if not 1 <= size <= MAX_PACKET:
                             raise ValueError("invalid frame size")
