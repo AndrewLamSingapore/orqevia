@@ -418,6 +418,9 @@ def test_request_completion_is_attempt_bound_and_does_not_settle_ownership(tmp_p
     submit(queue, "a18")
     claimed = queue.claim("worker", [MODEL])
     receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert not queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=1)
+    assert queue.record_local_request_dispatch(active["id"], MODEL.name, receipt, expected_attempt=1)
+    assert not queue.record_local_request_dispatch(active["id"], MODEL.name, receipt, expected_attempt=1)
     assert not queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=2)
     assert not queue.record_local_request_completion(active["id"], "wrong-provider", receipt, expected_attempt=1)
     assert queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=claimed["attempts"])
@@ -436,5 +439,38 @@ def test_request_completion_is_attempt_bound_and_does_not_settle_ownership(tmp_p
     assert json.loads(rows[0][0]) == {
         **receipt, "attempt": 1, "scope": "REQUEST_RESPONSE_OBSERVED", "backend_wide_quiescence": False,
     }
+    queue.finish(active["id"], result="fixture", expected_attempt=1)
+    assert queue.claim("replacement", [MODEL]) is not None
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_dispatched_without_response_retains_guarded_slot(tmp_path, cancelled):
+    queue = queue_at(tmp_path / "jobs.db")
+    active = submit(queue)
+    submit(queue, "a18")
+    queue.claim("worker", [MODEL])
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert queue.record_local_request_dispatch(active["id"], MODEL.name, receipt, expected_attempt=1)
+    if cancelled:
+        queue.cancel(active["id"])
+    result = queue.finish(active["id"], error="transport disconnected", expected_attempt=1)
+    assert result["status"] == ("cancelled" if cancelled else "failed")
+    assert result["lifecycle_state"] == "SETTLEMENT_REQUIRED"
+    queue.settle_local(active["id"], expected_attempt=1)
+    restarted = queue_at(tmp_path / "jobs.db")
+    assert restarted.metrics()["actual_local_slot_owners"] == 1
+    assert restarted.claim("replacement", [MODEL]) is None
+
+
+def test_completed_dispatch_allows_client_settlement(tmp_path):
+    queue = queue_at(tmp_path / "jobs.db")
+    active = submit(queue)
+    submit(queue, "a18")
+    queue.claim("worker", [MODEL])
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert queue.record_local_request_dispatch(active["id"], MODEL.name, receipt, expected_attempt=1)
+    assert not queue.record_local_request_completion(
+        active["id"], MODEL.name, {**receipt, "request_payload_sha256": "b" * 64}, expected_attempt=1)
+    assert queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=1)
     queue.finish(active["id"], result="fixture", expected_attempt=1)
     assert queue.claim("replacement", [MODEL]) is not None
