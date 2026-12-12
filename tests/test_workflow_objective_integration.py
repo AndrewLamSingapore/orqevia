@@ -87,4 +87,36 @@ class WorkflowObjectiveIntegrationTests(unittest.TestCase):
         assert status['steps'][0]['workflow']['metrics']['readback_retries']==1
 
 
+    def test_initial_dispatch_response_loss_preserves_owner_binding_without_replay(self):
+        real = objective_api.submit_reserved
+        def lose_response(*args, **kwargs):
+            result = real(*args, **kwargs)
+            assert result['id'] == kwargs['task_id']
+            raise RuntimeError('synthetic response loss')
+
+        with patch.object(objective_api, 'submit_reserved', side_effect=lose_response):
+            with self.assertRaisesRegex(RuntimeError, 'synthetic response loss'):
+                self.submit()
+        with patch.object(objective_api, 'submit_reserved',
+                          side_effect=AssertionError('A bound initial objective must not replay')):
+            replay = self.submit()
+        assert replay.status_code == 202, replay.text
+        task = replay.json()['task_id']
+        assert replay.json()['idempotent_replay'] is True
+        assert self.client.get('/interface/v1/tasks/'+task, headers=self.headers()).json()['state'] == 'COMPLETED'
+        assert self.client.get('/interface/v1/tasks/'+task, headers=self.headers('phone')).status_code == 404
+        db=objective_api.connect(read_only=True)
+        try: assert db.execute('SELECT COUNT(*) FROM objectives').fetchone()[0] == 1
+        finally: db.close()
+
+    def test_initial_reservation_without_objective_stays_unresolved(self):
+        with patch.object(objective_api, 'submit_reserved', side_effect=RuntimeError('before objective insert')):
+            with self.assertRaisesRegex(RuntimeError, 'before objective insert'):
+                self.submit()
+        with patch.object(objective_api, 'submit_reserved',
+                          side_effect=AssertionError('An uncertain reservation must not replay')):
+            response = self.submit()
+        assert response.status_code == 409
+
+
 if __name__=='__main__':unittest.main()

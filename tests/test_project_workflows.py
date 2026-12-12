@@ -29,11 +29,25 @@ INPUTS = FinancialInputs(
 class CompletedQueue:
     def __init__(self):
         self.jobs = {}
+        self.bindings = {}
+        self.payloads = []
 
     def submit(self, **kwargs):
         import uuid
+        from hashlib import sha256
 
+        callback = kwargs.pop("before_admission")
+        agent, key = kwargs["agent"], kwargs["idempotency_key"]
+        digest = sha256(project_workflows.canonical_json(kwargs).encode()).hexdigest()
+        callback(agent, key, digest)
+        identity = (agent, key)
+        if identity in self.bindings:
+            prior_digest, job_id = self.bindings[identity]
+            assert digest == prior_digest
+            return self.jobs[job_id]
+        self.payloads.append(dict(kwargs))
         job_id = str(uuid.uuid4())
+        self.bindings[identity] = (digest, job_id)
         job = {
             "id": job_id,
             "agent": kwargs["agent"],
@@ -49,6 +63,15 @@ class CompletedQueue:
         }
         self.jobs[job_id] = job
         return job
+
+    def submission_receipt(self, *, agent, idempotency_key, request_sha256):
+        binding = self.bindings.get((agent, idempotency_key))
+        if binding is None:
+            return None
+        digest, job_id = binding
+        assert digest == request_sha256
+        return {"job_id": job_id, "agent": agent, "request_sha256": digest,
+                "status": self.jobs[job_id]["status"]}
 
     def get(self, job_id):
         return self.jobs[job_id]
@@ -565,3 +588,58 @@ def test_pending_project_runs_have_isolated_staging_and_qualified_records(tmp_pa
     assert memory.get("semantic", alias) == prior
     assert memory.get("semantic", f"project.ORQ-ISOLATED.run.{ids[0]}.decision")["value"]["record"] == staged[0]["record"]
     assert memory.get("semantic", f"project.ORQ-ISOLATED.run.{ids[1]}.decision")["value"]["record"] == staged[1]["record"]
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_dispatch_receipt_recovers_after_acceptance_before_workflow_commit(tmp_path, monkeypatch, cancelled):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_FAST_MODEL", "original-model")
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-DISPATCH-RECOVER",
+        title="Dispatch receipt recovery",
+        idempotency_key="test-dispatch-receipt-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+
+    class InterruptedQueue(CompletedQueue):
+        def submit(self, **kwargs):
+            job = super().submit(**kwargs)
+            job["status"] = "running"
+            raise RuntimeError("fixture interrupted after queue acceptance")
+
+    queue = InterruptedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: queue)
+    monkeypatch.setattr(service, "_prompt_for_task", lambda *_: "original prompt")
+    task = store.tasks(run_id)[0]
+    with pytest.raises(RuntimeError, match="interrupted after queue acceptance"):
+        service._submit(run_id, task, 1)
+    assert len(queue.jobs) == 1
+    job_id = next(iter(queue.jobs))
+    assert not store.tasks(run_id)[0]["queue_job_id"]
+    with store.connect() as db:
+        intent = db.execute("SELECT * FROM project_dispatch_intents WHERE run_id=?", (run_id,)).fetchone()
+        assert intent["request_sha256"]
+        assert "original prompt" in intent["payload_json"]
+    monkeypatch.setenv("ORQEVIA_FAST_MODEL", "changed-model")
+    recovered = ProjectWorkflowService(store=store)
+
+    def unexpected_prompt(*args):
+        pytest.fail("recovery must not reconstruct an admitted prompt")
+
+    monkeypatch.setattr(recovered, "_prompt_for_task", unexpected_prompt)
+    if cancelled:
+        recovered.cancel(run_id)
+        recovered._advance(run_id)
+        assert recovered.status(run_id)["state"] == "CANCELLED"
+        assert queue.jobs[job_id]["status"] == "cancelled"
+    else:
+        recovered._submit(run_id, store.tasks(run_id)[0], 1)
+        assert store.tasks(run_id)[0]["status"] == "submitted"
+        assert store.tasks(run_id)[0]["prompt"] == queue.payloads[0]["prompt"]
+    assert store.tasks(run_id)[0]["queue_job_id"] == job_id
+    assert len(queue.jobs) == 1
+    assert len(queue.payloads) == 1

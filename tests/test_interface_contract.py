@@ -35,11 +35,23 @@ class ContractTests(unittest.TestCase):
         # Explicit ASGI fixture: no TLS socket, server, credential or network changes.
         self.client = TestClient(app, base_url='https://testserver')
         self.headers = {'X-Client-ID': 'dell', 'Authorization': 'Bearer dell'}
-        self.sub = patch.object(contract.node.objective_api, 'submit', return_value={'id': 'task-fixture'})
+        def reserve_fixture(body, authorization, *, task_id):
+            # Exercise the server-reserved identity and durable existence check
+            # without invoking models or a real provider.
+            assert str(uuid.UUID(task_id)) == task_id
+            self.task_id = task_id
+            db = contract.node.objective_api.connect()
+            try:
+                db.execute('INSERT INTO objectives VALUES(?,?,?,?)', (task_id, 'fixture', 'submitted', '[]'))
+                db.commit()
+            finally:
+                db.close()
+            return {'id': task_id}
+        self.sub = patch.object(contract.node.objective_api, 'submit_reserved', side_effect=reserve_fixture)
         self.dispatch = self.sub.start()
-        self.get = patch.object(contract.node.objective_api, 'get', return_value={
-            'id': 'task-fixture', 'revision':0, 'state': 'COMPLETED', 'steps': [],
-            'execution_metadata':{'authoritative':True,'task_id':'task-fixture','revision':0,
+        self.get = patch.object(contract.node.objective_api, 'get', side_effect=lambda *args, **kwargs: {
+            'id': self.task_id, 'revision':0, 'state': 'COMPLETED', 'steps': [],
+            'execution_metadata':{'authoritative':True,'task_id':self.task_id,'revision':0,
                 'state':'COMPLETED','created_at':None,'started_at':None,'completed_at':None,
                 'runtime':{'host_id':'ABEX-TEST','source_revision':'UNKNOWN'}}})
         self.get.start()
@@ -61,8 +73,8 @@ class ContractTests(unittest.TestCase):
             assert self.submit().status_code == 202
             assert self.dispatch.call_args.args[0].priority == 'critical'
             with patch.object(contract.node.objective_api, 'continue_objective',
-                              return_value={'task_id': 'task-fixture', 'state': 'ROUTED'}) as continued:
-                response = self.client.post('/interface/v1/tasks/task-fixture/continue', headers=self.headers,
+                              return_value={'task_id': self.task_id, 'state': 'ROUTED'}) as continued:
+                response = self.client.post(f'/interface/v1/tasks/{self.task_id}/continue', headers=self.headers,
                     json={'objective': 'Continue fixture', 'expected_revision': 0, 'idempotency_key': 'turn'})
                 assert response.status_code == 202, response.text
                 assert continued.call_args.args[1].priority == 'critical'
@@ -147,18 +159,18 @@ class ContractTests(unittest.TestCase):
         assert changed.status_code == 409
         other = {'X-Client-ID': 'other', 'Authorization': 'Bearer other'}
         for suffix in ('', '/events', '/artifacts'):
-            assert self.client.get('/interface/v1/tasks/task-fixture' + suffix, headers=other).status_code == 404
-        response = self.client.get('/interface/v1/tasks/task-fixture/events', headers=self.headers)
+            assert self.client.get(f'/interface/v1/tasks/{self.task_id}' + suffix, headers=other).status_code == 404
+        response = self.client.get(f'/interface/v1/tasks/{self.task_id}/events', headers=self.headers)
         assert response.status_code == 200 and 'task.status' in response.text
         cursor = response.text.splitlines()[0][4:]
-        assert self.client.get('/interface/v1/tasks/task-fixture/events', headers={**self.headers, 'Last-Event-ID': cursor}).text == ''
-        assert self.client.post('/interface/v1/tasks/task-fixture/cancel', headers=self.headers).status_code == 200
+        assert self.client.get(f'/interface/v1/tasks/{self.task_id}/events', headers={**self.headers, 'Last-Event-ID': cursor}).text == ''
+        assert self.client.post(f'/interface/v1/tasks/{self.task_id}/cancel', headers=self.headers).status_code == 200
 
     def test_artifact_integrity_and_cross_client_isolation(self):
         self.submit()
         factory = ArtifactFactory(Path(self.tmp.name) / 'artifacts')
-        item = factory.create(kind='json', content='{"fixture":true}', task_id='task-fixture', creator='fixture', provenance='test')
-        listing = self.client.get('/interface/v1/tasks/task-fixture/artifacts', headers=self.headers).json()
+        item = factory.create(kind='json', content='{"fixture":true}', task_id=self.task_id, creator='fixture', provenance='test')
+        listing = self.client.get(f'/interface/v1/tasks/{self.task_id}/artifacts', headers=self.headers).json()
         assert any(row['sha256'] == item['sha256'] for row in listing['artifacts'])
         assert 'location' not in listing['artifacts'][0]
         path = '/interface/v1/artifacts/' + item['artifact_id']
@@ -170,7 +182,7 @@ class ContractTests(unittest.TestCase):
 
     def test_terminal_artifact_materializes_once_through_adopted_get(self):
         self.submit()
-        url = '/interface/v1/tasks/task-fixture/artifacts'
+        url = f'/interface/v1/tasks/{self.task_id}/artifacts'
         first = self.client.get(url, headers=self.headers)
         assert first.status_code == 200, first.text
         items = first.json()['artifacts']
@@ -184,8 +196,8 @@ class ContractTests(unittest.TestCase):
     def test_running_task_does_not_materialize_placeholder(self):
         self.submit()
         with patch.object(contract.node.objective_api, 'get', return_value={
-                'id': 'task-fixture', 'state': 'RUNNING', 'steps': []}):
-            result = self.client.get('/interface/v1/tasks/task-fixture/artifacts', headers=self.headers)
+                'id': self.task_id, 'state': 'RUNNING', 'steps': []}):
+            result = self.client.get(f'/interface/v1/tasks/{self.task_id}/artifacts', headers=self.headers)
         assert result.status_code == 200 and result.json()['artifacts'] == []
 
     def test_canonical_dell_identity_and_header_authentication(self):
@@ -209,23 +221,23 @@ class ContractTests(unittest.TestCase):
     def test_canonical_dell_objective_task_events_and_artifact(self):
         headers = {'X-ORQEVIA-Client-ID': 'dell', 'Authorization': 'Bearer dell', 'Idempotency-Key': 'dell-fixture-one'}
         response = self.client.post('/interface/v1/objectives', headers=headers, json={'objective': 'fixture supplied facts'})
-        assert response.status_code == 202 and response.json()['taskId'] == 'task-fixture'
+        assert response.status_code == 202 and response.json()['taskId'] == self.task_id
         assert self.client.post('/interface/v1/objectives', headers=headers,
             json={'objective': 'fixture supplied facts'}).json()['idempotent_replay']
         assert self.dispatch.call_count == 1
         assert self.client.post('/interface/v1/objectives', headers=headers,
             json={'objective': 'fixture', 'idempotency_key': 'different'}).status_code == 400
         assert self.client.post('/interface/v1/objectives', headers=headers, json={}).status_code == 422
-        assert self.client.get('/interface/v1/tasks/task-fixture', headers=headers).json()['taskId'] == 'task-fixture'
-        sse = self.client.get('/interface/v1/tasks/task-fixture/events', headers=headers).text
-        assert '"taskId":"task-fixture"' in sse and 'event: task.status' not in sse
-        items = self.client.get('/interface/v1/tasks/task-fixture/artifacts', headers=headers).json()['artifacts']
+        assert self.client.get(f'/interface/v1/tasks/{self.task_id}', headers=headers).json()['taskId'] == self.task_id
+        sse = self.client.get(f'/interface/v1/tasks/{self.task_id}/events', headers=headers).text
+        assert f'"taskId":"{self.task_id}"' in sse and 'event: task.status' not in sse
+        items = self.client.get(f'/interface/v1/tasks/{self.task_id}/artifacts', headers=headers).json()['artifacts']
         assert items[0]['artifactId'] == items[0]['artifact_id']
         downloaded = self.client.get('/interface/v1/artifacts/' + items[0]['artifactId'], headers=headers)
         assert hashlib.sha256(downloaded.content).hexdigest() == downloaded.headers['x-artifact-sha256']
-        assert self.client.post('/interface/v1/tasks/task-fixture/cancel', headers=headers).json()['state'] == 'WAITING'
-        with patch.object(contract.node.objective_api, 'get', return_value={'id': 'task-fixture', 'state': 'COMPLETED_WITH_FAILURES'}):
-            assert self.client.get('/interface/v1/tasks/task-fixture', headers=headers).json()['state'] == 'FAILED'
+        assert self.client.post(f'/interface/v1/tasks/{self.task_id}/cancel', headers=headers).json()['state'] == 'WAITING'
+        with patch.object(contract.node.objective_api, 'get', return_value={'id': self.task_id, 'state': 'COMPLETED_WITH_FAILURES'}):
+            assert self.client.get(f'/interface/v1/tasks/{self.task_id}', headers=headers).json()['state'] == 'FAILED'
 
     def test_canonical_health_retains_explicit_scope(self):
         headers = {'X-ORQEVIA-Client-ID': 'dell', 'Authorization': 'Bearer dell'}
@@ -238,12 +250,8 @@ class ContractTests(unittest.TestCase):
     def test_real_objective_store_concurrent_materialization_is_idempotent(self):
         from concurrent.futures import ThreadPoolExecutor
         self.submit()
-        db = contract.node.objective_api.connect()
-        db.execute('INSERT INTO objectives VALUES(?,?,?,?)', ('task-fixture', 'fixture', 'submitted', '[]'))
-        db.commit()
-        db.close()
         self.get.stop()
-        url = '/interface/v1/tasks/task-fixture/artifacts'
+        url = f'/interface/v1/tasks/{self.task_id}/artifacts'
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(lambda _: self.client.get(url, headers=self.headers), range(3)))
         assert all(result.status_code == 200 for result in results), [result.text for result in results]
