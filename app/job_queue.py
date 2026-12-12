@@ -161,6 +161,8 @@ class JobQueue:
             CREATE INDEX IF NOT EXISTS idx_compute_request_evidence
               ON compute_events(job_id,event_type) WHERE event_type IN
                 ('local_request_dispatched','local_request_completed');
+            CREATE INDEX IF NOT EXISTS idx_compute_pre_dispatch
+              ON compute_events(job_id) WHERE event_type='local_dispatch_protocol_entered';
             CREATE TABLE IF NOT EXISTS compute_submission_keys(
               agent TEXT NOT NULL, key_sha256 TEXT NOT NULL, request_sha256 TEXT NOT NULL,
               job_id TEXT NOT NULL, PRIMARY KEY(agent,key_sha256));
@@ -222,9 +224,17 @@ class JobQueue:
         if not row['local_inflight']:
             return 'UNTRACKED'
         dispatched = self._local_request_evidence(c, row['id'], row['attempts'], 'local_request_dispatched')
-        if dispatched is None:
-            return 'UNTRACKED'
         completed = self._local_request_evidence(c, row['id'], row['attempts'], 'local_request_completed')
+        if dispatched is None:
+            if completed is not None:
+                return 'UNCERTAIN'
+            marker = c.execute("""SELECT details_json FROM compute_events
+                WHERE job_id=? AND event_type='local_dispatch_protocol_entered'
+                AND json_extract(details_json,'$.attempt')=? LIMIT 1""",
+                (row['id'],row['attempts'])).fetchone()
+            if marker and json.loads(marker[0]) == {'attempt':row['attempts'],'provider':row['provider']}:
+                return 'PRE_DISPATCH'
+            return 'UNTRACKED'
         if not isinstance(dispatched, dict) or not isinstance(completed, dict):
             return 'UNCERTAIN'
         binding = {key: dispatched.get(key) for key in ('route','request_payload_sha256')}
@@ -252,6 +262,21 @@ class JobQueue:
             lifecycle_state='SETTLEMENT_REQUIRED',lease_until=NULL,
             completed_at=COALESCE(completed_at,?),updated_at=? WHERE id=?""", (ts,ts,row['id']))
         self._event(c, row['id'], 'local_backend_settlement_required', {'attempt': row['attempts']})
+
+    def enter_local_dispatch_protocol(self, job_id, provider, *, expected_attempt):
+        """Mark a trusted executor whose only wire path requires the dispatch fence."""
+        if type(expected_attempt) is not int or expected_attempt < 1:
+            raise ValueError("exact execution attempt required")
+        with self.lock, self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT * FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
+            if (not row or row['status'] != 'running' or row['attempts'] != expected_attempt
+                    or row['provider'] != provider or not row['local_inflight'] or row['cloud_inflight']):
+                return False
+            if self._local_request_state(c, row) != 'UNTRACKED':
+                return False
+            self._event(c,job_id,'local_dispatch_protocol_entered',{'attempt':expected_attempt,'provider':provider})
+            return True
 
     def record_local_request_dispatch(self, job_id, provider, receipt, *, expected_attempt):
         """Commit an exclusive dispatch intent before any backend network request."""
@@ -949,7 +974,7 @@ class JobQueue:
             rows=c.execute("SELECT * FROM compute_jobs WHERE status='running' AND lease_until<?",(time.time(),)).fetchall()
             for row in rows:
                 request_state = self._local_request_state(c, row)
-                status="queued" if not row['allow_cloud'] and row["attempts"]<=row["max_retries"] and request_state=='UNTRACKED' else "failed"
+                status="queued" if not row['allow_cloud'] and row["attempts"]<=row["max_retries"] and request_state in {'UNTRACKED','PRE_DISPATCH'} else "failed"
                 # Worker expiry cannot prove HTTP cleanup. Cloud identity and
                 # occupancy survive until its trusted executor actually settles;
                 # cost remains unknown/reserved and no replay is authorized.
@@ -957,7 +982,16 @@ class JobQueue:
                           (status,utcnow(),utcnow() if status=="failed" else None,row["id"]))
                 self._event(c,row["id"],"lease_expired",{"next_status":status,"local_settlement_required":bool(row["local_inflight"])})
                 if row['local_inflight']:
-                    if request_state == 'UNCERTAIN':
+                    if request_state == 'PRE_DISPATCH':
+                        # The status transition and release share the dispatch
+                        # fence transaction: a delayed executor cannot send.
+                        c.execute("""UPDATE compute_jobs SET local_inflight=0,provider=NULL,
+                            lifecycle_state=? WHERE id=? AND attempts=?""",
+                            ('RECOVERING' if status=='queued' else 'FAILED',row['id'],row['attempts']))
+                        self._event(c,row['id'],'local_pre_dispatch_reconciled',{
+                            'attempt':row['attempts'],'scope':'NO_AUTHORIZED_REQUEST',
+                            'replay_authorized':status=='queued'})
+                    elif request_state == 'UNCERTAIN':
                         # Re-read the logical state after the lease transition.
                         current = c.execute("SELECT * FROM compute_jobs WHERE id=?", (row['id'],)).fetchone()
                         self._hold_uncertain_local(c, current)
