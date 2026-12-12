@@ -1,0 +1,33 @@
+name: Authenticated neural transport research
+on:
+  pull_request:
+    paths:
+      - 'scripts/neural_auth_transport.py'
+      - 'scripts/neural_auth_peer_lab.py'
+      - '.github/workflows/neural-auth-transport.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/neural_auth_transport.py'
+      - 'scripts/neural_auth_peer_lab.py'
+      - '.github/workflows/neural-auth-transport.yml'
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/the-portal
+          ref: e710100f57f2f316e7960772d3f5215a9f4b6845
+          path: .neural-peer
+          persist-credentials: false
+          sparse-checkout: research/neural_fabric_peer.py
+          sparse-checkout-cone-mode: false
+      - run: python3 -I -B scripts/neural_auth_transport.py
+      - run: python3 -I -B scripts/neural_auth_peer_lab.py .neural-peer
