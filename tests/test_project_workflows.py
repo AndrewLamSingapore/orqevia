@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from app import project_workflows
 from app.project_workflows import (
     FinancialInputs,
@@ -179,11 +181,27 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
     assert status["summary"]["completed"] == 21
     assert status["summary"]["handoffs"] == 21
     assert len(status["artifacts"]) == 6
+    with pytest.raises(ValueError, match="different backend process instance"):
+        service.verify_restart(
+            run["run_id"],
+            before="2026-10-20T00:00:00+00:00",
+            after="2026-10-20T00:01:00+00:00",
+        )
+    assert service.status(run["run_id"]) == status
+    # Deterministic simulated process change, not an actual host restart.
+    monkeypatch.setattr(project_workflows, "_process_instance", lambda: "fixture-second-process")
+    artifact = service.artifact_path(run["run_id"], "ORQ-T2-results.json")
+    original = artifact.read_bytes()
+    artifact.write_bytes(original + b" ")
+    with pytest.raises(ValueError, match="artifact integrity"):
+        service.verify_restart(run["run_id"])
+    artifact.write_bytes(original)
     verified = service.verify_restart(
         run["run_id"],
         before="2026-10-20T00:00:00+00:00",
         after="2026-10-20T00:01:00+00:00",
     )
+    assert service.verify_restart(run["run_id"]) == verified
     assert verified["state"] == "COMPLETED"
     verification = next(item for item in verified["artifacts"] if item["name"].endswith("verification.md"))
     path = service.artifact_path(run["run_id"], verification["name"])
