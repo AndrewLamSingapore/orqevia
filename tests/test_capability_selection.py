@@ -109,7 +109,8 @@ def test_every_active_responsibility_has_an_explicit_route():
         ("Review data pipeline coordination", "responsibility.a10"),
         ("Coordinate technical execution", "responsibility.a15"),
         ("Assess economic feasibility", "responsibility.a20"),
-        ("Define quality governance assurance plan", "responsibility.a25"),
+        ("Define quality governance", "responsibility.a25"),
+        ("Review data pipeline", "responsibility.a10"),
         ("你好", "responsibility.a02"),
     ],
 )
