@@ -161,6 +161,7 @@ class JobQueue:
             CREATE TABLE IF NOT EXISTS compute_submission_keys(
               agent TEXT NOT NULL, key_sha256 TEXT NOT NULL, request_sha256 TEXT NOT NULL,
               job_id TEXT NOT NULL, PRIMARY KEY(agent,key_sha256));
+            CREATE INDEX IF NOT EXISTS compute_submission_job_idx ON compute_submission_keys(job_id);
             CREATE TABLE IF NOT EXISTS backend_worker_heartbeat(
               id INTEGER PRIMARY KEY CHECK(id=1), source_revision TEXT NOT NULL,
               last_tick_epoch REAL NOT NULL, tick_sequence INTEGER NOT NULL,
@@ -371,12 +372,15 @@ class JobQueue:
         key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
         with self.connect(read_only=True, busy_timeout_ms=busy_timeout_ms) as c:
             row = c.execute(
-                'SELECT k.request_sha256,k.job_id,j.agent AS job_agent,j.status '
+                'SELECT k.request_sha256,k.job_id,j.agent AS job_agent,j.status, '
+                'EXISTS(SELECT 1 FROM compute_submission_keys other WHERE other.job_id=k.job_id '
+                'AND (other.agent<>k.agent OR other.key_sha256<>k.key_sha256)) AS conflicting_key '
                 'FROM compute_submission_keys k LEFT JOIN compute_jobs j ON j.id=k.job_id '
                 'WHERE k.agent=? AND k.key_sha256=?', (canonical, key_hash)).fetchone()
             if row is None:
                 return None
-            if row['request_sha256'] != request_sha256 or row['job_agent'] != canonical:
+            if (row['request_sha256'] != request_sha256 or row['job_agent'] != canonical
+                    or row['conflicting_key']):
                 raise ValueError('submission receipt binding conflict')
             return {'job_id': row['job_id'], 'agent': canonical,
                     'request_sha256': request_sha256, 'status': row['status']}
