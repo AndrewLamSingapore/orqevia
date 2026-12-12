@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import Any
 
 LOGGER = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ class PortfolioRecoveryWorker:
             raise RuntimeError("portfolio recovery worker already running")
         try:
             while not stop.is_set():
+                started = time.monotonic_ns()
                 try:
                     result = self._fabric.recover_pending(limit=self._batch_size, after_event_id=self._cursor)
                     attempted = result["attempted"]
@@ -57,13 +59,21 @@ class PortfolioRecoveryWorker:
                     level = logging.WARNING if projected < attempted else logging.INFO
                     LOGGER.log(
                         level,
-                        "portfolio_recovery_cycle attempted=%s projected=%s",
+                        "portfolio_recovery_cycle attempted=%s projected=%s failed_in_page=%s "
+                        "page_saturated=%s cycle_ms=%s",
                         attempted,
                         projected,
+                        attempted - projected,
+                        cursor is not None,
+                        (time.monotonic_ns() - started) // 1_000_000,
                     )
                 except Exception as exc:
                     # No event IDs, data, or exception text in operational logs.
-                    LOGGER.warning("portfolio_recovery_cycle_failed error=%s", type(exc).__name__)
+                    LOGGER.warning(
+                        "portfolio_recovery_cycle_failed error=%s cycle_ms=%s",
+                        type(exc).__name__,
+                        (time.monotonic_ns() - started) // 1_000_000,
+                    )
                 stop.wait(self._interval)
         finally:
             self._owner.release()

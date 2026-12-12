@@ -46,7 +46,7 @@ def test_fair_paging_persistent_failure_and_sweep_restart(caplog):
         dict(limit=2, after_event_id=""),
     ]
     assert stop.waits == [5, 5, 5]
-    assert "attempted=2 projected=0" in caplog.text
+    assert "attempted=2 projected=0 failed_in_page=2 page_saturated=True cycle_ms=" in caplog.text
 
 
 def test_failed_cycle_preserves_cursor_and_redacts_error(caplog):
@@ -61,7 +61,7 @@ def test_failed_cycle_preserves_cursor_and_redacts_error(caplog):
     worker = PortfolioRecoveryWorker(fabric, batch_size=2)
     worker.run(StopAfter(4))
     assert [call["after_event_id"] for call in fabric.calls] == ["", "b", "b", ""]
-    assert "RuntimeError" in caplog.text
+    assert "portfolio_recovery_cycle_failed error=RuntimeError cycle_ms=" in caplog.text
     assert "private payload" not in caplog.text
 
 
