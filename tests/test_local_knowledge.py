@@ -154,12 +154,13 @@ def test_document_generation_respects_measured_admission(engine, monkeypatch):
     engine.generator = None
     calls = []
 
-    def held(model, endpoint):
-        calls.append((model, endpoint))
+    def held(model, endpoint, **bounds):
+        calls.append((model, endpoint, bounds))
         raise PermissionError("fixture generation held")
 
     monkeypatch.setattr(compute_profile, "require_compute_capacity", held)
     monkeypatch.setattr(local_knowledge.urllib.request, "build_opener", lambda *args: pytest.fail("held generation must not contact runtime"))
     with pytest.raises(PermissionError, match="fixture generation held"):
         engine.answer("alpha access")
-    assert calls == [(local_knowledge.GENERATION_MODEL, local_knowledge.generation_base_url())]
+    assert calls == [(local_knowledge.GENERATION_MODEL, local_knowledge.generation_base_url(),
+                      {"context_tokens": 4096, "output_tokens": 512})]
