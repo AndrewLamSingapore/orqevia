@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
+import re
 import sqlite3
 import threading
 import time
@@ -25,7 +26,7 @@ ACTION_STATES = {"REQUESTED", "INVOKED", "COMPLETED", "FAILED", "CANCELLED"}
 
 
 def canonical_bytes(value: Any) -> bytes:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 def content_digest(value: bytes, algorithm: str = "sha256") -> dict[str, str]:
@@ -68,6 +69,39 @@ def validate_envelope(envelope: dict[str, Any], *, artifact_bytes: dict[str, byt
         return {"verdict":"INVALID","errors":["INVALID_SCHEMA:nested_list"],"unresolved":[]}
     if any(not isinstance(artifact.get("digest"),dict) for artifact in envelope["artifacts"]):
         return {"verdict":"INVALID","errors":["INVALID_SCHEMA:artifact_digest_type"],"unresolved":[]}
+    # Check identifiers and enum values before hashing or set membership. IDs
+    # must be unique across evidence namespaces, not merely within a list.
+    def identifier(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    evidence_keys = [
+        *(item.get("observation_id") for item in envelope["observations"]),
+        *(item.get("artifact_id") for item in envelope["artifacts"]),
+    ]
+    if not all(identifier(value) for value in evidence_keys):
+        errors.append("INVALID_SCHEMA:evidence_identifier")
+    elif len(set(evidence_keys)) != len(evidence_keys):
+        errors.append("INVALID_SCHEMA:duplicate_evidence_identifier")
+    if any(not identifier(ref) for refs in nested_lists for ref in refs):
+        errors.append("INVALID_SCHEMA:reference_identifier")
+    if not identifier(envelope.get("action_id")) or any(
+        not identifier(item.get("record_id")) for item in envelope["relations"]
+    ):
+        errors.append("INVALID_SCHEMA:action_or_relation_identifier")
+    state_values = [
+        envelope.get("status"), envelope["verification"].get("state"),
+        *(item.get("state") for item in envelope["claims"]),
+        *(item.get("state") for item in envelope["effects"]),
+        *(item.get("type") for item in envelope["relations"]),
+    ]
+    if any(not isinstance(value, str) for value in state_values):
+        errors.append("INVALID_SCHEMA:state_type")
+    try:
+        canonical_bytes(envelope)
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        errors.append("INVALID_SCHEMA:noncanonical_json")
+    if errors:
+        return {"verdict": "INVALID", "errors": sorted(set(errors)), "unresolved": []}
     if envelope.get("schema_version") != SCHEMA: errors.append("INVALID_SCHEMA:version")
     if envelope.get("status") not in ACTION_STATES: errors.append("INVALID_SCHEMA:action_status")
     actor = envelope.get("actor", {})
@@ -97,7 +131,10 @@ def validate_envelope(envelope: dict[str, Any], *, artifact_bytes: dict[str, byt
         if any(ref not in evidence_ids for ref in refs): errors.append("INVALID_REFERENCE:claim_evidence")
         if not refs and claim.get("state") in {"SYSTEM_VERIFIED", "OBSERVED", "SOURCE_SUPPORTED", "CALCULATED"}:
             errors.append("INVALID_REFERENCE:verified_claim_without_evidence")
-        if claim.get("state") == "SYSTEM_VERIFIED" and any(ref in observations and ref not in governed_observations for ref in refs):
+        if claim.get("state") == "SYSTEM_VERIFIED" and (
+            not any(ref in governed_observations for ref in refs)
+            or any(ref in observations and ref not in governed_observations for ref in refs)
+        ):
             errors.append("INVALID_REFERENCE:system_claim_without_host_verified_evidence")
         if not refs: unresolved.append("claim_without_evidence:" + str(claim.get("claim_id")))
     for effect in envelope.get("effects", []):
@@ -112,7 +149,8 @@ def validate_envelope(envelope: dict[str, Any], *, artifact_bytes: dict[str, byt
             errors.append("INVALID_SCHEMA:effect_state")
     for artifact_id, artifact in artifacts.items():
         digest = artifact.get("digest", {})
-        if digest.get("algorithm") != "sha256" or len(digest.get("value", "")) != 64:
+        if (digest.get("algorithm") != "sha256" or not isinstance(digest.get("value"), str)
+                or re.fullmatch(r"[0-9a-f]{64}", digest["value"]) is None):
             errors.append("INVALID_SCHEMA:artifact_digest")
         if artifact_bytes and artifact_id in artifact_bytes:
             actual = content_digest(artifact_bytes[artifact_id])
@@ -152,7 +190,11 @@ def validate_receipt(receipt: dict[str, Any], *, artifact_bytes: dict[str, bytes
     body = {key: receipt.get(key) for key in ("schema_version", "envelope", "validation", "signature")}
     errors = []
     if receipt.get("schema_version") != "evidence-receipt.v0.1": errors.append("INVALID_SCHEMA:receipt")
-    if receipt.get("digest") != content_digest(canonical_bytes(body)): errors.append("DIGEST_MISMATCH:receipt")
+    try:
+        if receipt.get("digest") != content_digest(canonical_bytes(body)):
+            errors.append("DIGEST_MISMATCH:receipt")
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        return {"verdict": "INVALID", "errors": ["INVALID_SCHEMA:noncanonical_json"], "unresolved": []}
     current = validate_envelope(receipt.get("envelope", {}), artifact_bytes=artifact_bytes,
                                 observation_verifier=observation_verifier)
     if current["errors"]: errors.extend(current["errors"])
@@ -201,7 +243,12 @@ class EvidenceLedger:
     def create(self, *, namespace: str, objective: str, actor: dict[str, str], authority: dict[str, str],
                inputs: list[Any] | None = None, action_id: str | None = None,
                idempotency_key: str | None = None) -> dict[str, Any]:
+        requested_action_id = action_id
         action_id = action_id or _id("act")
+        request_digest = content_digest(canonical_bytes({
+            "namespace": namespace, "objective": objective, "actor": dict(actor),
+            "authority": dict(authority), "inputs": inputs or [],
+        }))["value"]
         envelope = {"schema_version": SCHEMA, "action_id": action_id, "objective": objective,
                     "actor": dict(actor), "authority": dict(authority), "started_at": _now(),
                     "completed_at": None, "status": "REQUESTED", "inputs": inputs or [],
@@ -212,15 +259,34 @@ class EvidenceLedger:
             # The lock is per instance; SQLite must serialize duplicate requests
             # arriving through distinct API workers before the idempotency read.
             db.execute("begin immediate")
-            existing = db.execute("select action_id from evidence_events where idempotency_key=?",
+            existing = db.execute("select action_id,event_type,payload_json from evidence_events where idempotency_key=?",
                                   (idempotency_key or f"create:{action_id}",)).fetchone()
-            if existing: return self.get(existing["action_id"], namespace=namespace)
+            if existing:
+                previous = db.execute("select envelope_json from evidence_actions where action_id=? and namespace=?",
+                                      (existing["action_id"], namespace)).fetchone()
+                if previous is None:
+                    raise KeyError("UNKNOWN_ACTION")
+                if existing["event_type"] != "ACTION_CREATED" or (
+                    requested_action_id is not None and requested_action_id != existing["action_id"]
+                ):
+                    raise ValueError("INVALID_REFERENCE:idempotency_collision")
+                if self._verify_chain_in_snapshot(db, existing["action_id"], namespace=namespace)["verdict"] != "VALID":
+                    raise ValueError("LEDGER_INTEGRITY:creation_replay_denied")
+                stored_digest = json.loads(existing["payload_json"]).get("creation_request_digest")
+                if stored_digest is None:
+                    # Legacy creation events cannot prove the original request.
+                    # Keep their records readable; do not silently replay them.
+                    raise ValueError("LEDGER_INTEGRITY:legacy_creation_replay_unverified")
+                if stored_digest != request_digest:
+                    raise ValueError("INVALID_REFERENCE:idempotency_collision")
+                return json.loads(previous["envelope_json"])
             if db.execute("select 1 from evidence_actions where action_id=?", (action_id,)).fetchone():
                 raise ValueError("LEDGER_INTEGRITY:missing_creation_event")
             envelope_digest=content_digest(canonical_bytes(envelope))["value"]
             db.execute("insert into evidence_actions values(?,?,?,?,?,?,?)",
                        (action_id, namespace, canonical_bytes(envelope).decode(), envelope_digest, 1, envelope["started_at"], envelope["started_at"]))
-            self._append(db, action_id, idempotency_key or f"create:{action_id}", "ACTION_CREATED", envelope["started_at"], {"objective": objective,"envelope_digest":envelope_digest,"revision":1})
+            self._append(db, action_id, idempotency_key or f"create:{action_id}", "ACTION_CREATED", envelope["started_at"], {"objective": objective,"envelope_digest":envelope_digest,"revision":1,
+                            "creation_request_digest":request_digest})
         return envelope
 
     def _append(self, db: sqlite3.Connection, action_id: str, key: str, event_type: str,
@@ -243,14 +309,16 @@ class EvidenceLedger:
 
     def mutate(self, action_id: str, *, namespace: str, event_type: str, idempotency_key: str,
                apply: Any) -> dict[str, Any]:
-        if self.verify_chain(action_id, namespace=namespace)["verdict"] != "VALID":
-            raise ValueError("LEDGER_INTEGRITY:mutation_denied")
         with self._lock, self._connect() as db:
             db.execute("begin immediate")
+            if self._verify_chain_in_snapshot(db, action_id, namespace=namespace)["verdict"] != "VALID":
+                raise ValueError("LEDGER_INTEGRITY:mutation_denied")
             duplicate = db.execute("select action_id from evidence_events where idempotency_key=?", (idempotency_key,)).fetchone()
             if duplicate:
                 if duplicate["action_id"] != action_id: raise ValueError("INVALID_REFERENCE:idempotency_collision")
-                return self.get(action_id, namespace=namespace)
+                row = db.execute("select envelope_json from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
+                if row is None: raise KeyError("UNKNOWN_ACTION")
+                return json.loads(row["envelope_json"])
             row = db.execute("select * from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
             if row is None: raise KeyError("UNKNOWN_ACTION")
             envelope = json.loads(row["envelope_json"])
@@ -272,9 +340,13 @@ class EvidenceLedger:
         # connections could observe opposite sides of a concurrent append.
         with self._connect() as db:
             db.execute("begin")
-            action_row=db.execute("select envelope_json,envelope_digest,revision from evidence_actions where action_id=? and namespace=?",(action_id,namespace)).fetchone()
-            if action_row is None: raise KeyError("UNKNOWN_ACTION")
-            events=[dict(row) for row in db.execute("select * from evidence_events where action_id=? order by sequence",(action_id,))]
+            return self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
+
+    def _verify_chain_in_snapshot(self, db: sqlite3.Connection, action_id: str, *, namespace: str) -> dict[str, Any]:
+        """Validate the chain inside the caller-owned read or write transaction."""
+        action_row=db.execute("select envelope_json,envelope_digest,revision from evidence_actions where action_id=? and namespace=?",(action_id,namespace)).fetchone()
+        if action_row is None: raise KeyError("UNKNOWN_ACTION")
+        events=[dict(row) for row in db.execute("select * from evidence_events where action_id=? order by sequence",(action_id,))]
         previous = None; errors = []
         if not events or events[0]["event_type"] != "ACTION_CREATED":
             errors.append("LEDGER_INTEGRITY:missing_creation_event")

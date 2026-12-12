@@ -187,3 +187,145 @@ def test_ledger_connections_are_closed_so_the_file_can_be_deleted(tmp_path):
     # open SQLite file and raises PermissionError here if a connection leaks.
     db_path.unlink()
     assert not db_path.exists()
+
+
+def test_duplicate_and_cross_namespace_evidence_identifiers_rejected(tmp_path):
+    _, item, _ = build(tmp_path)
+    original = item.envelope
+    for duplicate in ("observation", "artifact_collision"):
+        bad = json.loads(json.dumps(original))
+        if duplicate == "observation":
+            bad["observations"].append(dict(bad["observations"][0]))
+        else:
+            bad["artifacts"][0]["artifact_id"] = bad["observations"][0]["observation_id"]
+        assert "INVALID_SCHEMA:duplicate_evidence_identifier" in validate_envelope(bad)["errors"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("identifier", []), ("identifier", None), ("reference", {}), ("state", []),
+    ("digest", None), ("digest", "z" * 64), ("numeric", float("nan")),
+    ("numeric", float("inf")),
+])
+def test_malformed_nested_values_fail_closed(tmp_path, field, value):
+    _, item, _ = build(tmp_path)
+    bad = json.loads(json.dumps(item.envelope))
+    if field == "identifier":
+        bad["observations"][0]["observation_id"] = value
+    elif field == "reference":
+        bad["claims"][0]["evidence_refs"] = [value]
+    elif field == "state":
+        bad["claims"][0]["state"] = value
+    elif field == "digest":
+        bad["artifacts"][0]["digest"]["value"] = value
+    else:
+        bad["observations"][0]["value"] = value
+    assert validate_envelope(bad)["verdict"] == "INVALID"
+
+
+def test_artifact_only_cannot_be_host_verified_claim(tmp_path):
+    _, item, artifact = build(tmp_path)
+    bad = json.loads(json.dumps(item.envelope))
+    aid = bad["artifacts"][0]["artifact_id"]
+    bad["claims"][1]["evidence_refs"] = [aid]
+    result = validate_envelope(bad, artifact_bytes={aid: artifact.read_bytes()}, observation_verifier=host_verifier)
+    assert "INVALID_REFERENCE:system_claim_without_host_verified_evidence" in result["errors"]
+
+
+def test_nonfinite_canonical_json_rejected_and_receipt_invalid(tmp_path):
+    with pytest.raises(ValueError):
+        canonical_bytes({"value": float("nan")})
+    _, item, _ = build(tmp_path)
+    receipt = make_receipt(item.envelope)
+    receipt["envelope"]["observations"][0]["value"] = float("inf")
+    assert validate_receipt(receipt)["verdict"] == "INVALID"
+
+
+def test_creation_idempotency_is_bound_to_request_and_namespace(tmp_path):
+    ledger = EvidenceLedger(tmp_path / "request.db")
+    request = dict(namespace="demo", objective="first", actor={"type":"SERVICE","id":"x"},
+                   authority={"scope":"test","source":"iam"}, inputs=[{"value":1}], idempotency_key="create:req")
+    first = ledger.create(**request)
+    assert ledger.create(**request)["action_id"] == first["action_id"]
+    for changed in ({"objective":"second"}, {"inputs":[{"value":2}]},
+                    {"actor":{"type":"SERVICE","id":"other"}},
+                    {"authority":{"scope":"other","source":"iam"}}, {"action_id":"other"}):
+        with pytest.raises(ValueError, match="idempotency_collision"):
+            ledger.create(**{**request, **changed})
+    with pytest.raises(KeyError, match="UNKNOWN_ACTION"):
+        ledger.create(**{**request, "namespace":"other"})
+    assert len(ledger.events(first["action_id"], namespace="demo")) == 1
+    assert ledger.verify_chain(first["action_id"], namespace="demo")["verdict"] == "VALID"
+
+
+def test_creation_key_cannot_replay_mutation(tmp_path):
+    ledger, item, _ = build(tmp_path)
+    with pytest.raises(ValueError, match="idempotency_collision"):
+        ledger.create(namespace="demo", objective="Deploy build 17",
+                      actor={"type":"SERVICE","id":"deploy-bot"},
+                      authority={"scope":"staging.deploy","source":"iam:role/deployer"},
+                      idempotency_key="invoke:17")
+
+
+def test_creation_replay_rejects_corrupted_record(tmp_path):
+    ledger = EvidenceLedger(tmp_path / "replay.db")
+    request = dict(namespace="demo", objective="first", actor={"type": "SERVICE", "id": "x"},
+                   authority={"scope": "test", "source": "iam"}, idempotency_key="create:req")
+    first = ledger.create(**request)
+    with sqlite3.connect(ledger.path) as db:
+        db.execute("update evidence_actions set envelope_json='{}' where action_id=?", (first["action_id"],))
+    with pytest.raises(ValueError, match="creation_replay_denied"):
+        ledger.create(**request)
+
+
+def test_mutation_checks_chain_inside_write_transaction(tmp_path, monkeypatch):
+    ledger, item, _ = build(tmp_path)
+    original = ledger._verify_chain_in_snapshot
+    calls = []
+
+    def check(db, action_id, *, namespace):
+        assert db.in_transaction
+        with sqlite3.connect(ledger.path, timeout=0) as other:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("begin immediate")
+        calls.append(action_id)
+        return original(db, action_id, namespace=namespace)
+
+    monkeypatch.setattr(ledger, "_verify_chain_in_snapshot", check)
+    item.claim("new evidence", idempotency_key="claim:transaction")
+    assert calls == [item.action_id]
+
+
+def test_legacy_creation_history_readable_but_unverified_replay_denied(tmp_path, monkeypatch):
+    ledger = EvidenceLedger(tmp_path / "legacy.db")
+    request = dict(
+        namespace="demo",
+        objective="historical synthetic fixture",
+        actor={"type": "SERVICE", "id": "fixture"},
+        authority={"scope": "test", "source": "iam"},
+        idempotency_key="create:legacy",
+    )
+    original_append = ledger._append
+
+    def append_legacy(db, action_id, key, event_type, created_at, payload):
+        # Reproduce the old creation event shape before hashing, rather than
+        # modifying a protected event after the fact.
+        legacy_payload = dict(payload)
+        if event_type == "ACTION_CREATED":
+            legacy_payload.pop("creation_request_digest", None)
+        return original_append(db, action_id, key, event_type, created_at, legacy_payload)
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(ledger, "_append", append_legacy)
+        first = ledger.create(**request)
+
+    reopened = EvidenceLedger(ledger.path)
+    action_id = first["action_id"]
+    before = reopened.events(action_id, namespace="demo")
+    assert "creation_request_digest" not in json.loads(before[0]["payload_json"])
+    assert reopened.get(action_id, namespace="demo") == first
+    assert reopened.verify_chain(action_id, namespace="demo")["verdict"] == "VALID"
+    with pytest.raises(ValueError, match="legacy_creation_replay_unverified"):
+        reopened.create(**request)
+    assert reopened.events(action_id, namespace="demo") == before
+    assert reopened.get(action_id, namespace="demo") == first
+    assert reopened.verify_chain(action_id, namespace="demo")["verdict"] == "VALID"
