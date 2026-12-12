@@ -5,6 +5,7 @@ on:
       - 'research/micro_compositional_abstention.py'
       - 'research/micro_portable_inference.py'
       - 'research/micro_ood_abstention.py'
+      - 'research/atomic_shared_heads.py'
       - '.github/workflows/micro-portable-inference.yml'
 permissions:
   contents: read
@@ -29,9 +30,15 @@ jobs:
         run: |
           set -euo pipefail
           python -I -B research/micro_portable_inference.py | tee "$RUNNER_TEMP/micro-portable-inference.json"
+      - name: Compare shared tiny heads with separate specialists and lookup controls
+        run: |
+          set -euo pipefail
+          python -I -B research/atomic_shared_heads.py | tee "$RUNNER_TEMP/atomic-shared-heads.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: micro-portable-inference
-          path: ${{ runner.temp }}/micro-portable-inference.json
+          path: |
+            ${{ runner.temp }}/micro-portable-inference.json
+            ${{ runner.temp }}/atomic-shared-heads.json
           retention-days: 14
