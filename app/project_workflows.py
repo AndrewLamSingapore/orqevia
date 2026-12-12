@@ -1169,20 +1169,14 @@ class ProjectWorkflowService:
             "net_margin_percent": results_payload["recommendation"]["net_margin_percent"],
             "results_sha256": results_sha,
             "hypothetical": True,
-            "recorded_at": utcnow(),
+            "recorded_at": run["updated_at"],
         }
-        memory_key = f"project.{run['project_key']}.decision"
+        memory_key = f"project.{run['project_key']}.run.{run_id}.decision"
         memory_read = None
         if decision_eligible:
             memory_store = MemoryStore(os.getenv("ORQEVIA_MEMORY_DB", "/data/orqevia-memory.db"))
-            memory_store.put_governed(
-                memory_class="semantic",
-                key=memory_key,
-                value=decision,
-                authority="owner",
-                confidence=1.0,
-            )
-            memory_read = memory_store.get("semantic", memory_key)
+            memory_store.stage_project_decision(run_id, decision)
+            memory_read = memory_store.get_staged_project_decision(run_id)
         memory_expected = decision if decision_eligible else None
         memory_test = {
             "schema_version": "orqevia.project-memory-test.v1",
@@ -1190,6 +1184,8 @@ class ProjectWorkflowService:
             "run_id": run_id,
             "memory_class": "semantic",
             "memory_key": memory_key,
+            "storage_scope": "isolated_run_staging",
+            "qualified_memory_published": False,
             "expected_record": memory_expected,
             "pre_restart_read": memory_read,
             "restart_test": {
@@ -1197,7 +1193,7 @@ class ProjectWorkflowService:
                 "completed": False,
                 "pre_read_process_instance": _process_instance() if decision_eligible else None,
             },
-            "status": "WRITE_AND_PRE_RESTART_READ_ONLY" if decision_eligible else "SKIPPED_UNQUALIFIED_WORKFLOW",
+            "status": "STAGED_AND_PRE_RESTART_READ_ONLY" if decision_eligible else "SKIPPED_UNQUALIFIED_WORKFLOW",
             "decision_memory_eligible": decision_eligible,
             "withheld_reasons": [
                 reason for ok, reason in (
@@ -1219,7 +1215,7 @@ class ProjectWorkflowService:
         provisional = "PASS" if decision_eligible else "FAIL"
         persistence = "PENDING" if decision_eligible else "NOT APPLICABLE — decision write withheld"
         explanation = (
-            "The final verdict remains pending until a different backend process retrieves the durable decision."
+            "The final verdict remains pending until a different backend process retrieves the isolated staged decision. Searchable semantic memory has not been published."
             if decision_eligible else
             "The workflow did not meet the decision-write gate. Diagnostic artifacts are retained; governed decision memory was not changed."
         )
@@ -1372,12 +1368,14 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
         current_instance = _process_instance()
         if not previous_instance or previous_instance == current_instance:
             raise ValueError("different backend process instance not established; restart evidence unavailable")
-        memory = MemoryStore(os.getenv("ORQEVIA_MEMORY_DB", "/data/orqevia-memory.db")).get(
-            "semantic", memory_test["memory_key"]
-        )
-        observed = memory["value"]["record"] if memory else {}
+        expected_key = f"project.{run['project_key']}.run.{run_id}.decision"
+        if memory_test.get("storage_scope") != "isolated_run_staging" or memory_test.get("memory_key") != expected_key:
+            raise ValueError("historical decision evidence requires controlled requalification")
+        memory_store = MemoryStore(os.getenv("ORQEVIA_MEMORY_DB", "/data/orqevia-memory.db"))
+        memory = memory_store.get_staged_project_decision(run_id)
+        observed = memory["record"] if memory else {}
         expected = memory_test["expected_record"]
-        memory_match = all(observed.get(key) == value for key, value in expected.items())
+        memory_match = bool(expected) and expected.get("run_id") == run_id and expected.get("project_id") == run["project_key"] and observed == expected
         results = json.loads(results_path.read_text(encoding="utf-8"))
         request = self._request_for_run(run)
         independent = calculate_financials(request.inputs, request.scenarios, currency=request.currency)
@@ -1410,10 +1408,13 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
             },
         ]
         passed = all(item["status"] == "PASS" for item in checks)
+        qualified = memory_store.promote_project_decision(run_id, expected) if passed else None
         memory_test.update(
             {
                 "status": "PASS" if memory_match else "FAIL",
                 "post_restart_read": memory,
+                "qualified_memory_published": qualified is not None,
+                "qualified_memory_receipt": qualified,
                 "restart_test": {
                     "required": True,
                     "completed": True,
@@ -1424,7 +1425,7 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
                     "caller_reported_backend_started_after": after,
                     "retrieved_at": utcnow(),
                 },
-                "comparison": {"expected": expected, "observed": observed, "exact_subset_match": memory_match},
+                "comparison": {"expected": expected, "observed": observed, "exact_match": memory_match},
             }
         )
         memory_path.write_text(json.dumps(memory_test, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -1443,8 +1444,9 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
 |---|---|
 {chr(10).join(f"| {item['check']} | {item['status']} |" for item in checks)}
 
-The saved decision was read from durable memory by a different backend process instance. This proves process-instance separation, not a physical host or container restart. Caller-reported timestamps are not independently verified.
+The isolated staged decision was checked by a different backend process instance. This proves process-instance separation, not a physical host or container restart. Caller-reported timestamps are not independently verified.
 The saved content matched the pre-restart record: **{"PASS" if memory_match else "FAIL"}**.
+Run-specific qualified semantic memory: **{"PUBLISHED" if qualified else "WITHHELD"}**.
 """
         verification_path.write_text(verification, encoding="utf-8")
         with self.store.transaction() as db:
