@@ -214,3 +214,16 @@ def test_request_completion_observation_requires_clean_terminal_stream(frames, v
             with pytest.raises(RuntimeError):
                 execute()
             assert observed == []
+
+
+def test_denied_dispatch_intent_never_contacts_backend():
+    provider = SimpleNamespace(name="local-fixture", model="fixture-model")
+    settings = SimpleNamespace(ollama_base_url="http://fixture", keep_alive=0,
+                               context_tokens=128, max_output_tokens=32)
+    observed = []
+    with patch("app.direct_stream.httpx.AsyncClient", side_effect=AssertionError("must not dispatch")):
+        with pytest.raises(PermissionError, match="dispatch evidence"):
+            asyncio.run(infer({"prompt": "fixture", "timeout_seconds": 5}, provider,
+                              settings=settings, capacity=lambda _: None, options=lambda: {},
+                              dispatch=lambda receipt: False, completion=observed.append))
+    assert observed == []
