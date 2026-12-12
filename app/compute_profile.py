@@ -57,7 +57,16 @@ def verify_runtime_identity(profile, endpoint, *, timeout=10):
         with urllib.request.urlopen(endpoint.rstrip('/')+'/api/version',timeout=timeout) as r:
             version=json.load(r)['version']
         with urllib.request.urlopen(endpoint.rstrip('/')+'/api/tags',timeout=timeout) as r:
-            installed={m['name']:m['digest'] for m in json.load(r)['models']}
+            models=json.load(r)['models']
+        if not isinstance(models,list):
+            raise ValueError('Invalid installed model inventory')
+        installed={}
+        for model in models:
+            name,digest=model['name'],model['digest']
+            if (not isinstance(name,str) or not name or name in installed or
+                    not isinstance(digest,str) or re.fullmatch(r'[0-9a-fA-F]{64}',digest) is None):
+                raise ValueError('Invalid or ambiguous installed model identity')
+            installed[name]=digest
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise RuntimeError('Model runtime identity unavailable') from exc
     if version!=profile['runtime_version']:
@@ -85,7 +94,7 @@ def generation_options():
     return dict(profile.get('generation_options',{})) if profile else {}
 
 
-def require_compute_capacity(model, endpoint=None, *, already_admitted=False):
+def require_compute_capacity(model, endpoint=None, *, already_admitted=False, context_tokens=None, output_tokens=None):
     """Validate the model; apply RAM admission only without an owned reservation.
 
     The trusted HOME_ECO executor may reuse its active ResourceGuardian
@@ -95,12 +104,17 @@ def require_compute_capacity(model, endpoint=None, *, already_admitted=False):
     if not profile:return
     if model not in profile['models']:
         raise PermissionError('Model is outside measured Compute Profile')
+    for value,key in ((context_tokens,'context_tokens'),(output_tokens,'output_limit')):
+        if value is not None and (type(value) is not int or not 0<value<=profile[key]):
+            raise PermissionError('Request token envelope exceeds measured Compute Profile')
     if already_admitted is True:
         return
     if profile:
         try:require_bounded_work_capacity()
         except PermissionError:
             raise PermissionError('Measured Compute Profile memory reserve reached; local inference held') from None
+    if endpoint is not None:
+        verify_runtime_identity(profile,endpoint,timeout=1)
 
 
 def require_bounded_work_capacity():

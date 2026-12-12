@@ -38,7 +38,8 @@ class HybridMemory:
     def _embed(self, text: str) -> list[float]:
         from .compute_profile import require_compute_capacity
 
-        require_compute_capacity(self.embedding_model, self.ollama_url)
+        require_compute_capacity(self.embedding_model, self.ollama_url,
+                                 context_tokens=self.settings.context_tokens)
         payload = json.dumps({
             "model": self.embedding_model, "input": text,
             "keep_alive": self.settings.keep_alive,

@@ -140,9 +140,10 @@ def _execute(job: dict, provider: Provider) -> dict:
             raise PermissionError('Local provider is not an existing configured role')
     metrics=OutcomeMetrics(DATA/'compute-ledger.db')
     started=time.monotonic();answer=None;failure='LOCAL_INFERENCE_FAILED'
-    capacity=(lambda model:require_compute_capacity(model,already_admitted=True)
-              if job.get('lifecycle_state')=='ADMITTED' and queue.guardian is not None
-              else require_compute_capacity(model))
+    capacity=(lambda model:require_compute_capacity(
+        model, SETTINGS.ollama_base_url,
+        already_admitted=job.get('lifecycle_state')=='ADMITTED' and queue.guardian is not None,
+        context_tokens=SETTINGS.context_tokens, output_tokens=SETTINGS.max_output_tokens))
     try:
         answer=DirectExecutor(action_ledger()).execute(record,lambda:asyncio.run(infer(job,provider,
             settings=SETTINGS,capacity=capacity,
