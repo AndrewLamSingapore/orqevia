@@ -93,7 +93,7 @@ def test_zero_job_completion_labels_persisted_objective_not_queue_without_verifi
     assert saved_rows(domain) == before
 
 
-@pytest.mark.parametrize('step_state', ['blocked', 'failed', 'indeterminate'])
+@pytest.mark.parametrize('step_state', ['blocked', 'failed'])
 def test_zero_job_failure_source_and_original_terminal_observation_time(domain, step_state):
     task_id = persist(domain, [{'capability': 'responsibility.a19', 'state': step_state}])
     metadata = domain.get_read_only(task_id, 'fixture-owner')['execution_metadata']
@@ -222,3 +222,40 @@ def test_unauthenticated_read_rejects_before_objective_or_queue_access(domain, m
     with pytest.raises(HTTPException) as error:
         domain.get_read_only(str(uuid.uuid4()), None)
     assert error.value.status_code == 401
+
+
+@pytest.mark.parametrize('continued', [False, True])
+def test_indeterminate_dispatch_requires_reconciliation_and_blocks_next_turn(domain, monkeypatch, continued):
+    steps = [{'capability': 'responsibility.a19', 'state': 'indeterminate',
+              'reason': 'STEP_DISPATCH_FAILED'}]
+    completed = [{'capability': 'responsibility.a18',
+                  'dispatch': {'state': 'COMPLETED', 'model_backend': 'deterministic'}}]
+    task_id = persist(domain, completed if continued else steps,
+                      turn={'state': 'submitted', 'steps': steps} if continued else None)
+    before = saved_rows(domain)
+    value = domain.get_read_only(task_id, 'fixture-owner')
+    assert value['state'] == 'reconciliation_required'
+    metadata = value['execution_metadata']
+    assert metadata['completed_at'] is None
+    assert metadata['provenance']['state'] == 'OBJECTIVE_DISPATCH'
+    assert metadata['revision'] == int(continued)
+    monkeypatch.setattr(domain, 'dispatch_request', lambda *a, **k: pytest.fail('Unresolved work must not dispatch'))
+    with pytest.raises(HTTPException) as error:
+        domain.continue_objective(task_id, domain.ObjectiveRequest(objective='Continue fixture'),
+                                  int(continued), 'fresh-turn', 'fixture-owner')
+    assert error.value.status_code == 409
+    assert saved_rows(domain) == before
+
+
+@pytest.mark.parametrize('status', ['queued', 'running', 'completed', 'failed'])
+def test_indeterminate_sibling_is_not_hidden_by_known_queue_state(domain, monkeypatch, status):
+    task_id, job, _ = queue_fixture(domain, monkeypatch, status=status)
+    db = domain.connect()
+    steps = json.loads(db.execute('SELECT steps_json FROM objectives WHERE id=?', (task_id,)).fetchone()[0])
+    steps.append({'capability': 'responsibility.a18', 'state': 'indeterminate'})
+    db.execute('UPDATE objectives SET steps_json=? WHERE id=?', (json.dumps(steps), task_id))
+    db.commit(); db.close()
+    metadata = domain.get_read_only(task_id, 'fixture-owner')['execution_metadata']
+    assert metadata['state'] == 'reconciliation_required'
+    assert metadata['completed_at'] is None
+    assert metadata['jobs'][0]['state'] == status
