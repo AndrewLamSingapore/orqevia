@@ -26,10 +26,35 @@ def issue(directory, name, identity):
         encoding="ascii",
     )
     commands = [
-        ["req", "-newkey", "rsa:2048", "-nodes", "-keyout", f"{name}.key", "-out", f"{name}.csr",
-         "-subj", f"/CN={name}"],
-        ["x509", "-req", "-in", f"{name}.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial",
-         "-out", f"{name}.crt", "-days", "1", "-extfile", f"{name}.ext"],
+        [
+            "req",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            f"{name}.key",
+            "-out",
+            f"{name}.csr",
+            "-subj",
+            f"/CN={name}",
+        ],
+        [
+            "x509",
+            "-req",
+            "-in",
+            f"{name}.csr",
+            "-CA",
+            "ca.crt",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-out",
+            f"{name}.crt",
+            "-days",
+            "1",
+            "-extfile",
+            f"{name}.ext",
+        ],
     ]
     for command in commands:
         subprocess.run(["openssl", *command], cwd=directory, check=True, capture_output=True, timeout=20)
@@ -74,11 +99,30 @@ def main(root):
         issue(directory, "rotated", "the-portal")
         # A self-signed client is not trusted by the receiver's test CA.
         subprocess.run(
-            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "untrusted.key",
-             "-out", "untrusted.crt", "-days", "1", "-subj", "/CN=Untrusted Client",
-             "-addext", "extendedKeyUsage=clientAuth",
-             "-addext", "subjectAltName=URI:urn:orqevia:peer:the-portal"],
-            cwd=directory, check=True, capture_output=True, timeout=20,
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                "untrusted.key",
+                "-out",
+                "untrusted.crt",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=Untrusted Client",
+                "-addext",
+                "extendedKeyUsage=clientAuth",
+                "-addext",
+                "subjectAltName=URI:urn:orqevia:peer:the-portal",
+            ],
+            cwd=directory,
+            check=True,
+            capture_output=True,
+            timeout=20,
         )
         store = directory / "admission.sqlite"
         admission.baseline.initialize(store)
@@ -145,17 +189,22 @@ def main(root):
         finally:
             close(process, stop)
     assert all(tests.values()) and versions <= {"TLSv1.2", "TLSv1.3"}
-    print(json.dumps({
-        "scope": "one pinned peer direction; loopback mTLS, test CA, exact client SAN to grant identity, HMAC and durable replay",
-        "production_qualified": False,
-        "all_mutual_tls_gates": True,
-        "admissions": 32,
-        "restart_replays_rejected": 32,
-        "correct": correct,
-        "cases": 256,
-        "tls_versions": sorted(versions),
-        "tests": tests,
-    }, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "scope": "one pinned peer direction; loopback mTLS, test CA, exact client SAN to grant identity, HMAC and durable replay",
+                "production_qualified": False,
+                "all_mutual_tls_gates": True,
+                "admissions": 32,
+                "restart_replays_rejected": 32,
+                "correct": correct,
+                "cases": 256,
+                "tls_versions": sorted(versions),
+                "tests": tests,
+            },
+            sort_keys=True,
+        )
+    )
 
 
 if __name__ == "__main__":
