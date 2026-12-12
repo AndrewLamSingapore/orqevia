@@ -25,6 +25,7 @@ from urllib.request import Request, urlopen
 from .agent_registry import RegistryError, canonical_agent_id, load_agent_registry, registered_agent_ids, orchestrator_id
 
 SCHEMA_VERSION = 1
+PENDING_INDEX_PREDICATE = "embedding_json IS NULL AND deleted_at IS NULL AND superseded_by IS NULL"
 SECTIONS = (
     "identity",
     "working_memory",
@@ -582,15 +583,20 @@ class AgentNotebookStore:
             return record
         return {**record, "embedding_model": model, "embedding_status": status}
 
-    def index_pending(self, *, limit: int = 64) -> dict[str, int]:
-        """Build missing local embeddings without changing record authority."""
+    def index_pending(self, *, limit: int = 64, _expected_target: tuple | None = None) -> dict[str, int]:
+        """Build derived embeddings; fixed repair may bind one exact private snapshot."""
         with self._lock, self.connect() as db:
+            predicate = PENDING_INDEX_PREDICATE
+            args = []
+            if _expected_target is not None:
+                predicate += " AND scope='private' AND memory_id=? AND version=? AND content_hash=? AND content_json=?"
+                args.extend(_expected_target)
+                limit = 1
             rows = db.execute(
-                """SELECT memory_id,section,record_type,content_json,content_hash,version
-                FROM agent_memory_records
-                WHERE embedding_json IS NULL AND deleted_at IS NULL AND superseded_by IS NULL
-                ORDER BY updated_at LIMIT ?""",
-                (max(1, min(int(limit), 256)),),
+                f"""SELECT memory_id,section,record_type,content_json,content_hash,version
+                FROM agent_memory_records WHERE {predicate}
+                ORDER BY updated_at,memory_id LIMIT ?""",
+                (*args, max(1, min(int(limit), 256))),
             ).fetchall()
         indexed = 0
         failed = 0
@@ -602,11 +608,15 @@ class AgentNotebookStore:
                     failed += 1
                     continue
                 with self._transaction() as db:
+                    predicate = PENDING_INDEX_PREDICATE
+                    if _expected_target is not None:
+                        predicate += " AND scope='private'"
                     committed = db.execute(
-                        """UPDATE agent_memory_records SET embedding_json=?,embedding_model=?,
-                        embedding_status=?,updated_at=? WHERE memory_id=? AND embedding_json IS NULL
-                        AND version=? AND content_hash=? AND deleted_at IS NULL AND superseded_by IS NULL""",
-                        (vector, model, status, utcnow(), row["memory_id"], row["version"], row["content_hash"]),
+                        f"""UPDATE agent_memory_records SET embedding_json=?,embedding_model=?,
+                        embedding_status=?,updated_at=? WHERE memory_id=? AND {predicate}
+                        AND version=? AND content_hash=? AND content_json=?""",
+                        (vector, model, status, utcnow(), row["memory_id"], row["version"],
+                         row["content_hash"], row["content_json"]),
                     ).rowcount
                 indexed += committed
                 failed += 1 - committed
@@ -614,7 +624,7 @@ class AgentNotebookStore:
                 failed += 1
         with self.connect() as db:
             pending = db.execute(
-                "SELECT COUNT(*) FROM agent_memory_records WHERE embedding_json IS NULL AND deleted_at IS NULL"
+                f"SELECT COUNT(*) FROM agent_memory_records WHERE {PENDING_INDEX_PREDICATE}"
             ).fetchone()[0]
         return {"indexed": indexed, "failed": failed, "pending": pending, "examined": len(rows)}
 
