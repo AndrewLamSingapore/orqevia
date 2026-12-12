@@ -859,12 +859,20 @@ class WorkerPool:
         except (TypeError,ValueError):
             self.deep_spacing=0.0
         self.stop_event=threading.Event(); self.threads:list[threading.Thread]=[]
+        self._lifecycle_lock = threading.Lock()
 
     def start(self) -> None:
-        if self.threads:return
-        for index in range(self.queue.policy.global_concurrency):
-            t=threading.Thread(target=self._run,args=(f"worker-{index+1}",),daemon=True);t.start();self.threads.append(t)
-        t=threading.Thread(target=self._reap_loop,args=("reaper",),daemon=True);t.start();self.threads.append(t)
+        with self._lifecycle_lock:
+            self.threads = [thread for thread in self.threads if thread.is_alive()]
+            if self.threads:
+                if self.stop_event.is_set():
+                    record_counter('orqevia.queue.restart_deferred', 1, {'component': 'compute-queue'})
+                return
+            # A stopped pool can restart only after all prior executors drain.
+            self.stop_event.clear()
+            for index in range(self.queue.policy.global_concurrency):
+                t=threading.Thread(target=self._run,args=(f"worker-{index+1}",),daemon=True);t.start();self.threads.append(t)
+            t=threading.Thread(target=self._reap_loop,args=("reaper",),daemon=True);t.start();self.threads.append(t)
 
     def _reap_loop(self, name: str) -> None:
         """Independent stale-job reaper: recovers wedged/dead workers even when
@@ -877,10 +885,16 @@ class WorkerPool:
             self.stop_event.wait(15)
 
     def stop(self) -> None:
-        self.stop_event.set()
-        self.queue.wake.set()
-        for t in self.threads:t.join(timeout=3)
-        self.threads=[]
+        with self._lifecycle_lock:
+            self.stop_event.set()
+            self.queue.wake.set()
+            for t in self.threads:
+                if t is not threading.current_thread():
+                    t.join(timeout=3)
+            # A bounded join is not proof that a running executor stopped.
+            self.threads = [thread for thread in self.threads if thread.is_alive()]
+            if self.threads:
+                record_counter('orqevia.queue.shutdown_draining', 1, {'component': 'compute-queue'})
 
     def _run(self, worker_id: str) -> None:
         while not self.stop_event.is_set():
