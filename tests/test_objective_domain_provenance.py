@@ -459,3 +459,80 @@ def test_recovery_rejects_job_pinned_to_another_objective_even_after_key_removal
     db.close()
     assert len(q.list()) == 2
     assert saved_rows(domain) == before
+
+
+def test_persistent_receipt_scan_resumes_and_freezes_cycle_ceiling(domain, monkeypatch, tmp_path):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    q = JobQueue(tmp_path / 'durable-scan.db')
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+
+    def add():
+        task = persist(domain, [cap], state='dispatching')
+        db = domain.connect()
+        domain.store_inference_plan(db, task, 0, [cap])
+        db.commit(); db.close()
+        key, _ = objective_inference_identity(task, 0, cap)
+        q.submit(agent='a02', prompt=task, idempotency_key=key,
+            before_admission=lambda agent, k, digest: domain.record_inference_intent(
+                task, 0, cap, agent, k, digest))
+        return task
+
+    def scan_state():
+        db = domain.connect(read_only=True)
+        try:
+            return db.execute('SELECT cursor,ceiling,generation FROM objective_receipt_scan').fetchone()
+        finally:
+            db.close()
+
+    first, second = add(), add()
+    assert domain.reconcile_persistent_receipt_batch(limit=1)
+    assert scan_state() == (1, 2, 1)
+    third = add()
+    # No cursor argument or process memory is necessary on the next invocation.
+    assert domain.reconcile_persistent_receipt_batch(limit=1)
+    assert scan_state() == (0, 0, 2)
+    db = domain.connect(read_only=True)
+    assert {row[0] for row in db.execute('SELECT task FROM objective_inference_receipts')} == {first, second}
+    db.close()
+    assert domain.reconcile_persistent_receipt_batch()
+    assert scan_state() == (0, 0, 3)
+    db = domain.connect(read_only=True)
+    assert {row[0] for row in db.execute('SELECT task FROM objective_inference_receipts')} == {first, second, third}
+    db.close()
+    assert len(q.list()) == 3
+
+
+def test_persistent_receipt_scan_losing_concurrent_checkpoint_cannot_regress(domain, monkeypatch, tmp_path):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    q = JobQueue(tmp_path / 'concurrent-checkpoint.db')
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+    for _ in range(3):
+        task = persist(domain, [cap], state='dispatching')
+        db = domain.connect()
+        domain.store_inference_plan(db, task, 0, [cap])
+        db.commit(); db.close()
+        key, _ = objective_inference_identity(task, 0, cap)
+        q.submit(agent='a02', prompt=task, idempotency_key=key,
+            before_admission=lambda agent, k, digest: domain.record_inference_intent(
+                task, 0, cap, agent, k, digest))
+    real = domain.reconcile_interrupted_inference_batch
+
+    def interleave(after, **kwargs):
+        monkeypatch.setattr(domain, 'reconcile_interrupted_inference_batch', real)
+        assert domain.reconcile_persistent_receipt_batch(limit=1)
+        assert domain.reconcile_persistent_receipt_batch(limit=1)
+        return real(after, **kwargs)
+
+    monkeypatch.setattr(domain, 'reconcile_interrupted_inference_batch', interleave)
+    assert domain.reconcile_persistent_receipt_batch(limit=1) is False
+    db = domain.connect(read_only=True)
+    assert db.execute('SELECT cursor,ceiling,generation FROM objective_receipt_scan').fetchone() == (2, 3, 2)
+    db.close()
+    assert domain.reconcile_persistent_receipt_batch(limit=1)
+    assert len(q.list()) == 3
