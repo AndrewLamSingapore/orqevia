@@ -217,14 +217,29 @@ class JobQueue:
             LIMIT 1""", (job_id, event, attempt)).fetchone()
         return json.loads(prior[0]) if prior else None
 
-    def _uncertain_local_request(self, c, row):
+    def _local_request_state(self, c, row):
+        """Classify only this attempt's durable wire evidence, never model residency."""
         if not row['local_inflight']:
-            return False
+            return 'UNTRACKED'
         dispatched = self._local_request_evidence(c, row['id'], row['attempts'], 'local_request_dispatched')
+        if dispatched is None:
+            return 'UNTRACKED'
         completed = self._local_request_evidence(c, row['id'], row['attempts'], 'local_request_completed')
-        return dispatched is not None and (completed is None or any(
-            dispatched[key] != completed.get(key) for key in ('route','request_payload_sha256')
-        ))
+        if not isinstance(dispatched, dict) or not isinstance(completed, dict):
+            return 'UNCERTAIN'
+        binding = {key: dispatched.get(key) for key in ('route','request_payload_sha256')}
+        try:
+            self._validate_local_request_binding(binding, row['attempts'])
+        except ValueError:
+            return 'UNCERTAIN'
+        if (dispatched == {**binding, 'attempt': row['attempts'], 'provider': row['provider']}
+                and completed == {**binding, 'attempt': row['attempts'],
+                                  'scope': 'REQUEST_RESPONSE_OBSERVED', 'backend_wide_quiescence': False}):
+            return 'RESPONSE_OBSERVED'
+        return 'UNCERTAIN'
+
+    def _uncertain_local_request(self, c, row):
+        return self._local_request_state(c, row) == 'UNCERTAIN'
 
     def _hold_uncertain_local(self, c, row):
         """Keep uncertain physical ownership distinct from retryable work."""
@@ -922,7 +937,8 @@ class JobQueue:
                 self._event(c, row['id'], 'reservation_expired', {'dispatched': False})
             rows=c.execute("SELECT * FROM compute_jobs WHERE status='running' AND lease_until<?",(time.time(),)).fetchall()
             for row in rows:
-                status="queued" if not row['allow_cloud'] and row["attempts"]<=row["max_retries"] else "failed"
+                request_state = self._local_request_state(c, row)
+                status="queued" if not row['allow_cloud'] and row["attempts"]<=row["max_retries"] and request_state=='UNTRACKED' else "failed"
                 # Worker expiry cannot prove HTTP cleanup. Cloud identity and
                 # occupancy survive until its trusted executor actually settles;
                 # cost remains unknown/reserved and no replay is authorized.
@@ -930,7 +946,7 @@ class JobQueue:
                           (status,utcnow(),utcnow() if status=="failed" else None,row["id"]))
                 self._event(c,row["id"],"lease_expired",{"next_status":status,"local_settlement_required":bool(row["local_inflight"])})
                 if row['local_inflight']:
-                    if self._uncertain_local_request(c, row):
+                    if request_state == 'UNCERTAIN':
                         # Re-read the logical state after the lease transition.
                         current = c.execute("SELECT * FROM compute_jobs WHERE id=?", (row['id'],)).fetchone()
                         self._hold_uncertain_local(c, current)
@@ -939,7 +955,31 @@ class JobQueue:
                 elif self.policy.coordinated and not row['cloud_inflight']:
                     c.execute('UPDATE compute_jobs SET lifecycle_state=? WHERE id=?',
                               ('RECOVERING' if status == 'queued' else 'FAILED', row['id']))
-        return len(rows) + len(held)
+            # A matching closed response establishes completion of the one
+            # authorized request, not model unloading or successful result
+            # persistence. Reconcile only non-running expired/held attempts.
+            reconciled = 0
+            expired_ids = {row['id'] for row in rows}
+            for row in c.execute("""SELECT * FROM compute_jobs
+                WHERE local_inflight=1 AND cloud_inflight=0 AND status!='running'
+                  AND (lifecycle_state='SETTLEMENT_REQUIRED' OR lease_until<?)""",
+                (time.time(),)).fetchall():
+                if self._local_request_state(c, row) != 'RESPONSE_OBSERVED':
+                    continue
+                ts = utcnow()
+                c.execute("""UPDATE compute_jobs SET local_inflight=0,lease_until=NULL,
+                    status=CASE WHEN status='queued' THEN 'failed' ELSE status END,
+                    lifecycle_state=CASE WHEN status='queued' THEN 'FAILED' ELSE upper(status) END,
+                    error=CASE WHEN status='queued' THEN 'LOCAL_RESULT_NOT_COMMITTED' ELSE error END,
+                    completed_at=COALESCE(completed_at,?),updated_at=?
+                    WHERE id=? AND attempts=?""", (ts,ts,row['id'],row['attempts']))
+                self._event(c,row['id'],'local_request_reconciled',{
+                    'attempt':row['attempts'],'scope':'COMPLETED_REQUEST_ONLY',
+                    'backend_wide_quiescence':False,'result_success_inferred':False,'replay_authorized':False})
+                reconciled += int(row['id'] not in expired_ids)
+        if rows or held or reconciled:
+            self.wake.set()
+        return len(rows) + len(held) + reconciled
 
     def requeue_orphaned_local(self, job_ids: list[str], *, reason: str = "worker process restarted") -> int:
         """Requeue named local jobs whose worker process was restarted.
@@ -1010,7 +1050,7 @@ class JobQueue:
         """Release ownership only after the executing HTTP coroutine settled."""
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            row = c.execute("SELECT id,attempts,status,local_inflight,lifecycle_state FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
+            row = c.execute("SELECT id,attempts,status,provider,local_inflight,lifecycle_state FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
             if not row or not row['local_inflight'] or (expected_attempt is not None and row['attempts'] != expected_attempt):
                 return
             if row['lifecycle_state'] == 'SETTLEMENT_REQUIRED' and expected_attempt is None:
