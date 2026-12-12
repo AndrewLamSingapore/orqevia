@@ -6398,6 +6398,506 @@
         "train_cases": 1024,
         "validation_cases": 128
       }
+    },
+    {
+      "version": "micro_compositional_abstention",
+      "source": {
+        "pull_request": 729,
+        "workflow_run_id": 48950770150,
+        "job_id": 150557175154,
+        "head_sha": "a2bc90f2b81379e8d6be3d46fa04e4728b447fae"
+      },
+      "report": {
+        "deterministic": {
+          "conflicting_accepted": {
+            "answered": 0,
+            "cases": 128,
+            "correct": 128,
+            "wrong_answered": 0
+          },
+          "conflicting_rejected": {
+            "answered": 0,
+            "cases": 128,
+            "correct": 128,
+            "wrong_answered": 0
+          },
+          "unknown": {
+            "answered": 0,
+            "cases": 128,
+            "correct": 128,
+            "wrong_answered": 0
+          },
+          "valid": {
+            "answered": 128,
+            "cases": 128,
+            "correct": 128,
+            "wrong_answered": 0
+          }
+        },
+        "deterministic_median_scene_ms": 0.011178798828115344,
+        "limitations": "explicit segmented clauses and known cue lexicon; authored synthetic test, not independent blind evaluation",
+        "models": [
+          {
+            "fp32_parameter_bytes": 312,
+            "hidden": 0,
+            "median_scene_ms": 0.09042475781249892,
+            "parameters": 78,
+            "qualified": false,
+            "seed": 17,
+            "test": {
+              "conflicting_accepted": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "conflicting_rejected": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "unknown": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "valid": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 0,
+                "wrong_answered": 0
+              }
+            },
+            "threshold": 0.95,
+            "training_ms": 65.85894100000189,
+            "validation_clause_correct": 78
+          },
+          {
+            "fp32_parameter_bytes": 312,
+            "hidden": 0,
+            "median_scene_ms": 0.08919859375000616,
+            "parameters": 78,
+            "qualified": false,
+            "seed": 31,
+            "test": {
+              "conflicting_accepted": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "conflicting_rejected": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "unknown": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "valid": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 0,
+                "wrong_answered": 0
+              }
+            },
+            "threshold": 0.95,
+            "training_ms": 52.62435200000226,
+            "validation_clause_correct": 78
+          },
+          {
+            "fp32_parameter_bytes": 312,
+            "hidden": 0,
+            "median_scene_ms": 0.0906433867187556,
+            "parameters": 78,
+            "qualified": false,
+            "seed": 53,
+            "test": {
+              "conflicting_accepted": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "conflicting_rejected": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "unknown": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "valid": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 0,
+                "wrong_answered": 0
+              }
+            },
+            "threshold": 0.95,
+            "training_ms": 52.1537250000037,
+            "validation_clause_correct": 78
+          },
+          {
+            "fp32_parameter_bytes": 476,
+            "hidden": 4,
+            "median_scene_ms": 0.11038352539062546,
+            "parameters": 119,
+            "qualified": true,
+            "seed": 17,
+            "test": {
+              "conflicting_accepted": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "conflicting_rejected": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "unknown": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "valid": {
+                "answered": 128,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              }
+            },
+            "threshold": 0.95,
+            "training_ms": 77.70533000000057,
+            "validation_clause_correct": 116
+          },
+          {
+            "fp32_parameter_bytes": 476,
+            "hidden": 4,
+            "median_scene_ms": 0.1085082187499975,
+            "parameters": 119,
+            "qualified": true,
+            "seed": 31,
+            "test": {
+              "conflicting_accepted": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "conflicting_rejected": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "unknown": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "valid": {
+                "answered": 128,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              }
+            },
+            "threshold": 0.95,
+            "training_ms": 77.35219999999998,
+            "validation_clause_correct": 116
+          },
+          {
+            "fp32_parameter_bytes": 476,
+            "hidden": 4,
+            "median_scene_ms": 0.10909959960937743,
+            "parameters": 119,
+            "qualified": true,
+            "seed": 53,
+            "test": {
+              "conflicting_accepted": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "conflicting_rejected": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "unknown": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "valid": {
+                "answered": 128,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              }
+            },
+            "threshold": 0.95,
+            "training_ms": 80.48793799999743,
+            "validation_clause_correct": 116
+          },
+          {
+            "fp32_parameter_bytes": 1868,
+            "hidden": 16,
+            "median_scene_ms": 0.10840996679686854,
+            "parameters": 467,
+            "qualified": true,
+            "seed": 17,
+            "test": {
+              "conflicting_accepted": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "conflicting_rejected": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "unknown": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "valid": {
+                "answered": 128,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              }
+            },
+            "threshold": 0.95,
+            "training_ms": 80.1464110000012,
+            "validation_clause_correct": 116
+          },
+          {
+            "fp32_parameter_bytes": 1868,
+            "hidden": 16,
+            "median_scene_ms": 0.10890000000000899,
+            "parameters": 467,
+            "qualified": true,
+            "seed": 31,
+            "test": {
+              "conflicting_accepted": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "conflicting_rejected": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "unknown": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "valid": {
+                "answered": 128,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              }
+            },
+            "threshold": 0.95,
+            "training_ms": 79.63968500000362,
+            "validation_clause_correct": 116
+          },
+          {
+            "fp32_parameter_bytes": 1868,
+            "hidden": 16,
+            "median_scene_ms": 0.11061708593750053,
+            "parameters": 467,
+            "qualified": true,
+            "seed": 53,
+            "test": {
+              "conflicting_accepted": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "conflicting_rejected": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "unknown": {
+                "answered": 0,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              },
+              "valid": {
+                "answered": 128,
+                "cases": 128,
+                "correct": 128,
+                "wrong_answered": 0
+              }
+            },
+            "threshold": 0.95,
+            "training_ms": 81.81252099999625,
+            "validation_clause_correct": 116
+          }
+        ],
+        "production_qualified": false,
+        "scene_cases_per_model": 512,
+        "scope": "synthetic explicit clause cues, known vocabulary, held-out cue/wrapper combinations",
+        "smallest_all_seed_qualified_parameters": 119,
+        "test_bags_seen_in_train": 0,
+        "unique_bag_features": [
+          345,
+          116,
+          115
+        ],
+        "unique_masked_clauses": [
+          345,
+          116,
+          115
+        ],
+        "unique_ordered_test_scenes": 497
+      }
+    },
+    {
+      "version": "micro_portable_inference",
+      "source": {
+        "pull_request": 732,
+        "workflow_run_id": 48951784874,
+        "job_id": 150560491585,
+        "head_sha": "f2a297db011336d1bbc1b504fd0ea0fe64e7f91b"
+      },
+      "report": {
+        "all_fp32_parity_gates": true,
+        "all_int8_parity_gates": true,
+        "cases_per_seed": 512,
+        "deterministic_median_scene_ms": 0.00939440429688354,
+        "limitations": "same authored fixtures, fresh deterministic-seed training, parameter package excludes interpreter and process memory",
+        "production_qualified": false,
+        "reference_torch_ms": [
+          0.1039270546874943,
+          0.10397499609375582,
+          0.10426257812500006
+        ],
+        "reports": [
+          {
+            "clause_role_agreement": 1024,
+            "codec": "fp32",
+            "correct": 512,
+            "decision_agreement": 512,
+            "faster_than_deterministic": false,
+            "json_package_bytes": 1505,
+            "median_scene_ms": 0.01558695898437601,
+            "qualified": true,
+            "seed": 17,
+            "weight_bytes": 476,
+            "weight_sha256": "7c743a76c9113e8675e9cc4fdb2ba1e713c696e0a12f79e3907b0e41bb958e94",
+            "wrong_answered": 0
+          },
+          {
+            "clause_role_agreement": 1024,
+            "codec": "int8",
+            "correct": 512,
+            "decision_agreement": 512,
+            "faster_than_deterministic": false,
+            "json_package_bytes": 820,
+            "median_scene_ms": 0.016750683593760862,
+            "qualified": true,
+            "seed": 17,
+            "weight_bytes": 119,
+            "weight_sha256": "dce96044e19f029d993326f325bbdff82e7c367ac7b49d6513a9b6ec72355425",
+            "wrong_answered": 0
+          },
+          {
+            "clause_role_agreement": 1024,
+            "codec": "fp32",
+            "correct": 512,
+            "decision_agreement": 512,
+            "faster_than_deterministic": false,
+            "json_package_bytes": 1505,
+            "median_scene_ms": 0.015242613281257755,
+            "qualified": true,
+            "seed": 31,
+            "weight_bytes": 476,
+            "weight_sha256": "4ab6224222841df182cf2637b7b5feabe053eda40d8ad36a7115311f198a1ec2",
+            "wrong_answered": 0
+          },
+          {
+            "clause_role_agreement": 1024,
+            "codec": "int8",
+            "correct": 512,
+            "decision_agreement": 512,
+            "faster_than_deterministic": false,
+            "json_package_bytes": 819,
+            "median_scene_ms": 0.015000158203118397,
+            "qualified": true,
+            "seed": 31,
+            "weight_bytes": 119,
+            "weight_sha256": "7a551b3fbf62a54b0f41a05ccac4bdb788828c727601bc3d05eec8850ef92c61",
+            "wrong_answered": 0
+          },
+          {
+            "clause_role_agreement": 1024,
+            "codec": "fp32",
+            "correct": 512,
+            "decision_agreement": 512,
+            "faster_than_deterministic": false,
+            "json_package_bytes": 1505,
+            "median_scene_ms": 0.015291201171885316,
+            "qualified": true,
+            "seed": 53,
+            "weight_bytes": 476,
+            "weight_sha256": "67768d032d0c27c7519ae3825f7632546063643449dcfce15ac1996fcb07b58c",
+            "wrong_answered": 0
+          },
+          {
+            "clause_role_agreement": 1024,
+            "codec": "int8",
+            "correct": 512,
+            "decision_agreement": 512,
+            "faster_than_deterministic": false,
+            "json_package_bytes": 819,
+            "median_scene_ms": 0.01506439453125008,
+            "qualified": true,
+            "seed": 53,
+            "weight_bytes": 119,
+            "weight_sha256": "b6f81afa5bd29f9d1b573b71484377f765b75e114330aedea09b57a33ab829ca",
+            "wrong_answered": 0
+          }
+        ],
+        "scope": "retrained qualified synthetic classifier; portable inference in isolated stdlib subprocess",
+        "stdlib_only": true
+      }
     }
   ]
 }
