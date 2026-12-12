@@ -169,3 +169,29 @@ test('connection, dictation and resume dialogs identify their visible headings',
   assert.ok(html.includes('aria-describedby="voice-dialog-description"'));
   assert.ok(html.includes('<p id="voice-dialog-description">'));
 });
+
+
+test('language choice remains consistent when preference reads or writes fail',()=>{
+  const source=readFileSync(new URL('./i18n.mjs',import.meta.url),'utf8').replace(/\bexport function /g,'function ');
+  for(const mode of ['denied','write-fails','silent-write','available']){
+    let stored='en';
+    const storage={getItem(){if(mode==='denied')throw Error('storage denied');return stored;},setItem(key,value){assert.equal(key,'orqevia-lang');if(mode==='denied'||mode==='write-fails')throw Error('write denied');if(mode==='available')stored=value;}};
+    const attributes=new Map(),handlers=new Map(),events=[];
+    const toggle={setAttribute(key,value){attributes.set(key,value);},addEventListener(name,handler){handlers.set(name,handler);}};
+    const document={readyState:'complete',documentElement:{dataset:{}},querySelectorAll(){return [];},querySelector(){return null;},getElementById(id){return id==='lang-toggle'?toggle:null;}};
+    const context=vm.createContext({document,localStorage:storage,window:{dispatchEvent(event){events.push(event.detail.lang);}},CustomEvent});
+    vm.runInContext(source,context);
+    assert.equal(document.documentElement.lang,'en',mode);
+    handlers.get('click')();
+    assert.equal(document.documentElement.lang,'zh-CN',mode);
+    assert.equal(attributes.get('aria-pressed'),'true',mode);
+    assert.equal(toggle.textContent,'EN',mode);
+    assert.equal(vm.runInContext("t('offline')",context),'离线',mode);
+    handlers.get('click')();
+    assert.equal(document.documentElement.lang,'en',mode);
+    assert.equal(attributes.get('aria-pressed'),'false',mode);
+    assert.equal(toggle.textContent,'中文',mode);
+    assert.equal(vm.runInContext("t('offline')",context),'Offline',mode);
+    assert.deepEqual(events,['zh','en'],mode);
+  }
+});
