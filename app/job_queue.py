@@ -861,7 +861,7 @@ class WorkerPool:
             try:
                 self.queue.recover_expired()
             except Exception:
-                pass
+                record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
             self.stop_event.wait(15)
 
     def stop(self) -> None:
@@ -873,7 +873,15 @@ class WorkerPool:
     def _run(self, worker_id: str) -> None:
         while not self.stop_event.is_set():
             self.queue.wake.clear()
-            self.queue.recover_expired();job=self.queue.claim(worker_id,self.providers)
+            try:
+                self.queue.recover_expired()
+                job=self.queue.claim(worker_id,self.providers)
+            except Exception:
+                # A transient admission/database error must not kill the only
+                # worker. Preserve queue state; retry after bounded backoff.
+                record_counter('orqevia.queue.admission_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
+                self.stop_event.wait(1)
+                continue
             if not job:
                 self.queue.wake.wait(5 if self.queue.policy.coordinated else .5)
                 continue
