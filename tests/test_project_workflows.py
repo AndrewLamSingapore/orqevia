@@ -273,3 +273,40 @@ def test_restart_recovers_cancellation_without_requeueing_jobs(tmp_path, monkeyp
     assert fake.jobs["fixture-active"]["status"] == "cancelled"
     assert not store.handoffs(run_id)
     assert service.recover_pending() == []
+
+
+def test_cancellation_during_queue_acceptance_preserves_job_for_recovery(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-DISPATCH",
+        title="Cancellation during dispatch",
+        idempotency_key="test-cancel-dispatch-01",
+        inputs=INPUTS,
+    )
+    run_id = store.create(
+        request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()),
+    )["run_id"]
+
+    class CancellingQueue(CompletedQueue):
+        def submit(self, **kwargs):
+            job = super().submit(**kwargs)
+            job["status"] = "running"
+            assert service.cancel(run_id)["state"] == "CANCELLING"
+            return job
+
+    fake = CancellingQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: fake)
+    monkeypatch.setattr(service, "_prompt_for_task", lambda *_: "fixture")
+    tasks = store.tasks(run_id)
+    service._submit(run_id, tasks[0], 1)
+    persisted = next(task for task in store.tasks(run_id) if task["task_id"] == tasks[0]["task_id"])
+    assert persisted["queue_job_id"] in fake.jobs
+    assert fake.jobs[persisted["queue_job_id"]]["status"] == "cancelled"
+    service._submit(run_id, tasks[1], 1)
+    assert len(fake.jobs) == 1
+    service._advance(run_id)
+    assert service.status(run_id)["state"] == "CANCELLED"
+    assert all(task["status"] == "cancelled" for task in store.tasks(run_id))
