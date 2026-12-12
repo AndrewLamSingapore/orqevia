@@ -34,3 +34,14 @@ controls, data residency and spending safeguards.
 Current runtime still configures 1B as fast and 12B as deep/evaluator. Source
 changes and qualification tests do not establish deployment. The Owner's durable
 background pause stays in effect until an explicit authorized resume.
+
+## Experimental cost evidence (12 December 2026)
+
+The [research evidence archive](../research/evidence/README.md) records a
+controlled explicit-attribute comparison (#711): input-layer shortcuts preserve
+fixture accuracy but deterministic packed labels remain faster at equal payload.
+Native contextual readout (#712) failed its qualification gates. These results
+support existing deterministic-first selection, not production promotion of
+research models. Keep the existing `app/routing_policy.py` and
+`app/capability_router.py` decision boundaries; any new route requires measured
+capability, comparable end-to-end cost, authorization and independent verification.
