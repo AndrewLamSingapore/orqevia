@@ -1,0 +1,252 @@
+{
+  "source": {
+    "pull_request": 722,
+    "workflow_run_id": 48946977806,
+    "job_id": 150545011500,
+    "head_sha": "a6bad533cbcd31f50d839c667129d108f6a8a664",
+    "benchmark_blob": "19644f8b7f247bd97ec7f0870720a401fc3987a0"
+  },
+  "extraction": "Hosted log transcription; artifact bytes not independently verified.",
+  "reproduction": "python -B -m scripts.benchmark_tiny_calibration_adaptation",
+  "report": {
+    "action_authorized": false,
+    "all_research_gates": false,
+    "candidate_artifact_hash": "d583e629dfb7a97862169a09c6a1af77dd3ed7c194ab40c923bc2780787f8c0d",
+    "candidate_diagnostics": [
+      {
+        "mode": "none",
+        "parameters": 4,
+        "validation_mae": 0.09404848454339995,
+        "width": 1
+      },
+      {
+        "mode": "mean",
+        "parameters": 4,
+        "validation_mae": 0.041646915528978874,
+        "width": 1
+      },
+      {
+        "mode": "median",
+        "parameters": 4,
+        "validation_mae": 0.042291723904859274,
+        "width": 1
+      },
+      {
+        "mode": "none",
+        "parameters": 7,
+        "validation_mae": 0.0941765107250486,
+        "width": 2
+      },
+      {
+        "mode": "mean",
+        "parameters": 7,
+        "validation_mae": 0.03889698563201091,
+        "width": 2
+      },
+      {
+        "mode": "median",
+        "parameters": 7,
+        "validation_mae": 0.040462275721374064,
+        "width": 2
+      },
+      {
+        "mode": "none",
+        "parameters": 13,
+        "validation_mae": 0.0948494153547052,
+        "width": 4
+      },
+      {
+        "mode": "mean",
+        "parameters": 13,
+        "validation_mae": 0.036111627641877475,
+        "width": 4
+      },
+      {
+        "mode": "median",
+        "parameters": 13,
+        "validation_mae": 0.038903819851998866,
+        "width": 4
+      },
+      {
+        "mode": "none",
+        "parameters": 25,
+        "validation_mae": 0.09588555297188238,
+        "width": 8
+      },
+      {
+        "mode": "mean",
+        "parameters": 25,
+        "validation_mae": 0.04339224130574211,
+        "width": 8
+      },
+      {
+        "mode": "median",
+        "parameters": 25,
+        "validation_mae": 0.0448948907459045,
+        "width": 8
+      }
+    ],
+    "control_validation": [
+      {
+        "mae": 0.9194103692597136,
+        "mode": "none",
+        "name": "mean"
+      },
+      {
+        "mae": 0.9229611159609723,
+        "mode": "mean",
+        "name": "mean"
+      },
+      {
+        "mae": 0.930818557559222,
+        "mode": "median",
+        "name": "mean"
+      },
+      {
+        "mae": 0.17268825067985127,
+        "mode": "none",
+        "name": "linear"
+      },
+      {
+        "mae": 0.16060772731869516,
+        "mode": "mean",
+        "name": "linear"
+      },
+      {
+        "mae": 0.1603765045261155,
+        "mode": "median",
+        "name": "linear"
+      },
+      {
+        "mae": 0.09200844918634624,
+        "mode": "none",
+        "name": "eight_knot_interpolation"
+      },
+      {
+        "mae": 0.03480440828731346,
+        "mode": "mean",
+        "name": "eight_knot_interpolation"
+      },
+      {
+        "mae": 0.037765669563730446,
+        "mode": "median",
+        "name": "eight_knot_interpolation"
+      },
+      {
+        "mae": 0.09058584419639988,
+        "mode": "none",
+        "name": "sixteen_knot_interpolation"
+      },
+      {
+        "mae": 0.03194826313431131,
+        "mode": "mean",
+        "name": "sixteen_knot_interpolation"
+      },
+      {
+        "mae": 0.03412399005065288,
+        "mode": "median",
+        "name": "sixteen_knot_interpolation"
+      }
+    ],
+    "production_qualified": false,
+    "research_gates": {
+      "interval_empirical_coverage_90pct": true,
+      "mae_improvement_10pct": false,
+      "no_group_regression": false
+    },
+    "scope": "fictional new sensor batches with eight labeled support points per batch",
+    "seeds": {
+      "test": [
+        137,
+        139,
+        149,
+        151
+      ],
+      "training": [
+        101,
+        103,
+        107,
+        109
+      ],
+      "validation": [
+        113,
+        127,
+        131
+      ]
+    },
+    "selected": {
+      "mode": "mean",
+      "parameters": 13,
+      "validation_mae": 0.036111627641877475,
+      "width": 4
+    },
+    "selected_control": {
+      "mode": "mean",
+      "name": "sixteen_knot_interpolation"
+    },
+    "selection": "smallest width within 5% of best validation error; controls selected on validation",
+    "support_indices": [
+      0,
+      6,
+      12,
+      18,
+      24,
+      30,
+      36,
+      42
+    ],
+    "test_candidate_groups": [
+      {
+        "mae": 0.03247623865409056,
+        "queries": 40,
+        "seed": 137
+      },
+      {
+        "mae": 0.03971460359059048,
+        "queries": 40,
+        "seed": 139
+      },
+      {
+        "mae": 0.04196260160498615,
+        "queries": 40,
+        "seed": 149
+      },
+      {
+        "mae": 0.026751258563205937,
+        "queries": 40,
+        "seed": 151
+      }
+    ],
+    "test_candidate_mae": 0.03522617560321828,
+    "test_control_groups": [
+      {
+        "mae": 0.02830343853209275,
+        "queries": 40,
+        "seed": 137
+      },
+      {
+        "mae": 0.031000996337808954,
+        "queries": 40,
+        "seed": 139
+      },
+      {
+        "mae": 0.031830066759789985,
+        "queries": 40,
+        "seed": 149
+      },
+      {
+        "mae": 0.02583990044423508,
+        "queries": 40,
+        "seed": 151
+      }
+    ],
+    "test_control_mae": 0.029243600518481693,
+    "test_empirical_coverage": 0.9,
+    "test_uncalibrated_candidate_mae": 0.09875159796711207,
+    "test_uncalibrated_control_mae": 0.09642693299429643,
+    "timing_scope": "local warm computation including support offset fit; excludes loading and deployment",
+    "validation_residual_radius": 0.07394942798736281,
+    "warm_candidate_us_per_query": 6.77855875,
+    "warm_control_us_per_query": 2.1121525
+  }
+}
