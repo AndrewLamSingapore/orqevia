@@ -208,6 +208,10 @@ class CollectiveStore:
                     tenant_id TEXT NOT NULL,owner_id TEXT NOT NULL,actor_id TEXT NOT NULL,key TEXT NOT NULL,
                     request_sha256 TEXT NOT NULL,response_json TEXT NOT NULL CHECK(json_valid(response_json)),
                     PRIMARY KEY(tenant_id,owner_id,actor_id,key));
+                CREATE TABLE IF NOT EXISTS runtime_reconcile_cursor(
+                    tenant_id TEXT NOT NULL, owner_id TEXT NOT NULL, queue_identity TEXT NOT NULL,
+                    last_job_id TEXT NOT NULL,
+                    PRIMARY KEY(tenant_id,owner_id,queue_identity));
                 CREATE TABLE IF NOT EXISTS deduplication_keys(
                     tenant_id TEXT NOT NULL,owner_id TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,
                     subject_id TEXT NOT NULL,PRIMARY KEY(tenant_id,owner_id,kind,fingerprint),
@@ -1108,9 +1112,10 @@ class CollectiveStore:
             if not any(
                 e["data"].get("attested")
                 and e["data"]["kind"] == "VERIFICATION"
-                and e["creator"] != item["creator"]
+                and e["creator"] not in {item["creator"], target["creator"]}
                 and e["data"].get("subject_id") in {item["id"], target["id"]}
                 and e["data"]["content"].get("target_id") == target["id"]
+                and type(e["data"]["content"].get("target_version")) is int
                 and e["data"]["content"].get("target_version") == target["version"]
                 and e["data"]["content"].get("challenge_outcome") == outcome
                 and (not target["data"].get("environment") or e["data"]["environment"] == target["data"]["environment"])

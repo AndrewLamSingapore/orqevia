@@ -7,11 +7,13 @@ isolated-host qualification, never a production route or an automatic fallback.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
 import secrets
 import tempfile
+import time
 from pathlib import Path
 
 from scripts.qualify_cognitive_advisory import evaluate_fixture_cases, prepare, review
@@ -26,7 +28,33 @@ def cases(seed, count):
     if type(count) is not int or not 1 <= count <= MAX_CASES:
         raise ValueError("invalid case count")
     rng = random.Random(seed)
-    return [(rng.randint(1, 100000), rng.randint(1, 100000)) for _ in range(count)]
+    # Rotate across boundary families before drawing random cases. This avoids
+    # small uniform samples dominated by one-batch answers.
+    unit = rng.randint(3, 1000)
+    batches = rng.randint(2, 90)
+    structured = [
+        (unit * batches, unit),
+        (unit * batches + 1, unit),
+        (unit * batches - 1, unit),
+        (unit - 1, unit),
+        (100000, 1),
+        (1, 100000),
+    ]
+    return (structured + [(rng.randint(1, 100000), rng.randint(1, 100000)) for _ in range(count)])[:count]
+
+
+def case_family(q, u):
+    if u == 1:
+        return "unit_capacity"
+    if q < u:
+        return "under_capacity"
+    if q % u == 0:
+        return "exact_multiple"
+    if q % u == 1:
+        return "one_over_multiple"
+    if q % u == u - 1:
+        return "one_under_multiple"
+    return "nonexact_multiple"
 
 
 def expected(q, u):
@@ -63,13 +91,19 @@ def fixture(request):
 def score(generator, seed, count):
     rows = []
     metrics = []
-    for index, (q, u) in enumerate(cases(seed, count)):
+    dataset = cases(seed, count)
+    dataset_sha256 = hashlib.sha256(
+        json.dumps(dataset, separators=(",", ":")).encode("ascii")
+    ).hexdigest()
+    for index, (q, u) in enumerate(dataset):
         challenge, request = prepare(str(q), str(u))
+        started = time.perf_counter()
         try:
             response = generator(request)
             wire = response.encode("utf-8") if type(response) is str else b""
         except (OSError, RuntimeError, ValueError, TypeError, UnicodeError):
             wire = b""
+        generation_ms = round((time.perf_counter() - started) * 1000, 3)
         verdict = review(challenge, wire)
         correct = False
         if verdict["status"] in {"CONSTRAINT_CONSISTENT", "CONSTRAINT_REJECTED"}:
@@ -81,8 +115,27 @@ def score(generator, seed, count):
                 and all(type(candidate[k]) is int and candidate[k] == v for k, v in reference.items())
             )
         metrics.append((verdict, correct))
-        rows.append({"case": index, "quantity": q, "units": u, "verdict": verdict, "correct": correct})
-    return {"seed": seed, "rows": rows, "fixture_metrics": evaluate_fixture_cases(metrics)}
+        rows.append({
+            "case": index, "quantity": q, "units": u, "family": case_family(q, u),
+            "verdict": verdict, "correct": correct, "generation_ms": generation_ms,
+            "response_sha256": hashlib.sha256(wire).hexdigest(),
+        })
+    groups = {}
+    for row in rows:
+        group = groups.setdefault(row["family"], {"total": 0, "correct": 0, "accepted": 0})
+        group["total"] += 1
+        group["correct"] += int(row["correct"])
+        group["accepted"] += int(row["verdict"]["status"] == "CONSTRAINT_CONSISTENT")
+    return {
+        "seed": seed,
+        "dataset_schema": "capacity-stratified-v2",
+        "dataset_sha256": dataset_sha256,
+        "rows": rows,
+        "by_family": groups,
+        "fixture_metrics": evaluate_fixture_cases(metrics),
+        "independent_external_dataset": False,
+        "production_qualified": False,
+    }
 
 
 def run_live(seed, count):

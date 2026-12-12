@@ -1180,3 +1180,60 @@ def test_integrity_uses_one_snapshot_while_an_independent_writer_commits(board, 
         assert after_commit["audit_chain"] is True
         assert after_commit["materialized_records_match_audit"] is False
         assert after_commit["pass"] is False
+
+
+@pytest.mark.parametrize("defect", ["target_creator", "challenge_creator", "boolean_version", "float_version"])
+def test_conclusive_challenge_requires_independent_creator_and_exact_version(board, defect):
+    store, owner, system, verifier, _ = board
+    item = claim(store, system)
+    opened = challenge(store, owner, item)
+    opened = reviewing(store, owner, opened, item["data"]["evidence_ids"][0])
+    actor = {"target_creator": system.actor_id, "challenge_creator": owner.actor_id}.get(
+        defect, verifier.actor_id
+    )
+    checker = CollectivePrincipal(
+        owner.tenant_id, owner.owner_id, actor, roles=frozenset({"VERIFIER"})
+    )
+    version = item["version"]
+    if defect == "boolean_version":
+        version = True
+    elif defect == "float_version":
+        version = float(version)
+    receipt = proof(
+        store,
+        checker,
+        item["id"],
+        content={"target_id": item["id"], "target_version": version, "challenge_outcome": "CONFIRMED"},
+    )
+    with pytest.raises(CollectiveDenied, match="conclusive resolution requires independent verification"):
+        command(
+            store,
+            owner,
+            "challenge.resolve",
+            id=opened["id"],
+            expected_version=opened["version"],
+            outcome="CONFIRMED",
+            reason="Invalid verification provenance",
+            evidence_ids=[receipt["id"]],
+        )
+    independent = proof(
+        store,
+        verifier,
+        item["id"],
+        content={
+            "target_id": item["id"],
+            "target_version": item["version"],
+            "challenge_outcome": "CONFIRMED",
+        },
+    )
+    resolved = command(
+        store,
+        owner,
+        "challenge.resolve",
+        id=opened["id"],
+        expected_version=opened["version"],
+        outcome="CONFIRMED",
+        reason="Independent correctly bound verification",
+        evidence_ids=[independent["id"]],
+    )
+    assert resolved["state"] == "RESOLVED"

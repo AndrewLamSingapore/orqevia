@@ -21,7 +21,7 @@ def main():
            'interface_server','consequential_intent','stable_spine','sink_guard',
            'provider_failure_boundaries','interface_cloud_policy',
            'direct_execution','connector_sdk']
-    names.extend(['agent_coaching','coaching_observation','autonomy_sync_receipts'])
+    names.extend(['agent_coaching','coaching_observation','autonomy_sync_receipts','reconciliation_register_archive'])
     names.extend(['academy', 'academy_api', 'probability_curriculum'])
     names.extend(['activity_pockets', 'pif_acceleration', 'docker_storage'])
     names.append('docker_model_init')
@@ -34,6 +34,8 @@ def main():
     names.append('model_capability_verifier')
     names.append('governed_knowledge')
     names.append('governed_knowledge_durability')
+    names.append('hybrid_memory_coherence')
+    names.append('cognitive_exact_execution')
     names.append('memory_durability_verifier')
     names.append('canonical_secret_scan')
     names.append('structured_output')
@@ -183,6 +185,7 @@ def main():
         'shared_inference_primitives',
         'inference_proxy_integrity',
         'inference_evaluator_integrity',
+        'multi_specialist_evidence',
         'collective_certification_coverage',
         'collective_contract_diagnostics',
         'competence_evidence_integrity',
@@ -200,6 +203,9 @@ def main():
         'hyper_inference_constraint_contract',
     ])
     names.extend(['academy_heldout_integrity', 'library_acceptance_integrity', 'retrieval_qualification'])
+    names.extend(['civilian_observation_fixture', 'civilian_predictive_benchmark',
+                  'civilian_predictive_decision', 'civilian_institutional_learning', 'civilian_metacognitive_audit', 'civilian_empirical_co2'])
+    names.append('qualify_semantic_holdout')
     paths=[ROOT/'tests'/('test_'+name+'.py') for name in names]
     # Missing suites must fail visibly rather than silently reducing coverage.
     missing=[str(p.relative_to(ROOT)) for p in paths if not p.is_file()]

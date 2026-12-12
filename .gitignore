@@ -32,3 +32,6 @@ playwright-report/
 outputs/
 dist/
 *.zip
+
+# Restored immutable evidence; compressed source remains tracked.
+/docs/deployments/20261015-total-integration/TOTAL-RECONCILIATION-REGISTER.json

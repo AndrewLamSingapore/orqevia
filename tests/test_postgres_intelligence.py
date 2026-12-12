@@ -142,3 +142,16 @@ def test_runtime_superuser_is_rejected():
     if not os.getenv('ORQEVIA_TEST_ADMIN_DSN'):pytest.skip('Admin test URL not supplied')
     with pytest.raises(DatabaseUnavailable):
         with Database(os.environ['ORQEVIA_TEST_ADMIN_DSN']).transaction():pass
+
+
+def test_postgres_ineligible_retrieval_skips_inference(engine, monkeypatch):
+    first = engine.ingest('selection.txt', b'Initial evidence for the selection fixture.')
+    engine.ingest('selection.txt', b'Revised evidence for the selection fixture.')
+    monkeypatch.setattr(engine, '_embed', lambda _: pytest.fail('ineligible retrieval must not embed'))
+    assert engine.retrieve('selection', document_ids=[first['document_id']])['status'] == 'NO_EVIDENCE'
+    assert engine.retrieve('selection', document_ids=[])['status'] == 'NO_EVIDENCE'
+    assert engine.retrieve('selection', document_ids=['0' * 64])['status'] == 'NO_EVIDENCE'
+    other = PostgresKnowledgeEngine(engine.root, owner=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+                                    database=engine.database)
+    monkeypatch.setattr(other, '_embed', lambda _: pytest.fail('empty owner must not embed'))
+    assert other.retrieve('selection')['status'] == 'NO_EVIDENCE'

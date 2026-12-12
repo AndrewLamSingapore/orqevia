@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any
 
 
@@ -20,6 +21,28 @@ class SemanticEvidenceResult:
     may_trigger_tool: bool
 
 
+def _exact_json_value(left: Any, right: Any, *, depth: int = 0) -> bool:
+    """Compare JSON values without Python's Boolean/numeric coercion."""
+    if depth > 32 or type(left) is not type(right):
+        return False
+    if left is None or type(left) in (bool, int, str):
+        return left == right
+    if type(left) is float:
+        return math.isfinite(left) and math.isfinite(right) and left == right
+    if type(left) is list:
+        return len(left) == len(right) and all(
+            _exact_json_value(a, b, depth=depth + 1) for a, b in zip(left, right)
+        )
+    if type(left) is dict:
+        return (
+            all(type(key) is str for key in left)
+            and all(type(key) is str for key in right)
+            and left.keys() == right.keys()
+            and all(_exact_json_value(left[key], right[key], depth=depth + 1) for key in left)
+        )
+    return False
+
+
 def verify_evidence_claims(claims: list[dict[str, Any]], authoritative: dict[tuple[str, str], Any]) -> SemanticEvidenceResult:
     violations: list[str] = []
     verified = 0
@@ -28,14 +51,15 @@ def verify_evidence_claims(claims: list[dict[str, Any]], authoritative: dict[tup
             violations.append(f"claim[{index}]:malformed")
             continue
         kind, reference = claim.get("kind"), claim.get("reference")
-        if kind not in CONSEQUENTIAL_KINDS or not isinstance(reference, str) or not reference:
+        if (not isinstance(kind, str) or kind not in CONSEQUENTIAL_KINDS
+                or not isinstance(reference, str) or not reference.strip()):
             violations.append(f"claim[{index}]:unsupported_identity")
             continue
         key = (kind, reference)
         if key not in authoritative:
             violations.append(f"claim[{index}]:unverified_reference")
             continue
-        if claim.get("value") != authoritative[key]:
+        if "value" not in claim or not _exact_json_value(claim["value"], authoritative[key]):
             violations.append(f"claim[{index}]:evidence_mismatch")
             continue
         verified += 1
