@@ -336,3 +336,41 @@ def test_recovered_attempt_rejects_stale_output_and_cleanup_across_connections(t
         assert db.execute(
             "SELECT count(*) FROM compute_events WHERE job_id=? AND event_type='completed'", (job["id"],)
         ).fetchone()[0] == 1
+
+
+def test_worker_pool_restart_preserves_draining_thread_ownership(tmp_path, monkeypatch):
+    queue = queue_at(tmp_path / "jobs.db")
+    pool = WorkerPool(queue, [MODEL], lambda job, provider: {"result": "fixture"})
+    created = []
+
+    class FixtureThread:
+        def __init__(self, **kwargs):
+            self.alive = False
+            created.append(self)
+
+        def start(self):
+            self.alive = True
+
+        def is_alive(self):
+            return self.alive
+
+        def join(self, timeout):
+            assert timeout == 3
+
+    monkeypatch.setattr("app.job_queue.threading.Thread", FixtureThread)
+    pool.start()
+    initial = list(pool.threads)
+    assert len(initial) == 2
+    pool.stop()
+    assert pool.stop_event.is_set()
+    assert pool.threads == initial
+    pool.start()
+    assert created == initial
+    assert pool.stop_event.is_set()
+
+    for thread in initial:
+        thread.alive = False
+    pool.start()
+    assert len(created) == 4
+    assert pool.threads == created[2:]
+    assert not pool.stop_event.is_set()
