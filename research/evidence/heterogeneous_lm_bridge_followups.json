@@ -848,10 +848,14 @@
     {
       "version": "numeric_end_to_end",
       "source": {
+        "repository": "AndrewLamSingapore/orqevia",
+        "head_sha": "7584a446442534967cc4193095e6801d11dc8779",
         "pull_request": 691,
         "workflow_run_id": 48917127134,
         "job_id": 150446793556,
-        "head_sha": "7584a446442534967cc4193095e6801d11dc8779"
+        "artifact_id": 16591558765,
+        "artifact_digest": "sha256:e44c99f95a7832e876bf2755c4bb75a4d6556d246fd4b35003eb25b1a7a11159",
+        "extraction": "Parsed hosted job log JSON; artifact archive bytes not independently verified."
       },
       "report": {
         "all_hard_gates": true,
