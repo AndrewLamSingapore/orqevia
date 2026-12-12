@@ -193,6 +193,41 @@ class JobQueue:
         c.execute("INSERT INTO compute_events VALUES(?,?,?,?,?)",
                   (str(uuid.uuid4()), job_id, event, json.dumps(details, separators=(",", ":")), utcnow()))
 
+    def _local_request_evidence(self, c, job_id, attempt, event):
+        prior = c.execute("""SELECT details_json FROM compute_events
+            WHERE job_id=? AND event_type=? AND json_extract(details_json,'$.attempt')=?
+            LIMIT 1""", (job_id, event, attempt)).fetchone()
+        return json.loads(prior[0]) if prior else None
+
+    def _uncertain_local_request(self, c, row):
+        if not row['local_inflight']:
+            return False
+        dispatched = self._local_request_evidence(c, row['id'], row['attempts'], 'local_request_dispatched')
+        completed = self._local_request_evidence(c, row['id'], row['attempts'], 'local_request_completed')
+        return dispatched is not None and (completed is None or any(
+            dispatched[key] != completed.get(key) for key in ('route','request_payload_sha256')
+        ))
+
+    def record_local_request_dispatch(self, job_id, provider, receipt, *, expected_attempt):
+        """Commit an exclusive dispatch intent before any backend network request."""
+        if (type(expected_attempt) is not int or expected_attempt < 1
+                or not isinstance(receipt, dict)
+                or set(receipt) != {'route', 'request_payload_sha256'}
+                or receipt['route'] not in {'/api/chat', '/api/embeddings'}
+                or not isinstance(receipt['request_payload_sha256'], str)
+                or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_payload_sha256'])):
+            raise ValueError("invalid local dispatch evidence")
+        with self.lock, self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT attempts,status,provider,cloud_inflight FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
+            if (row is None or row['attempts'] != expected_attempt or row['provider'] != provider
+                    or row['cloud_inflight'] or row['status'] != 'running'):
+                return False
+            if self._local_request_evidence(c, job_id, expected_attempt, 'local_request_dispatched') is not None:
+                return False
+            self._event(c, job_id, 'local_request_dispatched', {**receipt, 'attempt': expected_attempt, 'provider': provider})
+            return True
+
     def record_local_request_completion(self, job_id: str, provider: str, receipt: dict, *, expected_attempt: int) -> bool:
         """Record request-level response evidence; never release ownership here."""
         if (type(expected_attempt) is not int or expected_attempt < 1
@@ -211,12 +246,12 @@ class JobQueue:
                 if (row is None or row['attempts'] != expected_attempt or row['provider'] != provider
                         or row['cloud_inflight'] or (row['status'] != 'running' and not row['local_inflight'])):
                     return False
-                prior = c.execute("""SELECT details_json FROM compute_events
-                    WHERE job_id=? AND event_type='local_request_completed'
-                    AND json_extract(details_json,'$.attempt')=? LIMIT 1""",
-                    (job_id, expected_attempt)).fetchone()
+                dispatch = self._local_request_evidence(c, job_id, expected_attempt, 'local_request_dispatched')
+                if dispatch is None or dispatch != {**receipt, 'attempt': expected_attempt, 'provider': provider}:
+                    return False
+                prior = self._local_request_evidence(c, job_id, expected_attempt, 'local_request_completed')
                 if prior:
-                    return json.loads(prior[0]) == details
+                    return prior == details
                 self._event(c, job_id, 'local_request_completed', details)
                 return True
         except (OSError, sqlite3.Error):
@@ -758,6 +793,18 @@ class JobQueue:
             if not row: raise KeyError(job_id)
             if expected_attempt is not None and row["attempts"] != expected_attempt:
                 raise ValueError("stale execution attempt")
+            uncertain = self._uncertain_local_request(c, row)
+            if uncertain:
+                # Client cleanup does not establish server-side termination.
+                # Keep the slot even when the logical result is terminal.
+                c.execute("""UPDATE compute_jobs SET
+                    status=CASE WHEN status='running' OR status='queued' THEN 'failed' ELSE status END,
+                    error=CASE WHEN status='running' OR status='queued' THEN 'LOCAL_BACKEND_SETTLEMENT_REQUIRED' ELSE error END,
+                    lifecycle_state='SETTLEMENT_REQUIRED',lease_until=NULL,
+                    completed_at=COALESCE(completed_at,?),updated_at=? WHERE id=?""",
+                    (utcnow(),utcnow(),job_id))
+                self._event(c, job_id, 'local_backend_settlement_required', {'attempt': row['attempts']})
+                return dict(c.execute('SELECT * FROM compute_jobs WHERE id=?', (job_id,)).fetchone())
             if row['status'] == 'cancelled' or (row['cloud_inflight'] and row['status'] in TERMINAL):
                 # Only the trusted worker/executor calls finish after its HTTP
                 # coroutine and cancellation cleanup have settled. Cancellation
@@ -906,11 +953,14 @@ class JobQueue:
         """Release ownership only after the executing HTTP coroutine settled."""
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            row = c.execute("SELECT attempts,status,local_inflight,lifecycle_state FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
+            row = c.execute("SELECT id,attempts,status,local_inflight,lifecycle_state FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
             if not row or not row['local_inflight'] or (expected_attempt is not None and row['attempts'] != expected_attempt):
                 return
             if row['lifecycle_state'] == 'SETTLEMENT_REQUIRED' and expected_attempt is None:
                 raise ValueError("exact execution attempt required for expired ownership")
+            if self._uncertain_local_request(c, row):
+                c.execute("UPDATE compute_jobs SET lifecycle_state='SETTLEMENT_REQUIRED' WHERE id=?", (job_id,))
+                return
             c.execute("""UPDATE compute_jobs SET local_inflight=0,
                 provider=CASE WHEN status='queued' THEN NULL ELSE provider END,
                 lifecycle_state=CASE WHEN lifecycle_state='SETTLEMENT_REQUIRED'
