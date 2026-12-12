@@ -25,13 +25,17 @@ TASKS = ("calibration_a", "calibration_b", "calibration_c")
 def group(seed):
     rng = random.Random(seed)
     rows, labels = [], []
-    bias = [rng.uniform(-.04, .04) for _ in TASKS]
+    bias = [rng.uniform(-0.04, 0.04) for _ in TASKS]
     for index in range(48):
         x = -2 + 4 * (index + rng.random()) / 48
-        u, v = math.tanh(1.3 * x), math.tanh(.4 - .8 * x)
+        u, v = math.tanh(1.3 * x), math.tanh(0.4 - 0.8 * x)
         rows.append([x])
-        labels.append([a + b + rng.gauss(0, .015) for a, b in
-                       zip((.7 * u + .2 * v, -.3 * u + .9 * v, .5 * u - .6 * v), bias, strict=True)])
+        labels.append(
+            [
+                a + b + rng.gauss(0, 0.015)
+                for a, b in zip((0.7 * u + 0.2 * v, -0.3 * u + 0.9 * v, 0.5 * u - 0.6 * v), bias, strict=True)
+            ]
+        )
     return rows, labels
 
 
@@ -61,8 +65,7 @@ class Shared(nn.Module):
 class Separate(nn.Module):
     def __init__(self, width):
         super().__init__()
-        self.models = nn.ModuleList(nn.Sequential(nn.Linear(1, width), nn.Tanh(), nn.Linear(width, 1))
-                                    for _ in TASKS)
+        self.models = nn.ModuleList(nn.Sequential(nn.Linear(1, width), nn.Tanh(), nn.Linear(width, 1)) for _ in TASKS)
 
     def forward(self, x):
         return torch.cat([model(x) for model in self.models], dim=1)
@@ -74,7 +77,7 @@ class Separate(nn.Module):
 def fit(cls, width, seed, train_x, train_y, val_x, val_y):
     torch.manual_seed(seed)
     model = cls(width)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=.03)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=0.03)
     started = time.perf_counter()
     for _ in range(350):
         optimizer.zero_grad()
@@ -84,8 +87,13 @@ def fit(cls, width, seed, train_x, train_y, val_x, val_y):
     model.eval()
     with torch.inference_mode():
         validation = (model(val_x) - val_y).abs().mean(dim=0).tolist()
-    return model, {"width": width, "seed": seed, "parameters": sum(p.numel() for p in model.parameters()),
-                   "validation_mae": validation, "training_ms": (time.perf_counter() - started) * 1000}
+    return model, {
+        "width": width,
+        "seed": seed,
+        "parameters": sum(p.numel() for p in model.parameters()),
+        "validation_mae": validation,
+        "training_ms": (time.perf_counter() - started) * 1000,
+    }
 
 
 def timing(model, x):
@@ -107,8 +115,10 @@ def table(train_x, train_y, knots=16):
     bins = [[] for _ in range(knots)]
     for x, y in zip(train_x.tolist(), train_y.tolist(), strict=True):
         bins[min(knots - 1, max(0, int((x[0] + 2) * knots / 4)))].append((x[0], y))
-    points = [(statistics.mean(row[0] for row in b),
-               [statistics.mean(row[1][i] for row in b) for i in range(len(TASKS))]) for b in bins]
+    points = [
+        (statistics.mean(row[0] for row in b), [statistics.mean(row[1][i] for row in b) for i in range(len(TASKS))])
+        for b in bins
+    ]
 
     def predict(xs):
         out = []
@@ -126,7 +136,8 @@ def table(train_x, train_y, knots=16):
 def benchmark():
     torch.set_num_threads(2)
     assert len(set(TRAIN_GROUPS + VALIDATION_GROUPS + TEST_GROUPS)) == len(
-        TRAIN_GROUPS + VALIDATION_GROUPS + TEST_GROUPS)
+        TRAIN_GROUPS + VALIDATION_GROUPS + TEST_GROUPS
+    )
     train_x, train_y = dataset(TRAIN_GROUPS)
     val_x, val_y = dataset(VALIDATION_GROUPS)
     models, diagnostics = {}, []
@@ -139,8 +150,12 @@ def benchmark():
     # Freeze architecture selection using validation only, by mean MAE across tasks and seeds.
     selected = {}
     for name in ("shared", "separate"):
-        scores = {width: statistics.mean(v for d in diagnostics if d["kind"] == name
-                                         and d["width"] == width for v in d["validation_mae"]) for width in WIDTHS}
+        scores = {
+            width: statistics.mean(
+                v for d in diagnostics if d["kind"] == name and d["width"] == width for v in d["validation_mae"]
+            )
+            for width in WIDTHS
+        }
         selected[name] = min(width for width in WIDTHS if scores[width] <= 1.05 * min(scores.values()))
     controls = {n: table(train_x, train_y, n) for n in (4, 8, 16, 24, 32)}
     val_scores = {n: float((fn(val_x) - val_y).abs().mean()) for n, fn in controls.items()}
@@ -158,7 +173,7 @@ def benchmark():
             a, b = (model(test_x) for model in (shared, separate))
             # Single-task dispatch must equal the corresponding joint output.
             for index in range(len(TASKS)):
-                assert torch.allclose(shared.one(test_x, index), a[:, index:index + 1], atol=1e-7, rtol=1e-6)
+                assert torch.allclose(shared.one(test_x, index), a[:, index : index + 1], atol=1e-7, rtol=1e-6)
             ae, be = ((prediction - test_y).abs().mean(dim=0).tolist() for prediction in (a, b))
             counts = [sum(p.numel() for p in model.parameters()) for model in (shared, separate)]
             groups = []
@@ -170,23 +185,43 @@ def benchmark():
             gates = {
                 "fewer_total_parameters": counts[0] < counts[1],
                 "each_task_noninferior_5pct": all(x <= 1.05 * y for x, y in zip(ae, be, strict=True)),
-                "each_group_task_noninferior_5pct": all(x <= 1.05 * y for g in groups
-                                                       for x, y in zip(g["shared_mae"], g["separate_mae"], strict=True)),
-                "each_task_beats_table_10pct": all(x <= .9 * y for x, y in zip(ae, comparator, strict=True)),
+                "each_group_task_noninferior_5pct": all(
+                    x <= 1.05 * y for g in groups for x, y in zip(g["shared_mae"], g["separate_mae"], strict=True)
+                ),
+                "each_task_beats_table_10pct": all(x <= 0.9 * y for x, y in zip(ae, comparator, strict=True)),
                 "all_task_latency_not_slower": st["all_tasks_median_ns"] <= bt["all_tasks_median_ns"],
                 "single_task_latency_not_slower": st["single_task_median_ns"] <= bt["single_task_median_ns"],
             }
-            results.append({"seed": seed, "shared_mae": ae, "separate_mae": be, "shared_parameters": counts[0],
-                            "separate_parameters": counts[1], "shared_fp32_weight_bytes": 4 * counts[0],
-                            "separate_fp32_weight_bytes": 4 * counts[1], "groups": groups,
-                            "shared_timing": st, "separate_timing": bt, "gates": gates})
-    return {"scope": "authored synthetic shared-function family; no independent blind test",
-            "production_qualified": False, "action_authorized": False, "tasks": TASKS,
-            "groups": {"train": TRAIN_GROUPS, "validation": VALIDATION_GROUPS, "test": TEST_GROUPS},
-            "diagnostics": diagnostics, "selected_width": selected, "table_knots": control,
-            "table_validation_mae": val_scores, "table_test_mae": comparator, "results": results,
-            "all_research_gates": all(all(r["gates"].values()) for r in results),
-            "limitations": "Raw parameter storage only; PyTorch warm timing excludes routing, loading, memory and energy. Generated functions favor sharing. No deployment or specialist authority."}
+            results.append(
+                {
+                    "seed": seed,
+                    "shared_mae": ae,
+                    "separate_mae": be,
+                    "shared_parameters": counts[0],
+                    "separate_parameters": counts[1],
+                    "shared_fp32_weight_bytes": 4 * counts[0],
+                    "separate_fp32_weight_bytes": 4 * counts[1],
+                    "groups": groups,
+                    "shared_timing": st,
+                    "separate_timing": bt,
+                    "gates": gates,
+                }
+            )
+    return {
+        "scope": "authored synthetic shared-function family; no independent blind test",
+        "production_qualified": False,
+        "action_authorized": False,
+        "tasks": TASKS,
+        "groups": {"train": TRAIN_GROUPS, "validation": VALIDATION_GROUPS, "test": TEST_GROUPS},
+        "diagnostics": diagnostics,
+        "selected_width": selected,
+        "table_knots": control,
+        "table_validation_mae": val_scores,
+        "table_test_mae": comparator,
+        "results": results,
+        "all_research_gates": all(all(r["gates"].values()) for r in results),
+        "limitations": "Raw parameter storage only; PyTorch warm timing excludes routing, loading, memory and energy. Generated functions favor sharing. No deployment or specialist authority.",
+    }
 
 
 if __name__ == "__main__":
