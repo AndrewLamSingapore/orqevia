@@ -470,7 +470,7 @@ def submit(body: ObjectiveRequest,authorization: str | None=Header(default=None)
         def run(capability):
             try:
                 request=AgentRequest(**{**body.transport_dump(exclude={'capabilities'}),'capability':capability})
-                return {'capability':capability,'dispatch':dispatch_request(request,authorization,parent_task_id=task_id)}
+                return {'capability':capability,'dispatch':dispatch_request(request,authorization,parent_task_id=task_id,parent_revision=0)}
             except HTTPException as exc:
                 return {'capability':capability,'state':'blocked','reason':exc.detail}
             except Exception as exc:
@@ -656,7 +656,7 @@ def continue_objective(task_id, body, expected_revision, idempotency_key, author
             def run(capability):
                 try:
                     request=AgentRequest(**{**body.transport_dump(exclude={'capabilities'}),'context':context,'capability':capability})
-                    return {'capability':capability,'dispatch':dispatch_request(request,authorization,parent_task_id=task_id)}
+                    return {'capability':capability,'dispatch':dispatch_request(request,authorization,parent_task_id=task_id,parent_revision=revision)}
                 except HTTPException:return {'capability':capability,'state':'blocked','reason':'STEP_DISPATCH_FAILED'}
                 except Exception:return {'capability':capability,'state':'indeterminate','reason':'STEP_DISPATCH_FAILED'}
             capabilities=weighted_capabilities(body) if weighted else select_capabilities(body.objective)
