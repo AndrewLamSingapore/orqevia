@@ -80,3 +80,31 @@ def test_zero_budget_does_not_block_local_work(tmp_path):
     job = q.submit(agent='a02', prompt='fixture', model='fixture-model', allow_cloud=True)
     provider = Provider('fixture-local', 'local', 'fixture-model', 32768, 0, 1)
     assert q.claim('worker', [provider])['id'] == job['id']
+
+
+def test_cloud_timeout_reserves_slot_and_unknown_cost_until_executor_settles(tmp_path):
+    q = setup_queue(tmp_path)
+    first = submit(q)
+    second = submit(q, 'a17')
+    claimed = q.claim('worker', [PROVIDER])
+    assert claimed['id'] == first['id']
+    result = q.abort(first['id'], 'EXTERNAL_EXECUTION_TIMEOUT')
+    assert result['status'] == 'failed'
+    assert result['cloud_inflight'] == 1
+    assert result['lease_until'] == claimed['lease_until']
+    assert result['actual_cost_usd'] is None
+    assert q.claim('other', [PROVIDER]) is None
+    assert q.get(second['id'])['status'] == 'queued'
+    # A lease deadline cannot prove that a remote execution has stopped.
+    with q.connect() as db:
+        db.execute('UPDATE compute_jobs SET lease_until=? WHERE id=?', (time.time()-1, first['id']))
+    assert q.recover_expired() == 0
+    assert q.get(first['id'])['cloud_inflight'] == 1
+    assert q.claim('other', [PROVIDER]) is None
+    settled = q.finish(first['id'], actual_cost_usd=None, input_tokens=None, output_tokens=None)
+    assert settled['status'] == 'failed'
+    assert settled['error'] == 'EXTERNAL_EXECUTION_TIMEOUT'
+    assert settled['cloud_inflight'] == 0
+    assert settled['actual_cost_usd'] is None
+    assert q.metrics()['daily_spend_usd'] == claimed['estimated_cost_usd']
+    assert q.claim('other', [PROVIDER])['id'] == second['id']
