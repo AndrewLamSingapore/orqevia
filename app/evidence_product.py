@@ -270,6 +270,8 @@ class EvidenceLedger:
                     requested_action_id is not None and requested_action_id != existing["action_id"]
                 ):
                     raise ValueError("INVALID_REFERENCE:idempotency_collision")
+                if self._verify_chain_in_snapshot(db, existing["action_id"], namespace=namespace)["verdict"] != "VALID":
+                    raise ValueError("LEDGER_INTEGRITY:creation_replay_denied")
                 stored_digest = json.loads(existing["payload_json"]).get("creation_request_digest")
                 if stored_digest is None:
                     # Legacy creation events cannot prove the original request.
@@ -307,14 +309,16 @@ class EvidenceLedger:
 
     def mutate(self, action_id: str, *, namespace: str, event_type: str, idempotency_key: str,
                apply: Any) -> dict[str, Any]:
-        if self.verify_chain(action_id, namespace=namespace)["verdict"] != "VALID":
-            raise ValueError("LEDGER_INTEGRITY:mutation_denied")
         with self._lock, self._connect() as db:
             db.execute("begin immediate")
+            if self._verify_chain_in_snapshot(db, action_id, namespace=namespace)["verdict"] != "VALID":
+                raise ValueError("LEDGER_INTEGRITY:mutation_denied")
             duplicate = db.execute("select action_id from evidence_events where idempotency_key=?", (idempotency_key,)).fetchone()
             if duplicate:
                 if duplicate["action_id"] != action_id: raise ValueError("INVALID_REFERENCE:idempotency_collision")
-                return self.get(action_id, namespace=namespace)
+                row = db.execute("select envelope_json from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
+                if row is None: raise KeyError("UNKNOWN_ACTION")
+                return json.loads(row["envelope_json"])
             row = db.execute("select * from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
             if row is None: raise KeyError("UNKNOWN_ACTION")
             envelope = json.loads(row["envelope_json"])
@@ -336,9 +340,13 @@ class EvidenceLedger:
         # connections could observe opposite sides of a concurrent append.
         with self._connect() as db:
             db.execute("begin")
-            action_row=db.execute("select envelope_json,envelope_digest,revision from evidence_actions where action_id=? and namespace=?",(action_id,namespace)).fetchone()
-            if action_row is None: raise KeyError("UNKNOWN_ACTION")
-            events=[dict(row) for row in db.execute("select * from evidence_events where action_id=? order by sequence",(action_id,))]
+            return self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
+
+    def _verify_chain_in_snapshot(self, db: sqlite3.Connection, action_id: str, *, namespace: str) -> dict[str, Any]:
+        """Validate the chain inside the caller-owned read or write transaction."""
+        action_row=db.execute("select envelope_json,envelope_digest,revision from evidence_actions where action_id=? and namespace=?",(action_id,namespace)).fetchone()
+        if action_row is None: raise KeyError("UNKNOWN_ACTION")
+        events=[dict(row) for row in db.execute("select * from evidence_events where action_id=? order by sequence",(action_id,))]
         previous = None; errors = []
         if not events or events[0]["event_type"] != "ACTION_CREATED":
             errors.append("LEDGER_INTEGRITY:missing_creation_event")
