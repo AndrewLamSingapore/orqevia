@@ -1,0 +1,29 @@
+name: Neural replay admission baseline
+on:
+  pull_request:
+    paths:
+      - 'research/neural_replay_admission_baseline.py'
+      - '.github/workflows/neural-replay-admission-baseline.yml'
+permissions:
+  contents: read
+jobs:
+  replay-admission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Run offline replay and concurrency qualification
+        run: |
+          set -euo pipefail
+          python -I -B research/neural_replay_admission_baseline.py | tee "$RUNNER_TEMP/neural-replay-admission.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: neural-replay-admission-evidence
+          path: ${{ runner.temp }}/neural-replay-admission.json
+          retention-days: 14
