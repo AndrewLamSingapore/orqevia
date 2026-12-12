@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -60,3 +60,15 @@ EXPOSE 8000
 # Fatal-fault diagnostics contain frame locations, not locals or source values.
 # No timer, signal injection, core dump or additional privilege is introduced.
 CMD ["python", "-X", "faulthandler", "-m", "uvicorn", "app.production_entry:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+
+# Isolated cloud candidate: immutable application files, writable dedicated data.
+# Keep the installed estate default until its existing volume/overlay ownership
+# is separately qualified; no recursive chown of production data is performed.
+FROM runtime AS cloud-runtime
+RUN groupadd --gid 10001 orqevia \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin orqevia \
+    && install -d -o 10001 -g 10001 -m 0700 /data
+ENV HOME=/home/orqevia ORQEVIA_DATA_DIR=/data
+USER 10001:10001
+
+FROM runtime AS installed-runtime
