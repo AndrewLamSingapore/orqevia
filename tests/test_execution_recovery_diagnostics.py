@@ -204,3 +204,79 @@ def test_worker_recovers_automatically_after_transient_admission_error(tmp_path,
     assert queue.get(job["id"])["status"] == "completed"
     assert queue.get(job["id"])["attempts"] == 1
     assert ("orqevia.queue.admission_failures", 1, {"component": "compute-queue", "mode": "worker"}) in observed
+
+
+@pytest.mark.parametrize("mode", ["worker", "direct"])
+def test_external_timeout_releases_slot_only_after_executor_context_exits(tmp_path, monkeypatch, mode):
+    queue = JobQueue(
+        tmp_path / "queue.db",
+        QueuePolicy(
+            global_concurrency=2, cloud_concurrency=1, cloud_wait_seconds=0,
+            max_job_cost_usd=1, daily_cost_ceiling_usd=1,
+        ),
+    )
+    provider = Provider("fixture-cloud", "cloud", "fixture-model", 0, 0, 2, 1, 1, 16)
+
+    def submit(agent):
+        return queue.submit(
+            agent=agent, prompt="fixture", model="fixture-model",
+            allow_cloud=True, data_classification="CLOUD_PERMITTED",
+            preferred_provider=provider.name, max_cost_usd=1, max_retries=2,
+        )
+
+    first, second = submit("a02"), submit("a17")
+    observed = []
+
+    class TimeoutExecutor:
+        def __init__(self, max_workers):
+            assert max_workers == 1
+
+        def __enter__(self):
+            return self
+
+        def submit(self, fn, job, selected):
+            assert job["id"] == first["id"] and selected == provider
+            return self
+
+        def result(self, timeout):
+            raise FutureTimeout("synthetic deadline")
+
+        def __exit__(self, *args):
+            # The real executor would wait for its thread to stop here.
+            during_cleanup = queue.get(first["id"])
+            observed.append((
+                during_cleanup["status"], during_cleanup["cloud_inflight"],
+                during_cleanup["actual_cost_usd"], queue.claim("other", [provider]),
+            ))
+            if mode == "worker":
+                pool.stop_event.set()
+
+    def never_execute(*args):
+        raise AssertionError("The fixture must not invoke a provider")
+
+    if mode == "worker":
+        monkeypatch.setattr("app.job_queue.ThreadPoolExecutor", TimeoutExecutor)
+        pool = WorkerPool(queue, [provider], never_execute)
+        pool._run("fixture-worker")
+    else:
+        source = Path(__file__).resolve().parents[1] / "app" / "compute_queue_api.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_run_direct")
+        namespace = {
+            "queue": queue, "providers": lambda: [provider], "_execute": never_execute,
+            "time": time, "span": span, "ThreadPoolExecutor": TimeoutExecutor,
+            "FutureTimeout": FutureTimeout, "CancelledError": CancelledError,
+            "record_counter": record_counter, "record_duration": record_duration,
+            "_publish_completed_job": None, "DATA": tmp_path, "os": os,
+        }
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"), namespace)
+        namespace["_run_direct"](first["id"])
+
+    assert observed == [("failed", 1, None, None)]
+    settled = queue.get(first["id"])
+    assert settled["status"] == "failed"
+    assert settled["error"] == "EXTERNAL_EXECUTION_TIMEOUT"
+    assert settled["cloud_inflight"] == 0 and settled["actual_cost_usd"] is None
+    assert settled["attempts"] == 1
+    assert queue.metrics()["daily_spend_usd"] == settled["estimated_cost_usd"]
+    assert queue.claim("other", [provider])["id"] == second["id"]
