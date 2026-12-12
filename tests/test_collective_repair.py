@@ -49,7 +49,7 @@ def environment(tmp_path, monkeypatch):
         return board.command(owner, operation, payload, "fixture-" + uuid.uuid4().hex)["record"]
 
     def plan(*, scope=None, node="ISOLATED_REPAIR_FIXTURE", restricted=False, adapter="reindex_notebooks"):
-        pending = repair.inspect_pending_index()
+        pending = repair.inspect_pending_index(board, owner)
         target = pending["oldest"]
         evidence = command(
             "evidence.record",
@@ -88,14 +88,14 @@ def run(environment, gap):
 
 
 def test_exact_one_record_repaired_with_independent_bound_evidence(environment):
-    before = repair.inspect_pending_index()
+    before = repair.inspect_pending_index(environment.board, environment.owner)
     gap, target = environment.plan()
     result = run(environment, gap)
     assert result["status"] == "VERIFIED_REPAIRED"
     assert result["gap"]["state"] == "CLOSED"
     assert result["checks"] == {"outcome": True, "regression": True, "security": True}
     assert len(environment.calls) == 1
-    assert repair.inspect_pending_index()["pending"] == before["pending"] - 1
+    assert repair.inspect_pending_index(environment.board, environment.owner)["pending"] == before["pending"] - 1
     execution = environment.board.query(environment.owner, "evidence", result["execution_evidence_id"])
     verification = environment.board.query(environment.owner, "evidence", result["verification_evidence_id"])
     assert execution["creator"] == "notebook-index-executor"
@@ -267,7 +267,7 @@ def test_nonfinite_vector_never_certifies_repair(environment):
 
 
 def test_inspection_exposes_digests_without_memory_content_or_path(environment):
-    result = repair.inspect_pending_index()
+    result = repair.inspect_pending_index(environment.board, environment.owner)
     assert result["pending"] == 21 and result["supported_target"]
     text = json.dumps(result)
     assert "content_json" not in text and "source_ref" not in text
@@ -276,11 +276,11 @@ def test_inspection_exposes_digests_without_memory_content_or_path(environment):
 
 
 def test_superseded_pending_record_does_not_block_live_repair(environment):
-    before = repair.inspect_pending_index()
+    before = repair.inspect_pending_index(environment.board, environment.owner)
     target = before["oldest"]["memory_id"]
     with environment.notebooks.connect() as db:
         db.execute("UPDATE agent_memory_records SET superseded_by=? WHERE memory_id=?", (target, target))
-    after = repair.inspect_pending_index()
+    after = repair.inspect_pending_index(environment.board, environment.owner)
     assert after["pending"] == before["pending"] - 1
     assert after["oldest"]["memory_id"] != target
     gap, _ = environment.plan()
@@ -312,3 +312,37 @@ def test_dispatch_does_not_retarget_when_selected_record_changes(environment, mo
     assert result["gap"]["state"] == "BLOCKED"
     assert not result["checks"]["outcome"]
     assert environment.calls == []
+
+
+def test_blocked_target_does_not_starve_unrelated_private_repairs(environment, monkeypatch):
+    monkeypatch.setattr(runtime, "_LAST_AUTO_REPAIR", float("-inf"))
+    first = repair.inspect_pending_index(environment.board, environment.owner)["oldest"]
+
+    def unavailable(_):
+        raise RuntimeError("fixture outage")
+
+    environment.notebooks._embedder = unavailable
+    failed = runtime._bounded_notebook_repair(environment.board)
+    assert failed["gap"]["state"] == "BLOCKED"
+    blocked = environment.board.lookup_gap(environment.owner, failed["gap"]["id"])
+    pending = repair.inspect_pending_index(environment.board, environment.owner)
+    assert pending["review_required_pending"] == 1
+    assert pending["oldest"]["memory_id"] != first["memory_id"]
+    next_target = pending["oldest"]["memory_id"]
+
+    def available(text):
+        environment.calls.append(text)
+        return [0.25, 0.5, 0.75]
+
+    environment.notebooks._embedder = available
+    monkeypatch.setattr(runtime, "_LAST_AUTO_REPAIR", float("-inf"))
+    healthy = runtime._bounded_notebook_repair(environment.board)
+    assert healthy["status"] == "VERIFIED_REPAIRED"
+    assert len(environment.calls) == 1
+    assert environment.board.lookup_gap(environment.owner, failed["gap"]["id"]) == blocked
+    with environment.notebooks.connect() as db:
+        assert db.execute("SELECT embedding_json FROM agent_memory_records WHERE memory_id=?",
+                          (first["memory_id"],)).fetchone()[0] is None
+        assert db.execute("SELECT embedding_json FROM agent_memory_records WHERE memory_id=?",
+                          (next_target,)).fetchone()[0] is not None
+    assert environment.board.integrity(environment.owner)["pass"]
