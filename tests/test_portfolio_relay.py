@@ -11,7 +11,7 @@ class Response:
 
 class Fabric:
     def __init__(self): self.events = []
-    def ingest(self, event): self.events.append(event); return {"accepted": True}
+    def ingest(self, event): self.events.append(event); return {"accepted": True, "projected": True, "event_id": event["event_id"]}
 
 
 def test_relay_claim_ingest_and_ack():
@@ -111,3 +111,112 @@ def test_mve001_real_fabric_relay(tmp_path):
         ).fetchone()[0] == 0
     with fabric.memory.connect() as db:
         assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 3
+
+
+def test_relay_withholds_ack_until_projection_success():
+    requests = []
+    event = {"event_id": "event-0001"}
+
+    class PartialFabric:
+        projected = False
+
+        def ingest(self, _event):
+            return {"accepted": True, "projected": self.projected, "event_id": _event["event_id"]}
+
+    def opener(request, timeout):
+        requests.append(request.method)
+        return Response({"events": [event]} if request.method == "GET" else {"ok": True, "acknowledged": 1})
+
+    fabric = PartialFabric()
+    poller = PortfolioRelayPoller(fabric, url="https://portal.example/api/portfolio-relay", token="synthetic", opener=opener)
+    assert poller.pull_once() == {"claimed": 1, "ingested": 0, "acknowledged": 0}
+    assert requests == ["GET"]
+    fabric.projected = True
+    assert poller.pull_once() == {"claimed": 1, "ingested": 1, "acknowledged": 1}
+    assert requests == ["GET", "GET", "POST"]
+
+
+@pytest.mark.parametrize("identity", [None, "event-other", 1])
+def test_relay_rejects_mismatched_ingest_receipt(identity):
+    calls = []
+
+    class WrongReceipt:
+        def ingest(self, event):
+            return {"accepted": True, "projected": True, "event_id": identity}
+
+    def opener(request, timeout):
+        calls.append(request.method)
+        return Response({"events": [{"event_id": "event-0001"}]})
+
+    poller = PortfolioRelayPoller(
+        WrongReceipt(), url="https://portal.example/api/portfolio-relay",
+        token="synthetic", opener=opener,
+    )
+    assert poller.pull_once() == {"claimed": 1, "ingested": 0, "acknowledged": 0}
+    assert calls == ["GET"]
+
+
+def test_relay_deduplicates_acknowledgement_batch():
+    event = {"event_id": "event-0001"}
+
+    def opener(request, timeout):
+        if request.method == "GET":
+            return Response({"events": [event, event]})
+        assert json.loads(request.data) == {"action": "ack", "event_ids": [event["event_id"]]}
+        return Response({"ok": True, "acknowledged": 1})
+
+    poller = PortfolioRelayPoller(
+        Fabric(), url="https://portal.example/api/portfolio-relay",
+        token="synthetic", opener=opener,
+    )
+    assert poller.pull_once() == {"claimed": 2, "ingested": 1, "acknowledged": 1}
+
+
+@pytest.mark.parametrize("url", [
+    "http://portal.example/api/portfolio-relay",
+    "ftp://portal.example/relay",
+    "https:///relay",
+    "https://user:password@portal.example/relay",
+    "https://portal.example/relay?untrusted=1",
+    "https://portal.example/relay#fragment",
+])
+def test_relay_rejects_unsafe_configured_endpoint(url):
+    def opener(*args, **kwargs):
+        pytest.fail("Unsafe endpoint must not reach transport")
+    poller = PortfolioRelayPoller(Fabric(), url=url, token="synthetic", opener=opener)
+    with pytest.raises(ValueError, match="fixed HTTPS endpoint"):
+        poller.pull_once()
+
+
+def test_relay_bearer_is_not_forwardable():
+    def opener(request, timeout):
+        assert request.get_header("Authorization") == "Bearer synthetic"
+        assert "Authorization" not in request.headers
+        assert request.unredirected_hdrs["Authorization"] == "Bearer synthetic"
+        return Response({"events": []})
+    poller = PortfolioRelayPoller(
+        Fabric(), url="https://portal.example/relay", token="synthetic", opener=opener,
+    )
+    assert poller.pull_once() == {"claimed": 0, "ingested": 0, "acknowledged": 0}
+
+
+def test_default_relay_transport_refuses_redirects(monkeypatch):
+    import urllib.request
+    from app.portfolio_relay import _NoRedirect
+
+    captured = []
+
+    class Opener:
+        def open(self, request, timeout):
+            return Response({"events": []})
+
+    def build(*handlers):
+        captured.extend(handlers)
+        return Opener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", build)
+    poller = PortfolioRelayPoller(Fabric(), url="https://portal.example/relay", token="synthetic")
+    assert len(captured) == 1 and isinstance(captured[0], _NoRedirect)
+    for destination in ("https://other.example/relay", "http://portal.example/relay", "https://portal.example/new"):
+        assert captured[0].redirect_request(None, None, 302, "Found", {}, destination) is None
+    assert poller.pull_once() == {"claimed": 0, "ingested": 0, "acknowledged": 0}

@@ -145,6 +145,27 @@ def test_tool_allowlist_arguments_and_governance(tmp_path):
     assert denied["allowed"] is False
 
 
+def test_local_tool_contract_and_governance_agree(tmp_path):
+    contracts = runtime.executable_contracts()
+    invoke = contracts["f09"]["operations"][0]
+    expected = {"geo.distance": ("f04", "distance_km"), "mlp.reference": ("f06", "reference_infer")}
+    assert invoke["input_schema"]["properties"]["tool"]["enum"] == list(expected)
+    inputs = {variant["properties"]["tool"]["const"]: variant for variant in invoke["input_schema"]["oneOf"]}
+    outputs = {variant["properties"]["tool"]["const"]: variant for variant in invoke["output_schema"]["oneOf"]}
+    assert inputs.keys() == outputs.keys() == expected.keys()
+    for tool, (fabric, operation) in expected.items():
+        target = next(op for op in contracts[fabric]["operations"] if op["operation"] == operation)
+        assert inputs[tool]["properties"]["arguments"] == target["input_schema"]
+        assert outputs[tool]["properties"]["result"] == target["output_schema"]
+    for tool in (*expected, "shell", "mcp.unapproved"):
+        for consequential in (False, True):
+            decision = run(
+                tmp_path, "f24", "evaluate_tool_permission", {"tool": tool, "consequential": consequential}
+            )["result"]
+            assert decision["allowed"] is (tool in expected and not consequential)
+            assert decision["grants_consequential_authority"] is False
+
+
 def test_actual_deployed_code_and_node_measurements(tmp_path):
     code = run(tmp_path, "f10", "inspect_deployed_module", {"module": "fabric_runtime"})["result"]
     assert "execute_fabric" in code["functions"] and code["bytes"] > 100

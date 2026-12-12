@@ -3,6 +3,7 @@
 Run with a separately reviewed Maxwell checkout on PYTHONPATH. Only synthetic
 workload inputs are permitted; no network, model, pricing output or real records.
 """
+
 from __future__ import annotations
 
 import copy
@@ -19,10 +20,14 @@ FIELDS = {"operation", "container_size", "cartons", "skus", "crew_size", "specia
 NAMESPACE = "synthetic.cn001.maxwell"
 # Reviewed public teaching policy at MAXWELL_REVISION; not a real rate card.
 DEMO_POLICY = {
-    "cartons_per_worker_hour": "70", "base_worker_hours": "0.75",
-    "per_additional_sku_factor": "0.01", "special_handling_multiplier": "1.25",
-    "hourly_rate_sgd": "18.00", "mobilisation_fee_sgd": "120.00",
-    "billing_increment_hours": "0.5", "markup_percent": "20",
+    "cartons_per_worker_hour": "70",
+    "base_worker_hours": "0.75",
+    "per_additional_sku_factor": "0.01",
+    "special_handling_multiplier": "1.25",
+    "hourly_rate_sgd": "18.00",
+    "mobilisation_fee_sgd": "120.00",
+    "billing_increment_hours": "0.5",
+    "markup_percent": "20",
 }
 INVALID = {"status": "rejected", "message": "Invalid synthetic request / 无效的模拟请求"}
 
@@ -72,15 +77,21 @@ def execute(raw: bytes) -> dict:
     with tempfile.TemporaryDirectory(prefix="orqevia-cn001-") as root:
         ledger = EvidenceLedger(Path(root) / "synthetic.sqlite3")
         with action(
-            ledger, namespace=NAMESPACE, objective="Synthetic container workload / 模拟集装箱作业量",
+            ledger,
+            namespace=NAMESPACE,
+            objective="Synthetic container workload / 模拟集装箱作业量",
             actor={"type": "LOCAL_DEMO", "id": "cn001-reference"},
             authority={"scope": "synthetic.calculate", "source": "local-demo-only"},
             idempotency_key="cn001:create",
         ) as item:
             item.invoke(tool_ref="maxwell:estimate_quote:workload-only", idempotency_key="cn001:invoke")
             ref = item.observe("synthetic-workload", result, idempotency_key="cn001:observation")
-            item.claim("Illustrative workload calculated / 示例作业量已计算", state="CALCULATED",
-                       evidence_refs=[ref], idempotency_key="cn001:claim")
+            item.claim(
+                "Illustrative workload calculated / 示例作业量已计算",
+                state="CALCULATED",
+                evidence_refs=[ref],
+                idempotency_key="cn001:claim",
+            )
             item.verify("PARTIAL", [ref], idempotency_key="cn001:verify")
             receipt = item.receipt()
             tampered = copy.deepcopy(receipt)
@@ -90,14 +101,19 @@ def execute(raw: bytes) -> dict:
                 "ledger": ledger.verify_chain(item.action_id, namespace=NAMESPACE),
                 "tampered": validate_receipt(tampered),
             }
-            if (checks["receipt"]["verdict"], checks["ledger"]["verdict"],
-                    checks["tampered"]["verdict"]) != ("VALID", "VALID", "INVALID"):
+            if (checks["receipt"]["verdict"], checks["ledger"]["verdict"], checks["tampered"]["verdict"]) != (
+                "VALID",
+                "VALID",
+                "INVALID",
+            ):
                 raise RuntimeError("integrity qualification failed")
             return {
                 "status": "synthetic_demo_only",
                 "message": "Illustrative workload, not a quotation / 示例作业量，非商业报价",
                 "expected_maxwell_revision": MAXWELL_REVISION,
-                "result": result, "receipt": receipt, "checks": checks,
+                "result": result,
+                "receipt": receipt,
+                "checks": checks,
                 "limitations": "Unsigned PARTIAL receipt; artifact provenance and OS isolation require separate verification.",
             }
 

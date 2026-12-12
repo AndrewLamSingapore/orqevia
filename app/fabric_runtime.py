@@ -478,6 +478,13 @@ def _workflow_task(result):
     }
 
 
+# The reviewed local tool targets are shared by execution and governance.
+_LOCAL_TOOL_TARGETS = {
+    "geo.distance": ("f04", "distance_km"),
+    "mlp.reference": ("f06", "reference_infer"),
+}
+
+
 _BUILTIN_OUTPUTS = {
     "list_models": _result_object(
         {
@@ -638,14 +645,6 @@ _BUILTIN_OUTPUTS = {
             ),
         }
     ),
-    "invoke_tool": {
-        "oneOf": [
-            _result_object(
-                {"tool": {"const": "geo.distance"}, "result": _R_DISTANCE, "credential_disclosed": _R_FALSE}
-            ),
-            _result_object({"tool": {"const": "mlp.reference"}, "result": _R_MLP, "credential_disclosed": _R_FALSE}),
-        ]
-    },
     "inspect_deployed_module": _result_object(
         {
             "module": _R_STRING,
@@ -844,6 +843,14 @@ _BUILTIN_OUTPUTS = {
     ),
 }
 
+_BUILTIN_OUTPUTS["invoke_tool"] = {
+    "oneOf": [
+        _result_object({"tool": {"const": tool}, "result": _BUILTIN_OUTPUTS[operation], "credential_disclosed": _R_FALSE})
+        for tool, (_, operation) in _LOCAL_TOOL_TARGETS.items()
+    ]
+}
+
+
 BUILTINS = {
     "f01": {
         "version": "1.0.0",
@@ -939,7 +946,7 @@ BUILTINS = {
         "operations": [
             _op(
                 "invoke_tool",
-                {"tool": {"enum": ["geo.distance", "mlp.reference"]}, "arguments": {"type": "object"}},
+                {"tool": {"enum": list(_LOCAL_TOOL_TARGETS)}, "arguments": {"type": "object"}},
                 ("tool", "arguments"),
                 scope="Fixed reviewed local tool allowlist, validated arguments and durable execution audit.",
             )
@@ -1107,8 +1114,15 @@ BUILTINS = {
 # Conditional schemas describe the two real allowlisted tool signatures. The
 # runtime already validates their nested arguments against those exact tools.
 BUILTINS["f09"]["operations"][0]["input_schema"]["oneOf"] = [
-    _result_object({"tool": {"const": tool}, "arguments": BUILTINS[fabric]["operations"][0]["input_schema"]})
-    for tool, fabric in (("geo.distance", "f04"), ("mlp.reference", "f06"))
+    _result_object(
+        {
+            "tool": {"const": tool},
+            "arguments": next(
+                op["input_schema"] for op in BUILTINS[fabric]["operations"] if op["operation"] == operation
+            ),
+        }
+    )
+    for tool, (fabric, operation) in _LOCAL_TOOL_TARGETS.items()
 ]
 
 
@@ -1429,7 +1443,7 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         result["policy"] = public_fields(result["policy"], schema["properties"]["policy"])
         return result
     if identifier == "f09":
-        tool_id = {"geo.distance": ("f04", "distance_km"), "mlp.reference": ("f06", "reference_infer")}[value["tool"]]
+        tool_id = _LOCAL_TOOL_TARGETS[value["tool"]]
         contract = next(op for op in BUILTINS[tool_id[0]]["operations"] if op["operation"] == tool_id[1])
         _validate(value["arguments"], contract["input_schema"])
         return {
@@ -1556,7 +1570,7 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         }
         return execute(tasks, handlers, value, workers=1)
     if identifier == "f24":
-        allowed = value["tool"] in {"geo.distance", "mlp.reference"} and not value["consequential"]
+        allowed = value["tool"] in _LOCAL_TOOL_TARGETS and not value["consequential"]
         return {
             "allowed": allowed,
             "policy": "FIXED_LOCAL_READ_AND_REFERENCE_TOOLS",

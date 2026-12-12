@@ -148,3 +148,52 @@ def test_owned_guardian_reservation_preserves_model_eligibility_without_double_r
     cp.require_compute_capacity('gemma3:1b',already_admitted=True)
     with pytest.raises(PermissionError,match='Model'):
         cp.require_compute_capacity('unmeasured-model',already_admitted=True)
+
+
+@pytest.mark.parametrize("context,output", [(8193, 512), (8192, 513), (True, 512), (8192, 0)])
+def test_request_envelope_cannot_exceed_measured_bounds(measured, context, output):
+    with pytest.raises(PermissionError, match="token envelope"):
+        cp.require_compute_capacity(
+            "gemma3:1b", already_admitted=True, context_tokens=context, output_tokens=output
+        )
+
+
+@pytest.mark.parametrize("models", [
+    [{"name": "gemma3:1b", "digest": "b" * 64}, {"name": "gemma3:1b", "digest": "a" * 64}],
+    [{"name": "gemma3:1b", "digest": "a" * 64}, {"name": "other", "digest": None}],
+    {"gemma3:1b": "a" * 64},
+])
+def test_ambiguous_runtime_inventory_rejected_at_admission(measured, monkeypatch, models):
+    import psutil
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(available=8192*1048576))
+    calls = []
+
+    def response(url, timeout):
+        calls.append((url, timeout))
+        return io.BytesIO(json.dumps(
+            {"version": "fixture-ollama"} if url.endswith("/api/version") else {"models": models}
+        ).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", response)
+    with pytest.raises(RuntimeError, match="identity unavailable"):
+        cp.require_compute_capacity("gemma3:1b", "http://fixture", context_tokens=8192, output_tokens=512)
+    assert calls == [("http://fixture/api/version", 1), ("http://fixture/api/tags", 1)]
+
+
+def test_measured_request_revalidates_explicit_endpoint(measured, monkeypatch):
+    import psutil
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(available=8192*1048576))
+    version = ["fixture-ollama"]
+
+    def response(url, timeout):
+        assert timeout == 1
+        return io.BytesIO(json.dumps(
+            {"version": version[0]} if url.endswith("/api/version")
+            else {"models": [{"name": "gemma3:1b", "digest": "a" * 64}]}
+        ).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", response)
+    cp.require_compute_capacity("gemma3:1b", "http://fixture", context_tokens=8192, output_tokens=512)
+    version[0] = "drifted"
+    with pytest.raises(RuntimeError, match="runtime differs"):
+        cp.require_compute_capacity("gemma3:1b", "http://fixture", context_tokens=8192, output_tokens=512)

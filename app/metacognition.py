@@ -47,7 +47,7 @@ class Evidence:
     @property
     def quality(self) -> float:
         base = SOURCE_WEIGHT.get(self.source_kind, 0.0)
-        return min(1.0, base + (.02 if self.independently_verified else 0.0))
+        return min(1.0, base + (.02 if base > 0 and self.independently_verified else 0.0))
 
 
 @dataclass
@@ -116,31 +116,67 @@ def decompose_uncertainty(*, missing_information=False, conflicting_evidence=Fal
     return tuple(name for name, present in dimensions.items() if present)
 
 
+def _unique_evidence(evidence: Iterable[Evidence]) -> dict[str, Evidence]:
+    """Evidence identity is immutable within an assessment."""
+    result: dict[str, Evidence] = {}
+    for row in evidence:
+        if not row.evidence_id or type(row.supports) is not bool:
+            raise ValueError("evidence requires an identity and boolean polarity")
+        if type(row.independently_verified) is not bool or type(row.authoritative) is not bool:
+            raise ValueError("evidence verification and authority flags must be boolean")
+        if row.evidence_id in result and result[row.evidence_id] != row:
+            raise ValueError("conflicting records share an evidence identity")
+        result[row.evidence_id] = row
+    return result
+
+
 def compete_hypotheses(hypotheses: Iterable[Hypothesis], evidence: Iterable[Evidence]) -> tuple[HypothesisAssessment, ...]:
     """Score alternatives without converting the highest score into truth."""
-    evidence_by_id = {e.evidence_id: e for e in evidence}
+    evidence_by_id = _unique_evidence(evidence)
     output = []
+    seen_hypotheses: set[str] = set()
     for hypothesis in hypotheses:
-        if not math.isfinite(hypothesis.prior) or not 0 <= hypothesis.prior <= 1:
+        identity = hypothesis.hypothesis_id
+        if not isinstance(identity, str) or not identity.strip() or identity in seen_hypotheses:
+            raise ValueError("hypothesis identity must be nonblank and unique")
+        seen_hypotheses.add(identity)
+        if not isinstance(hypothesis.proposition, str) or not hypothesis.proposition.strip():
+            raise ValueError("hypothesis proposition must be nonblank")
+        if type(hypothesis.prior) not in (int, float) or not math.isfinite(hypothesis.prior) or not 0 <= hypothesis.prior <= 1:
             raise ValueError("hypothesis prior must be finite and within [0,1]")
-        support = sum(evidence_by_id[x].quality for x in hypothesis.evidence_ids if x in evidence_by_id)
-        oppose = sum(evidence_by_id[x].quality for x in hypothesis.counterevidence_ids if x in evidence_by_id)
+        positive_ids = set(hypothesis.evidence_ids)
+        negative_ids = set(hypothesis.counterevidence_ids)
+        if positive_ids & negative_ids:
+            raise ValueError("one evidence identity cannot occupy both hypothesis roles")
+        support = oppose = 0.0
+        missing = False
+        for identities, polarity in ((positive_ids, True), (negative_ids, False)):
+            for evidence_id in sorted(identities):
+                row = evidence_by_id.get(evidence_id)
+                if row is None:
+                    missing = True
+                    continue
+                if row.proposition != hypothesis.proposition or row.supports is not polarity:
+                    raise ValueError("hypothesis reference does not match proposition and polarity")
+                if polarity:
+                    support += row.quality
+                else:
+                    oppose += row.quality
         score = max(0.0, min(1.0, hypothesis.prior + .2 * support - .25 * oppose))
-        contradictory = bool(support and oppose)
-        status = "CONTRADICTED" if contradictory else "SUPPORTED" if support else "HYPOTHESIS"
-        output.append(HypothesisAssessment(hypothesis.hypothesis_id, round(score, 4), status,
-                                           contradictory or not support))
+        status = "CONTRADICTED" if oppose else "SUPPORTED" if support else "HYPOTHESIS"
+        output.append(HypothesisAssessment(identity, round(score, 4), status,
+                                           missing or bool(oppose) or not support))
     return tuple(sorted(output, key=lambda item: (-item.score, item.hypothesis_id)))
 
 
 def assess(proposition: str, evidence: Iterable[Evidence]) -> Belief:
     """Assess one proposition while preserving contradiction and provenance."""
-    relevant = [e for e in evidence if e.proposition == proposition]
+    relevant = [e for e in _unique_evidence(evidence).values() if e.proposition == proposition]
     positive = [e for e in relevant if e.supports]
     negative = [e for e in relevant if not e.supports]
     pos = max((e.quality for e in positive), default=0.0)
     neg = max((e.quality for e in negative), default=0.0)
-    if positive and negative:
+    if pos > 0 and neg > 0:
         state = EpistemicState.CONTRADICTED
         confidence = max(pos, neg) * .5
         unknowns = ("contradiction_requires_discriminating_evidence",)
@@ -184,21 +220,25 @@ def should_stop(state: ControlState, *, max_iterations: int = 8) -> tuple[bool, 
     return False, "CONTINUE"
 
 
-def brier_score(predictions: Iterable[tuple[float, bool]]) -> float:
+def _validated_predictions(predictions: Iterable[tuple[float, bool]]) -> list[tuple[float, bool]]:
     rows = list(predictions)
     if not rows:
         raise ValueError("at least one scored prediction is required")
-    if any(not math.isfinite(p) or p < 0 or p > 1 for p, _ in rows):
-        raise ValueError("probabilities must be finite and within [0,1]")
+    if any(type(p) not in (int, float) or not math.isfinite(p) or not 0 <= p <= 1
+           or type(outcome) is not bool for p, outcome in rows):
+        raise ValueError("predictions require finite probabilities and boolean outcomes")
+    return rows
+
+
+def brier_score(predictions: Iterable[tuple[float, bool]]) -> float:
+    rows = _validated_predictions(predictions)
     return round(sum((p - float(outcome)) ** 2 for p, outcome in rows) / len(rows), 6)
 
 
 def expected_calibration_error(predictions: Iterable[tuple[float, bool]], bins: int = 10) -> float:
-    rows = list(predictions)
-    if not rows or bins < 1:
-        raise ValueError("predictions and positive bins are required")
-    if any(not math.isfinite(p) or p < 0 or p > 1 for p, _ in rows):
-        raise ValueError("probabilities must be finite and within [0,1]")
+    rows = _validated_predictions(predictions)
+    if type(bins) is not int or not 1 <= bins <= 1000:
+        raise ValueError("bins must be an integer in [1,1000]")
     total = len(rows); error = 0.0
     for index in range(bins):
         low, high = index / bins, (index + 1) / bins

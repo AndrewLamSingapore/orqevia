@@ -6,8 +6,12 @@ from unittest.mock import patch
 from scripts.cn001_maxwell_reference import DEMO_POLICY, execute, parse_request
 
 REQUEST = {
-    "operation": "unstuff", "container_size": "40ft", "cartons": 800,
-    "skus": 20, "crew_size": 4, "special_handling": True,
+    "operation": "unstuff",
+    "container_size": "40ft",
+    "cartons": 800,
+    "skus": 20,
+    "crew_size": 4,
+    "special_handling": True,
 }
 
 
@@ -31,6 +35,7 @@ class CN001Tests(unittest.TestCase):
 
     def test_policy_parity(self):
         import maxwell_toolkit.estimator as estimator
+
         policy = Path(estimator.__file__).resolve().parents[1] / "config" / "demo_policy.json"
         self.assertEqual(json.loads(policy.read_text(encoding="utf-8")), DEMO_POLICY)
 
@@ -49,7 +54,9 @@ class CN001Tests(unittest.TestCase):
             raw({**REQUEST, "special_handling": "true"}),
             raw({k: v for k, v in REQUEST.items() if k != "operation"}),
             b'{"cartons":1,"cartons":2}',
-            b"{" * 2049, b"null", b"\xff",
+            b"{" * 2049,
+            b"null",
+            b"\xff",
         ]
         for value in invalid:
             with self.subTest(value=value[:80]), self.assertRaises(ValueError):

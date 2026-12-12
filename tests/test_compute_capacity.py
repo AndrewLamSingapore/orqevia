@@ -91,3 +91,25 @@ def test_max_profile_defaults_are_bounded():
     assert value.multi_specialist_workers == 4
     assert value.context_tokens == 32768
     assert value.max_output_tokens == 8192
+
+
+def test_gateway_generation_options_cannot_override_configured_token_limits(monkeypatch, tmp_path):
+    import app.model_gateway as module
+
+    calls = []
+    monkeypatch.setattr(module, "require_compute_capacity", lambda *args, **kwargs: calls.append((args, kwargs)))
+    monkeypatch.setattr(module, "generation_options", lambda: {"num_ctx": 999999, "num_predict": -1, "temperature": 0.2})
+    gateway = ModelGateway(
+        ledger=ComputeLedger(str(tmp_path / "ledger.db")),
+        settings=settings(context_tokens=8192, max_output_tokens=512),
+    )
+    payloads = []
+
+    def post(url, payload, headers, timeout):
+        payloads.append(payload)
+        return {"response": "fixture answer", "done": True}
+
+    gateway._post = post
+    assert gateway.local(prompt="fixture").text == "fixture answer"
+    assert calls == [(("fast:1", "http://ollama.test"), {"context_tokens": 8192, "output_tokens": 512})]
+    assert payloads[0]["options"] == {"num_ctx": 8192, "num_predict": 512, "temperature": 0.2}
