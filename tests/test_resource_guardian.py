@@ -663,3 +663,43 @@ def test_runtime_identity_rejects_ambiguous_inventory(monkeypatch, invalid):
 
     monkeypatch.setattr("urllib.request.urlopen", response)
     assert capture_runtime_identity(policy) is False
+
+
+def test_wsl_reuse_cannot_discount_other_active_reservations():
+    data = copy.deepcopy(profile().data)
+    data.update(runtime_host_memory_ceiling_bytes=8 * GIB, runtime_host_overhead_reserve_bytes=128 * MIB)
+    policy = Profile(data)
+    current = replace(observation(), host_available_bytes=4 * GIB, runtime_host_resident_bytes=8 * GIB)
+    local = Workload("inference", 3 * GIB, inference=True, model="gemma3:12b")
+    assert policy.decide(current, local).admitted
+    decision = policy.decide(current, local, reserved_bytes=GIB)
+    assert not decision.admitted and decision.reason == "WAITING_FOR_HOST_MEMORY"
+
+
+def test_tool_admission_accounts_for_active_role_routed_model_budget(tmp_path):
+    data = copy.deepcopy(profile().data)
+    data["model_memory_bytes"] = {"gemma3:12b": 3 * GIB}
+    measured = Profile(data)
+    g = ResourceGuardian(measured, sampler=lambda _: replace(observation(), host_available_bytes=5 * GIB))
+    queue = JobQueue(tmp_path / "jobs.db", guardian=g)
+    # Admit using an observation with sufficient headroom; the subsequent tool
+    # decision uses the tighter observation while the first job owns its slot.
+    g.sampler = lambda _: observation()
+    provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
+    job = queue.submit(agent="a17", prompt="fixture", model_role="deep", priority="high", ram_mb=128)
+    assert queue.claim_direct(job["id"], [provider])
+    g.sampler = lambda _: replace(observation(), host_available_bytes=5 * GIB)
+    from app.resource_guardian import active_queue_memory_bytes
+
+    with queue.connect() as db:
+        assert active_queue_memory_bytes(db, data["model_memory_bytes"]) == 3 * GIB
+    result = run_guarded(
+        g, queue.db_path, [sys.executable, "-c", "raise AssertionError('must not spawn')"],
+        workload=Workload("tools", 128 * MIB), work_key="shared-reservation:fixture", timeout_seconds=2,
+        output=subprocess.DEVNULL,
+    )
+    assert result["status"] == "DEFERRED"
+    assert result["decision"]["reason"] == "WAITING_FOR_HOST_MEMORY"
+    queue.finish(job["id"], result="fixture complete")
+    with queue.connect() as db:
+        assert active_queue_memory_bytes(db, data["model_memory_bytes"]) == 0
