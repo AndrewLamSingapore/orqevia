@@ -1349,6 +1349,1631 @@
         "train_cases": 256,
         "validation_cases": 64
       }
+    },
+    {
+      "version": "entity_binding",
+      "source": {
+        "pull_request": 694,
+        "workflow_run_id": 48934462632,
+        "job_id": 150504304226,
+        "head_sha": "d5603108c67cdab4d1752411e4d83010931dade7"
+      },
+      "report": {
+        "all_explicit_span_gates": false,
+        "all_full_query_gates": false,
+        "limitations": "authored templates, two objects, eight labels per attribute, fixed query grammar",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "payload_scope": "local bytes only; shared vocabulary, routing and framing excluded",
+        "production_qualified": false,
+        "results": [
+          {
+            "hard_payload_bytes": 2,
+            "heldout_family_one": {
+              "all_binding_gates": false,
+              "both_queries_correct": 0,
+              "cases": 128,
+              "joint_soft_gate": false,
+              "order_cases": 64,
+              "order_correct": [
+                4,
+                4
+              ],
+              "order_gate": false,
+              "paired_query_gate": false,
+              "query_pairs": 64,
+              "results": {
+                "gold_oracle": {
+                  "color": 120,
+                  "count": 128,
+                  "joint": 120
+                },
+                "learned_hard": {
+                  "color": 40,
+                  "count": 16,
+                  "joint": 4
+                },
+                "learned_soft": {
+                  "color": 26,
+                  "count": 32,
+                  "joint": 8
+                },
+                "learned_uint8": {
+                  "color": 26,
+                  "count": 31,
+                  "joint": 8
+                },
+                "lexical_template_control": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "mean": {
+                  "color": 16,
+                  "count": 16,
+                  "joint": 0
+                },
+                "sender": {
+                  "color": 40,
+                  "count": 16,
+                  "joint": 4
+                },
+                "shuffled": {
+                  "color": 26,
+                  "count": 31,
+                  "joint": 6
+                }
+              }
+            },
+            "heldout_family_two": {
+              "all_binding_gates": false,
+              "both_queries_correct": 0,
+              "cases": 128,
+              "joint_soft_gate": false,
+              "order_cases": 64,
+              "order_correct": [
+                6,
+                6
+              ],
+              "order_gate": false,
+              "paired_query_gate": false,
+              "query_pairs": 64,
+              "results": {
+                "gold_oracle": {
+                  "color": 120,
+                  "count": 128,
+                  "joint": 120
+                },
+                "learned_hard": {
+                  "color": 28,
+                  "count": 46,
+                  "joint": 10
+                },
+                "learned_soft": {
+                  "color": 40,
+                  "count": 38,
+                  "joint": 11
+                },
+                "learned_uint8": {
+                  "color": 40,
+                  "count": 37,
+                  "joint": 12
+                },
+                "lexical_template_control": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "mean": {
+                  "color": 16,
+                  "count": 16,
+                  "joint": 4
+                },
+                "sender": {
+                  "color": 32,
+                  "count": 46,
+                  "joint": 12
+                },
+                "shuffled": {
+                  "color": 37,
+                  "count": 34,
+                  "joint": 11
+                }
+              }
+            },
+            "mode": "full_query",
+            "receiver": "gpt2",
+            "receiver_codebook_parameters": 12288,
+            "selected_step": 40,
+            "selection": [
+              {
+                "feature": "input_mean",
+                "penalty": 0.001,
+                "temperature": 1,
+                "validation_correct": 40
+              },
+              {
+                "feature": "early_mean",
+                "penalty": 0.1,
+                "temperature": 1,
+                "validation_correct": 39
+              }
+            ],
+            "sender": "llama",
+            "soft_payload_bytes": 16,
+            "validation_worst_joint_correct": 12
+          },
+          {
+            "hard_payload_bytes": 2,
+            "heldout_family_one": {
+              "all_binding_gates": false,
+              "both_queries_correct": 0,
+              "cases": 128,
+              "joint_soft_gate": false,
+              "order_cases": 64,
+              "order_correct": [
+                2,
+                2
+              ],
+              "order_gate": false,
+              "paired_query_gate": false,
+              "query_pairs": 64,
+              "results": {
+                "gold_oracle": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "learned_hard": {
+                  "color": 23,
+                  "count": 16,
+                  "joint": 4
+                },
+                "learned_soft": {
+                  "color": 30,
+                  "count": 16,
+                  "joint": 4
+                },
+                "learned_uint8": {
+                  "color": 30,
+                  "count": 16,
+                  "joint": 4
+                },
+                "lexical_template_control": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "mean": {
+                  "color": 16,
+                  "count": 16,
+                  "joint": 4
+                },
+                "sender": {
+                  "color": 23,
+                  "count": 16,
+                  "joint": 4
+                },
+                "shuffled": {
+                  "color": 29,
+                  "count": 16,
+                  "joint": 4
+                }
+              }
+            },
+            "heldout_family_two": {
+              "all_binding_gates": false,
+              "both_queries_correct": 0,
+              "cases": 128,
+              "joint_soft_gate": false,
+              "order_cases": 64,
+              "order_correct": [
+                6,
+                8
+              ],
+              "order_gate": false,
+              "paired_query_gate": false,
+              "query_pairs": 64,
+              "results": {
+                "gold_oracle": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "learned_hard": {
+                  "color": 71,
+                  "count": 40,
+                  "joint": 21
+                },
+                "learned_soft": {
+                  "color": 59,
+                  "count": 25,
+                  "joint": 14
+                },
+                "learned_uint8": {
+                  "color": 59,
+                  "count": 25,
+                  "joint": 14
+                },
+                "lexical_template_control": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "mean": {
+                  "color": 16,
+                  "count": 16,
+                  "joint": 0
+                },
+                "sender": {
+                  "color": 71,
+                  "count": 40,
+                  "joint": 21
+                },
+                "shuffled": {
+                  "color": 61,
+                  "count": 21,
+                  "joint": 9
+                }
+              }
+            },
+            "mode": "full_query",
+            "receiver": "llama",
+            "receiver_codebook_parameters": 9216,
+            "selected_step": 40,
+            "selection": [
+              {
+                "feature": "early_mean",
+                "penalty": 0.1,
+                "temperature": 4,
+                "validation_correct": 63
+              },
+              {
+                "feature": "middle_mean",
+                "penalty": 0.01,
+                "temperature": 1,
+                "validation_correct": 24
+              }
+            ],
+            "sender": "gpt2",
+            "soft_payload_bytes": 16,
+            "validation_worst_joint_correct": 17
+          },
+          {
+            "hard_payload_bytes": 2,
+            "heldout_family_one": {
+              "all_binding_gates": false,
+              "both_queries_correct": 16,
+              "cases": 128,
+              "joint_soft_gate": false,
+              "order_cases": 64,
+              "order_correct": [
+                36,
+                36
+              ],
+              "order_gate": false,
+              "paired_query_gate": false,
+              "query_pairs": 64,
+              "results": {
+                "gold_oracle": {
+                  "color": 120,
+                  "count": 128,
+                  "joint": 120
+                },
+                "learned_hard": {
+                  "color": 96,
+                  "count": 96,
+                  "joint": 72
+                },
+                "learned_soft": {
+                  "color": 96,
+                  "count": 96,
+                  "joint": 72
+                },
+                "learned_uint8": {
+                  "color": 96,
+                  "count": 96,
+                  "joint": 72
+                },
+                "lexical_template_control": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "mean": {
+                  "color": 16,
+                  "count": 16,
+                  "joint": 0
+                },
+                "sender": {
+                  "color": 96,
+                  "count": 96,
+                  "joint": 72
+                },
+                "shuffled": {
+                  "color": 0,
+                  "count": 16,
+                  "joint": 0
+                }
+              }
+            },
+            "heldout_family_two": {
+              "all_binding_gates": true,
+              "both_queries_correct": 56,
+              "cases": 128,
+              "joint_soft_gate": true,
+              "order_cases": 64,
+              "order_correct": [
+                60,
+                60
+              ],
+              "order_gate": true,
+              "paired_query_gate": true,
+              "query_pairs": 64,
+              "results": {
+                "gold_oracle": {
+                  "color": 120,
+                  "count": 128,
+                  "joint": 120
+                },
+                "learned_hard": {
+                  "color": 120,
+                  "count": 128,
+                  "joint": 120
+                },
+                "learned_soft": {
+                  "color": 120,
+                  "count": 128,
+                  "joint": 120
+                },
+                "learned_uint8": {
+                  "color": 120,
+                  "count": 128,
+                  "joint": 120
+                },
+                "lexical_template_control": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "mean": {
+                  "color": 16,
+                  "count": 16,
+                  "joint": 0
+                },
+                "sender": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "shuffled": {
+                  "color": 0,
+                  "count": 4,
+                  "joint": 0
+                }
+              }
+            },
+            "mode": "explicit_span",
+            "receiver": "gpt2",
+            "receiver_codebook_parameters": 12288,
+            "selected_step": 40,
+            "selection": [
+              {
+                "feature": "input_mean",
+                "penalty": 0.001,
+                "temperature": 16,
+                "validation_correct": 128
+              },
+              {
+                "feature": "input_mean",
+                "penalty": 0.001,
+                "temperature": 8,
+                "validation_correct": 120
+              }
+            ],
+            "sender": "llama",
+            "soft_payload_bytes": 16,
+            "validation_worst_joint_correct": 120
+          },
+          {
+            "hard_payload_bytes": 2,
+            "heldout_family_one": {
+              "all_binding_gates": false,
+              "both_queries_correct": 18,
+              "cases": 128,
+              "joint_soft_gate": false,
+              "order_cases": 64,
+              "order_correct": [
+                34,
+                34
+              ],
+              "order_gate": false,
+              "paired_query_gate": false,
+              "query_pairs": 64,
+              "results": {
+                "gold_oracle": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "learned_hard": {
+                  "color": 104,
+                  "count": 96,
+                  "joint": 74
+                },
+                "learned_soft": {
+                  "color": 104,
+                  "count": 88,
+                  "joint": 68
+                },
+                "learned_uint8": {
+                  "color": 104,
+                  "count": 88,
+                  "joint": 68
+                },
+                "lexical_template_control": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "mean": {
+                  "color": 16,
+                  "count": 16,
+                  "joint": 0
+                },
+                "sender": {
+                  "color": 104,
+                  "count": 96,
+                  "joint": 74
+                },
+                "shuffled": {
+                  "color": 1,
+                  "count": 16,
+                  "joint": 0
+                }
+              }
+            },
+            "heldout_family_two": {
+              "all_binding_gates": false,
+              "both_queries_correct": 32,
+              "cases": 128,
+              "joint_soft_gate": true,
+              "order_cases": 64,
+              "order_correct": [
+                48,
+                48
+              ],
+              "order_gate": true,
+              "paired_query_gate": false,
+              "query_pairs": 64,
+              "results": {
+                "gold_oracle": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "learned_hard": {
+                  "color": 128,
+                  "count": 96,
+                  "joint": 96
+                },
+                "learned_soft": {
+                  "color": 128,
+                  "count": 96,
+                  "joint": 96
+                },
+                "learned_uint8": {
+                  "color": 128,
+                  "count": 96,
+                  "joint": 96
+                },
+                "lexical_template_control": {
+                  "color": 128,
+                  "count": 128,
+                  "joint": 128
+                },
+                "mean": {
+                  "color": 16,
+                  "count": 16,
+                  "joint": 0
+                },
+                "sender": {
+                  "color": 128,
+                  "count": 96,
+                  "joint": 96
+                },
+                "shuffled": {
+                  "color": 0,
+                  "count": 8,
+                  "joint": 0
+                }
+              }
+            },
+            "mode": "explicit_span",
+            "receiver": "llama",
+            "receiver_codebook_parameters": 9216,
+            "selected_step": 20,
+            "selection": [
+              {
+                "feature": "input_mean",
+                "penalty": 0.001,
+                "temperature": 16,
+                "validation_correct": 128
+              },
+              {
+                "feature": "input_mean",
+                "penalty": 0.1,
+                "temperature": 16,
+                "validation_correct": 116
+              }
+            ],
+            "sender": "gpt2",
+            "soft_payload_bytes": 16,
+            "validation_worst_joint_correct": 120
+          }
+        ],
+        "scope": "query-conditioned supervised binding versus explicit lexical span routing",
+        "train_cases": 256,
+        "validation_cases": 128
+      }
+    },
+    {
+      "version": "entity_retrieval",
+      "source": {
+        "pull_request": 705,
+        "workflow_run_id": 48938220012,
+        "job_id": 150516606910,
+        "head_sha": "f15fcec407ddfb47b80835c39c8317ed5094b755"
+      },
+      "report": {
+        "all_joint_gates": false,
+        "limitations": "explicit candidate segmentation and query name supplied; not free-form entity resolution or receiver transfer",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "architecture": "llama",
+            "attribute_selection": [
+              {
+                "correct": 96,
+                "feature": "input_mean",
+                "penalty": 0.001
+              },
+              {
+                "correct": 96,
+                "feature": "input_mean",
+                "penalty": 0.001
+              }
+            ],
+            "families": [
+              {
+                "all_three_queries_correct": 21,
+                "attribute_gate": false,
+                "cases": 288,
+                "cases_per_order": 96,
+                "joint_correct": 195,
+                "joint_gate": false,
+                "lexical_joint_correct": 288,
+                "oracle_route_joint_correct": 195,
+                "order_joint_correct": [
+                  65,
+                  65,
+                  65
+                ],
+                "query_groups": 96,
+                "routing_correct": 288,
+                "routing_gate": true,
+                "wrong_route_joint_correct": 0
+              },
+              {
+                "all_three_queries_correct": 39,
+                "attribute_gate": true,
+                "cases": 288,
+                "cases_per_order": 96,
+                "joint_correct": 228,
+                "joint_gate": false,
+                "lexical_joint_correct": 288,
+                "oracle_route_joint_correct": 228,
+                "order_joint_correct": [
+                  76,
+                  76,
+                  76
+                ],
+                "query_groups": 96,
+                "routing_correct": 288,
+                "routing_gate": true,
+                "wrong_route_joint_correct": 0
+              }
+            ],
+            "routing_mode": "raw",
+            "validation_routing_cases": 96,
+            "validation_routing_correct": {
+              "late": 42,
+              "middle": 32,
+              "raw": 96
+            }
+          },
+          {
+            "architecture": "gpt2",
+            "attribute_selection": [
+              {
+                "correct": 93,
+                "feature": "input_mean",
+                "penalty": 0.001
+              },
+              {
+                "correct": 96,
+                "feature": "input_mean",
+                "penalty": 0.001
+              }
+            ],
+            "families": [
+              {
+                "all_three_queries_correct": 42,
+                "attribute_gate": true,
+                "cases": 288,
+                "cases_per_order": 96,
+                "joint_correct": 222,
+                "joint_gate": false,
+                "lexical_joint_correct": 288,
+                "oracle_route_joint_correct": 222,
+                "order_joint_correct": [
+                  74,
+                  74,
+                  74
+                ],
+                "query_groups": 96,
+                "routing_correct": 288,
+                "routing_gate": true,
+                "wrong_route_joint_correct": 0
+              },
+              {
+                "all_three_queries_correct": 54,
+                "attribute_gate": true,
+                "cases": 288,
+                "cases_per_order": 96,
+                "joint_correct": 240,
+                "joint_gate": false,
+                "lexical_joint_correct": 288,
+                "oracle_route_joint_correct": 240,
+                "order_joint_correct": [
+                  80,
+                  80,
+                  80
+                ],
+                "query_groups": 96,
+                "routing_correct": 288,
+                "routing_gate": true,
+                "wrong_route_joint_correct": 0
+              }
+            ],
+            "routing_mode": "raw",
+            "validation_routing_cases": 96,
+            "validation_routing_correct": {
+              "late": 96,
+              "middle": 96,
+              "raw": 96
+            }
+          }
+        ],
+        "scope": "segmented candidate retrieval by pretrained token similarity, followed by supervised attribute probes",
+        "train_attribute_cases": 384,
+        "validation_scenes": 32
+      }
+    },
+    {
+      "version": "token_attributes",
+      "source": {
+        "pull_request": 707,
+        "workflow_run_id": 48938725083,
+        "job_id": 150518248504,
+        "head_sha": "3f4a53360b0adbd67da61f783a1629f9eff596e1"
+      },
+      "report": {
+        "all_token_joint_gates": true,
+        "limitations": "training uses lexical span annotations; no free-form, negation or receiver-transfer claim",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "architecture": "llama",
+            "families": [
+              {
+                "all_three_correct": 96,
+                "cases": 288,
+                "counts": {
+                  "color": 288,
+                  "count": 288,
+                  "joint": 288,
+                  "lexical": 288,
+                  "oracle_route": 288,
+                  "routing": 288,
+                  "wrong_route": 0
+                },
+                "joint_gate": true,
+                "order_correct": [
+                  96,
+                  96,
+                  96
+                ],
+                "query_groups": 96
+              },
+              {
+                "all_three_correct": 96,
+                "cases": 288,
+                "counts": {
+                  "color": 288,
+                  "count": 288,
+                  "joint": 288,
+                  "lexical": 288,
+                  "oracle_route": 288,
+                  "routing": 288,
+                  "wrong_route": 0
+                },
+                "joint_gate": true,
+                "order_correct": [
+                  96,
+                  96,
+                  96
+                ],
+                "query_groups": 96
+              }
+            ],
+            "selection": [
+              {
+                "layer": "input",
+                "penalty": 0.001,
+                "validation_correct": 96
+              },
+              {
+                "layer": "input",
+                "penalty": 0.001,
+                "validation_correct": 96
+              }
+            ]
+          },
+          {
+            "architecture": "gpt2",
+            "families": [
+              {
+                "all_three_correct": 96,
+                "cases": 288,
+                "counts": {
+                  "color": 288,
+                  "count": 288,
+                  "joint": 288,
+                  "lexical": 288,
+                  "oracle_route": 288,
+                  "routing": 288,
+                  "wrong_route": 0
+                },
+                "joint_gate": true,
+                "order_correct": [
+                  96,
+                  96,
+                  96
+                ],
+                "query_groups": 96
+              },
+              {
+                "all_three_correct": 96,
+                "cases": 288,
+                "counts": {
+                  "color": 288,
+                  "count": 288,
+                  "joint": 288,
+                  "lexical": 288,
+                  "oracle_route": 288,
+                  "routing": 288,
+                  "wrong_route": 0
+                },
+                "joint_gate": true,
+                "order_correct": [
+                  96,
+                  96,
+                  96
+                ],
+                "query_groups": 96
+              }
+            ],
+            "selection": [
+              {
+                "layer": "input",
+                "penalty": 0.001,
+                "validation_correct": 96
+              },
+              {
+                "layer": "input",
+                "penalty": 0.001,
+                "validation_correct": 96
+              }
+            ]
+          }
+        ],
+        "scope": "supervised token-level explicit attribute recognition after segmented exact-name retrieval",
+        "train_cases": 384,
+        "validation_scenes": 32
+      }
+    },
+    {
+      "version": "contextual_polarity",
+      "source": {
+        "pull_request": 710,
+        "workflow_run_id": 48939365342,
+        "job_id": 150520304249,
+        "head_sha": "dc18e1406ec85cb444dc13886d7e15e8add6a714"
+      },
+      "report": {
+        "all_context_gates": false,
+        "limitations": "authored grammar, training lexical spans, no arbitrary reasoning or receiver transfer",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ]
+        ],
+        "production_qualified": false,
+        "results": [
+          {
+            "architecture": "llama",
+            "families": [
+              {
+                "cases": 128,
+                "context_beats_input": true,
+                "contrast_pairs": 64,
+                "pattern": "The {obj} is not {other_color} but {color}. It contains not {other_number} but {number} units.",
+                "results": {
+                  "contextual_only": {
+                    "both_contrasts": 26,
+                    "color": 104,
+                    "count": 101,
+                    "joint": 82,
+                    "joint_and_pair_gate": false
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128,
+                    "joint_and_pair_gate": true
+                  },
+                  "input_only": {
+                    "both_contrasts": 0,
+                    "color": 64,
+                    "count": 64,
+                    "joint": 32,
+                    "joint_and_pair_gate": false
+                  },
+                  "validation_best": {
+                    "both_contrasts": 26,
+                    "color": 104,
+                    "count": 101,
+                    "joint": 82,
+                    "joint_and_pair_gate": false
+                  }
+                }
+              },
+              {
+                "cases": 128,
+                "context_beats_input": true,
+                "contrast_pairs": 64,
+                "pattern": "For {obj}, ignore the proposed shade {other_color} and count {other_number}; the confirmed shade is {color} and confirmed count {number}.",
+                "results": {
+                  "contextual_only": {
+                    "both_contrasts": 6,
+                    "color": 128,
+                    "count": 52,
+                    "joint": 52,
+                    "joint_and_pair_gate": false
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128,
+                    "joint_and_pair_gate": true
+                  },
+                  "input_only": {
+                    "both_contrasts": 0,
+                    "color": 64,
+                    "count": 64,
+                    "joint": 32,
+                    "joint_and_pair_gate": false
+                  },
+                  "validation_best": {
+                    "both_contrasts": 6,
+                    "color": 128,
+                    "count": 52,
+                    "joint": 52,
+                    "joint_and_pair_gate": false
+                  }
+                }
+              }
+            ],
+            "selection": {
+              "contextual_only": [
+                {
+                  "layer": "middle",
+                  "penalty": 0.001,
+                  "validation_correct": 128
+                },
+                {
+                  "layer": "middle",
+                  "penalty": 0.01,
+                  "validation_correct": 98
+                }
+              ],
+              "input_only": [
+                {
+                  "layer": "input",
+                  "penalty": 0.001,
+                  "validation_correct": 64
+                },
+                {
+                  "layer": "input",
+                  "penalty": 0.001,
+                  "validation_correct": 64
+                }
+              ],
+              "validation_best": [
+                {
+                  "layer": "middle",
+                  "penalty": 0.001,
+                  "validation_correct": 128
+                },
+                {
+                  "layer": "middle",
+                  "penalty": 0.01,
+                  "validation_correct": 98
+                }
+              ]
+            }
+          },
+          {
+            "architecture": "gpt2",
+            "families": [
+              {
+                "cases": 128,
+                "context_beats_input": false,
+                "contrast_pairs": 64,
+                "pattern": "The {obj} is not {other_color} but {color}. It contains not {other_number} but {number} units.",
+                "results": {
+                  "contextual_only": {
+                    "both_contrasts": 0,
+                    "color": 16,
+                    "count": 88,
+                    "joint": 10,
+                    "joint_and_pair_gate": false
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128,
+                    "joint_and_pair_gate": true
+                  },
+                  "input_only": {
+                    "both_contrasts": 8,
+                    "color": 64,
+                    "count": 52,
+                    "joint": 40,
+                    "joint_and_pair_gate": false
+                  },
+                  "validation_best": {
+                    "both_contrasts": 12,
+                    "color": 64,
+                    "count": 88,
+                    "joint": 44,
+                    "joint_and_pair_gate": false
+                  }
+                }
+              },
+              {
+                "cases": 128,
+                "context_beats_input": false,
+                "contrast_pairs": 64,
+                "pattern": "For {obj}, ignore the proposed shade {other_color} and count {other_number}; the confirmed shade is {color} and confirmed count {number}.",
+                "results": {
+                  "contextual_only": {
+                    "both_contrasts": 0,
+                    "color": 128,
+                    "count": 54,
+                    "joint": 54,
+                    "joint_and_pair_gate": false
+                  },
+                  "grammar_control": {
+                    "both_contrasts": 64,
+                    "color": 128,
+                    "count": 128,
+                    "joint": 128,
+                    "joint_and_pair_gate": true
+                  },
+                  "input_only": {
+                    "both_contrasts": 32,
+                    "color": 64,
+                    "count": 124,
+                    "joint": 64,
+                    "joint_and_pair_gate": false
+                  },
+                  "validation_best": {
+                    "both_contrasts": 0,
+                    "color": 64,
+                    "count": 54,
+                    "joint": 27,
+                    "joint_and_pair_gate": false
+                  }
+                }
+              }
+            ],
+            "selection": {
+              "contextual_only": [
+                {
+                  "layer": "middle",
+                  "penalty": 0.001,
+                  "validation_correct": 128
+                },
+                {
+                  "layer": "middle",
+                  "penalty": 0.1,
+                  "validation_correct": 95
+                }
+              ],
+              "input_only": [
+                {
+                  "layer": "input",
+                  "penalty": 0.001,
+                  "validation_correct": 128
+                },
+                {
+                  "layer": "input",
+                  "penalty": 0.1,
+                  "validation_correct": 24
+                }
+              ],
+              "validation_best": [
+                {
+                  "layer": "input",
+                  "penalty": 0.001,
+                  "validation_correct": 128
+                },
+                {
+                  "layer": "middle",
+                  "penalty": 0.1,
+                  "validation_correct": 95
+                }
+              ]
+            }
+          }
+        ],
+        "scope": "explicit actual-versus-rejected color/count recognition in paired templates",
+        "train_cases": 512,
+        "validation_cases": 128
+      }
+    },
+    {
+      "version": "qwen_third_architecture",
+      "source": {
+        "pull_request": 706,
+        "workflow_run_id": 48938448801,
+        "job_id": 150517346712,
+        "head_sha": "f131ba7751dba5e4c75f45dc44533dcebcf33a6b"
+      },
+      "report": {
+        "all_qwen_hard_gates": false,
+        "all_qwen_soft_gates": true,
+        "license_scope": "publisher declaration only; complete rights/dependency review separate",
+        "models": [
+          [
+            "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "1aa2c784701448c41116d0470738b551c29a99d2",
+            "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+          ],
+          [
+            "distilbert/distilgpt2",
+            "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+            "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+          ],
+          [
+            "Qwen/Qwen2.5-0.5B-Instruct",
+            "c89bee90d9f811437d9735454613c35b4a3c4dc8",
+            "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe"
+          ]
+        ],
+        "payload_scope": "local label/posterior bytes; shared codebook, vocabulary and framing excluded",
+        "production_qualified": false,
+        "qwen_declared_license": "Apache-2.0",
+        "results": [
+          {
+            "cases": 192,
+            "correct": {
+              "learned_code_oracle": 192,
+              "learned_hard_label": 164,
+              "learned_soft": 164,
+              "learned_uint8": 164,
+              "lexical_text": 192,
+              "mean_uint8": 24,
+              "native_hard_label": 23,
+              "native_label_oracle": 24,
+              "native_soft": 23,
+              "original_text": 71,
+              "sender_probe": 164,
+              "shuffled_uint8": 3
+            },
+            "feature": "input_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_family_gate": false,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 38,
+                  "learned_soft": 37,
+                  "learned_uint8": 37,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 44,
+                  "sender_probe": 38,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "There are {number} individual pieces of {obj} in the lot. Total:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 46,
+                  "learned_soft": 46,
+                  "learned_uint8": 46,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 14,
+                  "sender_probe": 46,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "For item {obj}, the recorded count is {number}. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 35,
+                  "learned_soft": 36,
+                  "learned_uint8": 36,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 5,
+                  "native_label_oracle": 6,
+                  "native_soft": 5,
+                  "original_text": 6,
+                  "sender_probe": 35,
+                  "shuffled_uint8": 1
+                },
+                "pattern": "The storage ledger lists {number} units of {obj}. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 45,
+                  "learned_soft": 45,
+                  "learned_uint8": 45,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 7,
+                  "sender_probe": 45,
+                  "shuffled_uint8": 2
+                },
+                "pattern": "The batch contains exactly {number} instances of {obj}. Number:"
+              }
+            ],
+            "receiver": "qwen2",
+            "receiver_codebook_parameters": 7168,
+            "receiver_model": "Qwen/Qwen2.5-0.5B-Instruct",
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "llama",
+            "sender_model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "soft_beats_hard": false,
+            "soft_family_gate": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 16,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 61
+          },
+          {
+            "cases": 192,
+            "correct": {
+              "learned_code_oracle": 192,
+              "learned_hard_label": 192,
+              "learned_soft": 192,
+              "learned_uint8": 192,
+              "lexical_text": 192,
+              "mean_uint8": 24,
+              "native_hard_label": 96,
+              "native_label_oracle": 96,
+              "native_soft": 96,
+              "original_text": 106,
+              "sender_probe": 192,
+              "shuffled_uint8": 0
+            },
+            "feature": "input_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_family_gate": true,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 24,
+                  "original_text": 38,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "There are {number} individual pieces of {obj} in the lot. Total:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 24,
+                  "original_text": 42,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "For item {obj}, the recorded count is {number}. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 24,
+                  "original_text": 7,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The storage ledger lists {number} units of {obj}. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 24,
+                  "native_label_oracle": 24,
+                  "native_soft": 24,
+                  "original_text": 19,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The batch contains exactly {number} instances of {obj}. Number:"
+              }
+            ],
+            "receiver": "llama",
+            "receiver_codebook_parameters": 4608,
+            "receiver_model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "qwen2",
+            "sender_model": "Qwen/Qwen2.5-0.5B-Instruct",
+            "soft_beats_hard": false,
+            "soft_family_gate": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 16,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 64
+          },
+          {
+            "cases": 192,
+            "correct": {
+              "learned_code_oracle": 192,
+              "learned_hard_label": 182,
+              "learned_soft": 181,
+              "learned_uint8": 181,
+              "lexical_text": 192,
+              "mean_uint8": 24,
+              "native_hard_label": 24,
+              "native_label_oracle": 24,
+              "native_soft": 24,
+              "original_text": 71,
+              "sender_probe": 182,
+              "shuffled_uint8": 1
+            },
+            "feature": "input_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_family_gate": true,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 47,
+                  "learned_soft": 46,
+                  "learned_uint8": 46,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 44,
+                  "sender_probe": 47,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "There are {number} individual pieces of {obj} in the lot. Total:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 47,
+                  "learned_soft": 47,
+                  "learned_uint8": 47,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 14,
+                  "sender_probe": 47,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "For item {obj}, the recorded count is {number}. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 43,
+                  "learned_soft": 43,
+                  "learned_uint8": 43,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 6,
+                  "sender_probe": 43,
+                  "shuffled_uint8": 1
+                },
+                "pattern": "The storage ledger lists {number} units of {obj}. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 45,
+                  "learned_soft": 45,
+                  "learned_uint8": 45,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 6,
+                  "native_label_oracle": 6,
+                  "native_soft": 6,
+                  "original_text": 7,
+                  "sender_probe": 45,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The batch contains exactly {number} instances of {obj}. Number:"
+              }
+            ],
+            "receiver": "qwen2",
+            "receiver_codebook_parameters": 7168,
+            "receiver_model": "Qwen/Qwen2.5-0.5B-Instruct",
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "gpt2",
+            "sender_model": "distilbert/distilgpt2",
+            "soft_beats_hard": false,
+            "soft_family_gate": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 16,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 62
+          },
+          {
+            "cases": 192,
+            "correct": {
+              "learned_code_oracle": 192,
+              "learned_hard_label": 192,
+              "learned_soft": 192,
+              "learned_uint8": 192,
+              "lexical_text": 192,
+              "mean_uint8": 24,
+              "native_hard_label": 48,
+              "native_label_oracle": 48,
+              "native_soft": 48,
+              "original_text": 46,
+              "sender_probe": 192,
+              "shuffled_uint8": 0
+            },
+            "feature": "input_mean",
+            "fp32_posterior_payload_bytes": 32,
+            "hard_family_gate": true,
+            "hard_label_gate": true,
+            "hard_payload_bytes": 1,
+            "learned_oracle_gate": true,
+            "per_template": [
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 28,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "There are {number} individual pieces of {obj} in the lot. Total:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 6,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "For item {obj}, the recorded count is {number}. Quantity:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 6,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The storage ledger lists {number} units of {obj}. Count:"
+              },
+              {
+                "cases": 48,
+                "correct": {
+                  "learned_code_oracle": 48,
+                  "learned_hard_label": 48,
+                  "learned_soft": 48,
+                  "learned_uint8": 48,
+                  "lexical_text": 48,
+                  "mean_uint8": 6,
+                  "native_hard_label": 12,
+                  "native_label_oracle": 12,
+                  "native_soft": 12,
+                  "original_text": 6,
+                  "sender_probe": 48,
+                  "shuffled_uint8": 0
+                },
+                "pattern": "The batch contains exactly {number} instances of {obj}. Number:"
+              }
+            ],
+            "receiver": "gpt2",
+            "receiver_codebook_parameters": 6144,
+            "receiver_model": "distilbert/distilgpt2",
+            "ridge_penalty": 0.001,
+            "selected_step": 20,
+            "sender": "qwen2",
+            "sender_model": "Qwen/Qwen2.5-0.5B-Instruct",
+            "soft_beats_hard": false,
+            "soft_family_gate": true,
+            "soft_label_gate": true,
+            "soft_retention_gate": true,
+            "task": "count",
+            "temperature_multiplier": 16,
+            "uint8_posterior_payload_bytes": 8,
+            "validation_worst_mode_correct": 64
+          }
+        ],
+        "scope": "three-architecture research; four Qwen-involving directed explicit-number codebook tests",
+        "train_cases_per_direction": 192,
+        "validation_cases_per_direction": 64
+      }
     }
   ]
 }
