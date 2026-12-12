@@ -122,6 +122,9 @@ def _execute(job: dict, provider: Provider) -> dict:
             raise PermissionError('External inference retired in local-only profile')
         from .cloud_execution import execute_cloud
         return execute_cloud(job,provider,DATA,lambda:queue.get(job['id'])['status']=='cancelled')
+    if job.get('local_inflight') and not queue.enter_local_dispatch_protocol(
+            job['id'],provider.name,expected_attempt=job['attempts']):
+        raise PermissionError('Local dispatch protocol entry denied')
     record=ActionRecord(job['id'],job['agent'],'inference.run','ollama',
         classification=job.get('classification','R0'),model_backend=provider.model)
     # Persist actual local usage before the queue exposes completion. A later
