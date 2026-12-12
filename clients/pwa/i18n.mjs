@@ -78,11 +78,15 @@ const dialogs = {
     publicWebsite:'公开网站',
   },
 };
+// An explicit in-page choice remains usable even when preference storage is denied.
+let selectedLang = null;
 export function readLang() {
+  if (selectedLang !== null) return selectedLang;
   try { return localStorage.getItem(LANG_KEY) === 'zh' ? 'zh' : 'en'; } catch { return 'en'; }
 }
 export function writeLang(lang) {
-  try { localStorage.setItem(LANG_KEY, lang); } catch {}
+  selectedLang = lang === 'zh' ? 'zh' : 'en';
+  try { localStorage.setItem(LANG_KEY, selectedLang); } catch { /* Current-page preference still applies. */ }
 }
 export function t(key) {
   return (ui[readLang()] || ui.en)[key] ?? key;
