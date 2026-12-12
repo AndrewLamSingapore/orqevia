@@ -68,7 +68,7 @@ Preserve the narrower evidence independently of experimental branches. Do not ac
 
 ## Consolidated follow-up results
 
-[Thirteen follow-up reports](heterogeneous_lm_bridge_followups.json) archive complete JSON result records with PR, exact code head, workflow run and job IDs. The record is a transcription of hosted logs, not a signature or independent verification of artifact bytes.
+[Twenty follow-up reports](heterogeneous_lm_bridge_followups.json) archive complete JSON result records with PR, exact code head, workflow run and job IDs. The record is a transcription of hosted logs, not a signature or independent verification of artifact bytes.
 
 | Experiment | Verified qualification outcome |
 | --- | --- |
@@ -85,5 +85,22 @@ Preserve the narrower evidence independently of experimental branches. Do not ac
 | Token-level explicit attributes | 4/4 joint gates; 1,152/1,152, matching lexical control |
 | Contextual polarity | 0/4 contextual gates; grammar control 512/512 |
 | Third architecture (Qwen2.5) | 4/4 UINT8 soft direction gates; 3/4 complete hard direction gates; lexical 768/768 |
+| Token recognition cost | 0/2 practical advantage gates; deterministic packed labels faster at equal accuracy |
+| Frozen native contextual readout | 0/2 model gates; grammar control 512/512 |
+| Authenticated synthetic peer mesh | 90/90 local admission gates; 2,880 admissions, 2,880 replay rejections, 450 negative rejections |
+| Independent process mesh | 90/90 directions; 2,880 admissions, 2,880 restart replay rejections, 90 wrong-key rejections |
+| Loopback TLS | 8/8 gates; TLS 1.3, 32 admissions and 32 restart replay rejections |
+| Mutual TLS | 7/7 gates; certificate identity binding, 32 admissions and 32 restart/reissue replay rejections |
+| Certificate lifecycle | 6/6 gates; signed CRL, replacement key/session and persistent nonce continuity |
 
 The later experiments demonstrate restricted semantic-label communication, not a shared arbitrary latent space. Conventional lexical controls are perfect for the explicit-number and compositional fixtures. Payload sizes omit codebooks, labels, framing and network overhead. [PR #694](https://github.com/AndrewLamSingapore/orqevia/pull/694) completed: full-query soft joint recovery 19/256 and 18/256; explicit-span soft recovery 192/256 and 164/256. Full-query paired recovery was zero in every family; the lexical control was perfect. Explicit span routing is a conventional hybrid, not learned entity selection. The next experiment, [PR #705](https://github.com/AndrewLamSingapore/orqevia/pull/705) ([run 48938220012](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48938220012)), isolated entity retrieval from attribute recovery. Raw token embeddings selected the correct explicitly segmented candidate in all 1,152 trials, but joint attribute recovery was 195/288 and 228/288 for llama, and 222/288 and 240/288 for GPT-2. All four full joint gates failed, including all-three-query group requirements. Lexical control was exact. Rotations repeat scenes; these are not independent observations. No autonomous binding or receiver transfer was tested. [PR #707](https://github.com/AndrewLamSingapore/orqevia/pull/707) achieved exact supervised token-level recognition on all 1,152 evaluations, matching lexical control. Both architectures selected input embeddings; no contextual or receiver transfer was established. [PR #710](https://github.com/AndrewLamSingapore/orqevia/pull/710) tested matched actual/rejected attribute contrasts: contextual-only joint recovery 82/128, 52/128 (SmolLM2), 10/128, 54/128 (DistilGPT2). All four contextual gates failed, while grammar control recovered 512/512. [PR #706](https://github.com/AndrewLamSingapore/orqevia/pull/706) added Qwen2.5: UINT8 soft results 164/192, 192/192, 181/192 and 192/192 (729/768); all four soft gates passed, but a hard-message family gate failed. Lexical control was 768/768. This is restricted numerical label communication with supervised codebooks, not general three-model semantic transfer. Full payload costs and independent external evaluation remain outstanding. No research runtime is activated and no production qualification is claimed.
+
+## Cost-aware routing evidence
+
+[PR #711](https://github.com/AndrewLamSingapore/orqevia/pull/711) repeated explicit-attribute fixtures: all methods achieved 192/192 per repetition. Input shortcuts were 632x and 386x faster than full native forwards, but deterministic packed labels were about 13x and 15x faster than shortcuts at identical two-byte payload. Warm local extraction timing excludes model loading, training, network and receiver execution. Both practical advantage gates failed. [PR #712](https://github.com/AndrewLamSingapore/orqevia/pull/712) found native contextual joint accuracy 55/256 and 74/256, paired accuracy 5/128 and 6/128, below fixed position controls; grammar control was exact. Do not activate these neural routes for contextual decisions. [PR #713](https://github.com/AndrewLamSingapore/orqevia/pull/713) qualified 90 ordered synthetic peer paths in one process: 2,880 admissions, 2,880 replay rejections and 450 additional rejections; 22,770/23,040 predictions repeat only 256 unique semantic cases. Deterministic prediction remained exact. No cross-host or native LLM interoperability was established.
+
+Use the existing model-selection policy and routing modules rather than a competing router. These reports do not establish runtime routing or deployment.
+
+## Transport qualification boundary
+
+The archived reports from #715, #717, #718 and #721 preserve the original executed code heads and complete JSON outputs. The process mesh repeats 256 synthetic cases across 90 directions; TLS, mutual TLS and certificate lifecycle each exercise a single peer direction on one host. The certificate lifecycle experiment uses a disposable CA and independently provisioned replacement credentials at restart, not distributed revocation, hot reload or production key management. The deterministic semantic baseline remains authoritative. These reports do not establish independent cross-host operation or production deployment. Workflow success and source integration must be tracked separately.

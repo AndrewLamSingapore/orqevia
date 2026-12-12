@@ -1,0 +1,98 @@
+{
+  "source": {
+    "pull_request": 719,
+    "workflow_run_id": 48945802745,
+    "job_id": 150541297435,
+    "head_sha": "a4c20890153a359eb3a6e007a93ec97c0c3a9021",
+    "benchmark_blob": "29ccc24d82db408cf732f2ae0ce1d7efec9482c2",
+    "trainer_blob": "2e691f85a2c95b17a389a73f81806a5f371d1630"
+  },
+  "extraction": "Complete JSON report transcribed from hosted execution log; not independently verified artifact bytes.",
+  "reproduction": "python -B -m scripts.benchmark_tiny_calibration",
+  "report": {
+    "action_authorized": false,
+    "all_research_gates": false,
+    "candidate_diagnostics": {
+      "1": {
+        "artifact_bytes": 1646,
+        "artifact_hash": "674d1565485c2388764d052d6b781232c87950f65b1df65bae4c88b3152c806a",
+        "candidate_preparation_ms": 132.26574999998775,
+        "parameters_including_bias": 4,
+        "validation_mae": 0.08298633938236867
+      },
+      "2": {
+        "artifact_bytes": 1710,
+        "artifact_hash": "50a73d1eaeddfc35775fbae311a07ea97d2e90ec9afc66c1cf0be84ef80c7205",
+        "candidate_preparation_ms": 166.57334200002083,
+        "parameters_including_bias": 7,
+        "validation_mae": 0.08108821940505466
+      },
+      "4": {
+        "artifact_bytes": 1848,
+        "artifact_hash": "ab3c0d8fea1dc52d3fd7073d0b3991814b85e06a9bfbd1b4817636d2ca38f825",
+        "candidate_preparation_ms": 235.74132300001338,
+        "parameters_including_bias": 13,
+        "validation_mae": 0.07953919995491009
+      },
+      "8": {
+        "artifact_bytes": 2114,
+        "artifact_hash": "6d8e0eb3e1a51ac4cad2fb907589fd1fae22348c8cffd1cb01dade87ad4e2de3",
+        "candidate_preparation_ms": 371.58766800001786,
+        "parameters_including_bias": 25,
+        "validation_mae": 0.08162902517592181
+      }
+    },
+    "control_test_mae": {
+      "eight_knot_interpolation": 0.10403697592833523,
+      "linear": 0.16785257404216966,
+      "mean": 0.9142279107584939
+    },
+    "control_validation_mae": {
+      "eight_knot_interpolation": 0.08238608733374805,
+      "linear": 0.1709512212507376,
+      "mean": 0.9157794658837125
+    },
+    "group_seeds": {
+      "test": [
+        79,
+        97
+      ],
+      "training": [
+        11,
+        23,
+        37,
+        41
+      ],
+      "validation": [
+        53,
+        67
+      ]
+    },
+    "points_per_group": 48,
+    "production_qualified": false,
+    "research_gates": {
+      "interval_empirical_coverage_90pct": true,
+      "mae_improvement_10pct": false,
+      "no_group_regression": true
+    },
+    "scope": "synthetic grouped calibration, not physical sensor validation",
+    "selected_control": "eight_knot_interpolation",
+    "selected_test_mae": 0.09893227397419904,
+    "selected_width": 1,
+    "selection": "smallest candidate within 5% of best external validation MAE",
+    "test_empirical_coverage": 0.96875,
+    "test_groups": [
+      {
+        "candidate_mae": 0.10420738566362757,
+        "control_mae": 0.10904518045991822,
+        "seed": 79
+      },
+      {
+        "candidate_mae": 0.09365716228477051,
+        "control_mae": 0.09902877139675223,
+        "seed": 97
+      }
+    ],
+    "validation_residual_radius": 0.18421890216512127
+  }
+}
