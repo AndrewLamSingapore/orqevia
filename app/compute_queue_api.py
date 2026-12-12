@@ -147,7 +147,7 @@ def _execute(job: dict, provider: Provider) -> dict:
         answer=DirectExecutor(action_ledger()).execute(record,lambda:asyncio.run(infer(job,provider,
             settings=SETTINGS,capacity=capacity,
             options=generation_options,
-            cancelled=lambda:queue.get(job['id'])['status']=='cancelled',
+            cancelled=lambda:(current := queue.get(job['id']))['status'] != 'running' or current['attempts'] != job['attempts'],
             progress=lambda text:queue.update_progress(job['id'],text,expected_attempt=job['attempts']),
             stage=lambda phase:queue.transition(job['id'],phase,expected_attempt=job['attempts']))))
         failure='STRICT_JSON_CONTRACT_FAILED' if answer.get('error')=='STRICT_JSON_CONTRACT_FAILED' else None
@@ -228,7 +228,7 @@ def _run_direct(job_id: str) -> None:
                 try:
                     result = future.result(timeout=deadline + 30)
                 except FutureTimeout as exc:
-                    queue.record_execution_failure(claimed['id'], exc, provider.kind)
+                    queue.record_execution_failure(claimed['id'], exc, provider.kind, expected_attempt=attempt)
                     queue.abort(claimed["id"], "EXTERNAL_EXECUTION_TIMEOUT" if provider.kind == "cloud" else "LOCAL_EXECUTION_TIMEOUT", expected_attempt=attempt)
                     outcome = "TIMEOUT"
                     current.set_attribute('status', 'TIMEOUT')
@@ -245,7 +245,7 @@ def _run_direct(job_id: str) -> None:
             current.set_attribute('status', outcome)
         except (Exception, CancelledError) as exc:
             current.set_attribute('status', 'ERROR')
-            queue.record_execution_failure(claimed['id'], exc, provider.kind)
+            queue.record_execution_failure(claimed['id'], exc, provider.kind, expected_attempt=attempt)
             if provider.kind == 'cloud':
                 from .provider_runtime import ProviderFailure
                 code = exc.code if isinstance(exc, ProviderFailure) else 'EXTERNAL_EXECUTION_FAILED'
