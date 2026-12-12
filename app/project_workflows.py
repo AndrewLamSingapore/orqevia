@@ -36,6 +36,12 @@ TEMPLATE_PATH = (
 )
 TERMINAL_JOB_STATES = {"completed", "failed", "cancelled"}
 TERMINAL_TASK_STATES = {"completed", "failed", "cancelled", "blocked"}
+_PROCESS_INSTANCE = uuid.uuid4().hex
+
+
+def _process_instance() -> str:
+    # Includes PID to distinguish workers forked from an imported parent.
+    return f"{_PROCESS_INSTANCE}:{os.getpid()}"
 
 
 def utcnow() -> str:
@@ -1125,7 +1131,7 @@ class ProjectWorkflowService:
             confidence=1.0,
         )
         memory_read = memory_store.get("semantic", memory_key)
-        memory_expected = memory_read["value"]["record"] if memory_read else decision
+        memory_expected = decision
         memory_test = {
             "schema_version": "orqevia.project-memory-test.v1",
             "project_id": run["project_key"],
@@ -1134,7 +1140,7 @@ class ProjectWorkflowService:
             "memory_key": memory_key,
             "expected_record": memory_expected,
             "pre_restart_read": memory_read,
-            "restart_test": {"required": True, "completed": False},
+            "restart_test": {"required": True, "completed": False, "pre_read_process_instance": _process_instance()},
             "status": "WRITE_AND_PRE_RESTART_READ_ONLY",
         }
         memory_path = run_dir / f"{run['project_key']}-memory-test.json"
@@ -1287,12 +1293,19 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
 
     def verify_restart(self, run_id: str, *, before: str | None = None, after: str | None = None) -> dict[str, Any]:
         run = self.store.run(run_id)
-        run_dir = self.store.output / run["project_key"] / run_id
-        memory_path = run_dir / f"{run['project_key']}-memory-test.json"
-        results_path = run_dir / f"{run['project_key']}-results.json"
-        execution_path = run_dir / f"{run['project_key']}-execution-log.json"
-        verification_path = run_dir / f"{run['project_key']}-verification.md"
+        if run["state"] in {"COMPLETED", "PARTIAL"}:
+            return self.status(run_id)
+        if run["state"] != "AWAITING_RESTART_VERIFICATION" or run["cancel_requested"]:
+            raise ValueError("workflow is not awaiting restart verification")
+        memory_path = self.artifact_path(run_id, f"{run['project_key']}-memory-test.json")
+        results_path = self.artifact_path(run_id, f"{run['project_key']}-results.json")
+        execution_path = self.artifact_path(run_id, f"{run['project_key']}-execution-log.json")
+        verification_path = self.artifact_path(run_id, f"{run['project_key']}-verification.md")
         memory_test = json.loads(memory_path.read_text(encoding="utf-8"))
+        previous_instance = memory_test.get("restart_test", {}).get("pre_read_process_instance")
+        current_instance = _process_instance()
+        if not previous_instance or previous_instance == current_instance:
+            raise ValueError("different backend process instance not established; restart evidence unavailable")
         memory = MemoryStore(os.getenv("ORQEVIA_MEMORY_DB", "/data/orqevia-memory.db")).get(
             "semantic", memory_test["memory_key"]
         )
@@ -1300,7 +1313,8 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
         expected = memory_test["expected_record"]
         memory_match = all(observed.get(key) == value for key, value in expected.items())
         results = json.loads(results_path.read_text(encoding="utf-8"))
-        independent = calculate_financials(self._request_for_run(run).inputs, self._request_for_run(run).scenarios)
+        request = self._request_for_run(run)
+        independent = calculate_financials(request.inputs, request.scenarios, currency=request.currency)
         checks = [
             {
                 "check": "registered_agents",
@@ -1337,8 +1351,11 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
                 "restart_test": {
                     "required": True,
                     "completed": True,
-                    "backend_started_before": before,
-                    "backend_started_after": after,
+                    "pre_read_process_instance": previous_instance,
+                    "post_read_process_instance": current_instance,
+                    "evidence_scope": "different_backend_process_instance_only",
+                    "caller_reported_backend_started_before": before,
+                    "caller_reported_backend_started_after": after,
                     "retrieved_at": utcnow(),
                 },
                 "comparison": {"expected": expected, "observed": observed, "exact_subset_match": memory_match},
@@ -1360,7 +1377,7 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
 |---|---|
 {chr(10).join(f"| {item['check']} | {item['status']} |" for item in checks)}
 
-The backend restarted from `{before}` to `{after}` and the saved decision was read from durable memory.
+The saved decision was read from durable memory by a different backend process instance. This proves process-instance separation, not a physical host or container restart. Caller-reported timestamps are not independently verified.
 The saved content matched the pre-restart record: **{"PASS" if memory_match else "FAIL"}**.
 """
         verification_path.write_text(verification, encoding="utf-8")
@@ -1517,6 +1534,8 @@ def verify_restart(run_id: str, body: RestartVerificationRequest, authorization:
         )
     except KeyError:
         raise HTTPException(404, "workflow run not found") from None
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/{run_id}/artifacts/{name}")
