@@ -1,4 +1,4 @@
-> Portfolio authority: [one current JARVIS status source](https://github.com/AndrewLamSingapore/prime/blob/main/STATUS.md). This document describes this repository only; it cannot override STATUS.md, the canonical architecture, or establish live deployment status.
+> Portfolio authority: [ORQEVIA status](https://github.com/AndrewLamSingapore/orqevia/blob/main/STATUS.md). This document describes this repository only; it cannot override STATUS.md, the canonical architecture, or establish live deployment status.
 
 # Read-only DeepSeek handoff
 
@@ -28,16 +28,16 @@ model output into an action.
 
 ## How Lam invokes it
 
-From any terminal:
+From the verified ORQEVIA checkout root (local directory names may differ):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\User\Documents\JARVIS\repos\prime\scripts\read-only-deepseek.ps1 -RepoPath C:\Users\User\Documents\JARVIS\repos\prime -Question "Explain what scripts/check_canonical_state.py enforces."
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\read-only-deepseek.ps1 -RepoPath . -Question "Explain what scripts/check_canonical_state.py enforces."
 ```
 
 Review specific files (comma-separated, relative to `-RepoPath`):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\User\Documents\JARVIS\repos\prime\scripts\read-only-deepseek.ps1 -RepoPath C:\Users\User\Documents\JARVIS\repos\prime -Path STATUS.md,docs/ARCHITECTURE_V1.md -Question "Do these contradict each other? Propose a patch as text only."
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\read-only-deepseek.ps1 -RepoPath . -Path STATUS.md,docs/ARCHITECTURE_V1.md -Question "Do these contradict each other? Propose a patch as text only."
 ```
 
 Preview exactly what would be sent, without calling the API:
