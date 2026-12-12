@@ -150,7 +150,9 @@ def _execute(job: dict, provider: Provider) -> dict:
             options=generation_options,
             cancelled=lambda:(current := queue.get(job['id']))['status'] != 'running' or current['attempts'] != job['attempts'],
             progress=lambda text:queue.update_progress(job['id'],text,expected_attempt=job['attempts']),
-            stage=lambda phase:queue.transition(job['id'],phase,expected_attempt=job['attempts']))))
+            stage=lambda phase:queue.transition(job['id'],phase,expected_attempt=job['attempts']),
+            completion=lambda receipt:queue.record_local_request_completion(
+                job['id'],provider.name,receipt,expected_attempt=job['attempts']))))
         failure='STRICT_JSON_CONTRACT_FAILED' if answer.get('error')=='STRICT_JSON_CONTRACT_FAILED' else None
         return answer
     finally:
