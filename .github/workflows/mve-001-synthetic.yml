@@ -38,19 +38,19 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/velyqua
-          ref: 7aed148e8687f6059f069bfa7712f41543fd553a
+          ref: aa337b644878d489cca5a1fea99a403a1c8088b3
           path: mve_sources/velyqua
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/the-portal
-          ref: 31d9918200986c170ee94348493aa60e5ae722e8
+          ref: 6b79ad91d72e4b7d7f0413a647497bc4f6b43569
           path: mve_sources/portal
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/authority-engine
-          ref: 6181d908796d1ea99a048e5df1f4813cc9e69948
+          ref: bd7ad5d6797b483d29853591d5f3f0f1cfadbb0a
           path: mve_sources/authority
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
