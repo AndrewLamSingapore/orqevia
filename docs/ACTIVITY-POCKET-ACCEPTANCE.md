@@ -23,7 +23,7 @@ Only external agent-qualification admission is supplied by labelled synthetic
 domain fixtures; it is not production qualification.
 
 The raw baseline source-reference scan is
-[`evidence/activity-pocket-source-inventory.json`](evidence/activity-pocket-source-inventory.json).
+[the original baseline source-reference inventory](https://github.com/AndrewLamSingapore/orqevia/blob/590a8cd375a2994f4accc78df11748d95ba464b3/docs/evidence/activity-pocket-source-inventory.json) (644,161 bytes; Git blob `fc5d0d78168dd259eac58f0c9829e9022e34fdb1`, preserved at the pinned historical revision).
 It records exact files and line references across the entire tracked baseline;
 presence in that index is never an operational or dependency claim.
 
