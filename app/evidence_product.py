@@ -313,9 +313,10 @@ class EvidenceLedger:
             db.execute("begin immediate")
             if self._verify_chain_in_snapshot(db, action_id, namespace=namespace)["verdict"] != "VALID":
                 raise ValueError("LEDGER_INTEGRITY:mutation_denied")
-            duplicate = db.execute("select action_id from evidence_events where idempotency_key=?", (idempotency_key,)).fetchone()
+            duplicate = db.execute("select action_id,event_type from evidence_events where idempotency_key=?", (idempotency_key,)).fetchone()
             if duplicate:
-                if duplicate["action_id"] != action_id: raise ValueError("INVALID_REFERENCE:idempotency_collision")
+                if duplicate["action_id"] != action_id or duplicate["event_type"] != event_type:
+                    raise ValueError("INVALID_REFERENCE:idempotency_collision")
                 row = db.execute("select envelope_json from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
                 if row is None: raise KeyError("UNKNOWN_ACTION")
                 return json.loads(row["envelope_json"])

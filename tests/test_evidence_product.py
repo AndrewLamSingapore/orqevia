@@ -329,3 +329,16 @@ def test_legacy_creation_history_readable_but_unverified_replay_denied(tmp_path,
     assert reopened.events(action_id, namespace="demo") == before
     assert reopened.get(action_id, namespace="demo") == first
     assert reopened.verify_chain(action_id, namespace="demo")["verdict"] == "VALID"
+
+
+def test_mutation_idempotency_key_bound_to_operation_type(tmp_path):
+    ledger, item, _ = build(tmp_path)
+    original = ledger.get(item.action_id, namespace="demo")
+    events = ledger.events(item.action_id, namespace="demo")
+    # A creation, invocation or observation key cannot acknowledge a claim.
+    for key in ("create:17", "invoke:17", "observe:health:17"):
+        with pytest.raises(ValueError, match="idempotency_collision"):
+            item.claim("synthetic conflicting operation", idempotency_key=key)
+    assert ledger.get(item.action_id, namespace="demo") == original
+    assert ledger.events(item.action_id, namespace="demo") == events
+    assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"
