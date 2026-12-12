@@ -1,0 +1,150 @@
+{
+  "schema": "orqevia.neural-research-evidence.v1",
+  "production_qualified": false,
+  "reports": {
+    "same_model_cross_process_kv": {
+      "source": {
+        "repository": "AndrewLamSingapore/orqevia",
+        "head_sha": "dda5ab857b864c2dd0fbf8fc9982f1d1f7c28ca5",
+        "pull_request": 674,
+        "workflow_run_id": 48931455871,
+        "job_id": 150494477365,
+        "artifact_id": 16597289594,
+        "artifact_digest": "sha256:4c26a370fa7fa5512a328f7ab39f38f3078d4c7e62ae18a5e0e64b163cab4cf4",
+        "extraction": "Parsed hosted job log JSON; artifact archive bytes not independently verified."
+      },
+      "report": {
+        "protocol": "orqevia.kv.fp32.v1",
+        "model": "distilbert/distilgpt2",
+        "revision": "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+        "weights_sha256": "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b",
+        "torch": "2.8.0+cpu",
+        "transformers": "4.57.1",
+        "scope": "distinct local processes; fictional domain fixtures; not authenticated transport or repo mesh",
+        "cases": [
+          {
+            "repository_label": "orqevia",
+            "max_abs_logit_error": 0,
+            "all_suffix_top1_equal": true,
+            "zero_cache_error": 34.62437438964844,
+            "suffix_only_error": 45.92597198486328,
+            "state_bytes": 443256,
+            "prefix_utf8_bytes": 78,
+            "prefix_tokens": 12,
+            "negative_metadata_checks": 3,
+            "passed": true
+          },
+          {
+            "repository_label": "authority-engine",
+            "max_abs_logit_error": 0.0001220703125,
+            "all_suffix_top1_equal": true,
+            "zero_cache_error": 48.508216857910156,
+            "suffix_only_error": 46.57526397705078,
+            "state_bytes": 443256,
+            "prefix_utf8_bytes": 64,
+            "prefix_tokens": 12,
+            "negative_metadata_checks": 3,
+            "passed": true
+          },
+          {
+            "repository_label": "velyqua",
+            "max_abs_logit_error": 0.00009918212890625,
+            "all_suffix_top1_equal": true,
+            "zero_cache_error": 35.008487701416016,
+            "suffix_only_error": 46.865577697753906,
+            "state_bytes": 553848,
+            "prefix_utf8_bytes": 82,
+            "prefix_tokens": 15,
+            "negative_metadata_checks": 3,
+            "passed": true
+          },
+          {
+            "repository_label": "velyqua-website",
+            "max_abs_logit_error": 0.000091552734375,
+            "all_suffix_top1_equal": true,
+            "zero_cache_error": 39.06706619262695,
+            "suffix_only_error": 48.25724792480469,
+            "state_bytes": 516984,
+            "prefix_utf8_bytes": 77,
+            "prefix_tokens": 14,
+            "negative_metadata_checks": 3,
+            "passed": true
+          },
+          {
+            "repository_label": "the-portal",
+            "max_abs_logit_error": 0.00009918212890625,
+            "all_suffix_top1_equal": true,
+            "zero_cache_error": 34.926448822021484,
+            "suffix_only_error": 44.26585006713867,
+            "state_bytes": 480120,
+            "prefix_utf8_bytes": 78,
+            "prefix_tokens": 13,
+            "negative_metadata_checks": 3,
+            "passed": true
+          },
+          {
+            "repository_label": "living-worlds",
+            "max_abs_logit_error": 0.00009918212890625,
+            "all_suffix_top1_equal": true,
+            "zero_cache_error": 35.188385009765625,
+            "suffix_only_error": 46.162879943847656,
+            "state_bytes": 516984,
+            "prefix_utf8_bytes": 66,
+            "prefix_tokens": 14,
+            "negative_metadata_checks": 3,
+            "passed": true
+          },
+          {
+            "repository_label": "sky-tablet",
+            "max_abs_logit_error": 0.000030517578125,
+            "all_suffix_top1_equal": true,
+            "zero_cache_error": 39.46967697143555,
+            "suffix_only_error": 46.7661018371582,
+            "state_bytes": 480120,
+            "prefix_utf8_bytes": 78,
+            "prefix_tokens": 13,
+            "negative_metadata_checks": 3,
+            "passed": true
+          },
+          {
+            "repository_label": "maxwell-operations-toolkit",
+            "max_abs_logit_error": 0.000030517578125,
+            "all_suffix_top1_equal": true,
+            "zero_cache_error": 41.41761779785156,
+            "suffix_only_error": 52.51268768310547,
+            "state_bytes": 369528,
+            "prefix_utf8_bytes": 64,
+            "prefix_tokens": 10,
+            "negative_metadata_checks": 3,
+            "passed": true
+          },
+          {
+            "repository_label": "lam-flask-portfolio",
+            "max_abs_logit_error": 0.0000152587890625,
+            "all_suffix_top1_equal": true,
+            "zero_cache_error": 33.24263381958008,
+            "suffix_only_error": 44.76667022705078,
+            "state_bytes": 480120,
+            "prefix_utf8_bytes": 78,
+            "prefix_tokens": 13,
+            "negative_metadata_checks": 3,
+            "passed": true
+          },
+          {
+            "repository_label": "AndrewLamSingapore",
+            "max_abs_logit_error": 0.000030517578125,
+            "all_suffix_top1_equal": true,
+            "zero_cache_error": 41.45966720581055,
+            "suffix_only_error": 52.21237564086914,
+            "state_bytes": 369528,
+            "prefix_utf8_bytes": 75,
+            "prefix_tokens": 10,
+            "negative_metadata_checks": 3,
+            "passed": true
+          }
+        ],
+        "passed": true
+      }
+    }
+  }
+}

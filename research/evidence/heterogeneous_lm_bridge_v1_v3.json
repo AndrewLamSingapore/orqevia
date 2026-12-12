@@ -1,0 +1,265 @@
+{
+  "schema": "orqevia.heterogeneous-bridge-evidence.v1",
+  "source": {
+    "repository": "AndrewLamSingapore/orqevia",
+    "head_sha": "c5be44fe85324449f1e510deca7a1af373a168c3",
+    "pull_request": 676,
+    "workflow_run_id": 48810396154,
+    "job_id": 150071921465,
+    "artifact_id": 16536397571,
+    "artifact_digest": "sha256:29a67dea250464488b41ab2488a9ae09152d69ba612a3208114aab2246fefa3b",
+    "extraction": "Parsed JSON lines from hosted job logs; not byte-for-byte artifact verification."
+  },
+  "production_qualified": false,
+  "reports": {
+    "v1_output_head": {
+      "directions": [
+        {
+          "cases": 32,
+          "heldout_task_gate": false,
+          "methods": {
+            "latent": {
+              "gold_correct": 9,
+              "text_top1_agreement": 2
+            },
+            "mean_state": {
+              "gold_correct": 4,
+              "text_top1_agreement": 0
+            },
+            "no_message": {
+              "gold_correct": 4,
+              "text_top1_agreement": 20
+            },
+            "shuffled_latent": {
+              "gold_correct": 4,
+              "text_top1_agreement": 1
+            },
+            "text": {
+              "gold_correct": 12,
+              "text_top1_agreement": 32
+            }
+          },
+          "projector_parameters": 443136,
+          "raw_latent_bytes_per_case": 2304,
+          "receiver": "distilbert/distilgpt2",
+          "receiver_architecture": "gpt2",
+          "receiver_width": 768,
+          "sender": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "sender_architecture": "llama",
+          "sender_width": 576,
+          "utf8_text_bytes_total": 1880
+        },
+        {
+          "cases": 32,
+          "heldout_task_gate": false,
+          "methods": {
+            "latent": {
+              "gold_correct": 7,
+              "text_top1_agreement": 21
+            },
+            "mean_state": {
+              "gold_correct": 4,
+              "text_top1_agreement": 1
+            },
+            "no_message": {
+              "gold_correct": 4,
+              "text_top1_agreement": 21
+            },
+            "shuffled_latent": {
+              "gold_correct": 4,
+              "text_top1_agreement": 21
+            },
+            "text": {
+              "gold_correct": 23,
+              "text_top1_agreement": 32
+            }
+          },
+          "projector_parameters": 442944,
+          "raw_latent_bytes_per_case": 3072,
+          "receiver": "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "receiver_architecture": "llama",
+          "receiver_width": 576,
+          "sender": "distilbert/distilgpt2",
+          "sender_architecture": "gpt2",
+          "sender_width": 768,
+          "utf8_text_bytes_total": 1880
+        }
+      ],
+      "heldout_cases_per_direction": 32,
+      "models": [
+        [
+          "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "1aa2c784701448c41116d0470738b551c29a99d2",
+          "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+        ],
+        [
+          "distilbert/distilgpt2",
+          "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+          "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+        ]
+      ],
+      "production_qualified": false,
+      "scope": "final hidden state to frozen receiver LM head; no receiver transformer-layer or KV injection",
+      "task": "eight-way fictional color recall; held-out objects and prompt template; not blind",
+      "train_cases": 192
+    },
+    "v2_input_embedding": {
+      "directions": [
+        {
+          "cases": 64,
+          "gold_correct": {
+            "equivalent_text": 32,
+            "latent": 34,
+            "mean_embedding": 8,
+            "no_message": 8,
+            "original_text": 19,
+            "shuffled_latent": 4
+          },
+          "heldout_task_gate": true,
+          "projector_parameters": 443712,
+          "receiver": "gpt2",
+          "sender": "llama",
+          "wire_bytes_per_case": 2304
+        },
+        {
+          "cases": 64,
+          "gold_correct": {
+            "equivalent_text": 40,
+            "latent": 27,
+            "mean_embedding": 8,
+            "no_message": 8,
+            "original_text": 36,
+            "shuffled_latent": 4
+          },
+          "heldout_task_gate": false,
+          "projector_parameters": 443712,
+          "receiver": "llama",
+          "sender": "gpt2",
+          "wire_bytes_per_case": 3072
+        }
+      ],
+      "heldout_cases_per_direction": 64,
+      "production_qualified": false,
+      "scope": "supervised color-token embedding target; frozen receiver transformer layers execute",
+      "task": "new heldout objects and templates, shared color labels; exploratory follow-up, not blind",
+      "train_cases": 192
+    },
+    "v3_nonlinear": {
+      "all_nonlinear_gates": false,
+      "compression_scope": "simulated int8 roundtrip, not authenticated transport",
+      "models": [
+        [
+          "HuggingFaceTB/SmolLM2-135M-Instruct",
+          "1aa2c784701448c41116d0470738b551c29a99d2",
+          "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+        ],
+        [
+          "distilbert/distilgpt2",
+          "2290a62682d06624634c1f46a6ad5be0f47f38aa",
+          "e1ff18884359fe8beb795a5f414feb85a6ce3d929ad019c0d958c039d2b94a1b"
+        ]
+      ],
+      "production_qualified": false,
+      "results": [
+        {
+          "cases": 96,
+          "compression_gate": true,
+          "correct": {
+            "linear": 41,
+            "mean": 12,
+            "minimal_text": 48,
+            "no_message": 12,
+            "nonlinear": 29,
+            "nonlinear_int8": 30,
+            "original_text": 42,
+            "shuffled": 12
+          },
+          "fp32_latent_bytes": 2304,
+          "int8_latent_bytes_with_scale": 580,
+          "minimal_text_bytes_total": 576,
+          "nonlinear_gate": false,
+          "original_text_bytes_total": 3424,
+          "paired_two_sided_p": 0.004180908203125,
+          "projector_parameters": 172928,
+          "receiver": "gpt2",
+          "sender": "llama",
+          "task": "color"
+        },
+        {
+          "cases": 96,
+          "compression_gate": false,
+          "correct": {
+            "linear": 28,
+            "mean": 12,
+            "minimal_text": 60,
+            "no_message": 12,
+            "nonlinear": 45,
+            "nonlinear_int8": 22,
+            "original_text": 31,
+            "shuffled": 6
+          },
+          "fp32_latent_bytes": 3072,
+          "int8_latent_bytes_with_scale": 772,
+          "minimal_text_bytes_total": 576,
+          "nonlinear_gate": false,
+          "original_text_bytes_total": 3424,
+          "paired_two_sided_p": 0.0000152587890625,
+          "projector_parameters": 172736,
+          "receiver": "llama",
+          "sender": "gpt2",
+          "task": "color"
+        },
+        {
+          "cases": 96,
+          "compression_gate": true,
+          "correct": {
+            "linear": 15,
+            "mean": 12,
+            "minimal_text": 24,
+            "no_message": 12,
+            "nonlinear": 12,
+            "nonlinear_int8": 12,
+            "original_text": 19,
+            "shuffled": 12
+          },
+          "fp32_latent_bytes": 2304,
+          "int8_latent_bytes_with_scale": 580,
+          "minimal_text_bytes_total": 480,
+          "nonlinear_gate": false,
+          "original_text_bytes_total": 4240,
+          "paired_two_sided_p": 0.25,
+          "projector_parameters": 172928,
+          "receiver": "gpt2",
+          "sender": "llama",
+          "task": "count"
+        },
+        {
+          "cases": 96,
+          "compression_gate": true,
+          "correct": {
+            "linear": 38,
+            "mean": 12,
+            "minimal_text": 48,
+            "no_message": 12,
+            "nonlinear": 23,
+            "nonlinear_int8": 22,
+            "original_text": 69,
+            "shuffled": 22
+          },
+          "fp32_latent_bytes": 3072,
+          "int8_latent_bytes_with_scale": 772,
+          "minimal_text_bytes_total": 480,
+          "nonlinear_gate": false,
+          "original_text_bytes_total": 4240,
+          "paired_two_sided_p": 0.00006103515625,
+          "projector_parameters": 172736,
+          "receiver": "llama",
+          "sender": "gpt2",
+          "task": "count"
+        }
+      ],
+      "scope": "separately supervised color and count tasks; not unseen-task generalization",
+      "test_design": "new objects and templates; authored fixtures, not externally blind"
+    }
+  }
+}

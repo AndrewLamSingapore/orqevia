@@ -1,0 +1,84 @@
+# Heterogeneous pretrained-state bridge: evidence and next gates
+
+## Provenance
+
+The adjacent JSON contains the three result records parsed from the completed
+[hosted CPU run 48810396154](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48810396154)
+on head `c5be44fe85324449f1e510deca7a1af373a168c3`. The original artifact ID
+and reported archive digest are recorded for traceability, not asserted to
+match this reformatted JSON byte-for-byte. No model weights are included.
+
+## Interpretation
+
+| Experiment | Result |
+| --- | --- |
+| V1 output head | 0/2 directions qualified |
+| V2 input injection | 1/2 directions qualified |
+| V3 nonlinear | 0/4 combinations qualified |
+| V3 INT8 retention | 3/4 retention gates passed; accuracy remained inadequate |
+
+V3 used shared labels, task-specific supervision and authored held-out
+objects/templates. These are not externally blind tasks. Workflow success
+is not scientific qualification. The V3 INT8 payload of 580 or 772 bytes
+is larger than the 5–6 byte minimal text oracle. Neither latency savings
+nor semantic efficiency have been demonstrated.
+
+## Prospective acceptance protocol
+
+Before further claims of general interoperability:
+
+1. Retain all results, including failed experiments, exact model revisions,
+   seeds, fixture definitions, code heads, package versions and run IDs.
+2. Evaluate V4 using its previously committed gates. Never alter a gate
+   retrospectively; new hypotheses use new fixtures and explicit versions.
+3. Use an independently authored test set that the training author does not
+   inspect, with a frozen protocol and multiple prespecified training seeds.
+   Cluster uncertainty by semantic item/template family; repeated paraphrases
+   are not independent evidence. Report confidence intervals and all runs.
+4. Compare against sender-only probes, full text, a predicted minimal text
+   message (not only an oracle using gold labels), and a random/shuffled
+   representation. Compare total payload, accuracy, end-to-end CPU latency,
+   and calibration at equivalent task scope.
+5. Train a shared bridge across multiple tasks, holding out semantic
+   compositions and entire task families. Include free-form receiver decoding
+   beyond fixed candidate sets, with explicit abstention and error reporting.
+6. For KV transfer, start with same-model cache equivalence and mismatch
+   rejection. For heterogeneous architectures learn a target-specific cache
+   mapping and compare next-token distribution and continuation against native
+   prefills; never treat reshaping as interoperability.
+7. For a third architecture, pin model revisions and license metadata and
+   qualify all directed model pairs separately.
+8. Before any network deployment, test versioned schema, authentication,
+   message limits, persistent replay prevention, model/revision compatibility,
+   key rotation and failure isolation. Keep ordinary text fallback explicit.
+9. Qualify each ecosystem adapter independently. Research code and passing CI
+   are not production authorization.
+
+This is a prospective protocol, not evidence that the listed tests passed.
+V4 remains tracked in PR #679; no promotion or production deployment is implied.
+
+## December 12 follow-up receipts
+
+[Neural research receipts](neural_research_20261212.json) preserve the actual JSON report from [same-model cross-process KV #674](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48931455871). The identical [heterogeneous numeric codebook #691](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48917127134) report is stored once in the follow-up archive below, with its artifact metadata. Both are parsed from logs, not independently verified artifact ZIP bytes.
+
+- Same-checkpoint DistilGPT2: 10/10 fictional cases passed, all suffix top-1 equal, worst logit error 0.0001220703125, 30 metadata rejection checks. State 369,528–553,848 bytes versus 64–82 UTF-8 prefix bytes. No cross-host or bandwidth advantage established.
+- Explicit eight-label number recognition: both directions passed all predeclared aggregate, template-family and quantization-retention gates. Hard 355/384 (92.45%) at 1 byte; UINT8 soft 360/384 (93.75%) at 8 bytes; FP32 soft 360/384 at 32 bytes. Lexical control 384/384. Shared labels, codebooks and framing excluded. No general latent semantic transfer or compute advantage established.
+
+Preserve the narrower evidence independently of experimental branches. Do not activate any research runtime or add production dependencies. Require an independently authored semantic benchmark and measured cost against deterministic baselines before advancing general deployment claims.
+
+## Consolidated follow-up results
+
+[Eight follow-up reports](heterogeneous_lm_bridge_followups.json) archive complete JSON result records with PR, exact code head, workflow run and job IDs. The record is a transcription of hosted logs, not a signature or independent verification of artifact bytes.
+
+| Experiment | Verified qualification outcome |
+| --- | --- |
+| V4 receiver-aware | 0/4 receiver and 0/4 absolute compression gates |
+| Native KV | 8/8 native reconstruction and mismatch-rejection cases |
+| Mapped heterogeneous KV | 0/2 gates; 29/64 and 37/64 correct |
+| Readout diagnostics | 2/4 sender gates; 0/4 receiver oracle and soft gates |
+| Receiver codebook | 3/4 hard and soft gates; all learned oracles and retention gates |
+| Explicit number extraction | Both aggregate gates and all eight family gates |
+| Numerical end-to-end | Both directions, all families and retention gates; 360/384 soft |
+| Compositional V1 | 0/4 joint gates; distractor joint accuracy 4/64 each direction |
+
+The later experiments demonstrate restricted semantic-label communication, not a shared arbitrary latent space. Conventional lexical controls are perfect for the explicit-number and compositional fixtures. Payload sizes omit codebooks, labels, framing and network overhead. PR #694 evaluates contextual entity binding; its result is not yet included because the run has not completed at inspection. No research runtime is activated and no production qualification is claimed.
