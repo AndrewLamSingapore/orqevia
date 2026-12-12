@@ -349,6 +349,31 @@ class JobQueue:
             self._event(c,job_id,"approval_decision",{"decision":decision,"actor":actor,"reason":reason})
         return self.get(job_id)
 
+    def submission_receipt(self, *, agent: str, idempotency_key: str, request_sha256: str) -> dict | None:
+        """Read an exact committed admission binding without creating or replaying work.
+
+        Missing keys are unknown, not permission to resubmit. The caller must own
+        the expected request digest; this is not an external authorization API.
+        """
+        canonical = canonical_agent_id(agent)
+        if (not isinstance(idempotency_key, str)
+                or not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}', idempotency_key)
+                or not isinstance(request_sha256, str)
+                or not re.fullmatch(r'[0-9a-f]{64}', request_sha256)):
+            raise ValueError('invalid submission receipt binding')
+        key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
+        with self.connect(read_only=True) as c:
+            row = c.execute(
+                'SELECT k.request_sha256,k.job_id,j.agent AS job_agent,j.status '
+                'FROM compute_submission_keys k LEFT JOIN compute_jobs j ON j.id=k.job_id '
+                'WHERE k.agent=? AND k.key_sha256=?', (canonical, key_hash)).fetchone()
+            if row is None:
+                return None
+            if row['request_sha256'] != request_sha256 or row['job_agent'] != canonical:
+                raise ValueError('submission receipt binding conflict')
+            return {'job_id': row['job_id'], 'agent': canonical,
+                    'request_sha256': request_sha256, 'status': row['status']}
+
     def get(self, job_id: str) -> dict:
         with self.connect(read_only=True) as c: row=c.execute("SELECT * FROM compute_jobs WHERE id=?",(job_id,)).fetchone()
         if not row: raise KeyError(job_id)
