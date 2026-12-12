@@ -277,3 +277,66 @@ def test_denied_notebook_search_is_audited_without_inference(tmp_path):
         row = db.execute("SELECT allowed FROM agent_memory_audit WHERE request_id=? AND operation='search'",
                          ("denied-fixture",)).fetchone()
     assert row is not None and row["allowed"] == 0
+
+
+def test_notebook_writes_commit_before_optional_embedding(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "memory.db"
+    a01 = NotebookPrincipal("a01", "AGENT", "a01")
+    observed = []
+
+    def inspect_committed(text):
+        with sqlite3.connect(path, timeout=0.1) as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT content_json,version,embedding_json FROM agent_memory_records "
+                "WHERE source='postcommit-fixture' AND superseded_by IS NULL"
+            ).fetchall()
+        observed.append(rows)
+        return embedder(text)
+
+    store = AgentNotebookStore(path, embedder=inspect_committed)
+    original = store.add_record(
+        a01, agent_id="a01", section="lessons_learned",
+        content={"lesson": "Initial fixture"}, source="postcommit-fixture",
+        idempotency_key="postcommit-fixture",
+    )
+    assert original["embedding_status"] == "indexed"
+    assert len(observed) == 1 and len(observed[0]) == 1
+    assert "Initial fixture" in observed[0][0][0] and observed[0][0][1:] == (1, None)
+    replay = store.add_record(
+        a01, agent_id="a01", section="lessons_learned",
+        content={"lesson": "Initial fixture"}, source="postcommit-fixture",
+        idempotency_key="postcommit-fixture",
+    )
+    assert replay["idempotent_replay"] and len(observed) == 1
+    updated = store.update_record(
+        a01, original["memory_id"], content={"lesson": "Updated fixture"},
+        source="postcommit-fixture", expected_version=1, change_reason="fixture",
+    )
+    assert updated["embedding_status"] == "indexed"
+    assert len(observed) == 2 and "Updated fixture" in observed[1][0][0]
+    assert observed[1][0][1:] == (2, None)
+    corrected = store.correct_record(
+        a01, original["memory_id"], content={"lesson": "Corrected fixture"},
+        source="postcommit-fixture", change_reason="fixture correction",
+    )
+    assert corrected["embedding_status"] == "indexed"
+    assert len(observed) == 3 and len(observed[2]) == 1
+    assert "Corrected fixture" in observed[2][0][0]
+
+
+def test_postcommit_embedding_outage_preserves_authoritative_record(tmp_path):
+    def unavailable(_):
+        raise OSError("fixture unavailable")
+
+    store = AgentNotebookStore(tmp_path / "memory.db", embedder=unavailable)
+    a01 = NotebookPrincipal("a01", "AGENT", "a01")
+    record = store.add_record(
+        a01, agent_id="a01", section="lessons_learned",
+        content={"lesson": "Durable outage fixture"}, source="test",
+    )
+    assert record["embedding_status"] == "pending:OSError"
+    assert store.get_record(a01, record["memory_id"])["content"] == record["content"]
+    assert store.search(a01, "outage")["results"][0]["memory_id"] == record["memory_id"]
