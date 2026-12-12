@@ -351,19 +351,36 @@ class EvidenceLedger:
         previous = None; errors = []
         if not events or events[0]["event_type"] != "ACTION_CREATED":
             errors.append("LEDGER_INTEGRITY:missing_creation_event")
+        final_payload = None
         for event in events:
-            payload = json.loads(event["payload_json"])
-            protected = {"event_id": event["event_id"], "idempotency_key": event["idempotency_key"],
-                         "action_id": event["action_id"], "event_type": event["event_type"],
-                         "payload": payload, "previous_digest": event["previous_digest"], "created_at": event["created_at"]}
-            if event["previous_digest"] != previous or event["event_digest"] != content_digest(canonical_bytes(protected))["value"]:
-                errors.append("LEDGER_INTEGRITY:" + event["event_id"])
+            final_payload = None
+            try:
+                payload = json.loads(event["payload_json"])
+                if not isinstance(payload, dict):
+                    raise ValueError("event payload must be an object")
+                protected = {"event_id": event["event_id"], "idempotency_key": event["idempotency_key"],
+                             "action_id": event["action_id"], "event_type": event["event_type"],
+                             "payload": payload, "previous_digest": event["previous_digest"], "created_at": event["created_at"]}
+                digest = content_digest(canonical_bytes(protected))["value"]
+                final_payload = payload
+                if event["previous_digest"] != previous or event["event_digest"] != digest:
+                    errors.append("LEDGER_INTEGRITY:" + event["event_id"])
+            except (ValueError, TypeError, UnicodeError, RecursionError):
+                errors.append("LEDGER_INTEGRITY:invalid_event_payload")
             previous = event["event_digest"]
-        actual=content_digest(action_row["envelope_json"].encode())["value"]
-        if actual!=action_row["envelope_digest"]: errors.append("LEDGER_INTEGRITY:envelope_digest")
+        try:
+            raw = action_row["envelope_json"]
+            envelope = json.loads(raw)
+            if not isinstance(envelope, dict):
+                raise ValueError("envelope must be an object")
+            canonical_bytes(envelope)
+            actual = content_digest(raw.encode())["value"]
+            if actual != action_row["envelope_digest"]:
+                errors.append("LEDGER_INTEGRITY:envelope_digest")
+        except (ValueError, TypeError, UnicodeError, RecursionError):
+            errors.append("LEDGER_INTEGRITY:invalid_envelope_payload")
         if events:
-            final_payload=json.loads(events[-1]["payload_json"])
-            if final_payload.get("envelope_digest")!=action_row["envelope_digest"] or final_payload.get("revision")!=action_row["revision"]:
+            if final_payload is None or final_payload.get("envelope_digest")!=action_row["envelope_digest"] or final_payload.get("revision")!=action_row["revision"]:
                 errors.append("LEDGER_INTEGRITY:envelope_head_binding")
         return {"verdict": "VALID" if not errors else "INVALID", "errors": errors, "events": len(events), "head": previous}
 

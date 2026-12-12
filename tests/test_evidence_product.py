@@ -342,3 +342,36 @@ def test_mutation_idempotency_key_bound_to_operation_type(tmp_path):
     assert ledger.get(item.action_id, namespace="demo") == original
     assert ledger.events(item.action_id, namespace="demo") == events
     assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"
+
+
+@pytest.mark.parametrize("payload", ["{", "null", "[]", '{"value":NaN}'])
+def test_malformed_stored_event_payload_fails_closed(tmp_path, payload):
+    ledger, item, _ = build(tmp_path)
+    with sqlite3.connect(ledger.path) as db:
+        db.execute(
+            "update evidence_events set payload_json=? where action_id=? and sequence="
+            "(select max(sequence) from evidence_events where action_id=?)",
+            (payload, item.action_id, item.action_id),
+        )
+    before = ledger.events(item.action_id, namespace="demo")
+    result = ledger.verify_chain(item.action_id, namespace="demo")
+    assert result["verdict"] == "INVALID"
+    assert "LEDGER_INTEGRITY:invalid_event_payload" in result["errors"]
+    with pytest.raises(ValueError, match="mutation_denied"):
+        item.claim("synthetic follow-up", idempotency_key="claim:corrupted")
+    assert ledger.events(item.action_id, namespace="demo") == before
+
+
+@pytest.mark.parametrize("payload", ["{", "null", "[]", '{"value":Infinity}'])
+def test_malformed_stored_envelope_fails_closed(tmp_path, payload):
+    ledger, item, _ = build(tmp_path)
+    with sqlite3.connect(ledger.path) as db:
+        db.execute(
+            "update evidence_actions set envelope_json=? where action_id=?",
+            (payload, item.action_id),
+        )
+    result = ledger.verify_chain(item.action_id, namespace="demo")
+    assert result["verdict"] == "INVALID"
+    assert "LEDGER_INTEGRITY:invalid_envelope_payload" in result["errors"]
+    with pytest.raises(ValueError, match="mutation_denied"):
+        item.claim("synthetic follow-up", idempotency_key="claim:corrupted")
