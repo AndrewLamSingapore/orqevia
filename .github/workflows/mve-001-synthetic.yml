@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/mve-001-synthetic.yml'
       - 'app/event_fabric.py'
+      - 'scripts/benchmark_portfolio_fabric.py'
       - 'app/memory.py'
       - 'tests/test_sql_python_fabric_qualification.py'
       - 'app/portfolio_relay.py'
@@ -148,3 +149,6 @@ jobs:
           print("SYNTHETIC qualification: 10 unique events, 40 projections, 2 replay cycles, 0 pending reviews, invalid and conflicting events rejected.")
           print("BOUNDARY: local simulated transport, no authenticated live services, no physical observations, no publication.")
           PY
+
+      - name: Measure bounded disposable portfolio fabric baseline
+        run: python -B -m scripts.benchmark_portfolio_fabric
