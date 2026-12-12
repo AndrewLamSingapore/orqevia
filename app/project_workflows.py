@@ -1353,6 +1353,26 @@ The durable decision is written under `project.{run["project_key"]}.decision`. F
 post-restart retrieval match and is recorded in `{run["project_key"]}-verification.md`.
 """
 
+    @staticmethod
+    def _stage_verification_artifact(run_dir: Path, name: str, content: str) -> Path:
+        """Write a new content-addressed version without replacing registered evidence."""
+        data = content.encode("utf-8")
+        digest = hashlib.sha256(data).hexdigest()
+        path = run_dir / ".verification" / digest / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file() and sha256_file(path) == digest:
+            return path
+        temporary = path.with_name(f".{name}.{uuid.uuid4().hex}.tmp")
+        try:
+            with temporary.open("xb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return path
+
     def verify_restart(self, run_id: str, *, before: str | None = None, after: str | None = None) -> dict[str, Any]:
         run = self.store.run(run_id)
         if run["state"] in {"COMPLETED", "PARTIAL"}:
@@ -1428,14 +1448,12 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
                 "comparison": {"expected": expected, "observed": observed, "exact_match": memory_match},
             }
         )
-        memory_path.write_text(json.dumps(memory_test, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         execution = json.loads(execution_path.read_text(encoding="utf-8"))
         execution["final_verification"] = {
             "verdict": "PASS" if passed else "PARTIAL",
             "verified_at": utcnow(),
             "checks": checks,
         }
-        execution_path.write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         verification = f"""# {run["project_key"]} — Independent Verification
 
 **Verdict:** **{"PASS" if passed else "PARTIAL"}**
@@ -1448,9 +1466,19 @@ The isolated staged decision was checked by a different backend process instance
 The saved content matched the pre-restart record: **{"PASS" if memory_match else "FAIL"}**.
 Run-specific qualified semantic memory: **{"PUBLISHED" if qualified else "WITHHELD"}**.
 """
-        verification_path.write_text(verification, encoding="utf-8")
+        run_dir = self.store.output / run["project_key"] / run_id
+        versions = (
+            self._stage_verification_artifact(run_dir, memory_path.name, json.dumps(memory_test, indent=2, sort_keys=True) + "\n"),
+            self._stage_verification_artifact(run_dir, execution_path.name, json.dumps(execution, indent=2, sort_keys=True) + "\n"),
+            self._stage_verification_artifact(run_dir, verification_path.name, verification),
+        )
         with self.store.transaction() as db:
-            for path in (memory_path, verification_path, execution_path):
+            current = db.execute("SELECT state,cancel_requested FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+            if current["state"] in {"COMPLETED", "PARTIAL"}:
+                return self.status(run_id)
+            if current["state"] != "AWAITING_RESTART_VERIFICATION" or current["cancel_requested"]:
+                raise ValueError("workflow verification boundary changed")
+            for path in versions:
                 db.execute(
                     """INSERT INTO project_artifacts(run_id,name,media_type,sha256,bytes,created_at)
                     VALUES(?,?,?,?,?,?)
@@ -1521,10 +1549,14 @@ Run-specific qualified semantic memory: **{"PUBLISHED" if qualified else "WITHHE
         )
         if not artifact:
             raise FileNotFoundError(name)
-        path = self.store.output / run["project_key"] / run_id / name
-        if not path.is_file() or sha256_file(path) != artifact["sha256"]:
+        run_dir = self.store.output / run["project_key"] / run_id
+        digest = artifact["sha256"]
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("artifact integrity check failed")
-        return path
+        for path in (run_dir / ".verification" / digest / name, run_dir / name):
+            if path.is_file() and sha256_file(path) == digest:
+                return path
+        raise ValueError("artifact integrity check failed")
 
 
 router = APIRouter(prefix="/api/project-workflows", tags=["project-workflows"])
