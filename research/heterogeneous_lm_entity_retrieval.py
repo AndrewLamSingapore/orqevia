@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import random
+import re
 from pathlib import Path
 
 import torch
@@ -153,7 +154,8 @@ def evaluate(model, train, validation, test_families):
                     result["oracle_route_joint_correct"] += int(attrs[gold_text] == gold_pair)
                     result["wrong_route_joint_correct"] += int(attrs[options[(i + 1) % 3]] == gold_pair)
                     # Explicit grammar-aware control; no gold labels used for extraction.
-                    tokens = options[i].lower().replace(",", " ").replace(":", " ").split()
+                    matches = [text for text in options if re.search(r"\b" + re.escape(name) + r"\b", text)]
+                    tokens = matches[0].lower().replace(",", " ").replace(":", " ").split() if len(matches) == 1 else []
                     found = [[j for j, word in enumerate(words) if word in tokens] for words in WORDS]
                     lexical = tuple(values[0] if len(values) == 1 else -1 for values in found)
                     result["lexical_joint_correct"] += int(lexical == gold_pair)
