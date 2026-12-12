@@ -19,6 +19,8 @@ EXPECTED = ("AUTH_REJECTED", "AUTH_REJECTED", "ADMITTED", "REPLAY")
 
 
 def private_ip(value):
+    if type(value) is not str:
+        raise ValueError("explicit IPv4 address string required")
     address = ipaddress.IPv4Address(value)
     if not any(address in network for network in NETWORKS) or address in {
         network.network_address for network in NETWORKS
@@ -50,7 +52,7 @@ def read_limited(path, limit):
 
 def provision(args, admission, auth):
     raw = json.loads(read_limited(args.config, 4096), object_pairs_hook=auth.unique_pairs)
-    if set(raw) != {"server_ip", "client_ip", "port", "session", "grant_id", "expires_at"}:
+    if type(raw) is not dict or set(raw) != {"server_ip", "client_ip", "port", "session", "grant_id", "expires_at"}:
         raise ValueError("unexpected configuration fields")
     server_ip, client_ip = private_ip(raw["server_ip"]), private_ip(raw["client_ip"])
     port = raw["port"]
@@ -223,6 +225,8 @@ def main():
         parser.add_argument("--" + name, required=True, type=Path)
     args = parser.parse_args()
     # Both peers must use locally provisioned, clean, pinned source. No network fetches.
+    if (args.root / "orqevia").resolve() != Path(__file__).resolve().parents[1]:
+        raise ValueError("workspace must reference the executing ORQEVIA checkout")
     check_revision(args.root / "auth-source", "2e39db932b12b2788c18a00b2656e77aee5cd831")
     check_revision(args.root / "peer-the-portal", PORTAL_REVISION)
     admission, auth, mesh = modules(args.root)
