@@ -80,8 +80,14 @@ def admit(path, metadata, payload, trusted_grant, now):
     grant_expiry = trusted_grant.get("expires_at")
     if type(grant_expiry) is not int or expires > grant_expiry:
         return "DENIED"
-    if metadata["scope"] != "synthetic-read-only" or metadata["codec"] not in ("hard-u8", "posterior-u8"):
+    if metadata["scope"] != "synthetic-read-only" or metadata["codec"] not in (
+        "hard-u8",
+        "posterior-u8",
+        "float32-pair-le",
+    ):
         return "DENIED"
+    if metadata["codec"] == "float32-pair-le" and len(payload) != 8:
+        return "INVALID_PAYLOAD"
     binding = digest(json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode("ascii"))
     conn = None
     try:
