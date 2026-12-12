@@ -503,14 +503,20 @@ def test_real_failed_event_does_not_starve_later_eligible_event(tmp_path, monkey
     monkeypatch.setattr(fabric, "_memory", selective_failure)
     PortfolioRecoveryWorker(fabric, batch_size=1, interval_seconds=5).run(StopAfter(4))
     with closing(fabric.connect()) as db:
-        assert db.execute(
-            "select count(*) from event_projections where event_id=? and status='projected'",
-            ("z-healthy-fixture",),
-        ).fetchone()[0] == 4
-        assert db.execute(
-            "select count(*) from event_projections where event_id=? and status='failed'",
-            ("a-failed-fixture",),
-        ).fetchone()[0] == 1
+        assert (
+            db.execute(
+                "select count(*) from event_projections where event_id=? and status='projected'",
+                ("z-healthy-fixture",),
+            ).fetchone()[0]
+            == 4
+        )
+        assert (
+            db.execute(
+                "select count(*) from event_projections where event_id=? and status='failed'",
+                ("a-failed-fixture",),
+            ).fetchone()[0]
+            == 1
+        )
     assert len(fabric.memory.recent_episodes()) == 1
     monkeypatch.setattr(fabric, "_memory", original)
     PortfolioRecoveryWorker(fabric, batch_size=1, interval_seconds=5).run(StopAfter(2))
