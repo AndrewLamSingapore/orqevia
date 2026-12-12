@@ -223,6 +223,96 @@ jobs:
               raise SystemExit("Additional Debian tracker findings require review")
           PY
 
+      - name: Inspect package dependency closure without removing anything
+        if: ${{ always() && hashFiles('evidence/debian-packages.tsv') != '' }}
+        run: |
+          set -euo pipefail
+          run_probe() {
+            docker run --rm --network none --read-only --user 10001:10001 --cap-drop ALL \
+              --security-opt no-new-privileges \
+              --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 \
+              -e HOME=/tmp -e LC_ALL=C --entrypoint "$1" orqevia:os-assurance "${@:2}"
+          }
+          run_probe dpkg-query -W -f='${db:Status-Status}\t${binary:Package}\t${Essential}\t${Protected}\t${Priority}\t${Pre-Depends}\t${Depends}\n' \
+            > evidence/debian-dependency-closure.tsv
+          run_probe apt-mark showmanual > evidence/debian-manual-packages.txt
+          run_probe apt-mark showauto > evidence/debian-auto-packages.txt
+          # A simulation is candidate discovery only, never removal authority.
+          run_probe apt-get --simulate --no-download autoremove | tee evidence/debian-autoremove-simulation.txt
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          rows = []
+          for line in Path("evidence/debian-dependency-closure.tsv").read_text().splitlines():
+              status, package, essential, protected, priority, predepends, depends = line.split("\t")
+              if status == "installed":
+                  rows.append({"package": package, "essential": essential, "protected": protected,
+                               "priority": priority, "pre_depends": predepends, "depends": depends})
+          if not rows:
+              raise SystemExit("Missing installed dependency closure")
+          simulated = [line.split()[1] for line in Path("evidence/debian-autoremove-simulation.txt").read_text().splitlines()
+                       if line.startswith("Remv ")]
+          guarded = {row["package"].split(":")[0] for row in rows
+                     if row["essential"] == "yes" or row["protected"] == "yes"
+                     or row["priority"] in {"required", "important"}}
+          if any(name.split(":")[0] in guarded for name in simulated):
+              raise SystemExit("Simulation proposed an essential, protected or high-priority package")
+          output = {"installed_packages": len(rows), "guarded_packages": len(guarded),
+                    "simulated_autoremove_candidates": simulated,
+                    "packages": rows, "removal_performed": False,
+                    "scope": "Dependency evidence only; simulation does not establish application reachability or safe removal."}
+          Path("evidence/debian-dependency-closure.json").write_text(json.dumps(output, indent=2) + "\n")
+          print(json.dumps({k:v for k,v in output.items() if k != "packages"}))
+          PY
+
+      - name: Qualify restricted candidate runtime compatibility
+        if: ${{ always() && hashFiles('evidence/debian-packages.tsv') != '' }}
+        run: |
+          set -euo pipefail
+          docker run --rm -i --network none --read-only --user 10001:10001 --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 \
+            -e HOME=/tmp -e ORQEVIA_DATA_DIR=/tmp -e ORQEVIA_LOCAL_ONLY=1 \
+            -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_OTEL_ENABLED=0 \
+            -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 \
+            --entrypoint python orqevia:os-assurance - <<'PY' | tee evidence/restricted-runtime-compatibility.json
+          import hashlib
+          import json
+          import os
+          import socket
+          import sqlite3
+          import ssl
+          import subprocess
+          import sys
+          from pathlib import Path
+          from app.job_queue import QueuePolicy
+
+          assert os.getuid() == os.getgid() == 10001
+          status = dict(line.rstrip().split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+          assert int(status["CapEff"].strip(), 16) == int(status["CapBnd"].strip(), 16) == 0
+          assert status["NoNewPrivs"].strip() == "1"
+          assert os.statvfs("/").f_flag & os.ST_RDONLY
+          assert {name for _, name in socket.if_nameindex()} == {"lo"}
+          policy = QueuePolicy.from_env()
+          assert policy.max_job_cost_usd == policy.daily_cost_ceiling_usd == 0
+          with sqlite3.connect("/tmp/qualification.db") as db:
+              db.execute("CREATE TABLE fixture (value TEXT NOT NULL)")
+              db.execute("INSERT INTO fixture VALUES (?)", ("qualification",))
+          with sqlite3.connect("/tmp/qualification.db") as db:
+              assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+              assert db.execute("SELECT value FROM fixture").fetchone()[0] == "qualification"
+          certs = ssl.create_default_context().cert_store_stats()
+          assert certs["x509_ca"] > 0
+          assert hashlib.sha256(b"abc").hexdigest() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+          result = subprocess.run([sys.executable, "-m", "pip", "check"], capture_output=True, text=True, check=False)
+          print(json.dumps({"python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version,
+                            "openssl": ssl.OPENSSL_VERSION, "trusted_ca_count": certs["x509_ca"],
+                            "nonroot": True, "network": "loopback_only", "read_only_root": True,
+                            "zero_budget": True, "sqlite_integrity": True, "pip_check_exit": result.returncode,
+                            "pip_check_output": result.stdout.strip(), "scope": "offline restricted runtime smoke"}))
+          assert result.returncode == 0, "installed Python dependency check failed"
+          PY
+
       - name: Preserve OS inventory and advisory findings
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
