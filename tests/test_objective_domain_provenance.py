@@ -423,3 +423,39 @@ def test_proactive_receipt_scan_revisits_missing_admission(domain, monkeypatch, 
     assert domain.reconcile_interrupted_inference_batch() > 0
     assert domain.get_read_only(task, 'fixture-owner')['steps'][0]['job']['id'] == job['id']
     assert len(q.list()) == 1
+
+
+def test_recovery_rejects_job_pinned_to_another_objective_even_after_key_removal(domain, monkeypatch, tmp_path):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    q = JobQueue(tmp_path / 'proactive-cross-objective.db')
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+    tasks = [persist(domain, [cap], state='dispatching') for _ in range(2)]
+    jobs = []
+    for task in tasks:
+        db = domain.connect()
+        domain.store_inference_plan(db, task, 0, [cap])
+        db.commit(); db.close()
+        key, _ = objective_inference_identity(task, 0, cap)
+        jobs.append(q.submit(agent='a02', prompt=task, idempotency_key=key,
+            before_admission=lambda agent, k, digest: domain.record_inference_intent(
+                task, 0, cap, agent, k, digest)))
+    domain.reconcile_interrupted_inference_batch(limit=1)
+    # A single surviving key can pass reverse uniqueness but must not transfer
+    # an already pinned job to another objective.
+    with q.connect() as db:
+        db.execute('DELETE FROM compute_submission_keys WHERE job_id=?', (jobs[0]['id'],))
+        db.execute('UPDATE compute_submission_keys SET job_id=? WHERE job_id=?', (jobs[0]['id'], jobs[1]['id']))
+    before = saved_rows(domain)
+    domain.reconcile_interrupted_inference_batch()
+    value = domain.get_read_only(tasks[1], 'fixture-owner')
+    assert value['state'] == 'reconciliation_required'
+    assert value['steps'][0]['receipt_recovery'] == 'UNAVAILABLE_OR_CONFLICTING'
+    assert 'job' not in value['steps'][0]
+    db = domain.connect(read_only=True)
+    assert db.execute('SELECT task,job_id FROM objective_inference_receipts').fetchall() == [(tasks[0], jobs[0]['id'])]
+    db.close()
+    assert len(q.list()) == 2
+    assert saved_rows(domain) == before
