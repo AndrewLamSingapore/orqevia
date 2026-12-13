@@ -346,3 +346,19 @@ def test_blocked_target_does_not_starve_unrelated_private_repairs(environment, m
         assert db.execute("SELECT embedding_json FROM agent_memory_records WHERE memory_id=?",
                           (next_target,)).fetchone()[0] is not None
     assert environment.board.integrity(environment.owner)["pass"]
+
+@pytest.mark.parametrize(
+    ("configured_node", "expected_environment"),
+    [("", "LOCAL"), ("   ", "LOCAL"), ("  ISOLATED_REPAIR_FIXTURE  ", "ISOLATED_REPAIR_FIXTURE")],
+)
+def test_automatic_repair_uses_canonical_environment(environment, monkeypatch, configured_node, expected_environment):
+    monkeypatch.setenv("ORQEVIA_NODE_ID", configured_node)
+    monkeypatch.setattr(runtime, "_LAST_AUTO_REPAIR", float("-inf"))
+    assert repair.repair_environment() == expected_environment
+    result = runtime._bounded_notebook_repair(environment.board)
+    assert result["status"] == "VERIFIED_REPAIRED"
+    assert result["gap"]["state"] == "CLOSED"
+    assert result["environment"] == expected_environment
+    gap = environment.board.lookup_gap(environment.owner, result["gap"]["id"])
+    assert gap["data"]["environment"] == expected_environment
+    assert len(environment.calls) == 1

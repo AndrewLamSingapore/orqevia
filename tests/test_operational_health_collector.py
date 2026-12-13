@@ -284,6 +284,56 @@ def test_no_healthcheck_metadata_survives_an_unrelated_malformed_record():
     assert row["observed_at"] == producer.iso(NOW - 1)
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_container_observations_are_not_last_writer_wins(reverse):
+    backend = producer.SERVICES["backend"][0]
+    interface = producer.SERVICES["interface"][0]
+    ollama = producer.SERVICES["ollama"][0]
+    rows = [
+        {"name": "/" + backend, "container_id": "a", "process_state": "running"},
+        {"name": "/" + backend, "container_id": "b", "process_state": "exited"},
+        {"name": "/" + interface, "container_id": "b"},
+        {"name": "/" + ollama, "container_id": "c"},
+    ]
+    if reverse:
+        rows.reverse()
+    metadata = producer.inspect_metadata("\n".join(json.dumps(row) for row in rows))
+    assert set(metadata) == {ollama}
+
+
+def test_all_docker_probes_use_inspected_ids(context, tmp_path):
+    runner = FakeRunner()
+    collect(context, tmp_path, runner=runner)
+    names = {spec[0] for spec in producer.SERVICES.values()}
+    calls = [args for args in runner.calls if "exec" in args or "logs" in args]
+    assert calls
+    assert all(not names.intersection(args) for args in calls)
+
+
+def test_invalid_health_observations_do_not_overwrite_identity():
+    name = producer.SERVICES["backend"][0]
+    raw = json.dumps({"name": "/" + name, "container_id": "a", "health_observations": [None]})
+    assert producer.inspect_metadata(raw) == {}
+
+
+def test_ambiguous_backend_is_not_probed_by_name(context, tmp_path):
+    class AmbiguousRunner(FakeRunner):
+        def run(self, args, **kwargs):
+            code, raw = super().run(args, **kwargs)
+            if "inspect" in args:
+                raw += "\n" + raw.splitlines()[0]
+            return code, raw
+
+    runner = AmbiguousRunner()
+    report = collect(context, tmp_path, runner=runner)
+    backend = report["services"][0]
+    assert backend["process_state"] == "UNKNOWN"
+    assert backend["checks"][1]["status"] == "UNKNOWN"
+    assert not any("exec" in args and any(target in args for target in ("backend-id", producer.SERVICES["backend"][0])) for args in runner.calls)
+    for service in report["services"][-2:]:
+        assert service["checks"][0]["status"] == "UNKNOWN"
+
+
 def test_otel_cannot_pass_without_both_current_start_timestamps():
     metadata = {
         producer.SERVICES['backend'][0]: {'container_id': 'backend-id', 'network_mode': 'project-net'},
@@ -306,6 +356,83 @@ def test_https_verification_failure_has_no_plaintext_fallback(context):
     assert calls == ["/pwa/"]
     assert row["status"] == "FAIL" and row["certificate_verified"] is False
     assert row["source"] == "https://localhost:8443/pwa/"
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"status":"FAIL","status":"PASS"}',
+    b'{"nested":{"status":"FAIL","status":"PASS"}}',
+    b'[]',
+])
+def test_observation_file_rejects_ambiguous_or_nonobject_json(tmp_path, raw):
+    path = tmp_path / "receipt.json"
+    path.write_bytes(raw)
+    with pytest.raises(ValueError):
+        producer.load_json(path)
+
+
+def test_observation_file_bounds_bytes_even_if_stat_underreports(tmp_path, monkeypatch):
+    path = tmp_path / "receipt.json"
+    path.write_bytes(b'{"value":"too long"}')
+    original = type(path).stat
+
+    def fake_stat(self, *args, **kwargs):
+        if self == path and kwargs.get("follow_symlinks", True):
+            class Size:
+                st_size = 1
+            return Size()
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "stat", fake_stat)
+    with pytest.raises(ValueError):
+        producer.load_json(path, maximum=8)
+
+
+def test_observation_file_accepts_exact_limit_and_bom(tmp_path):
+    path = tmp_path / "receipt.json"
+    raw = b"\xef\xbb\xbf" + b'{"ok":true}'
+    path.write_bytes(raw)
+    assert producer.load_json(path, maximum=len(raw)) == {"ok": True}
+
+
+def test_malformed_archive_does_not_suppress_other_history(tmp_path):
+    good = {"schema_version": "orqevia.full-stack-canary.v1",
+            "checks": [{"name": "fixture", "status": "PASS", "observed_at": producer.iso(NOW - 1)}]}
+    (tmp_path / "FULL-STACK-CANARY-01.json").write_text('{"x":1,"x":2}')
+    (tmp_path / "FULL-STACK-CANARY-02.json").write_text(json.dumps(good))
+    invalid = {"schema_version": "orqevia.full-stack-canary.v1", "checks": None}
+    assert producer.history_for(invalid, {}, tmp_path)["fixture"]["last_success_at"] == producer.iso(NOW - 1)
+
+
+def test_history_retains_all_48_small_archives_within_byte_budget(tmp_path):
+    for i in range(49):
+        record = {"schema_version": "orqevia.full-stack-canary.v1",
+                  "checks": [{"name": f"fixture-{i}", "status": "PASS",
+                              "observed_at": producer.iso(NOW - 49 + i)}]}
+        (tmp_path / f"FULL-STACK-CANARY-{i:02}.json").write_text(json.dumps(record))
+    result = producer.history_for({}, {}, tmp_path)
+    assert set(result) == {f"fixture-{i}" for i in range(1, 49)}
+
+
+def test_history_prioritizes_newest_archives_when_byte_budget_is_exhausted(tmp_path):
+    for i in range(20):
+        record = {"schema_version": "orqevia.full-stack-canary.v1", "padding": "x" * 120000,
+                  "checks": [{"name": f"fixture-{i}", "status": "PASS",
+                              "observed_at": producer.iso(NOW - 20 + i)}]}
+        (tmp_path / f"FULL-STACK-CANARY-{i:02}.json").write_text(json.dumps(record))
+    result = producer.history_for({}, {}, tmp_path)
+    assert set(result) == {f"fixture-{i}" for i in range(4, 20)}
+
+
+def test_duplicate_historical_check_names_do_not_change_prior_evidence(tmp_path):
+    prior = {"canary_check_history": {"fixture": {"first_failure_at": producer.iso(NOW - 10)}}}
+    record = {"schema_version": "orqevia.full-stack-canary.v1", "checks": [
+        {"name": "fixture", "status": "PASS", "observed_at": producer.iso(NOW - 1)},
+        {"name": "fixture", "status": "FAIL", "observed_at": producer.iso(NOW - 2)},
+        {"name": "other", "status": "PASS", "observed_at": producer.iso(NOW - 1)},
+    ]}
+    result = producer.history_for(record, prior, tmp_path)
+    assert result["fixture"] == prior["canary_check_history"]["fixture"]
+    assert result["other"]["last_success_at"] == producer.iso(NOW - 1)
 
 
 def test_original_canary_and_history_are_not_redated(context, tmp_path):

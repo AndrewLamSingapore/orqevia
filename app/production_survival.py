@@ -133,7 +133,10 @@ def capability_status() -> dict[str, Any]:
     if network is not None and cloud is not None:
         survival.observe(network=network, provider=cloud)
 
-    ollama = _probe(os.getenv("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/") + "/api/tags")
+    # Use the same exact configured model inventory as the inference gateway.
+    # A reachable HTTP service alone is not evidence of usable model roles.
+    from .settings import SETTINGS
+    ollama = SETTINGS.ollama_readiness(timeout=2.0)["ready"]
     data = _db_path().parent
     memory_path = Path(os.getenv("ORQEVIA_MEMORY_DB", str(data / "orqevia-memory.db")))
     memory_ready = False
