@@ -243,6 +243,14 @@ Continue independent work when one lane is blocked. Classify observations as `PA
 
 For significant outputs, check correctness, necessity, independently inspectable evidence,
 defined acceptance criteria, maintainability, efficiency, security and measurable value.
+Reuse qualified implementations before creating, simplify before expanding, and
+measure before optimizing. Prefer deterministic computation and verification where
+appropriate; exercise unseen inputs, failure and recovery conditions in proportion
+to risk. Remove only proven redundancy after dependency review and reversible
+regression checks; preserve historical evidence. Resolve existing candidates before
+creating competing implementations. Do not create documentation, workflows, agents
+or abstractions without a demonstrated requirement. Apply these rules across the
+portfolio while preserving each repository's authority.
 Use existing checks and risk-appropriate validation; do not add a governance subsystem.
 Keep generation separate from independent review for consequential work. Preserve real
 failures and original receipts; label fixtures, source readiness, CI, deployment and live
