@@ -74,7 +74,7 @@ if(typeof document!=='undefined'){
     const t=telemetry.value,at=Date.parse(t.observed_at), ttl=t.freshness_seconds*1000, fresh=Number.isFinite(at)&&at<=Date.now()+5000&&ttl>0&&ttl<=60000&&Date.now()-at<=ttl;
     op.append(node('p',`Telemetry: ${fresh?'OBSERVED':'STALE / UNKNOWN'} · ${Number.isFinite(at)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(at))+' SGT':(t.observed_at||'unknown time')}. Registration is separate from agent availability.`));
     for(const m of t.metrics||[])record(op,m.metric_id,m);
-    let readyMap=null;try{const rj=await request('/pwa/agent-readiness.json',{timeout:5000});readyMap=rj&&rj.agents&&!Array.isArray(rj.agents)?rj.agents:null;}catch{}for(const a of t.agents||[]){const signed=readyMap&&readyMap[a.agent_id]&&readyMap[a.agent_id].initialization_signed;record(op,`${a.agent_id} · ${a.availability||'UNKNOWN'}${signed?` · INITIALIZATION SIGNED (${signed})`:''}`,a);}
+    let readyMap=null;try{const rj=await request('/pwa/agent-readiness.json',{timeout:5000});readyMap=rj&&rj.agents&&!Array.isArray(rj.agents)?rj.agents:null;}catch{}if(epoch!==generation||controller.signal.aborted)return;for(const a of t.agents||[]){const signed=readyMap&&readyMap[a.agent_id]&&readyMap[a.agent_id].initialization_signed;record(op,`${a.agent_id} · ${a.availability||'UNKNOWN'}${signed?` · INITIALIZATION SIGNED (${signed})`:''}`,a);}
    }else{op.append(node('p',`Operational telemetry unavailable: ${telemetry.reason.message}. Intelligence remains independently usable.`));failures++;}
    const tasks=node('a','Open your owned tasks and original artifacts');tasks.href='/pwa/?view=missions';op.append(tasks);
    for(const [key,title] of [['alerts','Alerts, exceptions and anomalies'],['history','Historical event feed'],['sources','Providers and provenance']]){const p=panel(title),r=values.get(key);if(r.status==='fulfilled'){if(key==='alerts'&&!r.value.alerts?.length)p.append(node('p','No alerts have fired. This does not assert that no hazards exist.'));record(p,'Inspect underlying records',r.value);}else{p.append(node('p',`Unavailable: ${r.reason.message}`));failures++;}}
@@ -83,7 +83,11 @@ if(typeof document!=='undefined'){
   }catch(e){if(epoch===generation)status('error',`Unable to load: ${e.message}. Press Refresh to recover.`);}
   finally{clearTimeout(timer);if(pending===controller)pending=null;}
  }
- window.addEventListener('orqevia-session',e=>{generation++;pending?.abort();pending=null;session=e.detail;sync.hidden=session?.role!=='OWNER';root.replaceChildren();void refresh();});
+ window.addEventListener('orqevia-session',e=>{
+  const next=e.detail;
+  if(session&&next&&session.clientId===next.clientId&&session.interfaceClientId===next.interfaceClientId&&session.role===next.role&&session.generation===next.generation){session=next;return;}
+  generation++;pending?.abort();pending=null;session=next;geoFilter=null;sync.hidden=session?.role!=='OWNER';root.replaceChildren();void refresh();
+ });
  window.addEventListener('orqevia-view',e=>{active=e.detail.name;sync.hidden=session?.role!=='OWNER';generation++;pending?.abort();pending=null;void refresh();});
  window.addEventListener('offline',()=>{generation++;pending?.abort();pending=null;root.replaceChildren();status('offline','Offline. Reconnect to recover authorized observations.');});
  window.addEventListener('online',()=>void refresh());$('intelligence-refresh').addEventListener('click',()=>void refresh());
