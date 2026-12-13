@@ -44,5 +44,49 @@ class AdaptiveRoutingAuditTests(unittest.TestCase):
             AdaptiveInferenceRouter().route(objective="predict", agent_id="a01", complexity="unbounded")
 
 
+    def test_ordinary_routing_does_not_execute_simulated_proxies(self):
+        from unittest.mock import patch
+
+        router = AdaptiveInferenceRouter()
+        with (
+            patch.object(router.model_proxy, "route", side_effect=AssertionError("mock model invoked")),
+            patch.object(router.tool_proxy, "discover", side_effect=AssertionError("mock tools invoked")),
+        ):
+            result = router.route(objective="predict probability", agent_id="a01")
+        self.assertEqual(result.receipts, ())
+        self.assertEqual(result.conclusion["proxy_scope"], "NOT_EXECUTED")
+        self.assertFalse(result.executed_external_action)
+
+    def test_research_proxy_opt_in_retains_synthetic_receipt(self):
+        from app.hyper_inference.proxies import ProviderSpec, ModelProxyRegistry
+
+        proxy = ModelProxyRegistry([ProviderSpec("fixture", {"reasoner": {
+            "capabilities": ("belief_update", "distribution"),
+            "permissions": ("reason.advisory",),
+        }})])
+        result = AdaptiveInferenceRouter(model_proxy=proxy, simulate_proxies=True).route(
+            objective="predict probability", agent_id="a01")
+        self.assertEqual(len(result.receipts), 1)
+        self.assertEqual(result.receipts[0]["evidence_kind"], "synthetic_proxy")
+        self.assertFalse(result.receipts[0]["external_execution_verified"])
+        self.assertEqual(result.conclusion["proxy_scope"], "SYNTHETIC_RESEARCH_ONLY")
+
+    def test_failed_verifier_is_contained_without_releasing_candidate(self):
+        from unittest.mock import patch
+        from app.hyper_inference.channels import run_channel
+
+        def fail_verifier(channel, task):
+            if channel == "channel.verifier-guided":
+                raise RuntimeError("private fixture diagnostic")
+            return run_channel(channel, task)
+
+        with patch("app.hyper_inference.router.run_channel", side_effect=fail_verifier):
+            result = AdaptiveInferenceRouter().route(objective="predict probability", agent_id="a01")
+        self.assertFalse(result.conclusion["verified"])
+        self.assertTrue(result.escalation["required"])
+        self.assertEqual(result.verification["error"], "RuntimeError")
+        self.assertNotIn("private fixture diagnostic", str(result.as_dict()))
+
+
 if __name__ == "__main__":
     unittest.main()

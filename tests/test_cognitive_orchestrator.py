@@ -153,3 +153,48 @@ def test_canonical_policy_can_hold_even_when_frontier_is_available(monkeypatch):
     assert result["result"] is None
     assert result["plan"]["reasoning_route"]["selected_stage"] == "confidence_hold"
     assert result["escalated"] is False
+
+
+def test_portal_grounding_respects_offline_and_explicit_disabled_endpoint(monkeypatch):
+    from app.cognitive_orchestrator import PortalGrounder
+
+    monkeypatch.setenv("PORTAL_BASE_URL", "https://portal.fixture.invalid")
+    monkeypatch.setenv("ORQEVIA_LOCAL_ONLY", "1")
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("offline grounding contacted transport"))
+    assert PortalGrounder().query("private reasoning") == []
+    monkeypatch.setenv("ORQEVIA_LOCAL_ONLY", "0")
+    monkeypatch.setenv("ORQEVIA_INDEPENDENT_AI", "0")
+    monkeypatch.setenv("ORQEVIA_CHINA_CLOUD", "0")
+    for endpoint in ("", "http://portal.fixture.invalid", "https://portal.fixture.invalid?x=1"):
+        assert PortalGrounder(endpoint).query("private reasoning") == []
+
+
+def test_portal_grounding_bounds_and_validates_untrusted_response(monkeypatch):
+    import json
+    from app.cognitive_orchestrator import PortalGrounder
+
+    for name in ("ORQEVIA_LOCAL_ONLY", "ORQEVIA_INDEPENDENT_AI", "ORQEVIA_CHINA_CLOUD"):
+        monkeypatch.setenv(name, "0")
+    grounder = PortalGrounder("https://portal.fixture.invalid")
+    class Reply:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def read(self, limit):
+            assert limit == grounder.MAX_RESPONSE_BYTES + 1
+            return raw[:limit]
+
+    def opener(*handlers):
+        assert handlers[0].redirect_request(None, None, 302, "", {}, "https://other.fixture.invalid") is None
+        return SimpleNamespace(open=lambda *_args, **_kwargs: Reply())
+
+    monkeypatch.setattr("urllib.request.build_opener", opener)
+    for raw in (b"{}", b'{"nodes":null}', b'{"nodes":1}', b"invalid", b"x" * (grounder.MAX_RESPONSE_BYTES + 1)):
+        assert grounder.query("aquarium") == []
+    relevant = {"title": "Aquarium observation", "grounding_score": "invalid"}
+    irrelevant = {"title": "Unrelated", "grounding_score": 1000000}
+    raw = json.dumps({"nodes": [None, relevant, irrelevant]}).encode()
+    assert grounder.query("aquarium") == [{"score": 1, "node": relevant}]

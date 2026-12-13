@@ -876,3 +876,40 @@ def test_retry_release_is_atomic_and_fenced(tmp_path, monkeypatch, intervening):
     assert not service._release_retry(run_id, snapshot)
     assert store.tasks(run_id)[0] == before
     assert store.events(run_id) == events
+
+
+def test_failed_worker_start_releases_run_and_completed_worker_is_retired(monkeypatch):
+    import threading
+    import uuid
+    from unittest.mock import patch
+
+    service = ProjectWorkflowService.__new__(ProjectWorkflowService)
+    service.threads = {}
+    run_id = str(uuid.uuid4())
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def advance(identifier):
+        calls.append(identifier)
+        entered.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(service, "_advance", advance)
+    with patch.object(threading.Thread, "start", side_effect=RuntimeError("fixture thread unavailable")):
+        with pytest.raises(RuntimeError, match="fixture thread unavailable"):
+            service.start(run_id)
+    assert run_id not in project_workflows._active
+    assert run_id not in service.threads
+
+    service.start(run_id)
+    thread = service.threads[run_id]
+    try:
+        assert entered.wait(5)
+        service.start(run_id)
+        assert calls == [run_id]
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert run_id not in project_workflows._active
+    assert run_id not in service.threads

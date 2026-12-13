@@ -61,7 +61,18 @@ class ModelGateway:
     @property
     def frontier_available(self) -> bool:
         from .local_inference_policy import local_only, china_cloud
-        return not local_only() and not china_cloud() and bool(self.frontier_url and self.frontier_key and self.frontier_model)
+        from urllib.parse import urlsplit
+
+        if local_only() or china_cloud() or not (self.frontier_url and self.frontier_key and self.frontier_model):
+            return False
+        try:
+            endpoint = urlsplit(self.frontier_url)
+            return (endpoint.scheme == "https" and bool(endpoint.hostname)
+                    and endpoint.username is None and endpoint.password is None
+                    and not endpoint.query and not endpoint.fragment
+                    and "\r" not in self.frontier_key and "\n" not in self.frontier_key)
+        except ValueError:
+            return False
 
     def manifest(self) -> dict[str, Any]:
         readiness = self.settings.ollama_readiness()
@@ -108,8 +119,18 @@ class ModelGateway:
     @staticmethod
     def _post(url: str, payload: dict[str, Any], headers: dict[str, str], timeout: float) -> dict[str, Any]:
         request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", **headers}, method="POST")
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
+        from .portfolio_relay import _NoRedirect
+        from .provider_runtime import _decode_wire_json
+
+        opener = urllib.request.build_opener(_NoRedirect())
+        with opener.open(request, timeout=timeout) as response:
+            raw = response.read(8_000_001)
+        if len(raw) > 8_000_000:
+            raise RuntimeError("Model response exceeds byte budget")
+        data = _decode_wire_json(raw)
+        if not isinstance(data, dict):
+            raise RuntimeError("Model response must be an object")
+        return data
 
     def local(self, *, prompt: str, deep: bool = False, role: str | None = None,
               task_id: str | None = None, stage: str = "local_ai", timeout: float = 120.0) -> ModelResult:
@@ -167,10 +188,24 @@ class ModelGateway:
                 {"Authorization": f"Bearer {self.frontier_key}"}, timeout,
             )
             latency = int((time.monotonic() - started) * 1000)
-            text = str(data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
-            if not text:
-                raise RuntimeError("frontier model returned an empty response")
-            usage = data.get("usage") or {}
+            choices = data.get("choices") if isinstance(data, dict) else None
+            choice = choices[0] if isinstance(choices, list) and len(choices) == 1 else None
+            message = choice.get("message") if isinstance(choice, dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
+            if (not isinstance(content, str) or not content.strip()
+                    or choice.get("finish_reason") != "stop"
+                    or message.get("tool_calls") or message.get("function_call")):
+                raise RuntimeError("frontier model returned an invalid or incomplete text response")
+            text = content.strip()
+            usage = data.get("usage")
+            if usage is None:
+                usage = {}
+            if not isinstance(usage, dict):
+                raise RuntimeError("frontier model returned invalid usage")
+            usage = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                     if key in usage}
+            if any(type(value) is not int or value < 0 for value in usage.values()):
+                raise RuntimeError("frontier model returned invalid usage")
             self.ledger.record(task_id=task_id, stage="frontier_ai", provider="frontier", model=self.frontier_model, latency_ms=latency, success=True, input_units=usage.get("prompt_tokens"), output_units=usage.get("completion_tokens"), metadata=usage)
             return ModelResult(task_id, "frontier_ai", "frontier", self.frontier_model, text, latency, usage)
         except Exception as exc:

@@ -583,14 +583,18 @@ def _probe_fabrics(store: CollectiveStore) -> dict:
         and ollama.hostname in {"ollama", "127.0.0.1", "localhost", "host.docker.internal"}
         and ollama.port == 11434
     )
-    knowledge = os.getenv("ORQEVIA_LOCAL_INTELLIGENCE_URL", "http://host.docker.internal:8150")
-    knowledge_allowed = knowledge == "http://host.docker.internal:8150"
+    from .local_inference_policy import private_knowledge_base
+
+    try:
+        knowledge = private_knowledge_base()
+    except ValueError:
+        knowledge = None
     targets = []
     if ollama_allowed:
         targets.append(
             ("ollama-local", SETTINGS.ollama_base_url.rstrip("/") + "/api/tags", "app/compute_queue_api.py", "tags")
         )
-    if knowledge_allowed and len(token) >= 16:
+    if knowledge and len(token) >= 16:
         targets.extend(
             [
                 ("knowledge-minilm", knowledge + "/health", "app/local_knowledge_service.py", "knowledge"),
