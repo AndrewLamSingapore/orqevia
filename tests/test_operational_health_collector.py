@@ -403,6 +403,38 @@ def test_malformed_archive_does_not_suppress_other_history(tmp_path):
     assert producer.history_for(invalid, {}, tmp_path)["fixture"]["last_success_at"] == producer.iso(NOW - 1)
 
 
+def test_history_retains_all_48_small_archives_within_byte_budget(tmp_path):
+    for i in range(49):
+        record = {"schema_version": "orqevia.full-stack-canary.v1",
+                  "checks": [{"name": f"fixture-{i}", "status": "PASS",
+                              "observed_at": producer.iso(NOW - 49 + i)}]}
+        (tmp_path / f"FULL-STACK-CANARY-{i:02}.json").write_text(json.dumps(record))
+    result = producer.history_for({}, {}, tmp_path)
+    assert set(result) == {f"fixture-{i}" for i in range(1, 49)}
+
+
+def test_history_prioritizes_newest_archives_when_byte_budget_is_exhausted(tmp_path):
+    for i in range(20):
+        record = {"schema_version": "orqevia.full-stack-canary.v1", "padding": "x" * 120000,
+                  "checks": [{"name": f"fixture-{i}", "status": "PASS",
+                              "observed_at": producer.iso(NOW - 20 + i)}]}
+        (tmp_path / f"FULL-STACK-CANARY-{i:02}.json").write_text(json.dumps(record))
+    result = producer.history_for({}, {}, tmp_path)
+    assert set(result) == {f"fixture-{i}" for i in range(4, 20)}
+
+
+def test_duplicate_historical_check_names_do_not_change_prior_evidence(tmp_path):
+    prior = {"canary_check_history": {"fixture": {"first_failure_at": producer.iso(NOW - 10)}}}
+    record = {"schema_version": "orqevia.full-stack-canary.v1", "checks": [
+        {"name": "fixture", "status": "PASS", "observed_at": producer.iso(NOW - 1)},
+        {"name": "fixture", "status": "FAIL", "observed_at": producer.iso(NOW - 2)},
+        {"name": "other", "status": "PASS", "observed_at": producer.iso(NOW - 1)},
+    ]}
+    result = producer.history_for(record, prior, tmp_path)
+    assert result["fixture"] == prior["canary_check_history"]["fixture"]
+    assert result["other"]["last_success_at"] == producer.iso(NOW - 1)
+
+
 def test_original_canary_and_history_are_not_redated(context, tmp_path):
     passed = {
         "schema_version": "orqevia.full-stack-canary.v1",

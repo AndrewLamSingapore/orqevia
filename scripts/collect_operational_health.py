@@ -739,24 +739,33 @@ def history_for(canary, previous, archive_root):
     total = 0
     try:
         paths = sorted(archive_root.glob("FULL-STACK-CANARY-*.json"))[-48:]
-        for path in paths:
+        # Admit newest archives first, then replay in chronological order.
+        # Charge each read's exact upper bound, including its overflow byte.
+        for path in reversed(paths):
             try:
                 size = path.stat().st_size
-                if size > 131072 or total + size > 2_000_000:
+                if size > 131072 or total + size + 1 > 2_000_000:
                     continue
-                allowance = min(131072, 2_000_000 - total)
-                total += allowance
-                records.append(load_json(path, allowance))
+                total += size + 1
+                records.append(load_json(path, size))
             except (OSError, ValueError):
                 continue
     except (OSError, ValueError):
         pass
+    records.reverse()
     records.append(canary)
     for record in records:
         if record.get("schema_version") != "orqevia.full-stack-canary.v1":
             continue
-        for row in bounded_rows(record.get("checks"), 128):
-            if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+        rows = bounded_rows(record.get("checks"), 128)
+        names = {}
+        for row in rows:
+            name = row.get("name")
+            if isinstance(name, str):
+                names[name] = names.get(name, 0) + 1
+        for row in rows:
+            name = row.get("name")
+            if not isinstance(name, str) or names.get(name) != 1:
                 continue
             stamp = epoch(row.get("observed_at"))
             if stamp is None:
