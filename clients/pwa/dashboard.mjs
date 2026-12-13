@@ -318,13 +318,13 @@ if(typeof document!=='undefined') {
     }
     let hostObserved=0;
     for(const [id,name] of [['metric-cpu','cpu'],['metric-memory','memory'],['metric-disk','disk'],['metric-network_latency','network_latency']]){
-      const metric=latest.metrics.find(m=>m.metric_id===name);
-      const ok=facts.host[name]!==null;
+      const value=facts.host[name];
+      const ok=value!==null;
       if(ok)hostObserved++;
       $(id)?.setAttribute('data-collection-status',ok?'OBSERVED':'UNAVAILABLE');
-      text(id,ok?(Number.isInteger(metric.value)?String(metric.value):metric.value.toFixed(1))+(name==='network_latency'?' ms':'%'):'UNKNOWN');
+      text(id,ok?(Number.isInteger(value)?String(value):value.toFixed(1))+(name==='network_latency'?' ms':'%'):'UNKNOWN');
     }
-    text('telemetry-source',`${latest.source.instance} · ${readiness||'agent readiness UNKNOWN'} · observed ${new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(latest.observed_at))} · ${hostObserved===4?'host metrics OBSERVED':'host gauges unavailable'}`);
+    text('telemetry-source',`${latest.source.instance} · ${readiness||'agent readiness UNKNOWN'} · observed ${new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(latest.observed_at))} · ${hostObserved===4?'host metrics OBSERVED':hostObserved===0?'host gauges unavailable':`${hostObserved} of 4 host gauges observed; remaining gauges unavailable`}`);
     const list=$('agent-provenance-list');list.replaceChildren();
     for(const agent of latest.agents){const row=document.createElement('div');row.className='agent-record';const title=document.createElement('strong'),status=document.createElement('span');title.textContent=`${agent.agent_id.toUpperCase()} · ${agent.name}`;status.textContent=`${agent.registration} · ${agent.readiness_status||'UNCONFIRMED'} · ${agent.reason_code||'READINESS_NOT_MEASURED'} · last success ${sampleLabel(agent.last_success?.completed_at)} · last failure ${sampleLabel(agent.last_failure?.completed_at)} · heartbeat ${agent.heartbeat_status||'NOT_COLLECTED'} · on-demand execution, role competence not established`;row.append(title,status);list.append(row);}
   }
@@ -344,7 +344,7 @@ if(typeof document!=='undefined') {
     // Read the existing authenticated source again for the canonical state.
     void poll();
   });
-  window.addEventListener('orqevia-session',event=>{invalidatePending();diagnosticFailures=0;nextDiagnosticAttempt=0;const next=event.detail;const nextInterfaceClientId=next?.interfaceClientId||next?.clientId||null;if(authenticated&&next?.clientId===clientId&&nextInterfaceClientId===interfaceClientId&&next?.generation===generation){void poll();return;}authenticated=Boolean(next?.clientId);clientId=next?.clientId||null;interfaceClientId=nextInterfaceClientId;generation=next?.generation??null;events.clear();if(next){latest=null;void poll();}else{latest=null;unavailable('UNAUTHORIZED');}});
+  window.addEventListener('orqevia-session',event=>{invalidatePending();diagnosticFailures=0;nextDiagnosticAttempt=0;const next=event.detail;const nextInterfaceClientId=next?.interfaceClientId||next?.clientId||null;if(authenticated&&next?.clientId===clientId&&nextInterfaceClientId===interfaceClientId&&next?.generation===generation){void poll();return;}authenticated=Boolean(next?.clientId);clientId=next?.clientId||null;interfaceClientId=nextInterfaceClientId;generation=next?.generation??null;events.clear();if(next){unavailable('UNKNOWN');void poll();}else{unavailable('UNAUTHORIZED');}});
   function suspend(){invalidatePending();unavailable('OFFLINE');}
   window.addEventListener('offline',suspend);window.addEventListener('online',()=>{nextDiagnosticAttempt=0;void poll();});
   window.addEventListener('orqevia-shell-state',event=>{if(event.detail?.state==='offline')suspend();});
