@@ -127,6 +127,7 @@ class MediaJob:
     updated_at: str = ""
     status_url: str | None = None
     cancel_url: str | None = None
+    submission_provenance: dict[str, str] | None = None
 
     def __post_init__(self):
         if not _UUID.fullmatch(self.request_id):
@@ -272,7 +273,8 @@ class MediaJobStore:
                 status_url TEXT,
                 cancel_url TEXT,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                submission_provenance_json TEXT
             )
             """
         )
@@ -280,13 +282,21 @@ class MediaJobStore:
             "CREATE INDEX IF NOT EXISTS media_jobs_owner_status ON media_jobs(owner_id, provider_id, status)"
         )
         connection.execute("CREATE INDEX IF NOT EXISTS media_jobs_created ON media_jobs(created_at)")
+        # Legacy rows have no execution-time binding. Never backfill them.
+        if "submission_provenance_json" not in {row[1] for row in connection.execute("PRAGMA table_info(media_jobs)")}:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if "submission_provenance_json" not in {row[1] for row in connection.execute("PRAGMA table_info(media_jobs)")}:
+                    connection.execute("ALTER TABLE media_jobs ADD COLUMN submission_provenance_json TEXT")
         return connection
 
     @traced("media.db.begin", {"component": "media", "operation": "db_begin"})
-    def begin(self, request: MediaJobRequest, *, owner_id: str, provider_id: str) -> dict[str, Any]:
+    def begin(self, request: MediaJobRequest, *, owner_id: str, provider_id: str,
+              reject_pending_replay: bool = False) -> dict[str, Any]:
         digest = payload_digest(request.payload)
         now = utcnow()
         with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
                 "SELECT * FROM media_jobs WHERE idempotency_key=?", (request.idempotency_key,)
             ).fetchone()
@@ -296,8 +306,12 @@ class MediaJobStore:
                     or existing["model_path"] != request.model_path
                     or existing["operation"] != request.operation
                     or existing["task_id"] != request.task_id
+                    or existing["owner_id"] != owner_id
+                    or existing["provider_id"] != provider_id
                 ):
                     raise MediaProviderError("IDEMPOTENCY_CONFLICT", pre_execution=True)
+                if reject_pending_replay and not existing["request_id"]:
+                    raise MediaProviderError("SUBMISSION_PROVENANCE_UNCERTAIN", pre_execution=True)
                 return dict(existing)
             connection.execute(
                 """
@@ -372,8 +386,8 @@ class MediaJobStore:
             cursor = connection.execute(
                 """
                 UPDATE media_jobs SET request_id=?,status=?,estimated_usd=?,correlation_id=?,
-                    error_code=?,outputs_json=?,status_url=?,cancel_url=?,updated_at=?
-                WHERE idempotency_key=?
+                    error_code=?,outputs_json=?,status_url=?,cancel_url=?,updated_at=?,submission_provenance_json=?
+                WHERE idempotency_key=? AND request_id IS NULL
                 """,
                 (
                     job.request_id,
@@ -385,6 +399,7 @@ class MediaJobStore:
                     job.status_url,
                     job.cancel_url,
                     job.updated_at or utcnow(),
+                    json.dumps(job.submission_provenance, sort_keys=True) if job.submission_provenance else None,
                     idempotency_key,
                 ),
             )

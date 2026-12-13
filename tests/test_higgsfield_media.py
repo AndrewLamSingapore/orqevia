@@ -105,6 +105,10 @@ def test_api_provider_estimate_and_submit_use_documented_contracts():
     assert observed[1].headers["idempotency-key"] == "fixture-key"
     assert json.loads(observed[1].content) == {"prompt": "a neutral fixture"}
     assert "key-secret" not in str(job.as_public_dict())
+    assert job.submission_provenance == {
+        "provider_contract_sha256": higgsfield_generation_contract_sha256(),
+        "credential_fingerprint_sha256": provider.credential_fingerprint(),
+    }
 
 
 def test_api_provider_fails_closed_without_credentials():
@@ -580,6 +584,10 @@ def test_live_generation_receipt_is_digest_contract_and_store_bound(tmp_path):
                 "status": "completed",
                 "estimated_usd": "0.004",
                 "outputs_json": json.dumps([{"url": "https://cdn.example.invalid/output.png"}]),
+                "submission_provenance_json": json.dumps({
+                    "provider_contract_sha256": contract_hash,
+                    "credential_fingerprint_sha256": "a" * 64,
+                }),
             }
 
     service = HiggsfieldMediaService(
@@ -720,3 +728,30 @@ def test_publisher_cannot_relabel_historical_execution(tmp_path, provenance, exp
     assert receipt.read_bytes() == raw
     assert not output.exists()
     assert not output.with_name(output.name + ".sha256").exists()
+
+
+def test_submission_provenance_persisted_and_replayed_without_transport(tmp_path):
+    calls = []
+    def handler(request):
+        calls.append(request)
+        if request.url.path.startswith("/estimate/"):
+            return httpx.Response(200, json={"credits": "1", "usd": "0.01"})
+        return httpx.Response(200, json=submit_body())
+
+    policy = settings(database_path=str(tmp_path / "media.db"))
+    provider = HiggsfieldApiProvider(policy, secret_resolver=lambda _: "id:secret",
+                                    transport=httpx.MockTransport(handler))
+    service = HiggsfieldMediaService(policy, provider=provider)
+    request = media_request()
+    first = asyncio.run(service.submit(request, owner_id="owner"))
+    expected = {"provider_contract_sha256": higgsfield_generation_contract_sha256(),
+                "credential_fingerprint_sha256": provider.credential_fingerprint()}
+    assert first["submission_provenance"] == expected
+    assert json.loads(service.store.get_by_idempotency(request.idempotency_key, owner_id="owner")[
+        "submission_provenance_json"]) == expected
+    reopened = HiggsfieldMediaService(policy, provider=provider)
+    assert asyncio.run(reopened.submit(request, owner_id="owner"))["submission_provenance"] == expected
+    assert len(calls) == 2
+    with pytest.raises(MediaProviderError, match="IDEMPOTENCY_CONFLICT"):
+        asyncio.run(reopened.submit(media_request(payload={"prompt": "different"}), owner_id="owner"))
+    assert len(calls) == 2

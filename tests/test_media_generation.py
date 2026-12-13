@@ -87,3 +87,15 @@ def test_media_job_store_owner_scope_and_status_update(tmp_path):
     )
     store.update(job.request_id, completed)
     assert store.get(job.request_id, owner_id="owner-a")["status"] == "completed"
+
+
+def test_uncertain_submission_cannot_acquire_new_execution_provenance(tmp_path):
+    store = MediaJobStore(tmp_path / "media.db")
+    value = request()
+    store.begin(value, owner_id="owner", provider_id="higgsfield")
+    with pytest.raises(MediaProviderError, match="SUBMISSION_PROVENANCE_UNCERTAIN"):
+        store.begin(value, owner_id="owner", provider_id="higgsfield", reject_pending_replay=True)
+    with pytest.raises(MediaProviderError, match="IDEMPOTENCY_CONFLICT"):
+        store.begin(value, owner_id="other", provider_id="higgsfield")
+    assert store.get_by_idempotency(value.idempotency_key, owner_id="owner")[
+        "submission_provenance_json"] is None
