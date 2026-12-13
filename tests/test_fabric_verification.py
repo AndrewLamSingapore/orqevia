@@ -143,3 +143,39 @@ def test_registry_api_uses_existing_bound_owner_authentication(tmp_path, monkeyp
     assert registry["fabric_count"] == 36
     assert registry["summary"]["state_counts"]["VERIFIED"] == 0
     assert registry["evidence_index_status"] == "NOT_CONFIGURED"
+
+
+@pytest.mark.parametrize("timestamp", [None, 1, {}, []])
+def test_malformed_timestamp_cannot_break_registry(tmp_path, timestamp):
+    index = observation(tmp_path)
+    index["observations"][0]["observed_at"] = timestamp
+    assert result(tmp_path, index)["verification"]["status"] == "UNVERIFIED"
+
+
+def test_malformed_identifier_rejects_index(tmp_path):
+    index = observation(tmp_path)
+    index["observations"][0]["fabric_id"] = []
+    with pytest.raises(ValueError, match="Unknown fabric observation"):
+        result(tmp_path, index)
+
+
+def test_duplicate_json_receipt_and_nonfinite_index_are_rejected(tmp_path):
+    from app.fabric_verification import load_evidence
+
+    index = observation(tmp_path)
+    path = tmp_path / "execution.json"
+    raw = path.read_bytes().replace(b'"status": "PASS"', b'"status": "FAIL", "status": "PASS"', 1)
+    path.write_bytes(raw)
+    index["observations"][0]["sha256"] = hashlib.sha256(raw).hexdigest()
+    assert result(tmp_path, index)["verification"]["reason"] == "DUPLICATE_JSON_KEY"
+    index_path = tmp_path / "index.json"
+    for raw in ('{"schema":"x","schema":"y"}', '{"observations":NaN}', "[" * 2000 + "]" * 2000):
+        index_path.write_text(raw)
+        with pytest.raises(ValueError):
+            load_evidence(index_path)
+
+
+def test_absolute_evidence_path_is_not_a_relative_receipt(tmp_path):
+    index = observation(tmp_path)
+    index["observations"][0]["path"] = str(tmp_path / "execution.json")
+    assert result(tmp_path, index)["verification"]["reason"] == "INVALID_EVIDENCE_PATH"
