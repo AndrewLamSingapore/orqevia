@@ -30,7 +30,7 @@ async function fixture(){
   const encoded=Buffer.from(source+'\n// fixture '+(++fixtureSerial)).toString('base64');
   await import('data:text/javascript;base64,'+encoded);
   return {nodes,listeners,documentListeners,intervals,requests,
-    session(value){listeners.get('orqevia-session')({detail:value?{...value,clientId:'fixture-client',generation:1}:null});},
+    session(value){listeners.get('orqevia-session')({detail:value?{clientId:'fixture-client',generation:1,...value}:null});},
     respond(i,instance='CURRENT',observed=Date.now(),audience='fixture-client',coaching=null,work_observation=null){
       requests[i].resolve(new Response(JSON.stringify({schema_version:'orqevia.telemetry.v1',observed_at:new Date(observed).toISOString(),freshness_seconds:60,
         audience:{client_id:audience},metrics:[{metric_id:'registered_agents',collection_status:'OBSERVED',value:21}],source:{instance,revision:'a'.repeat(40)},
@@ -217,4 +217,44 @@ test('Absent host metrics stay unknown; logout clears previously observed gauge 
   assert.equal(g.nodes.get('metric-cpu').textContent,'7%');
   g.session(null);
   assert.equal(g.nodes.get('metric-cpu').textContent,'UNKNOWN');
+});
+
+test('identity transition immediately removes the previous authorized observation before the next response',async()=>{
+ const f=await fixture();f.session({role:'OWNER'});f.respond(0,'OLD-ACCOUNT');await settle();
+ assert.equal(f.nodes.get('agent-provenance-list').children.length,21);
+ f.session({role:'OWNER',clientId:'new-client',generation:2});
+ assert.equal(f.nodes.get('telemetry-state').textContent,'UNKNOWN');
+ assert.equal(f.nodes.get('agent-provenance-list').children.length,0);
+ assert.doesNotMatch(f.nodes.get('telemetry-source').textContent,/OLD-ACCOUNT/);
+ f.respond(1,'NEW-ACCOUNT',Date.now(),'new-client');await settle();
+ assert.match(f.nodes.get('telemetry-source').textContent,/NEW-ACCOUNT/);
+});
+test('partially observed host gauges preserve known values and disclose incomplete coverage',async()=>{
+ const f=await fixture();f.session({role:'OWNER'});
+ f.requests[0].resolve(new Response(JSON.stringify({schema_version:'orqevia.telemetry.v1',observed_at:new Date().toISOString(),freshness_seconds:60,
+ audience:{client_id:'fixture-client'},metrics:[{metric_id:'cpu',collection_status:'OBSERVED',value:7}],
+ source:{instance:'ABEX',revision:'a'.repeat(40)},agents:[]}),
+ {status:200,headers:{'content-type':'application/json','X-ORQEVIA-Protocol':'orqevia.interface.v1'}}));
+ await settle();assert.equal(f.nodes.get('metric-cpu').textContent,'7%');
+ assert.equal(f.nodes.get('metric-memory').textContent,'UNKNOWN');
+ assert.match(f.nodes.get('telemetry-source').textContent,/1 of 4 host gauges observed; remaining gauges unavailable/);
+});
+
+test('unchanged observations retain task and agent DOM nodes while changed facts update',async()=>{
+ const f=await fixture();f.session({role:'OWNER'});
+ const timestamp=new Date().toISOString();
+ const task={id:'owned-task',state:'RUNNING',revision:1,agents:['a02'],progress:10,updated_at:timestamp};
+ const observation={schema_version:'orqevia.owned-work.v1',status:'OBSERVED',scope:'OWNER_ACCOUNT',observed_at:timestamp,tasks:[task],activity:[],has_more:false};
+ f.respond(0,'CURRENT',Date.now(),'fixture-client',null,observation);await settle();
+ const tasks=f.nodes.get('dashboard-task-rows'),agents=f.nodes.get('agent-provenance-list');
+ const firstTask=tasks.children[0],firstAgent=agents.children[0];
+ f.intervals.find(x=>x.ms===5000).fn();
+ assert.equal(tasks.children[0],firstTask);assert.equal(agents.children[0],firstAgent);
+ f.intervals.find(x=>x.ms===30000).fn();
+ f.respond(1,'CURRENT',Date.now(),'fixture-client',null,{...observation,observed_at:new Date().toISOString()});await settle();
+ assert.equal(tasks.children[0],firstTask);assert.equal(agents.children[0],firstAgent);
+ f.intervals.find(x=>x.ms===30000).fn();
+ f.respond(2,'CURRENT',Date.now(),'fixture-client',null,{...observation,tasks:[{...task,progress:50}]});await settle();
+ assert.notEqual(tasks.children[0],firstTask);assert.equal(tasks.children[0].children[3].textContent,'50%');assert.equal(agents.children[0],firstAgent);
+ f.session(null);assert.equal(agents.children.length,0);assert.notEqual(tasks.children[0],firstTask);
 });
