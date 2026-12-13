@@ -166,5 +166,13 @@ async def proxy(path: str) -> JSONResponse:
     return JSONResponse({"connected": True, "path": path, "data": data})
 
 
-# Retain the useful map assets without exposing the retired alternate shell.
+# Old observation bookmarks resolve to the one canonical interface.
+@app.api_route("/gods-eye", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/gods-eye/", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/gods-eye/index.html", methods=["GET", "HEAD"], include_in_schema=False)
+def gods_eye_legacy_index() -> RedirectResponse:
+    return index()
+
+
+# Keep the geospatial viewer and its shared stylesheet for existing consumers.
 app.mount("/gods-eye", StaticFiles(directory=STATIC_DIR / "gods-eye", html=True), name="gods-eye-assets")
