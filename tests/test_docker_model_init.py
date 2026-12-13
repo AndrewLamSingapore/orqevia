@@ -121,23 +121,15 @@ def test_timeout_pull():
 
 
 @pytest.mark.parametrize("offline", ["0", "1"])
-@pytest.mark.parametrize(
-    "models",
-    [
-        ("one", "one", "one", "one"),
-        ("one", "two", "three", "four"),
-        ("one", "two", "one", "two"),
-        ("one", "two", "three", "one"),
-    ],
-)
-def test_unique_model_operations(offline, models):
-    p = run(
-        ORQEVIA_LOCAL_ONLY=offline,
-        ORQEVIA_FAST_MODEL=models[0],
-        ORQEVIA_DEEP_MODEL=models[1],
-        ORQEVIA_EVALUATOR_MODEL=models[2],
-        ORQEVIA_EMBED_MODEL=models[3],
-    )
+@pytest.mark.parametrize("roles, expected", [
+    ({"ORQEVIA_EMBED_MODEL": "fast"}, ["fast", "deep"]),
+    ({"ORQEVIA_DEEP_MODEL": "fast", "ORQEVIA_EVALUATOR_MODEL": "fast", "ORQEVIA_EMBED_MODEL": "fast"}, ["fast"]),
+    ({"ORQEVIA_EVALUATOR_MODEL": "judge"}, ["fast", "deep", "judge", "embed"]),
+    ({"ORQEVIA_EVALUATOR_MODEL": "fast", "ORQEVIA_EMBED_MODEL": "deep"}, ["fast", "deep"]),
+    ({"ORQEVIA_EVALUATOR_MODEL": "judge", "ORQEVIA_EMBED_MODEL": "fast"}, ["fast", "deep", "judge"]),
+])
+def test_distinct_models_once_in_first_role_order(offline, roles, expected):
+    p = run(ORQEVIA_LOCAL_ONLY=offline, **roles)
+    verb = "show" if offline == "1" else "pull"
     assert p.returncode == 0
-    operation = "show" if offline == "1" else "pull"
-    assert p.stderr.splitlines() == [f"{operation} {model}" for model in dict.fromkeys(models)]
+    assert p.stderr.splitlines() == [f"{verb} {model}" for model in expected]
