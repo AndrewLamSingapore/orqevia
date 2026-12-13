@@ -16,7 +16,7 @@ function current(context){return Boolean(sessionActive(session)&&context.clientI
 function requireCurrent(context){if(!current(context))throw new DOMException('Session changed','AbortError');}
 function clearPrivateView(){monitor?.abort();$('session-detail').textContent='Not connected.';$('objective').value='';voiceBase='';composerAction={kind:'new'};currentTask=null;currentResult='';resultMemory=null;attachments=[];$('file-input').value='';$('task-result').textContent='';$('previous-result-text').textContent='';$('execution-metadata').textContent='';$('artifact-list').replaceChildren();$('history-list').replaceChildren();$('agent-list').replaceChildren();renderAttachments();show('active-section',false);show('artifact-section',false);}
 function announceSession(){window.dispatchEvent(new CustomEvent('orqevia-session',{detail:session?.authenticated?{clientId:session.clientId,interfaceClientId:session.interfaceClientId||session.clientId,role:session.role,generation:sessionEpoch}:null}));}
-function setSession(value){const before=session?.clientId,changed=before!==value?.clientId||session?.role!==value?.role||session?.ownerAccountId!==value?.ownerAccountId;session=value;if(changed){if(before)location.hash='';sessionEpoch++;clearPrivateView();}announceSession();}
+function setSession(value){const before=session?.clientId,changed=before!==value?.clientId||session?.role!==value?.role||session?.ownerAccountId!==value?.ownerAccountId;session=value;if(changed){if(before){location.hash='';$('command-objective').value='';}sessionEpoch++;clearPrivateView();}announceSession();}
 window.addEventListener('orqevia-dashboard-ready',announceSession);
 function setComposerMode(action){composerAction=action;const follow=action.kind==='continue';$('compose-title').textContent=follow?t('followUp'):t('newObjective');$('submit-button').textContent=follow?t('sendFollowUp'):t('sendObjective');$('composer-mode').textContent=follow?`Continuing task ${action.targetTaskId}. Earlier results remain available. Files cannot be attached to a follow-up yet.`:'';show('composer-mode',follow);show('new-objective-button',follow);controls();}
 async function switchComposer(action,{preserveDraft=false}={}){const owner=context();if(session){const saved=await store.load(owner.clientId);requireCurrent(owner);if(saved.pending&&!saved.pending.taskId)throw new ClientError('pending');}if(preserveDraft&&($('objective').value.trim()||attachments.length||$('file-input').files?.length)){message('Finish your existing mission draft before reviewing another. Your new draft remains on the Command Center.',true);return false;}voice.stop({announce:false});attachments=[];renderAttachments();$('objective').value='';setComposerMode(action);$('compose').scrollIntoView({behavior:'smooth',block:'start'});$('objective').focus();return true;}
@@ -36,10 +36,13 @@ async function renderTask(task,owner=context()){
   show('active-section',true);$('task-id').textContent=id;
   const executionMetadata=authoritativeMetadataText(task);$('execution-metadata').textContent=executionMetadata;show('execution-metadata',Boolean(executionMetadata));
   $('task-state').textContent=`${task.internal_state||task.state} · revision ${revision}`;
-  $('active-title').textContent=terminal(task.state)?(currentResult?'Your result':'Turn finished without a text result'):'Working on your objective';
-  $('active-section').querySelector('.eyebrow').textContent=terminal(task.state)?'RETURNED BY ORQEVIA':'LIVE WORK';
-  $('progress-track').classList.toggle('done',terminal(task.state));
-  $('task-result').textContent=currentResult?(terminal(task.state)?currentResult:`Intermediate contribution — the objective is not complete.\n\n${currentResult}`):'';show('task-result',Boolean(currentResult));
+  const finished=terminal(task.state),success=task.state==='COMPLETED';
+  const outcome=task.state==='FAILED'?'Mission failed':task.state==='CANCELLED'?'Mission cancelled':task.state==='COMPLETED_WITH_FAILURES'?'Mission completed with failures':success?(currentResult?'Your result':'Turn finished without a text result'):'Working on your objective';
+  $('active-title').textContent=outcome;
+  $('active-section').querySelector('.eyebrow').textContent=finished?'RETURNED BY ORQEVIA':'LIVE WORK';
+  $('progress-track').classList.toggle('done',success);
+  show('progress-track',!finished);
+  $('task-result').textContent=currentResult?(success?currentResult:finished?`Recorded output — ${outcome.toLowerCase()}.\n\n${currentResult}`:`Intermediate contribution — the objective is not complete.\n\n${currentResult}`):'';show('task-result',Boolean(currentResult));
   $('previous-result-label').textContent=presentation.previous?.label||'Previous result';
   $('previous-result-text').textContent=presentation.previous?.text||'';
   show('previous-result',Boolean(presentation.previous));
@@ -75,7 +78,14 @@ $('reconnect').addEventListener('click',()=>{if(currentTask)openTask(taskID(curr
 $('account-button').addEventListener('click',()=>openDialog('account-dialog'));$('close-account').addEventListener('click',()=>closeDialog('account-dialog'));$('logout-button').addEventListener('click',()=>action(async()=>{const clientId=session?.clientId;++sessionRequest;setSession(null);voice.stop();await api.logout();accessState='untrusted';if(clientId)await store.clear(clientId);setComposerMode({kind:'new'});$('objective').value='';$('task-result').textContent='';$('previous-result-text').textContent='';$('artifact-list').replaceChildren();$('history-list').replaceChildren();renderAttachments();location.hash='';show('active-section',false);closeDialog('account-dialog');message('Signed out. This device’s task references were cleared.');}));
 $('mobile-account-button').addEventListener('click',()=>openDialog('account-dialog'));
 $('verify-owner-button').addEventListener('click',async()=>{if(busy)return;const owner=context();if(!owner){message('This device is not connected to ORQEVIA yet. Complete device pairing with a pairing code, then verify again.',true);closeDialog('account-dialog');return;}busy=true;controls();try{requireCurrent(owner);await api.ownerAuthorityCheck();requireCurrent(owner);message('Owner authority verified by ORQEVIA.');}catch(error){if(!current(owner))return;if(error.status===403)message('Owner authority denied. This device remains Member.',true);else{message(errorMessage(error),true);if(error.status===401){setSession(null);}}}finally{busy=false;controls();closeDialog('account-dialog');}});
-for(const button of document.querySelectorAll('[data-example]'))button.addEventListener('click',()=>{$('objective').value=button.dataset.example;$('objective').focus();});
+for(const button of document.querySelectorAll('[data-example]'))button.addEventListener('click',()=>{
+  const objective=$('objective');
+  if(busy||composerAction.kind==='continue'||objective.value.trim()||attachments.length){
+    message('Your existing draft is preserved. Use a starting point only for an empty new objective.',true);
+    objective.focus();return;
+  }
+  objective.value=button.dataset.example;objective.focus();
+});
 $('resume-button').addEventListener('click',()=>$('resume-dialog').showModal());$('resume-close').addEventListener('click',()=>$('resume-dialog').close());$('resume-form').addEventListener('submit',event=>{event.preventDefault();const id=$('resume-id').value.trim();if(!safeID(id)){message('Check the task ID.',true);return;}$('resume-dialog').close();void openTask(id,{reveal:true});});
 const voice=new Voice({onText:text=>{$('objective').value=(voiceBase?voiceBase+'\n':'')+text;},onState:(text,state)=>{message(text,state==='error');$('audio-status').textContent=text;show('audio-status',Boolean(text));$('record-button').classList.toggle('recording',state==='recording');show('stop-audio',Boolean(state));}});
 $('record-button').addEventListener('click',()=>{if(!voice.available){message('Dictation is unavailable in this browser. You can still type and read results.');return;}$('voice-dialog').showModal();});$('voice-decline').addEventListener('click',()=>$('voice-dialog').close());$('voice-accept').addEventListener('click',()=>{$('voice-dialog').close();voiceBase=$('objective').value.trim();voice.start();});$('stop-audio').addEventListener('click',()=>voice.stop());$('read-result').addEventListener('click',()=>voice.speak(spokenText(currentTask)));$('audio-output-test').addEventListener('click',()=>voice.testOutput());
@@ -101,8 +111,9 @@ window.addEventListener('orqevia-objective-draft',event=>{
   });
 });
 
+$('command-objective').addEventListener('input',()=>{if(!$('command-objective').value.trim())window.dispatchEvent(new CustomEvent('orqevia-shell-update-safe'));});
 window.addEventListener('orqevia-before-shell-update',event=>{
-  if(busy||attachments.length||$('file-input').files?.length||$('objective').value.trim())event.preventDefault();
+  if(busy||attachments.length||$('file-input').files?.length||$('objective').value.trim()||$('command-objective').value.trim())event.preventDefault();
 });
 window.addEventListener('orqevia-open-owned-task',event=>{
   const id=event.detail?.id;if(!safeID(id)||!sessionActive(session))return;

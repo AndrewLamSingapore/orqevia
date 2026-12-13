@@ -26,3 +26,12 @@ test('Build and Test use fixed backend operations and display measured results',
  f.events.get('orqevia-view')({detail:{name:'workspace',requested:'test'}});await settle();await root.children.at(-1).handlers.get('click')();assert.ok(f.requests.at(-1).path.endsWith('/validate'));assert.match(root.children[0].textContent,/Regression execution: PASS/);
  globalThis.fetch=async()=>new Response('{}',{status:503});f.events.get('orqevia-view')({detail:{name:'workspace',requested:'architecture'}});await settle();assert.match(root.children[0].textContent,/503/);
 });
+
+test('stale workspace export cannot download after an account transition',async()=>{
+ const f=await fixture('present');await f.owner();const root=f.nodes.get('workflow-module');
+ const exportButton=root.children.find(n=>n.tag==='button');let release;
+ globalThis.fetch=()=>new Promise(resolve=>release=resolve);
+ const oldCreate=URL.createObjectURL;let downloads=0;URL.createObjectURL=()=>{downloads++;return 'blob:fixture';};
+ try{const exporting=exportButton.handlers.get('click')();f.events.get('orqevia-session')({detail:{role:'MEMBER',clientId:'different'}});release(new Response(JSON.stringify({private:'old owner'})));await exporting;assert.equal(downloads,0);}
+ finally{URL.createObjectURL=oldCreate;}
+});

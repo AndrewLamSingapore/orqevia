@@ -203,6 +203,7 @@ if(typeof document!=='undefined') {
     for(const item of document.querySelectorAll('[data-view]'))item.setAttribute('aria-current',String(canonicalView(item.dataset.view)===name));
     window.dispatchEvent(new CustomEvent('orqevia-view',{detail:{name,requested}}));
     if(requested==='objective')$('objective').focus();
+    else if(updateRoute&&!panel)$(name==='home'?'command-home-title':'workspace-title')?.focus?.({preventScroll:true});
     if(panel)$(panel)?.scrollIntoView?.({block:'start'});else window.scrollTo({top:0});
   }
   for(const button of document.querySelectorAll('[data-view]'))button.addEventListener('click',()=>view(button.dataset.view,true,button.dataset.panel));
