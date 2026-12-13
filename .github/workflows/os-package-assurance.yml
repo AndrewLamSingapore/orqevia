@@ -480,6 +480,82 @@ jobs:
           assert ssl.create_default_context().cert_store_stats()["x509_ca"] > 0
           print(json.dumps({"scope": "isolated Alpine ABI and binary-wheel compatibility only; advisory clearance not established", "python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version, "openssl": ssl.OPENSSL_VERSION, "wasm": "PASS", "restricted": True}))
           PY
+      - name: Match installed Alpine origins against release-specific OSV and SecDB
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint cat orqevia:alpine-compatibility /lib/apk/db/installed > alpine-evidence/apk-installed.txt
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import subprocess
+          import urllib.request
+          from pathlib import Path
+
+          root = Path("alpine-evidence")
+          release = dict(line.split("=", 1) for line in (root / "os-release.txt").read_text().splitlines() if "=" in line)
+          if release.get("ID") != "alpine" or release.get("VERSION_ID", "").strip('"').split(".")[:2] != ["3", "25"]:
+              raise SystemExit("Unexpected Alpine release")
+          rows = []
+          for block in (root / "apk-installed.txt").read_text().split("\n\n"):
+              if not block.strip():
+                  continue
+              fields = dict(line.split(":", 1) for line in block.splitlines() if ":" in line and line[:2] in ("P:", "V:", "o:"))
+              if not all(fields.get(key) for key in ("P", "V", "o")):
+                  raise SystemExit("Incomplete installed APK origin metadata")
+              rows.append({"binary": fields["P"], "origin": fields["o"], "version": fields["V"]})
+          names = subprocess.check_output(["docker", "run", "--rm", "--network", "none", "--entrypoint", "apk", "orqevia:alpine-compatibility", "info"], text=True).splitlines()
+          if not rows or set(names) != {row["binary"] for row in rows} or len(rows) != len(set(names)):
+              raise SystemExit("Incomplete APK inventory")
+          pairs = sorted({(row["origin"], row["version"]) for row in rows})
+          findings = []
+          for offset in range(0, len(pairs), 50):
+              batch = pairs[offset:offset+50]
+              payload = {"queries": [{"package": {"name": name, "ecosystem": "Alpine:v3.25"}, "version": version} for name, version in batch]}
+              request = urllib.request.Request("https://api.osv.dev/v1/querybatch", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  results = json.load(response)["results"]
+              if not isinstance(results, list) or len(results) != len(batch):
+                  raise SystemExit("Incomplete Alpine OSV response")
+              for (name, version), entry in zip(batch, results, strict=True):
+                  if not isinstance(entry, dict) or set(entry) - {"vulns"}:
+                      raise SystemExit("Unexpected Alpine OSV response")
+                  for item in entry.get("vulns", []):
+                      findings.append({"origin": name, "version": version, "advisory": item["id"]})
+          report = {"scope": "Alpine installed APK origins only; not unmanaged binaries, Python packages or complete security clearance", "inventory": rows, "osv_matches": findings}
+          (root / "alpine-advisories.json").write_text(json.dumps(report, indent=2) + "\n")
+          comparisons = []
+          digests = {}
+          for repo in ("main", "community"):
+              with urllib.request.urlopen("https://secdb.alpinelinux.org/v3.25/" + repo + ".json", timeout=60) as response:
+                  raw = response.read()
+              digests[repo] = hashlib.sha256(raw).hexdigest()
+              data = json.loads(raw)
+              if data.get("distroversion") != "v3.25" or data.get("reponame") != repo or not isinstance(data.get("packages"), list) or not data["packages"]:
+                  raise SystemExit("Incomplete or wrong Alpine SecDB release data")
+              for entry in data["packages"]:
+                  pkg = entry["pkg"]
+                  for name, version in pairs:
+                      if name != pkg["name"]:
+                          continue
+                      for fixed, advisories in pkg.get("secfixes", {}).items():
+                          if fixed != "0":
+                              comparisons.append({"origin": name, "version": version, "fixed": fixed, "advisories": advisories})
+          # Use Alpine's own version comparator, not host lexical or Debian ordering.
+          comparator = """import json,subprocess,sys
+          rows=json.load(sys.stdin)
+          print(json.dumps([subprocess.check_output(["apk","version","-t",row["version"],row["fixed"]],text=True).strip() for row in rows]))
+          """
+          result = subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", "--entrypoint", "python", "orqevia:alpine-compatibility", "-c", comparator], input=json.dumps(comparisons), capture_output=True, text=True, check=True, timeout=120)
+          verdicts = json.loads(result.stdout)
+          if len(verdicts) != len(comparisons) or any(value not in ("<", "=", ">") for value in verdicts):
+              raise SystemExit("Incomplete APK version comparison")
+          below = [row for row, value in zip(comparisons, verdicts, strict=True) if value == "<"]
+          report.update(secdb_sha256=digests, secdb_below_fixed=below, scope=report["scope"] + "; SecDB records known fixes, absence is not proof of safety")
+          (root / "alpine-advisories.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps({"installed_binaries": len(rows), "origin_versions": len(pairs), "osv_matches": len(findings), "secdb_below_fixed_records": len(below)}))
+          if findings or below:
+              raise SystemExit("Known Alpine advisory findings require review")
+          PY
       - name: Preserve alternate runtime compatibility evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
