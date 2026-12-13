@@ -184,3 +184,46 @@ def test_embedding_cannot_claim_arbitrary_schema_qualification():
             {"prompt": "fixture", "response_format": "strict_json", "response_schema": isolated_schema()},
             provider, settings=settings, options=lambda: pytest.fail("unsupported route must fail before options"),
         )
+
+
+@pytest.mark.parametrize("frames,valid", [
+    ([{"message": {"content": "answer"}, "done": True}], True),
+    ([{"message": {"content": "answer"}}], False),
+    ([{"message": {"content": "answer"}, "done": True}, {"done": True}], False),
+    ([{"message": {"content": "answer"}, "done": True}, {"message": {"content": "trailing"}}], False),
+])
+def test_request_completion_observation_requires_clean_terminal_stream(frames, valid):
+    provider = SimpleNamespace(name="local-fixture", model="fixture-model")
+    settings = SimpleNamespace(ollama_base_url="http://fixture", keep_alive=0,
+                               context_tokens=128, max_output_tokens=32)
+    job = {"prompt": "fixture", "timeout_seconds": 5}
+    observed = []
+    client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, text="".join(json.dumps(frame)+"\n" for frame in frames))
+    ))
+    with patch("app.direct_stream.httpx.AsyncClient", return_value=client):
+        def execute():
+            return asyncio.run(infer(job, provider, settings=settings, capacity=lambda _: None,
+                                     options=lambda: {}, completion=observed.append))
+        if valid:
+            result = execute()
+            assert client.is_closed
+            assert observed == [{"route": "/api/chat",
+                                 "request_payload_sha256": result["inference_receipt"]["request_payload_sha256"]}]
+        else:
+            with pytest.raises(RuntimeError):
+                execute()
+            assert observed == []
+
+
+def test_denied_dispatch_intent_never_contacts_backend():
+    provider = SimpleNamespace(name="local-fixture", model="fixture-model")
+    settings = SimpleNamespace(ollama_base_url="http://fixture", keep_alive=0,
+                               context_tokens=128, max_output_tokens=32)
+    observed = []
+    with patch("app.direct_stream.httpx.AsyncClient", side_effect=AssertionError("must not dispatch")):
+        with pytest.raises(PermissionError, match="dispatch evidence"):
+            asyncio.run(infer({"prompt": "fixture", "timeout_seconds": 5}, provider,
+                              settings=settings, capacity=lambda _: None, options=lambda: {},
+                              dispatch=lambda receipt: False, completion=observed.append))
+    assert observed == []
