@@ -175,7 +175,8 @@ class AdaptiveInferenceRouter:
                  model_proxy: ModelProxyRegistry | None = None,
                  tool_proxy: ToolProxyRegistry | None = None,
                  max_parallel: int = 4,
-                 semantic_classifier: LocalSemanticClassifier | None = None) -> None:
+                 semantic_classifier: LocalSemanticClassifier | None = None,
+                 simulate_proxies: bool = False) -> None:
         self.capability_matrix = capability_matrix or build_capability_matrix()
         self.vector_store = vector_store or VectorStore()
         self.model_proxy = model_proxy or ModelProxyRegistry()
@@ -184,6 +185,9 @@ class AdaptiveInferenceRouter:
             raise ValueError("max_parallel must be in [1,8]")
         self.max_parallel = max_parallel
         self.semantic_classifier = semantic_classifier
+        if type(simulate_proxies) is not bool:
+            raise ValueError("simulate_proxies must be a boolean")
+        self.simulate_proxies = simulate_proxies
 
     def solve_constraints(self, problem: dict[str, Any], *, task_id: str,
                           agent_permissions: set[str], gateway: Any = None,
@@ -278,11 +282,12 @@ class AdaptiveInferenceRouter:
                 except Exception as exc:
                     channel_id = futures[future]
                     channel_results.append(ChannelResult(channel_id, False,
-                                                          {"error": str(exc)}, 0.0))
+                                                          {"error": type(exc).__name__}, 0.0))
 
-        # 6. Invoke authorised models and tools.
+        # 6. Optional research-only proxy simulation. Real inference and tool
+        # execution remain with the canonical governed runtime.
         receipts: list[dict[str, Any]] = []
-        if required_capabilities:
+        if self.simulate_proxies and required_capabilities:
             try:
                 route = self.model_proxy.route(
                     required_capabilities=set(required_capabilities),
@@ -297,10 +302,13 @@ class AdaptiveInferenceRouter:
             for tool_id in self.tool_proxy.discover(
                 capabilities=set(required_capabilities), agent_permissions=permissions
             ):
-                receipts.append(self.tool_proxy.invoke(
-                    agent_id=agent_id, tool_id=tool_id, params={"objective": objective},
-                    agent_permissions=permissions,
-                ).as_dict())
+                try:
+                    receipts.append(self.tool_proxy.invoke(
+                        agent_id=agent_id, tool_id=tool_id, params={"objective": objective},
+                        agent_permissions=permissions,
+                    ).as_dict())
+                except ProxyError as exc:
+                    trace.append(f"tool_denied={type(exc).__name__}")
 
         # 7. Freeze the candidate before review; review outputs cannot replace it.
         candidate = self._best_result(channel_results)
@@ -333,7 +341,12 @@ class AdaptiveInferenceRouter:
         # 9. Apply independent verification.
         verification_task = dict(task)
         verification_task["candidate"] = candidate
-        verification_run = run_channel("channel.verifier-guided", verification_task)
+        try:
+            verification_run = run_channel("channel.verifier-guided", verification_task)
+        except Exception as exc:
+            verification_run = ChannelResult("channel.verifier-guided", False,
+                                             {"candidate_verified": False, "error": type(exc).__name__},
+                                             0.0, contradictions=("verification_failed",))
         verification = verification_run.result
         verified = verification_run.ok and verification.get("candidate_verified") is True
         if "channel.verifier-guided" in selected:
@@ -370,6 +383,7 @@ class AdaptiveInferenceRouter:
             "confidence": candidate_confidence,
             "confidence_kind": "heuristic_uncalibrated",
             "candidate_selection": "ordered_advisory_channels",
+            "proxy_scope": "SYNTHETIC_RESEARCH_ONLY" if self.simulate_proxies else "NOT_EXECUTED",
             "verified": verified and not contradictions,
         }
         if semantic_shadow is not None:
