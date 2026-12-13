@@ -294,3 +294,15 @@ def test_valid_multirow_catalog_is_complete_and_idempotent(service):
     assert len(findings) == 2
     assert all(service.ledger.verify_chain(row['record_id'], namespace=service.namespace)['verdict'] == 'VALID'
                for row in findings)
+
+
+def test_findings_use_verified_snapshot_not_discovery_payload(service, monkeypatch):
+    from copy import deepcopy
+
+    service.ingest_kev(catalog(), retrieved_at=NOW.isoformat())
+    expected = service.findings()
+    records = deepcopy(service.ledger.query(namespace=service.namespace))
+    assert records
+    records[0]["observations"][0]["value"] = {"synthetic_unverified_payload": True}
+    monkeypatch.setattr(service.ledger, "query", lambda **kwargs: records)
+    assert service.findings() == expected
