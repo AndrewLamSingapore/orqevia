@@ -29,6 +29,7 @@ class TestPortfolioReleasePlanning(unittest.TestCase):
                 "CI": {
                     "source_sha": source,
                     "conclusion": "success",
+                    "completed_at": stamp,
                     "observed_at": stamp,
                 }
             },
@@ -105,6 +106,14 @@ class TestPortfolioReleasePlanning(unittest.TestCase):
     def test_batch_bound(self):
         with self.assertRaises(ValueError):
             self.run_plan([self.a] * 101)
+
+    def test_conflicting_evidence_for_same_artifact_holds(self):
+        other = deepcopy(self.a)
+        other["canary"]["evidence_sha256"] = "e" * 64
+        result = self.run_plan([self.a, other])
+        self.assertEqual(result, self.run_plan([other, self.a]))
+        self.assertIsNone(result["review_candidate"])
+        self.assertEqual(result["conflicting_repositories"], ["owner/a"])
 
 
 if __name__ == "__main__":
