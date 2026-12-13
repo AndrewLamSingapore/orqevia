@@ -1,5 +1,6 @@
 """Synthetic GitHub adapter tests; no real token or network."""
 
+from datetime import datetime, timezone
 import unittest
 from unittest.mock import patch
 
@@ -7,6 +8,7 @@ from scripts.portfolio_release_github_evidence import EvidenceUnavailable, disco
 
 
 class TestGitHubEvidence(unittest.TestCase):
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
     def branch(self):
         return {
             "name": "main",
@@ -27,6 +29,7 @@ class TestGitHubEvidence(unittest.TestCase):
             "head_sha": "a" * 40,
             "status": "completed",
             "conclusion": "success",
+            "completed_at": "2026-12-12T23:59:00Z",
         }
 
     def observe(self, rows, before=None, after=None):
@@ -36,13 +39,29 @@ class TestGitHubEvidence(unittest.TestCase):
             "scripts.portfolio_release_github_evidence._get",
             side_effect=[before, {"check_runs": rows}, after],
         ):
-            return observe_branch("fixture", "owner/repo", "main")
+            return observe_branch("fixture", "owner/repo", "main", now=self.now)
 
     def test_exact_provider_identity(self):
         result = self.observe([self.run_row()])
         self.assertTrue(result["required_checks_observed"])
+        self.assertEqual(result["checks"][0]["completed_at"], "2026-12-12T23:59:00Z")
+        self.assertEqual(result["observed_at"], self.now.isoformat())
         self.assertFalse(result["publication_authorized"])
         self.assertFalse(result["coverage_certified"])
+
+    def test_completion_time_cannot_be_refreshed_by_collection(self):
+        for value in (None, 123, "2026-12-12T23:00:00Z", "2026-12-13T00:00:01Z",
+                      "2026-12-12T23:59:00", "invalid"):
+            with self.subTest(value=value):
+                result = self.observe([{**self.run_row(), "completed_at": value}])
+                self.assertFalse(result["required_checks_observed"])
+                self.assertIn("required_check_completion_unqualified", result["reasons"])
+                self.assertEqual(result["checks"], [])
+
+    def test_missing_completion_holds(self):
+        row = self.run_row()
+        del row["completed_at"]
+        self.assertFalse(self.observe([row])["required_checks_observed"])
 
     def test_wrong_provider_and_duplicate_checks_hold(self):
         wrong = {**self.run_row(), "app": {"id": 2}}
