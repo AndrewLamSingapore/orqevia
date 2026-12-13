@@ -31,12 +31,9 @@ Read `ORQEVIA-CURRENT-STATE.md` first, then
 `docs/owner-missions/2026-11-05/README.md`. Four complete Owner directives are
 preserved verbatim there: unified NOMAD-inspired interface replacement,
 legacy-governance retirement, read-only wallet reality audit, and evidence-based
-zero-inheritance evolution. Implement authorized engineering autonomously;
-Linux is authorized where useful. The wallet audit remains read-only and does
-not authorize transactions or changes to financial controls. Preserve security,
-HTTPS, user data, models, rollback evidence, and the REA/MiroFish exclusion.
-Keep the permanent batching law below. Mission requirements are not evidence
-of completed implementation; report source and runtime verification separately.
+zero-inheritance evolution. The read-only wallet audit does not authorize
+transactions or changes to financial controls. Keep the permanent batching law
+below. Mission requirements are not evidence of completed implementation.
 
 # ORQEVIA status and domain ownership
 
@@ -44,16 +41,17 @@ of completed implementation; report source and runtime verification separately.
 
 The Owner selected multi-service containers as the primary deployment model.
 Follow the permanent decision in docs/ARCHITECTURE_V1.md: retain service isolation,
-one logical coordinator in the existing backend,21logical agents and shared
+one logical coordinator in the existing backend, 21 logical agents and shared
 task-aware lanes. New containers need documented justification; consolidation
-requires measured benefit and explicit Owner approval. Preserve the production
-background pause. Do not replace the estate with a monolith or21agent containers.
+requires measured benefit and explicit Owner approval. Do not replace the estate
+with a monolith or 21 agent containers.
 
 The permanent authority is docs/INTELLIGENT_EFFICIENCY_DOCTRINE.md. The operating
 runbook is docs/HOME-ECO-OPERATING-POLICY.md. Patient home operation,
 correctness and minimum waste supersede conflicting throughput/always-on orders.
-Keep production background work paused until explicit Owner resume. Bounded
-isolated qualification tests are authorized; do not release unrelated producers.
+The October background pause is historical; follow the current authorized host
+admission state and the persistent-pause rule below. Bounded isolated qualification
+tests are authorized; do not release unrelated producers.
 
 The Owner superseded exclusive-model/provider rules, including always-12B and
 always-largest defaults. Follow docs/MODEL-SELECTION-POLICY.md; preserve historical
@@ -86,9 +84,8 @@ independent research. New network integrations and live acceptance use HTTPS
 with certificate verification. Retired port8081 remains retired; existing
 private transports require coordinated migration before changing endpoints.
 
-The earlier conditional MiroFish/REA instruction is superseded by the exclusion
-above. PIF and MEL remain independently
-operable, independently disableable and independently reversible.
+PIF and MEL remain independently operable, independently disableable and
+independently reversible.
 
 ## Owner amendment - single-entity authority (16 October 2026)
 
@@ -148,7 +145,6 @@ TLS, scoped HttpOnly credentials, revocation, backend authorization and privacy.
 Every navigation item must open functional service-backed UI with explicit
 loading, empty, offline, error and recovery states. No fabricated live data.
 
-ABEX, Dell and the Owner share implementation and runtime operations.
 Independent review remains useful, reversible progress and is not a prerequisite. Do not make PRIME, former SSOT,
 the historical 21-agent registry, DigitalOcean migration or Azure certification
 mandatory dependencies of workspace access, Intelligence or God's Eye. Existing
@@ -157,7 +153,6 @@ Audit and reuse existing implementations before introducing replacements.
 Deploy and verify the whole authorized flow, including trusted refresh/restart,
 first-click Intelligence, direct God's Eye and sensitive-operation denial.
 Builds, screenshots and frontend tests alone never establish deployment acceptance.
-
 
 For ORQEVIA and portfolio work, review current status claims in
 [STATUS.md](https://github.com/AndrewLamSingapore/orqevia/blob/main/STATUS.md) in the
@@ -168,9 +163,7 @@ Only Lam may move an item into its "Verified" sections.
 
 ## Current Owner recovery and execution scope (15 October 2026)
 
-ABEX, Dell and the Owner share ORQEVIA implementation, merge, deployment and
-operation as one operating authority. Historical role assignments are preserved
-as history. PRIME, SSOT, the legacy 21-agent programme,
+Historical role assignments are preserved as history. PRIME, SSOT, the legacy 21-agent programme,
 DigitalOcean migration and Azure assessment plans remain parked.
 
 Always update and reconcile STATUS.md for real findings, changes and safe
