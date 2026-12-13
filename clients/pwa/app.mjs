@@ -89,7 +89,17 @@ controls();connectSession().catch(error=>{controls();message(errorMessage(error)
 
 
 
-window.addEventListener('orqevia-objective-draft',event=>{const text=event.detail?.text;if(typeof text!=='string'||!text.trim()||text.length>20000)return;void action(async()=>{await switchComposer({kind:'new'});$('objective').value=text;window.dispatchEvent(new CustomEvent('orqevia-open-view',{detail:{name:'objective'}}));});});
+window.addEventListener('orqevia-objective-draft',event=>{
+  const {text,onAccepted}=event.detail||{};
+  if(typeof text!=='string'||!text.trim()||text.length>20000)return;
+  if(busy){message('An operation is in progress. Your new draft remains on the Command Center.',true);return;}
+  void action(async()=>{
+    await switchComposer({kind:'new'});
+    $('objective').value=text;
+    if(typeof onAccepted==='function')onAccepted();
+    window.dispatchEvent(new CustomEvent('orqevia-open-view',{detail:{name:'objective'}}));
+  });
+});
 
 window.addEventListener('orqevia-before-shell-update',event=>{
   if(busy||attachments.length||$('file-input').files?.length||$('objective').value.trim())event.preventDefault();

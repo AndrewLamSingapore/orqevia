@@ -45,7 +45,7 @@ test('primary controls expose labels, unique identifiers and canonical aliases',
 test('new mission shortcut creates a draft through the existing composer without executing it',async({page})=>{
  const posts=[];await page.route('**/interface/v1/objectives',route=>{posts.push(route.request().postData());return route.fulfill({status:500,body:'{}'});});
  await page.goto('/pwa/');await waitForSession(page);await page.locator('#command-objective').fill('Inspect my local research notes');await page.locator('#command-objective-form button').click();
- await expect(page).toHaveURL(/view=missions/);await expect(page.locator('#objective')).toHaveValue('Inspect my local research notes');expect(posts).toEqual([]);
+ await expect(page).toHaveURL(/view=missions/);await expect(page.locator('#objective')).toHaveValue('Inspect my local research notes');await expect(page.locator('#command-objective')).toHaveValue('');expect(posts).toEqual([]);
 });
 
 
@@ -61,4 +61,23 @@ test('objective-first home keeps the draft action visible and keyboard-first on 
  }
  await page.locator('#lang-toggle').click();await expect(page.locator('.command-start label')).toHaveText('你想完成什么？');await expect(page.locator('#command-objective-form button')).toHaveText('审阅任务');
  await page.locator('#lang-toggle').click();await expect(page.locator('#command-objective-form button')).toHaveText('Review mission');
+});
+
+
+test('rejected mission handoff keeps the home draft and the unresolved submission intact',async({page})=>{
+ await page.goto('/pwa/');await waitForSession(page);
+ const pending=await page.evaluate(async()=>{
+  const {TaskStore}=await import('/pwa/storage.mjs');const store=new TaskStore();
+  return (await store.prepare('browser-owner','a'.repeat(64),[],{kind:'new'})).pending;
+ });
+ await page.locator('#command-objective').fill('Keep this new research objective');
+ await page.locator('#command-objective-form button').click();
+ await expect(page).toHaveURL(/view=missions/);
+ await expect(page.locator('#message')).toBeVisible();
+ await expect(page.locator('#command-objective')).toHaveValue('Keep this new research objective');
+ await expect(page.locator('#objective')).not.toHaveValue('Keep this new research objective');
+ expect(await page.evaluate(async()=>{
+  const {TaskStore}=await import('/pwa/storage.mjs');
+  return (await new TaskStore().load('browser-owner')).pending;
+ })).toEqual(pending);
 });
