@@ -7,6 +7,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/release-acceptance.yml'
+      - 'Dockerfile'
+      - 'requirements*.txt'
 
 permissions:
   contents: read
@@ -71,7 +73,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        base: [debian, al2023]
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -79,56 +80,19 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Build exact-source baseline or Amazon Linux candidate
-        env:
-          BASE: ${{ matrix.base }}
-        shell: bash
+      - name: Build canonical non-Debian runtime
         run: |
-          set -euo pipefail
-          if [ "$BASE" = al2023 ]; then
-            ref=public.ecr.aws/amazonlinux/amazonlinux@sha256:61651abb4788ccd16a5b9425e6f0827798b9750ec9d038b2e8c23181972edcfa
-          else
-            ref=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
-          fi
-          docker pull "$ref"
-          digest=$(docker image inspect "$ref" --format '{{index .RepoDigests 0}}')
-          [[ "$digest" =~ @sha256:[0-9a-f]{64}$ ]]
-          printf 'Base: %s\n' "$digest"
-          export BASE_DIGEST="$digest"
-          python - <<'PY'
-          import os
-          from pathlib import Path
-          source = Path("Dockerfile").read_text()
-          old = "FROM python:3.12-slim\n"
-          assert source.startswith(old), "Canonical base changed; recheck candidate"
-          base = "FROM " + os.environ["BASE_DIGEST"] + "\n"
-          if os.environ["BASE"] == "al2023":
-              base += ("USER 0\n"
-                       "RUN dnf install -y --releasever=2023.12.20261210 python3.12 python3.12-pip expat-2.11.0-1.amzn2023.0.1 ca-certificates libgcc libstdc++ && dnf clean all && python3.12 -m venv /opt/orqevia-venv\n"
-                       "ENV PATH=/opt/orqevia-venv/bin:$PATH HOME=/home/orqevia\n")
-              marker = 'CMD ["python", "-X", "faulthandler"'
-              assert source.count(marker) == 1
-              source = source.replace(marker, "RUN mkdir -p /data /home/orqevia && chown 1001:0 /data /run/orqevia-tls /home/orqevia\nUSER 1001\n" + marker)
-          Path(os.environ["RUNNER_TEMP"], "orqevia-acceptance.Dockerfile").write_text(base + source[len(old):])
-          PY
-          docker build -f "$RUNNER_TEMP/orqevia-acceptance.Dockerfile" -t orqevia:acceptance --build-arg ORQEVIA_RUNTIME_REVISION="$GITHUB_SHA" .
+          docker build -t orqevia:acceptance --build-arg ORQEVIA_RUNTIME_REVISION="$GITHUB_SHA" .
           docker image inspect orqevia:acceptance --format 'size={{.Size}} user={{.Config.User}}'
-      - name: Compare installed runtime and native-library compatibility
-        env:
-          BASE: ${{ matrix.base }}
+      - name: Verify installed runtime and native-library compatibility
         run: |
           docker run --rm --network none --entrypoint python orqevia:acceptance -m pip check
           docker run --rm --network none --entrypoint python orqevia:acceptance -c "import sys, ssl, sqlite3, platform, pandas, psutil, cryptography, wasmtime; assert sys.version_info[:2] == (3, 12); c=sqlite3.connect(':memory:'); assert c.execute('pragma integrity_check').fetchone() == ('ok',); print(platform.libc_ver(), ssl.OPENSSL_VERSION, sqlite3.sqlite_version)"
-          if [ "$BASE" = al2023 ]; then
-            test "$(docker image inspect orqevia:acceptance --format '{{.Config.User}}')" = 1001
-            docker run --rm --network none --entrypoint rpm orqevia:acceptance -q expat-2.11.0-1.amzn2023.0.1
-            docker run --rm --network none --entrypoint python orqevia:acceptance -c "import pyexpat, xml.etree.ElementTree as ET; assert ET.fromstring('<fixture>ok</fixture>').text == 'ok'; print(pyexpat.EXPAT_VERSION)"
-            docker run --rm --network none --entrypoint rpm orqevia:acceptance -qa | sort
-          else
-            docker run --rm --network none --entrypoint dpkg-query orqevia:acceptance -W
-          fi
+          test "$(docker image inspect orqevia:acceptance --format '{{.Config.User}}')" = 1001
+          docker run --rm --network none --entrypoint rpm orqevia:acceptance -q expat-2.11.0-1.amzn2023.0.1
+          docker run --rm --network none --entrypoint python orqevia:acceptance -c "import pyexpat, xml.etree.ElementTree as ET; assert ET.fromstring('<fixture>ok</fixture>').text == 'ok'; print(pyexpat.EXPAT_VERSION)"
+          docker run --rm --network none --entrypoint rpm orqevia:acceptance -qa | sort
       - name: Verify non-root migration of copied legacy SQLite data
-        if: matrix.base == 'al2023'
         shell: bash
         run: |
           set -euo pipefail
@@ -253,9 +217,7 @@ jobs:
           docker run --rm --network container:orqevia-current \
             --mount "type=bind,source=$GITHUB_WORKSPACE/benchmarks,target=/benchmarks,readonly" \
             --entrypoint python orqevia:acceptance /benchmarks/run_production_entrypoint.py --cases 50
-      - name: Compare distribution-specific installed OS advisories
-        env:
-          BASE: ${{ matrix.base }}
+      - name: Verify installed OS advisories
         shell: bash
         run: |
           set -euo pipefail
@@ -279,24 +241,24 @@ jobs:
           from pathlib import Path
           report = json.loads(Path("os-advisories.json").read_text())
           family = report.get("Metadata", {}).get("OS", {}).get("Family")
-          expected = {"debian"} if os.environ["BASE"] == "debian" else {"amazon"}
+          expected = {"amazon"}
           assert family in expected, f"Unsupported or unexpected OS: {family!r}"
           results = [r for r in report.get("Results", []) if r.get("Class") == "os-pkgs"]
           packages = sum(len(r.get("Packages") or []) for r in results)
           assert packages > 0, "Missing OS inventory"
           vulnerabilities = [v for r in results for v in (r.get("Vulnerabilities") or [])]
           counts = collections.Counter(v.get("Severity", "UNKNOWN") for v in vulnerabilities)
-          print(json.dumps({"base": os.environ["BASE"], "family": family, "packages": packages,
+          print(json.dumps({"base": "al2023", "family": family, "packages": packages,
                             "severity": dict(counts), "total_matches": len(vulnerabilities),
                             "scope": "vendor OS advisory scan; not full runtime certification"}, sort_keys=True))
-          if os.environ["BASE"] == "al2023" and any(counts[x] for x in ("CRITICAL", "HIGH", "UNKNOWN")):
+          if any(counts[x] for x in ("CRITICAL", "HIGH", "UNKNOWN")):
               raise SystemExit("Amazon Linux candidate has unresolved high, critical or unknown severity matches")
           PY
       - name: Preserve disposable OS advisory results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: os-advisories-${{ matrix.base }}-${{ matrix.runner }}
+          name: os-advisories-al2023-${{ matrix.runner }}
           path: ${{ runner.temp }}/os-advisories.json
           if-no-files-found: warn
           retention-days: 14
