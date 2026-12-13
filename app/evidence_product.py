@@ -371,6 +371,19 @@ class EvidenceLedger:
         with self._connect() as db:
             return [dict(row) for row in db.execute("select * from evidence_events where action_id=? order by sequence", (action_id,))]
 
+    def read_with_integrity(self, action_id: str, *, namespace: str):
+        """Return the verified envelope and chain receipt from one read snapshot."""
+        with self._connect() as db:
+            db.execute("begin")
+            integrity = self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
+            if integrity["verdict"] != "VALID":
+                return None, integrity
+            row = db.execute(
+                "select envelope_json from evidence_actions where action_id=? and namespace=?",
+                (action_id, namespace),
+            ).fetchone()
+            return _read_bound_envelope(row["envelope_json"], action_id, namespace), integrity
+
     def verify_chain(self, action_id: str, *, namespace: str) -> dict[str, Any]:
         # Read the event chain and head from one SQLite snapshot. Separate
         # connections could observe opposite sides of a concurrent append.

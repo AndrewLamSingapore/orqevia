@@ -519,3 +519,29 @@ def test_mutation_cannot_rebind_envelope_identity(tmp_path, field):
     assert ledger.get(item.action_id, namespace="demo") == before
     assert ledger.events(item.action_id, namespace="demo") == events
     assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"
+
+
+def test_verified_read_binds_envelope_and_chain_to_same_snapshot(tmp_path, monkeypatch):
+    ledger, item, _ = build(tmp_path)
+    with sqlite3.connect(ledger.path) as db:
+        assert db.execute("pragma journal_mode=wal").fetchone()[0] == "wal"
+    original = ledger._verify_chain_in_snapshot
+    before = item.envelope
+    before_head = ledger.verify_chain(item.action_id, namespace="demo")["head"]
+    changed = dict(before, objective="unverified concurrent fixture")
+
+    def verify_then_change(db, action_id, *, namespace):
+        assert db.in_transaction
+        result = original(db, action_id, namespace=namespace)
+        with sqlite3.connect(ledger.path) as writer:
+            writer.execute("update evidence_actions set envelope_json=? where action_id=?",
+                           (canonical_bytes(changed).decode(), action_id))
+        return result
+
+    with monkeypatch.context() as race:
+        race.setattr(ledger, "_verify_chain_in_snapshot", verify_then_change)
+        envelope, integrity = ledger.read_with_integrity(item.action_id, namespace="demo")
+    assert envelope == before
+    assert integrity["verdict"] == "VALID" and integrity["head"] == before_head
+    envelope, integrity = ledger.read_with_integrity(item.action_id, namespace="demo")
+    assert envelope is None and integrity["verdict"] == "INVALID"

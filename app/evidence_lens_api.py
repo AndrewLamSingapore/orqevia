@@ -51,10 +51,12 @@ def _snapshot(task: dict) -> dict:
 def _read(ledger: EvidenceLedger, task: dict) -> dict:
     record_id = f"objective:{task['id']}:r{task['revision']}"
     try:
-        envelope = ledger.get(record_id, namespace=NAMESPACE)
+        envelope, integrity = ledger.read_with_integrity(record_id, namespace=NAMESPACE)
     except KeyError:
         raise HTTPException(404, "Evidence projection not found") from None
-    integrity = ledger.verify_chain(record_id, namespace=NAMESPACE)
+    if envelope is None:
+        return {"record_id": record_id, "integrity": "INVALID", "currentness": "UNKNOWN",
+                "verification": "UNVERIFIED"}
     observations = envelope.get("observations", [])
     expected_actor = {"type": "SYSTEM", "id": "ORQEVIA_OBJECTIVE_STORE"}
     expected_authority = {"scope": "objective.result.projection", "source": "ORQEVIA_OBJECTIVE_STORE"}
@@ -66,7 +68,7 @@ def _read(ledger: EvidenceLedger, task: dict) -> dict:
              and len(observations) == 1
              and observations[0].get("observation_id") == f"obs:{record_id}"
              and observations[0].get("source") == "ORQEVIA_OBJECTIVE_STORE")
-    if integrity["verdict"] != "VALID" or not bound:
+    if not bound:
         return {"record_id": record_id, "integrity": "INVALID", "currentness": "UNKNOWN",
                 "verification": "UNVERIFIED"}
     observed = observations[0]["value"]
