@@ -164,3 +164,21 @@ class DeepSeekBoundedTextRequestTests(unittest.TestCase):
                     'thinking': {'type': 'disabled'},
                     'stream_options': {'include_usage': True}, 'max_tokens': limit,
                 })
+
+
+def test_private_knowledge_target_is_exact_and_fail_closed(monkeypatch):
+    import pytest
+    from app.local_inference_policy import private_knowledge_base
+
+    monkeypatch.delenv("ORQEVIA_LOCAL_INTELLIGENCE_URL", raising=False)
+    assert private_knowledge_base() == "http://host.docker.internal:8150"
+    for target in ("http://host.docker.internal:8150", "http://knowledge:8150"):
+        monkeypatch.setenv("ORQEVIA_LOCAL_INTELLIGENCE_URL", target)
+        assert private_knowledge_base() == target
+    for target in ("", "https://knowledge:8150", "http://knowledge:8151",
+                   "http://knowledge:8150/", "http://knowledge:8150?x=1",
+                   "http://knowledge:8150#x", "http://knowledge:8150@evil.invalid",
+                   "http://knowledge.evil.invalid:8150", " http://knowledge:8150"):
+        monkeypatch.setenv("ORQEVIA_LOCAL_INTELLIGENCE_URL", target)
+        with pytest.raises(ValueError, match="target unavailable"):
+            private_knowledge_base()
