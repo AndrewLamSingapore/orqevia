@@ -110,9 +110,7 @@ Do not copy the key into `.env`, Compose, command-line arguments, prompts,
 logs, receipts, browser code or test output. The adapter resolves the value
 only at the HTTP transport boundary.
 
-The existing ABEX defaults remain unchanged for backward compatibility.
-For an isolated portable deployment with media disabled, set these existing
-environment overrides in its own private configuration:
+Portable defaults now select the disabled-media placeholders. Existing ABEX installations that use media must explicitly supply their existing private host paths before any recreation. The following are the disabled-media values:
 
 ```dotenv
 ORQEVIA_HIGGSFIELD_ENABLED=0
@@ -121,11 +119,7 @@ ORQEVIA_HIGGSFIELD_CATALOG_DIR=./deploy/unconfigured-media-inputs
 ```
 
 These inert repository placeholders contain no credentials or validation evidence.
-No duplicate Compose file or runtime service is needed. Preserve the existing
-ABEX protected host paths and do not copy credentials into Git. This opt-in
-removes the optional media host-path dependency only for the isolated
-configuration; it does not qualify default Compose, Ollama-independent startup,
-or a production migration.
+Preserve existing ABEX protected host paths in private deployment configuration; do not copy credentials into Git. The portable defaults remove the implicit optional media host-path dependency, not the explicit credential requirement for enabled media. Runtime qualification remains separate.
 
 The provider remains disabled until explicitly validated:
 
