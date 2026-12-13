@@ -1280,3 +1280,55 @@ def test_unconfigured_guardian_retains_legacy_mode(tmp_path, monkeypatch):
     monkeypatch.delenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", raising=False)
     queue = JobQueue(tmp_path / "queue.db", QueuePolicy(coordinated=False))
     assert queue.guardian is None
+
+
+def test_guarded_direct_launcher_has_no_duplicate_threads_or_memory_backlog(tmp_path, monkeypatch):
+    from app import compute_queue_api as api
+
+    queue = JobQueue(tmp_path / "launch.db", guardian=guardian())
+    monkeypatch.setattr(api, "queue", queue)
+    monkeypatch.setattr(api, "OUTPUT_QUEUE_MODE", "direct")
+    monkeypatch.setattr(api, "_direct_stop", threading.Event())
+    monkeypatch.setattr(api, "_direct_launch_active", False)
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+    original = api._run_guarded_direct
+
+    def run(job_id):
+        calls.append(job_id)
+        entered.set()
+        assert release.wait(5)
+        return True
+
+    def wrapped(job_id):
+        try:
+            original(job_id)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(api, "_run_direct", run)
+    monkeypatch.setattr(api, "_run_guarded_direct", wrapped)
+    try:
+        api.dispatch("first")
+        assert entered.wait(2)
+        for index in range(500):
+            api.dispatch("first" if index % 2 else str(index))
+        assert calls == ["first"]
+        assert api._direct_launch_active
+    finally:
+        release.set()
+        assert finished.wait(5)
+    assert not api._direct_launch_active and queue.wake.is_set()
+
+
+def test_guarded_direct_denial_does_not_create_retry_spin(tmp_path, monkeypatch):
+    from app import compute_queue_api as api
+
+    queue = JobQueue(tmp_path / "denial.db", guardian=guardian())
+    monkeypatch.setattr(api, "queue", queue)
+    monkeypatch.setattr(api, "_direct_launch_active", True)
+    monkeypatch.setattr(api, "_run_direct", lambda _: False)
+    queue.wake.clear()
+    api._run_guarded_direct("denied")
+    assert not api._direct_launch_active
+    assert not queue.wake.is_set()

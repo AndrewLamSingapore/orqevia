@@ -186,6 +186,8 @@ OUTPUT_QUEUE_MODE = os.getenv("ORQEVIA_OUTPUT_QUEUE_MODE", "direct").strip().low
 if OUTPUT_QUEUE_MODE not in {"direct", "queued", "home_eco"}:
     raise RuntimeError("ORQEVIA_OUTPUT_QUEUE_MODE must be 'direct', 'queued' or 'home_eco'")
 _direct_stop = threading.Event()
+_direct_launch_lock = threading.Lock()
+_direct_launch_active = False
 _reaper_thread: threading.Thread | None = None
 _heartbeat_stop = threading.Event()
 _heartbeat_thread: threading.Thread | None = None
@@ -210,7 +212,7 @@ def _heartbeat_loop() -> None:
         _heartbeat_stop.wait(10)
 
 
-def _run_direct(job_id: str) -> None:
+def _run_direct(job_id: str) -> bool:
     # Claim and execute against the same immutable provider snapshot. A
     # refreshed catalogue can otherwise change identity after admission.
     try:
@@ -220,9 +222,9 @@ def _run_direct(job_id: str) -> None:
         claimed = queue.claim_direct(job_id, available)
     except Exception:
         record_counter('orqevia.queue.admission_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
-        return
+        return False
     if not claimed:
-        return
+        return False
     provider = next(p for p in available if p.name == claimed["provider"])
     attempt = claimed['attempts']
     started = time.perf_counter()
@@ -240,7 +242,7 @@ def _run_direct(job_id: str) -> None:
                     queue.abort(claimed["id"], "EXTERNAL_EXECUTION_TIMEOUT" if provider.kind == "cloud" else "LOCAL_EXECUTION_TIMEOUT", expected_attempt=attempt)
                     outcome = "TIMEOUT"
                     current.set_attribute('status', 'TIMEOUT')
-                    return
+                    return True
             try:
                 queue.finish(claimed["id"], expected_attempt=attempt, **result)
             except ValueError:
@@ -303,13 +305,46 @@ def _run_direct(job_id: str) -> None:
             record_counter('orqevia.collective.publication_failures', 1, {'component': 'collective-board'})
 
 
+    return True
+
+
+def _run_guarded_direct(job_id: str) -> None:
+    global _direct_launch_active
+    admitted = False
+    try:
+        admitted = _run_direct(job_id)
+    finally:
+        with _direct_launch_lock:
+            _direct_launch_active = False
+        # Wake after releasing the launcher, not while it still owns capacity.
+        # Admission denial alone must not create an immediate retry loop.
+        if admitted:
+            queue.wake.set()
+
+
 def dispatch(job_id: str) -> None:
-    """Execute a submitted job immediately; there is no output queue."""
+    """Attempt direct execution; durable queue remains the only backlog."""
+    global _direct_launch_active
     if OUTPUT_QUEUE_MODE != 'direct':
         queue.wake.set()
         return
-    threading.Thread(target=_run_direct, args=(job_id,), daemon=True,
-                     name="direct-" + job_id[:8]).start()
+    if queue.guardian is None:
+        # Preserve the explicitly unconfigured legacy direct mode.
+        threading.Thread(target=_run_direct, args=(job_id,), daemon=True,
+                         name="direct-" + job_id[:8]).start()
+        return
+    # The guardian qualifies exactly one inference slot. Do not spawn a
+    # contender per queued item or idempotent retry while one launcher owns it.
+    with _direct_launch_lock:
+        if _direct_stop.is_set() or _direct_launch_active:
+            return
+        _direct_launch_active = True
+        try:
+            threading.Thread(target=_run_guarded_direct, args=(job_id,), daemon=True,
+                             name="direct-" + job_id[:8]).start()
+        except BaseException:
+            _direct_launch_active = False
+            raise
 
 
 def _direct_reap_loop() -> None:
