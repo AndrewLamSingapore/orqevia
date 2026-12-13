@@ -1,0 +1,82 @@
+# Cloud candidate only. Compose >= 2.24.4. Use with the root Compose file.
+# Requires separate, pre-created external volumes; never attach the owner estate.
+services:
+  backend:
+    depends_on: !reset {}
+    ports: !override
+      - "127.0.0.1:${ORQEVIA_PORT:-8000}:8000"
+    environment:
+      ORQEVIA_SPINE_TOKEN: ${ORQEVIA_SPINE_TOKEN:?Set a private candidate token}
+      ORQEVIA_OPEN_ACCESS: "0"
+      ORQEVIA_LOCAL_ONLY: "1"
+      ORQEVIA_CHINA_CLOUD: "0"
+      ORQEVIA_MAX_JOB_COST_USD: "0"
+      ORQEVIA_DAILY_COST_USD: "0"
+      ORQEVIA_HIGGSFIELD_ENABLED: "0"
+      ORQEVIA_PUBLIC_AGENT_TRACE: "0"
+      ORQEVIA_OTEL_ENABLED: "0"
+      ORQEVIA_TAVILY_API_KEY: ""
+      ORQEVIA_FRONTIER_URL: ""
+      ORQEVIA_FRONTIER_API_KEY: ""
+      ORQEVIA_CLOUD_GPU_URL: ""
+      ORQEVIA_CLOUD_GPU_API_KEY: ""
+      ORQEVIA_SURVIVAL_NETWORK_PROBE_URL: ""
+      ORQEVIA_SURVIVAL_CLOUD_PROBE_URL: ""
+      PORTAL_BASE_URL: ""
+      PORTAL_RESULT_URL: ""
+      PORTAL_RESULT_TOKEN: ""
+      PORTFOLIO_RELAY_URL: ""
+      PORTFOLIO_RELAY_TOKEN: ""
+      ORQEVIA_PUBLIC_TRACE_RELAY_URL: ""
+      ORQEVIA_PUBLIC_TRACE_SECRET: ""
+      ORQEVIA_INTEGRATION_TOKEN: ""
+    volumes: !override
+      - orqevia-data:/data
+      - type: bind
+        source: ${ORQEVIA_PROVIDER_CATALOG_FILE:-./config/provider-catalog.active.json}
+        target: /app/config/provider-catalog.active.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/unconfigured-hf-token
+        target: /run/secrets/hf_token
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/unconfigured-media-inputs
+        target: /run/orqevia-inputs
+        read_only: true
+        bind:
+          create_host_path: false
+  interface:
+    ports: !override
+      - "127.0.0.1:${ORQEVIA_INTERFACE_PORT:-8443}:8443"
+    environment:
+      ORQEVIA_SPINE_TOKEN: ${ORQEVIA_SPINE_TOKEN:?Set a private candidate token}
+      ORQEVIA_OPEN_ACCESS: "0"
+      ORQEVIA_LOCAL_ONLY: "1"
+      ORQEVIA_CHINA_CLOUD: "0"
+      ORQEVIA_PWA_MAX_COST_USD: "0"
+      ORQEVIA_PWA_DATA_CLASSIFICATION: LOCAL_ONLY
+      ORQEVIA_TAVILY_API_KEY: ""
+      ORQEVIA_BACKEND_BASE_URL: http://backend:8000
+  ollama:
+    profiles: ["inference", "model-check"]
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+  model-init:
+    profiles: ["model-check"]
+    environment:
+      ORQEVIA_LOCAL_ONLY: "1"
+      ORQEVIA_CHINA_CLOUD: "0"
+volumes:
+  orqevia-data:
+    name: ${ORQEVIA_CLOUD_DATA_VOLUME:?Set a dedicated external candidate volume}
+  orqevia-ollama-data:
+    name: ${ORQEVIA_CLOUD_MODEL_VOLUME:?Set a dedicated external candidate model volume}
+
+secrets:
+  higgsfield_api_key:
+    file: ./deploy/unconfigured-higgsfield-key
