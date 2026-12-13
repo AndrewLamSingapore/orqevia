@@ -26,11 +26,11 @@ if(typeof document!=='undefined'){
     const state=await api('workspace');if(epoch!==generation)return;output(root,'Observed workspace capabilities',state);status.textContent='Measured capability metadata loaded; unavailable measurements remain explicit.';
     if(mode==='architecture'||mode==='present'){const health=await api('health');if(epoch!==generation)return;output(root,'Document retrieval and local model service',health);}
     if(mode==='test')button(root,'Run local pipeline regression checks',async current=>{status.textContent='Running fixed tests in a new isolated fixture directory…';const result=await api('validate',{});if(current!==generation)return;output(root,'Actual test execution receipt',result);status.textContent=`Regression execution: ${result.status}. These checks do not establish production corpus correctness.`;});
-    if(mode==='present')button(root,'Export operational report',async()=>{const report=await api('workspace');const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const link=make('a');link.href=url;link.download='orqevia-operational-report.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);});
+    if(mode==='present')button(root,'Export operational report',async current=>{const report=await api('workspace');if(current!==generation||session?.role!=='OWNER')return;const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const link=make('a');link.href=url;link.download='orqevia-operational-report.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);});
    }
   }catch(e){if(epoch===generation)status.textContent=e.message;}
  }
  window.addEventListener('orqevia-view',e=>{active=e.detail.name;if(['ideas','architecture','build','test','deploy','present'].includes(e.detail.requested))mode=e.detail.requested;queueMicrotask(()=>void render());});
- window.addEventListener('orqevia-session',e=>{const changed=session?.clientId!==e.detail?.clientId||session?.role!==e.detail?.role;session=e.detail;if(changed)void render();});
+ window.addEventListener('orqevia-session',e=>{const changed=session?.clientId!==e.detail?.clientId||session?.role!==e.detail?.role||session?.generation!==e.detail?.generation;session=e.detail;if(changed)void render();});
  window.dispatchEvent(new CustomEvent('orqevia-dashboard-ready'));void render();
 }
