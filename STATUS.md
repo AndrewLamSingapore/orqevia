@@ -42,3 +42,7 @@ Canonical source checkpoint [`11920368331c`](https://github.com/AndrewLamSingapo
 At the same canonical base, [#766](https://github.com/AndrewLamSingapore/orqevia/pull/766) (`ef8f81b46f714df273da31e050283c61512acd96`), [#767](https://github.com/AndrewLamSingapore/orqevia/pull/767) (`2aa5877854f39633afd7b9ad9c2028f9faa0a961`) and [#821](https://github.com/AndrewLamSingapore/orqevia/pull/821) (`be8bf72e8100ba16344749ac3579b1def69212a7`) passed 10/10, 6/6 and 9/9 observed workflows respectively. These are unmerged candidates; independent consequential review remains outstanding. #826 is superseded by #825; #801 and #792 are superseded as separate integration routes by #821. Original source and history remain available.
 
 ABEX/DELL deployed revision, runtime acceptance, historical data reconciliation and production activation remain unverified. Respect the physical-host hold in #742; no owner Verified classification, paid execution, live mutation or deployment is implied.
+
+## Portable cloud runtime remediation candidate · 13 December 2026
+
+The candidate branch changes optional media defaults to portable inert inputs, adds a cloud-only startup overlay and extends the existing SQLite backup inventory and scratch restore checks. See [candidate contract](docs/CLOUD-RUNTIME-CANDIDATE.md). Shared-state ownership, live inference, TLS, off-host recovery and independent production acceptance remain unverified. No live host, production admission, provider account or credential was changed.

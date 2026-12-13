@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# GitHub-hosted synthetic runner only; never attach owner data or start models.
+set -euo pipefail
+test "${GITHUB_ACTIONS:-}" = true
+test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+: "${ORQEVIA_QUALIFICATION_RUN:?missing fixture run identity}"
+: "${RUNNER_TEMP:?missing runner temp}"
+export ORQEVIA_IMAGE=orqevia:least-privilege
+export ORQEVIA_SPINE_TOKEN=synthetic-cloud-fixture-only
+export ORQEVIA_CLOUD_DATA_VOLUME="orqevia-cloud-ci-${ORQEVIA_QUALIFICATION_RUN}-data"
+export ORQEVIA_CLOUD_MODEL_VOLUME="orqevia-cloud-ci-${ORQEVIA_QUALIFICATION_RUN}-models"
+export OLLAMA_IMAGE=ollama/ollama:synthetic-not-pulled
+export CADDY_IMAGE=caddy:synthetic-not-pulled
+export CLOUDFLARED_IMAGE=cloudflare/cloudflared:synthetic-not-pulled
+export ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)"
+project="orqevia-cloud-ci-${ORQEVIA_QUALIFICATION_RUN}"
+scratch="$(mktemp -d "$RUNNER_TEMP/orqevia-cloud.XXXXXX")"
+umask 077
+cat > "$scratch/ci-only.yml" <<EOF
+services:
+  backend:
+    network_mode: none
+    ports: !reset []
+    labels:
+      com.orqevia.qualification-run: "$ORQEVIA_QUALIFICATION_RUN"
+EOF
+compose() {
+  docker compose --env-file /dev/null -p "$project" -f docker-compose.yml -f deploy/compose.cloud-candidate.yml -f "$scratch/ci-only.yml" "$@"
+}
+owns() {
+  test "$(docker volume inspect "$1" --format '{{index .Labels "com.orqevia.qualification-run"}}' 2>/dev/null)" = "$ORQEVIA_QUALIFICATION_RUN"
+}
+cleanup() {
+  set +e
+  ids="$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
+  for id in $ids; do
+    if test "$(docker inspect "$id" --format '{{index .Config.Labels "com.orqevia.qualification-run"}}')" != "$ORQEVIA_QUALIFICATION_RUN"; then
+      return 1
+    fi
+  done
+  if owns "$ORQEVIA_CLOUD_DATA_VOLUME" && owns "$ORQEVIA_CLOUD_MODEL_VOLUME"; then
+    compose down && docker volume rm "$ORQEVIA_CLOUD_DATA_VOLUME" "$ORQEVIA_CLOUD_MODEL_VOLUME"
+  else
+    for v in "$ORQEVIA_CLOUD_DATA_VOLUME" "$ORQEVIA_CLOUD_MODEL_VOLUME"; do
+      if owns "$v"; then docker volume rm "$v"; fi
+    done
+  fi
+  rm -f -- "$scratch/ci-only.yml"
+  rmdir -- "$scratch"
+}
+test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
+for v in "$ORQEVIA_CLOUD_DATA_VOLUME" "$ORQEVIA_CLOUD_MODEL_VOLUME"; do
+  if docker volume inspect "$v" >/dev/null 2>&1; then
+    echo "Preexisting cloud fixture volume; refusing reuse" >&2
+    exit 1
+  fi
+done
+trap cleanup EXIT
+for v in "$ORQEVIA_CLOUD_DATA_VOLUME" "$ORQEVIA_CLOUD_MODEL_VOLUME"; do
+  docker volume create --label "com.orqevia.qualification-run=$ORQEVIA_QUALIFICATION_RUN" "$v" >/dev/null
+done
+test "$(compose config --services)" = backend
+image_id="$(docker image inspect "$ORQEVIA_IMAGE" --format '{{.Id}}')"
+test "$(docker image inspect "$ORQEVIA_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$ORQEVIA_RUNTIME_REVISION"
+launch() {
+  compose up -d --no-deps --no-build --pull never backend
+  cid="$(compose ps -q backend)"
+  test -n "$cid"
+  test "$(docker inspect "$cid" --format '{{.Image}}')" = "$image_id"
+  test "$(docker inspect "$cid" --format '{{.HostConfig.NetworkMode}}')" = none
+  test "$(compose ps --services --status running)" = backend
+  docker exec -i "$cid" python - <<'PY'
+import json, time, urllib.request
+for _ in range(60):
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2) as r:
+            assert r.status == 200 and json.load(r) == {"ok": True}
+        break
+    except (OSError, ValueError):
+        time.sleep(1)
+else:
+    raise SystemExit("Cloud candidate backend not ready")
+PY
+}
+launch
+docker exec -i "$cid" python - <<'PY' > evidence/cloud-candidate-recovery.json
+import hashlib, json, urllib.request
+base = "http://127.0.0.1:8000"
+context = "cloud-candidate-fixture"
+body = json.dumps({"objective":"Hash supplied text","context":context,
+                   "capability":"responsibility.a02","deterministic_operation":"sha256"}).encode()
+def fetch(path, data=None):
+    headers = {"Origin":base,"Content-Type":"application/json"} if data else {}
+    with urllib.request.urlopen(urllib.request.Request(base+path,data=data,headers=headers),timeout=10) as r:
+        return r.status,r.read()
+code, raw = fetch("/control/api/survival/status")
+assert code == 200 and json.loads(raw)["local_model"] == "UNVERIFIED"
+code, raw = fetch("/control/api/objectives",body)
+assert code == 202
+task = json.loads(raw)["id"]
+code, raw = fetch("/control/api/objectives/"+task)
+result = json.loads(raw)
+assert code == 200 and result["state"] == "COMPLETED"
+dispatch = result["steps"][0]["dispatch"]
+assert dispatch["model_calls"] == 0
+artifact = dispatch["artifact"]["artifact_id"]
+code, raw = fetch("/control/api/artifacts/"+artifact)
+assert code == 200 and hashlib.sha256(context.encode()).hexdigest().encode() in raw
+print(json.dumps({"task":task,"artifact":artifact,"artifact_sha256":hashlib.sha256(raw).hexdigest(),
+                  "model_calls":0,"scope":"synthetic Linux CI, CI-only network isolation"}))
+PY
+old_cid="$cid"
+compose rm --stop --force backend
+launch
+test "$cid" != "$old_cid"
+docker exec -i "$cid" python -c 'import sys,json,hashlib,urllib.request; receipt=json.load(sys.stdin); base="http://127.0.0.1:8000"; task=json.load(urllib.request.urlopen(base+"/control/api/objectives/"+receipt["task"],timeout=10)); assert task["state"]=="COMPLETED"; raw=urllib.request.urlopen(base+"/control/api/artifacts/"+receipt["artifact"],timeout=10).read(); assert hashlib.sha256(raw).hexdigest()==receipt["artifact_sha256"]; print("PASS: cloud candidate model-free execution and restart persistence")' < evidence/cloud-candidate-recovery.json | tee evidence/cloud-candidate-restart.txt
