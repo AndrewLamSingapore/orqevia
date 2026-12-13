@@ -18,7 +18,7 @@ async function fixture(){
   globalThis.location={href:'https://candidate.invalid/pwa/'};
   globalThis.history={pushState(_s,_t,url){location.href=String(url);}};
   const nodes=new Map(), listeners=new Map(), documentListeners=new Map(), intervals=[];
-  const node=()=>({textContent:'',children:[],classList:{toggle(){}},setAttribute(){},replaceChildren(){this.children=[];},append(...v){this.children.push(...v);}});
+  const node=(tag='div')=>({nodeName:tag.toUpperCase(),get ownerDocument(){return globalThis.document;},textContent:'',children:[],get childNodes(){return this.children;},classList:{toggle(){}},setAttribute(){},replaceChildren(...v){this.children=v;},append(...v){this.children.push(...v);}});
   globalThis.document={hidden:false,getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);},querySelectorAll(){return [];},createElement:node,addEventListener(name,fn){documentListeners.set(name,fn);}};
   globalThis.window={addEventListener(name,fn){listeners.set(name,fn);},dispatchEvent(event){listeners.get(event.type)?.(event);},scrollTo(){}};
   Object.defineProperty(globalThis,'navigator',{value:{onLine:true},configurable:true});
@@ -257,4 +257,18 @@ test('unchanged observations retain task and agent DOM nodes while changed facts
  f.respond(2,'CURRENT',Date.now(),'fixture-client',null,{...observation,tasks:[{...task,progress:50}]});await settle();
  assert.notEqual(tasks.children[0],firstTask);assert.equal(tasks.children[0].children[3].textContent,'50%');assert.equal(agents.children[0],firstAgent);
  f.session(null);assert.equal(agents.children.length,0);assert.notEqual(tasks.children[0],firstTask);
+});
+
+
+test('health detail rows retain identity on unchanged refresh and hidden page, then remove private samples on logout',async()=>{
+ const f=await fixture();f.session({role:'OWNER'});
+ const stamp=new Date().toISOString();
+ f.requests[0].resolve(new Response(JSON.stringify({schema_version:'orqevia.telemetry.v1',observed_at:stamp,freshness_seconds:60,audience:{client_id:'fixture-client'},metrics:[],agents:[],source:{instance:'fixture-host',revision:'a'.repeat(40)},host:{captured_at:Date.parse(stamp)/1000,max_age_seconds:150,disk:{device:'PRIVATE-FIXTURE-DISK',total_bytes:1073741824}}}),{status:200,headers:{'content-type':'application/json','X-ORQEVIA-Protocol':'orqevia.interface.v1'}}));
+ await settle();const details=f.nodes.get('health-observations'),row=details.children[1];
+ assert.match(row.textContent,/PRIVATE-FIXTURE-DISK/);
+ f.intervals.find(x=>x.ms===5000).fn();assert.equal(details.children[1],row);
+ document.hidden=true;f.documentListeners.get('visibilitychange')();
+ f.intervals.find(x=>x.ms===5000).fn();assert.equal(details.children[1],row);
+ f.session(null);assert.ok(details.children.every(n=>!n.textContent.includes('PRIVATE-FIXTURE-DISK')));
+ assert.equal(f.nodes.get('telemetry-state').textContent,'UNAUTHORIZED');
 });

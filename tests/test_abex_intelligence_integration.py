@@ -161,3 +161,20 @@ def test_bridge_real_origin_checks_and_private_upstream_headers(monkeypatch):
     assert client.post(path,headers={'Origin':'https://evil.test','X-ORQEVIA-PWA':'1'}).status_code==403
     assert client.post(path,headers={'Origin':'https://abex.test','X-ORQEVIA-PWA':'1'}).status_code==200
     assert len(recorded)==1
+
+def test_retired_gods_eye_shell_redirects_to_canonical_pwa():
+    from app.orqevia.ui import app
+    client = TestClient(app)
+    for path in ("/gods-eye", "/gods-eye/", "/gods-eye/index.html"):
+        for method in ("GET", "HEAD"):
+            response = client.request(method, path, follow_redirects=False)
+            assert response.status_code == 307
+            assert response.headers["location"] == "/pwa/?view=intelligence"
+            assert response.headers["cache-control"] == "no-store"
+    assert client.get("/gods-eye/gods-eye.js").status_code == 404
+    for asset in ("map.html", "map.js", "map.css", "gods-eye.css"):
+        assert client.get("/gods-eye/" + asset).status_code == 200
+    snapshot = client.get("/api/orqevia/gods-eye")
+    assert snapshot.status_code == 503
+    assert snapshot.json()["status"] == "UNAVAILABLE"
+    assert snapshot.json()["currentness"] == "UNKNOWN"
