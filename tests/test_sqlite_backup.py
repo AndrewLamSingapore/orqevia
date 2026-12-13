@@ -147,3 +147,34 @@ def test_backup_with_broken_foreign_keys_fails_manifest(tmp_path):
     assert report["status"] == "FAIL"
     assert report["databases"][0]["foreign_key_violations"] == 1
     assert report["scope"] == "PER_DATABASE_SNAPSHOT_NOT_CROSS_DATABASE_ATOMIC"
+
+
+def test_explicit_nested_inventory_preserves_paths_and_verifies_restores(tmp_path):
+    data = tmp_path / "data"
+    _make_db(data / "backend" / "state.db", rows=2)
+    _make_db(data / "interface" / "state.db", rows=5)
+    report = run_backup(data, tmp_path / "backup",
+                        inventory=["backend/state.db", "interface/state.db"],
+                        verify_restores=True)
+    assert report["status"] == "PASS"
+    assert report["scope"] == "PER_DATABASE_SNAPSHOT_NOT_CROSS_DATABASE_ATOMIC"
+    assert [r["restore_status"] for r in report["databases"]] == ["PASS", "PASS"]
+    assert [r["row_counts"]["parent"] for r in report["databases"]] == [2, 5]
+    assert len({r["backup"] for r in report["databases"]}) == 2
+
+
+@pytest.mark.parametrize("inventory", [["../outside.db"], ["state.db", "state.db"]])
+def test_explicit_inventory_rejects_escape_and_duplicate(tmp_path, inventory):
+    data = tmp_path / "data"
+    _make_db(data / "state.db")
+    _make_db(tmp_path / "outside.db")
+    with pytest.raises(ValueError):
+        run_backup(data, tmp_path / "backup", inventory=inventory)
+    assert not (tmp_path / "backup").exists()
+
+
+def test_backup_destination_cannot_be_nested_in_source(tmp_path):
+    data = tmp_path / "data"
+    _make_db(data / "state.db")
+    with pytest.raises(ValueError):
+        run_backup(data, data / "backups")
