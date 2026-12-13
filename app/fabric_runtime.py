@@ -1368,9 +1368,17 @@ def recover_interrupted(data_root):
 def _service(path, payload, principal, *, knowledge=True):
     import httpx
 
-    base = "http://host.docker.internal:8150" if knowledge else "http://intelligence:8100"
+    from .local_inference_policy import private_knowledge_base
+
+    try:
+        base = private_knowledge_base() if knowledge else "http://intelligence:8100"
+    except ValueError:
+        raise FabricUnavailable("Local intelligence target unavailable") from None
+    token = os.environ.get("ORQEVIA_SPINE_TOKEN", "").strip()
+    if len(token) < 16:
+        raise FabricUnavailable("Service authority unavailable")
     headers = {
-        "Authorization": "Bearer " + os.environ.get("ORQEVIA_SPINE_TOKEN", ""),
+        "Authorization": "Bearer " + token,
         "X-ORQEVIA-Owner": principal.owner_id,
     }
     try:

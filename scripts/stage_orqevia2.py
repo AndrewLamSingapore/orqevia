@@ -78,6 +78,7 @@ def prepare():
     owner = "orqevia2-isolated-acceptance-owner"
     common = {
         "ORQEVIA_SPINE_TOKEN": secret,
+        "ORQEVIA_LOCAL_INTELLIGENCE_URL": "http://knowledge:8150",
         "ORQEVIA_REGISTRY_V1_ENABLED": "1",
 
         "ORQEVIA_NODE_ID": "ABEX-OSIP-ISOLATED-STAGE",

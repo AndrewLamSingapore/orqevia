@@ -252,11 +252,14 @@ async def observed_integrations():
     semantic = {"status": "UNAVAILABLE", "formal_proof": False}
     if owner and len(token) >= 16:
         try:
+            from .local_inference_policy import private_knowledge_base
+
+            base = private_knowledge_base()
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(2, connect=1), trust_env=False, follow_redirects=False
             ) as client:
                 response = await client.get(
-                    "http://host.docker.internal:8150/semantic/health",
+                    base + "/semantic/health",
                     headers={
                         "Authorization": "Bearer " + token,
                         "X-ORQEVIA-Owner": hashlib.sha256(owner.encode()).hexdigest(),
