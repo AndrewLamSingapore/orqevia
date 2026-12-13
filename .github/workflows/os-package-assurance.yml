@@ -49,11 +49,15 @@ jobs:
           test "$(docker image inspect "$base" --format '{{.Architecture}}')" = "${{ matrix.arch }}"
           printf 'candidate=%s\nbase_requested=%s\nbase_resolved=%s\n' "${{ matrix.candidate }}" "$base" "$pinned" >> evidence/source.txt
           # Derive a disposable build recipe without changing the canonical Dockerfile.
-          test "$(head -n 1 Dockerfile)" = 'FROM python:3.12-slim'
+          case "$(head -n 1 Dockerfile)" in
+            'FROM python:3.12-slim') stage_suffix='' ;;
+            'FROM python:3.12-slim AS runtime') stage_suffix=' AS runtime' ;;
+            *) echo 'Unexpected Dockerfile base or stage' >&2; exit 1 ;;
+          esac
           test "${pinned##*@}" = "${base##*@}"
           recipe="$RUNNER_TEMP/Dockerfile.os-assurance"
           {
-            printf 'FROM %s\n' "$pinned"
+            printf 'FROM %s%s\n' "$pinned" "$stage_suffix"
             case "${{ matrix.candidate }}" in
               baseline) ;;
               upgraded)
