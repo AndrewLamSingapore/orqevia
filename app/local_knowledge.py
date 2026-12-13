@@ -92,6 +92,8 @@ class KnowledgeEngine:
         self.embedding_backend='INJECTED' if encoder is not None else 'LAZY_AUTO'
         self.embedding_identity=None
         self._onnx_threads=None
+        self._onnx_directory=None
+        self._qualified_onnx_bundle=None
         self.extractor=extractor
         self.last_generation=None;self.last_error=None
 
@@ -158,6 +160,7 @@ class KnowledgeEngine:
                 self.embedding_backend='ONNX_CPU'
                 self.embedding_identity=self.encoder.identity
                 self._onnx_threads=threads
+                self._onnx_directory=Path(model_dir).resolve()
                 return self.encoder
             # Existing downloaded model only. No credentials, downloads, custom
             # remote code or external embedding service are required.
@@ -177,8 +180,9 @@ class KnowledgeEngine:
         from .compute_profile import require_bounded_work_capacity
         require_bounded_work_capacity()
         from .resource_guardian import cpu_embedding_permit
-        digest=None;threads=None
-        if os.getenv('ORQEVIA_RESOURCE_GUARDIAN_PROFILE','').strip():
+        digest=None;threads=None;bundle={}
+        guarded=bool(os.getenv('ORQEVIA_RESOURCE_GUARDIAN_PROFILE','').strip())
+        if guarded:
             backend=os.getenv('ORQEVIA_MINILM_BACKEND','auto').strip().lower()
             digest=os.getenv('ORQEVIA_MINILM_ONNX_SHA256','').strip().lower()
             directory=os.getenv('ORQEVIA_MINILM_ONNX_DIR','').strip()
@@ -186,14 +190,22 @@ class KnowledgeEngine:
                 raise PermissionError('Guarded CPU embedding requires pinned ONNX configuration')
             try:threads=int(os.getenv('ORQEVIA_MINILM_ONNX_THREADS','2'))
             except ValueError:raise PermissionError('CPU embedding thread count unqualified') from None
-            if self.encoder is not None and (
-                self.embedding_backend!='ONNX_CPU' or not self.embedding_identity
-                or self.embedding_identity.get('model_sha256')!=digest or self._onnx_threads!=threads
-            ):
-                raise PermissionError('Loaded CPU embedding runtime differs from qualified configuration')
-        with cpu_embedding_permit(digest,threads) as (dispatch, complete):
+            from .onnx_embedding import guarded_bundle_identity
+            if self.encoder is not None:
+                if (self.embedding_backend!='ONNX_CPU' or not self.embedding_identity
+                    or self.embedding_identity.get('model_sha256')!=digest or self._onnx_threads!=threads
+                    or self._onnx_directory!=Path(directory).resolve() or self._qualified_onnx_bundle is None):
+                    raise PermissionError('Loaded CPU embedding runtime differs from qualified configuration')
+                bundle=self._qualified_onnx_bundle
+            else:
+                bundle=guarded_bundle_identity(directory)
+        with cpu_embedding_permit(digest,threads,**bundle) as (dispatch, complete):
             dispatch()
             started=time.monotonic();parts=[];encoder=self._encoder()
+            if guarded and self._qualified_onnx_bundle is None:
+                if guarded_bundle_identity(directory)!=bundle:
+                    raise PermissionError('ONNX bundle changed during guarded initialization')
+                self._qualified_onnx_bundle=bundle
             for start in range(0,len(texts),16):
                 if time.monotonic()-started>75:raise TimeoutError('Embedding operation exceeded its processing budget')
                 parts.append(np.asarray(encoder.encode(texts[start:start+16],normalize_embeddings=True,batch_size=16,show_progress_bar=False),dtype='float32'))

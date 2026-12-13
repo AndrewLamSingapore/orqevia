@@ -115,7 +115,12 @@ class Profile:
         cpu_embedding = data.get("cpu_embedding")
         if cpu_embedding is not None:
             if (not isinstance(cpu_embedding, dict)
-                    or set(cpu_embedding) != {"model_sha256", "threads", "memory_bytes"}
+                    or set(cpu_embedding) != {"model_sha256", "bundle_sha256", "runtime_versions", "threads", "memory_bytes"}
+                    or not isinstance(cpu_embedding["bundle_sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", cpu_embedding["bundle_sha256"])
+                    or not isinstance(cpu_embedding["runtime_versions"], dict)
+                    or set(cpu_embedding["runtime_versions"]) != {"onnxruntime", "transformers", "tokenizers", "numpy"}
+                    or any(not isinstance(v, str) or not 0 < len(v) <= 128 for v in cpu_embedding["runtime_versions"].values())
                     or not isinstance(cpu_embedding["model_sha256"], str)
                     or not re.fullmatch(r"[0-9a-f]{64}", cpu_embedding["model_sha256"])
                     or type(cpu_embedding["threads"]) is not int
@@ -644,7 +649,8 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
 
 
 @contextmanager
-def cpu_embedding_permit(model_sha256, threads, *, timeout_seconds=75):
+def cpu_embedding_permit(model_sha256, threads, *, bundle_sha256=None,
+                         runtime_versions=None, timeout_seconds=75):
     """Reserve the existing inference slot for explicitly measured pinned CPU work."""
     if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
         yield (lambda: None, lambda: None)
@@ -654,6 +660,8 @@ def cpu_embedding_permit(model_sha256, threads, *, timeout_seconds=75):
         raise PermissionError("Configured resource guardian unavailable")
     scope = guardian.profile.data.get("cpu_embedding")
     if (not scope or model_sha256 != scope["model_sha256"]
+            or bundle_sha256 != scope["bundle_sha256"]
+            or runtime_versions != scope["runtime_versions"]
             or type(threads) is not int or threads != scope["threads"]):
         raise PermissionError("CPU embedding runtime envelope unqualified")
     # CPU embedding is not an Ollama model; never grant Ollama resident credit.

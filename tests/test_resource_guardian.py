@@ -1052,13 +1052,18 @@ def test_document_generation_uses_shared_inference_ledger(tmp_path, monkeypatch,
         assert [row[0] for row in states] == ([] if expected is None else [expected])
 
 
+CPU_FIXTURE_IDENTITY = {"bundle_sha256": "b"*64, "runtime_versions": {
+    name: "fixture" for name in ("onnxruntime", "transformers", "tokenizers", "numpy")
+}}
+
+
 def test_cpu_embedding_shares_inference_slot_and_denies_unqualified_runtime(tmp_path, monkeypatch):
     from app.resource_guardian import cpu_embedding_permit, local_inference_permit
     from app.settings import SETTINGS
 
     data = copy.deepcopy(profile().data)
     data.update(qualified_context_tokens=8192, qualified_output_tokens=1024,
-                cpu_embedding={"model_sha256": "a"*64, "threads": 2, "memory_bytes": 128*MIB})
+                cpu_embedding={"model_sha256": "a"*64, "threads": 2, "memory_bytes": 128*MIB, **CPU_FIXTURE_IDENTITY})
     g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
     path = tmp_path / "queue.db"
     queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
@@ -1067,15 +1072,20 @@ def test_cpu_embedding_shares_inference_slot_and_denies_unqualified_runtime(tmp_
     monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
     monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
     with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
-        with cpu_embedding_permit("a"*64, 2):
+        with cpu_embedding_permit("a"*64, 2, **CPU_FIXTURE_IDENTITY):
             pytest.fail("owner-paused CPU embedding admitted")
     with queue.connect() as db:
         db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
     for digest, threads in (("b"*64,2), ("a"*64,3)):
         with pytest.raises(PermissionError, match="unqualified"):
-            with cpu_embedding_permit(digest,threads):
+            with cpu_embedding_permit(digest,threads,**CPU_FIXTURE_IDENTITY):
                 pytest.fail("unqualified CPU embedding admitted")
-    with cpu_embedding_permit("a"*64, 2) as (dispatch, complete):
+    for identity in ({}, {**CPU_FIXTURE_IDENTITY, "bundle_sha256": "c"*64},
+                     {**CPU_FIXTURE_IDENTITY, "runtime_versions": {}}):
+        with pytest.raises(PermissionError, match="unqualified"):
+            with cpu_embedding_permit("a"*64, 2, **identity):
+                pytest.fail("unqualified bundle admitted")
+    with cpu_embedding_permit("a"*64, 2, **CPU_FIXTURE_IDENTITY) as (dispatch, complete):
         dispatch()
         with queue.connect() as db:
             assert tuple(db.execute("SELECT lane,memory_bytes,cpu_threads FROM compute_resource_permits").fetchone()) == ("inference",128*MIB,2)
@@ -1086,7 +1096,7 @@ def test_cpu_embedding_shares_inference_slot_and_denies_unqualified_runtime(tmp_
     with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as (dispatch, complete):
         dispatch()
         with pytest.raises(PermissionError, match="QUALIFIED_LANE_CAPACITY"):
-            with cpu_embedding_permit("a"*64,2):
+            with cpu_embedding_permit("a"*64,2,**CPU_FIXTURE_IDENTITY):
                 pytest.fail("overlapping CPU admission")
         complete()
     with queue.connect() as db:
@@ -1098,7 +1108,7 @@ def test_document_cpu_embedding_acquires_permit_before_encoder_load(tmp_path, mo
     from app import local_knowledge, compute_profile
 
     data = copy.deepcopy(profile().data)
-    data["cpu_embedding"] = {"model_sha256":"a"*64, "threads":2, "memory_bytes":128*MIB}
+    data["cpu_embedding"] = {"model_sha256":"a"*64, "threads":2, "memory_bytes":128*MIB, **CPU_FIXTURE_IDENTITY}
     g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
     path = tmp_path / "queue.db"
     queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
@@ -1124,6 +1134,8 @@ def test_document_cpu_embedding_acquires_permit_before_encoder_load(tmp_path, mo
             assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == "RUNNING"
         return Encoder()
 
+    from app import onnx_embedding
+    monkeypatch.setattr(onnx_embedding, "guarded_bundle_identity", lambda _: CPU_FIXTURE_IDENTITY)
     monkeypatch.setattr(engine, "_encoder", load)
     with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
         engine._embed(["fixture"])
