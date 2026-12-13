@@ -79,7 +79,7 @@ def test_official_logo_is_prominent_without_replacing_install_identity():
     master = (PWA / "icons" / master_name).read_bytes()
     assert dimensions(master) == (1254, 1254)
     assert len(master) == 1531581 and hashlib.sha256(master).hexdigest() == master_digest
-    assert master == (ROOT / "app/orqevia/static/assets/orqevia/generated-original.png").read_bytes()
+    assert not (ROOT / "app/orqevia/static/assets/orqevia/generated-original.png").exists()
     html = (PWA / "index.html").read_text(encoding="utf-8")
     hero = re.search(r'<div class="command-banner">(.*?)</div>', html).group(1)
     image = re.search(r'<img\b([^>]+)>', hero)
