@@ -3,19 +3,40 @@ on:
   pull_request:
     paths:
       - '.github/workflows/worker-admission-qualification.yml'
-      - 'app/job_queue.py'
       - 'Dockerfile'
       - '.dockerignore'
       - 'requirements.txt'
       - 'requirements.pip-security.txt'
       - 'requirements-postgres.txt'
       - 'vendor/MBTI-in-Thoughts-1.0.0/**'
-      - 'app/__init__.py'
-      - 'app/agent_registry.py'
-      - 'app/product_identity.py'
-      - 'app/observability.py'
-      - 'config/agent_registry.json'
-      - 'config/agent_registry_migration.json'
+      - 'app/**'
+      - 'config/**'
+      - 'skills/**'
+      - 'mbti_in_thoughts/**'
+      - 'scripts/intelligence_healthcheck.py'
+      - 'governance/agent-cert-verifier-azure-pins.json'
+      - 'clients/pwa/**'
+      - 'clients/public/**'
+      - 'clients/shared/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/worker-admission-qualification.yml'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'requirements.txt'
+      - 'requirements.pip-security.txt'
+      - 'requirements-postgres.txt'
+      - 'vendor/MBTI-in-Thoughts-1.0.0/**'
+      - 'app/**'
+      - 'config/**'
+      - 'skills/**'
+      - 'mbti_in_thoughts/**'
+      - 'scripts/intelligence_healthcheck.py'
+      - 'governance/agent-cert-verifier-azure-pins.json'
+      - 'clients/pwa/**'
+      - 'clients/public/**'
+      - 'clients/shared/**'
   workflow_dispatch:
 permissions:
   contents: read
