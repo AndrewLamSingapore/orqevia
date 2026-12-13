@@ -43,6 +43,10 @@ def _id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4()}"
 
 
+def _nonblank_text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
 def validate_envelope(envelope: dict[str, Any], *, artifact_bytes: dict[str, bytes] | None = None,
                       observation_verifier=None) -> dict[str, Any]:
     """Validate structure and internal integrity, never unverifiable external facts."""
@@ -71,21 +75,21 @@ def validate_envelope(envelope: dict[str, Any], *, artifact_bytes: dict[str, byt
         return {"verdict":"INVALID","errors":["INVALID_SCHEMA:artifact_digest_type"],"unresolved":[]}
     # Check identifiers and enum values before hashing or set membership. IDs
     # must be unique across evidence namespaces, not merely within a list.
-    def identifier(value):
-        return isinstance(value, str) and bool(value.strip())
+    if not _nonblank_text(envelope.get("objective")):
+        errors.append("INVALID_SCHEMA:objective")
 
     evidence_keys = [
         *(item.get("observation_id") for item in envelope["observations"]),
         *(item.get("artifact_id") for item in envelope["artifacts"]),
     ]
-    if not all(identifier(value) for value in evidence_keys):
+    if not all(_nonblank_text(value) for value in evidence_keys):
         errors.append("INVALID_SCHEMA:evidence_identifier")
     elif len(set(evidence_keys)) != len(evidence_keys):
         errors.append("INVALID_SCHEMA:duplicate_evidence_identifier")
-    if any(not identifier(ref) for refs in nested_lists for ref in refs):
+    if any(not _nonblank_text(ref) for refs in nested_lists for ref in refs):
         errors.append("INVALID_SCHEMA:reference_identifier")
-    if not identifier(envelope.get("action_id")) or any(
-        not identifier(item.get("record_id")) for item in envelope["relations"]
+    if not _nonblank_text(envelope.get("action_id")) or any(
+        not _nonblank_text(item.get("record_id")) for item in envelope["relations"]
     ):
         errors.append("INVALID_SCHEMA:action_or_relation_identifier")
     state_values = [
@@ -259,6 +263,8 @@ class EvidenceLedger:
     def create(self, *, namespace: str, objective: str, actor: dict[str, str], authority: dict[str, str],
                inputs: list[Any] | None = None, action_id: str | None = None,
                idempotency_key: str | None = None) -> dict[str, Any]:
+        if not _nonblank_text(objective):
+            raise ValueError("INVALID_SCHEMA:objective")
         requested_action_id = action_id
         action_id = action_id or _id("act")
         request_digest = content_digest(canonical_bytes({
@@ -445,7 +451,7 @@ class EvidenceAction:
 
     @staticmethod
     def _append_evidence(envelope, collection, identifier, record):
-        if not isinstance(identifier, str) or not identifier.strip():
+        if not _nonblank_text(identifier):
             raise ValueError("INVALID_SCHEMA:evidence_identifier")
         if (any(item["observation_id"] == identifier for item in envelope["observations"])
                 or any(item["artifact_id"] == identifier for item in envelope["artifacts"])):

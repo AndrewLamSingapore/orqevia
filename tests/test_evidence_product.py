@@ -226,6 +226,19 @@ def test_malformed_nested_values_fail_closed(tmp_path, field, value):
     assert validate_envelope(bad)["verdict"] == "INVALID"
 
 
+@pytest.mark.parametrize("objective", ["", "   ", None, 42, [], {}])
+def test_invalid_objective_rejected_before_ledger_write(tmp_path, objective):
+    _, item, _ = build(tmp_path)
+    bad = dict(item.envelope, objective=objective)
+    assert "INVALID_SCHEMA:objective" in validate_envelope(bad)["errors"]
+    ledger = EvidenceLedger(tmp_path / "invalid-objective.db")
+    with pytest.raises(ValueError, match="INVALID_SCHEMA:objective"):
+        ledger.create(namespace="demo", objective=objective,
+                      actor={"type": "SERVICE", "id": "fixture"},
+                      authority={"scope": "test", "source": "iam"})
+    assert ledger.query(namespace="demo") == []
+
+
 def test_artifact_only_cannot_be_host_verified_claim(tmp_path):
     _, item, artifact = build(tmp_path)
     bad = json.loads(json.dumps(item.envelope))
