@@ -6,6 +6,7 @@ inference, select a provider, send source off host, or increase spending.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -15,7 +16,9 @@ import math
 import os
 from pathlib import Path
 import re
+import sqlite3
 import time
+import uuid
 
 MODES = {"Eco", "Balanced", "Performance", "Mission", "Recovery", "HOME_ECO", "ULTRA_ECO"}
 SCHEMA = "abex.resource-profile.v1"
@@ -229,8 +232,10 @@ class Profile:
             credit = min(
                 observation.resident_credit_bytes, self.data.get("model_memory_bytes", {}).get(workload.model, 0)
             )
-        required = max(0, workload.peak_memory_bytes - credit) + max(0, reserved_bytes)
-        host_required = required
+        workload_required = max(0, workload.peak_memory_bytes - credit)
+        reserved = max(0, reserved_bytes)
+        required = workload_required + reserved
+        host_required = workload_required
         # Windows already charges resident WSL physical pages. Linux model
         # allocations can reuse them; their growth cannot exceed the verified
         # VM ceiling plus an explicit host overhead reserve. Keep the entire
@@ -240,7 +245,7 @@ class Profile:
         overhead = self.data.get("runtime_host_overhead_reserve_bytes", 0)
         if workload.inference and workload.model is not None and ceiling is not None:
             if type(resident) is int and 0 <= resident <= ceiling + overhead:
-                host_required = min(required, max(0, ceiling + overhead - resident))
+                host_required = min(workload_required, max(0, ceiling + overhead - resident))
                 # MemAvailable includes reusable guest cache/free pages. Any
                 # resident host pages above the guest's nonavailable memory
                 # and overhead reserve are already charged reusable capacity.
@@ -249,7 +254,10 @@ class Profile:
                 if type(available) is int and 0 <= available <= capacity["runtime_memory_bytes"]:
                     used = capacity["runtime_memory_bytes"] - available
                     reusable = max(0, resident - used - overhead)
-                    host_required = min(host_required, max(0, required - reusable))
+                    host_required = min(host_required, max(0, workload_required - reusable))
+        # Guest reuse applies only to this qualified model, not other active
+        # reservations whose physical placement has not been established.
+        host_required += reserved
         if observation.host_available_bytes - host_required < host_reserve:
             return decision(False, "WAITING_FOR_HOST_MEMORY", True)
         if observation.commit_available_bytes is not None and host_required > observation.commit_available_bytes:
@@ -432,7 +440,19 @@ def capture_runtime_identity(profile):
 
         if read("/api/version").get("version") != data["qualified_runtime_version"]:
             return False
-        installed = {model["name"]: model["digest"] for model in read("/api/tags")["models"]}
+        models = read("/api/tags")["models"]
+        if not isinstance(models, list):
+            return False
+        installed = {}
+        for model in models:
+            if not isinstance(model, dict):
+                return False
+            name, digest = model.get("name"), model.get("digest")
+            if not isinstance(name, str) or not name or name in installed:
+                return False
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                return False
+            installed[name] = digest
         return all(installed.get(name) == digest for name, digest in data["model_digests"].items())
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
@@ -447,19 +467,29 @@ def resident_credit(profile, before, after, current, memory_stat, *, now=None):
     if not isinstance(model, dict):
         return None, 0
     name = model.get("name")
-    if name not in data.get("model_memory_bytes", {}) or model.get("digest") != data.get("model_digests", {}).get(name):
+    if not isinstance(name, str) or name not in data.get("model_memory_bytes", {}):
+        return None, 0
+    pinned_digest = data.get("model_digests", {}).get(name)
+    if not isinstance(pinned_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", pinned_digest):
+        return None, 0
+    if model.get("digest") != pinned_digest:
         return None, 0
     context = model.get("context_length")
     if type(context) is not int or not 0 < context <= data.get("qualified_context_tokens", 0):
         return None, 0
     try:
-        expiry = datetime.fromisoformat(model["expires_at"].replace("Z", "+00:00"))
+        expiry_value = model["expires_at"]
+        if not isinstance(expiry_value, str):
+            return None, 0
+        expiry = datetime.fromisoformat(expiry_value.replace("Z", "+00:00"))
         if expiry.tzinfo is None or expiry.utcoffset() is None:
             return None, 0
         expires = expiry.timestamp()
         if expires <= (time.time() if now is None else now) + 5:
             return None, 0
-    except (ValueError, TypeError, KeyError, OverflowError):
+    except (ValueError, TypeError, KeyError, OverflowError, OSError):
+        return None, 0
+    if not isinstance(memory_stat, dict):
         return None, 0
     inactive = memory_stat.get("inactive_file")
     if (
@@ -505,6 +535,138 @@ def capture_resident_credit(profile):
         return None, 0  # Unknown residency retains the conservative full budget.
 
 
+def active_queue_reservations(db, model_budgets):
+    """Return admission-bound footprints for active attempts, with legacy fallback."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_jobs'").fetchone():
+        return []
+    maximum = max(model_budgets.values(), default=0)
+    reservations = []
+    for row in db.execute(
+        """SELECT j.id,j.attempts,j.ram_mb,j.model,j.cloud_inflight,
+                  r.model,r.provider_kind,r.memory_bytes,r.profile_sha256
+           FROM compute_jobs j LEFT JOIN compute_resource_job_reservations r
+             ON r.job_id=j.id AND r.attempt=j.attempts
+           WHERE j.status='running' OR j.local_inflight=1 OR j.cloud_inflight=1"""
+    ):
+        requested = int(row[2]) * 1048576
+        if row[7] is not None:
+            # Retain the original admitted budget across profile changes.
+            # A larger current qualification may increase, never shrink, it.
+            memory = max(int(row[7]), int(model_budgets.get(row[5], 0))) if row[6] == "local" else int(row[7])
+            source = "ADMISSION_BOUND"
+            model = row[5]
+        else:
+            budget = 0 if row[4] else model_budgets.get(row[3], maximum)
+            memory = max(requested, int(budget), 1048576 if row[4] else 0)
+            source = "LEGACY_CONSERVATIVE"
+            model = row[3]
+        reservations.append({
+            "job_id": row[0], "attempt": row[1], "model": model,
+            "memory_bytes": memory, "admission_profile_sha256": row[8], "source": source,
+        })
+    return reservations
+
+
+def active_queue_memory_bytes(db, model_budgets):
+    return sum(row["memory_bytes"] for row in active_queue_reservations(db, model_budgets))
+
+
+def shared_inference_accounting(db, model_budgets):
+    """One accounting view for queue admission and off-queue inference."""
+    active = db.execute(
+        "SELECT count(*) FROM compute_jobs WHERE status='running' OR local_inflight=1 OR cloud_inflight=1"
+    ).fetchone()[0]
+    slots, memory = db.execute(
+        """SELECT coalesce(sum(CASE WHEN lane='inference' THEN 1 ELSE 0 END),0),
+           coalesce(sum(memory_bytes),0) FROM compute_resource_permits
+           WHERE state IN ('RESERVED','RUNNING')"""
+    ).fetchone()
+    return active + slots, memory + active_queue_memory_bytes(db, model_budgets)
+
+
+def background_paused(db):
+    has_pause = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_background_admission'"
+    ).fetchone()
+    pause = db.execute("SELECT paused FROM compute_background_admission WHERE id=1").fetchone() if has_pause else None
+    return pause is None or bool(pause[0])
+
+
+@contextmanager
+def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=None, timeout_seconds=120):
+    """Opt-in shared background permit; only a validated closed response settles it.
+
+    No configured guardian preserves the historical path. A configured guardian
+    must use the existing canonical queue database; never create a second one.
+    A transport failure retains the reservation until independent reconciliation.
+    """
+    if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
+        yield lambda: None
+        return
+    guardian = ResourceGuardian.from_environment()
+    if guardian is None:
+        raise PermissionError("Configured resource guardian unavailable")
+    from .settings import SETTINGS
+
+    if endpoint.rstrip("/") != SETTINGS.ollama_base_url.rstrip("/"):
+        raise PermissionError("Inference endpoint outside resource guardian scope")
+    data = guardian.profile.data
+    for value, key in ((context_tokens, "qualified_context_tokens"), (output_tokens, "qualified_output_tokens")):
+        if value is not None and (type(value) is not int or not 0 < value <= data.get(key, 0)):
+            raise PermissionError("Inference token budget outside resource guardian scope")
+    budget = data.get("model_memory_bytes", {}).get(model, 0)
+    if not budget:
+        raise PermissionError("Model memory budget unqualified")
+    number(timeout_seconds, minimum=0.001, maximum=86400)
+    path = Path(os.getenv("ORQEVIA_COMPUTE_QUEUE_DB", str(Path(os.getenv("ORQEVIA_DATA_DIR", "/data")) / "compute-queue.db")))
+    uri = path.resolve().as_uri() + "?mode=rw"
+    permit = uuid.uuid4().hex
+
+    @contextmanager
+    def connect():
+        db = sqlite3.connect(uri, uri=True, timeout=5)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            state = db.execute("SELECT mode,recovering FROM compute_resource_policy WHERE id=1").fetchone()
+            if state is None:
+                raise PermissionError("Resource policy unavailable")
+            active, reserved = shared_inference_accounting(db, data.get("model_memory_bytes", {}))
+            decision = guardian.profile.decide(
+                guardian.observe(), Workload("inference", int(budget), priority=25, inference=True, model=model),
+                mode=state[0], active=active, reserved_bytes=reserved, owner_paused=background_paused(db),
+                recovering=bool(state[1]), now=guardian.clock(),
+            )
+            db.execute("UPDATE compute_resource_policy SET recovering=? WHERE id=1", (int(decision.recovering),))
+            if decision.admitted:
+                now = guardian.clock()
+                # No local PID can establish the remote backend has stopped.
+                db.execute("INSERT INTO compute_resource_permits VALUES(?,?,?,?,NULL,NULL,?,?,?)",
+                           (permit, "inference", int(budget), 1, "RUNNING", now+timeout_seconds, now))
+        if not decision.admitted:
+            raise PermissionError("Shared inference held: " + decision.reason)
+    except sqlite3.Error as exc:
+        raise PermissionError("Shared inference ledger unavailable") from exc
+
+    def complete():
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute(
+                "UPDATE compute_resource_permits SET state='COMPLETED' WHERE id=? AND lane='inference' AND state='RUNNING'",
+                (permit,),
+            )
+            if changed.rowcount != 1:
+                raise RuntimeError("Shared inference permit settlement failed")
+
+    yield complete
+
+
 class ResourceGuardian:
     def __init__(self, profile, *, sampler=capture, clock=time.time):
         self.profile, self.sampler, self.clock = profile, sampler, clock
@@ -528,6 +690,12 @@ class ResourceGuardian:
             CREATE TABLE IF NOT EXISTS compute_resource_decisions(
                 job_id TEXT PRIMARY KEY, reason TEXT NOT NULL, selected_mode TEXT NOT NULL,
                 effective_mode TEXT NOT NULL, admitted INTEGER NOT NULL, observed_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS compute_resource_job_reservations(
+                job_id TEXT NOT NULL, attempt INTEGER NOT NULL CHECK(attempt>0),
+                model TEXT NOT NULL, provider_kind TEXT NOT NULL,
+                memory_bytes INTEGER NOT NULL CHECK(memory_bytes>0),
+                profile_sha256 TEXT NOT NULL, admitted_at REAL NOT NULL,
+                PRIMARY KEY(job_id,attempt));
             CREATE TABLE IF NOT EXISTS compute_resource_outcomes(
                 job_attempt TEXT PRIMARY KEY, task_class TEXT NOT NULL, model TEXT,
                 duration_seconds REAL NOT NULL, actual_cost_usd REAL, recorded_at REAL NOT NULL);
@@ -567,7 +735,9 @@ class ResourceGuardian:
             "qualification": self.profile.data.get("qualification", "UNVERIFIED"),
             "changes_owner_pause": False,
             "unregistered_process_control": False,
-            "active_tool_permits": permits,
+            "active_tool_permits": [permit for permit in permits if permit["lane"] != "inference"],
+            "active_inference_permits": [permit for permit in permits if permit["lane"] == "inference"],
+            "active_queue_reservations": active_queue_reservations(db, self.profile.data.get("model_memory_bytes", {})),
         }
 
     def observe(self):
@@ -578,13 +748,7 @@ class ResourceGuardian:
 
     def admit(self, db, job, provider):
         row = db.execute("SELECT mode,recovering FROM compute_resource_policy WHERE id=1").fetchone()
-        has_pause = db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_background_admission'"
-        ).fetchone()
-        pause = (
-            db.execute("SELECT paused FROM compute_background_admission WHERE id=1").fetchone() if has_pause else None
-        )
-        owner_paused = pause is None or bool(pause[0])
+        owner_paused = background_paused(db)
         # Cloud decisions keep their existing provider/data/cost authority. A
         # mode change cannot bypass the background pause by routing off host.
         local = provider.kind == "local"
@@ -600,12 +764,7 @@ class ResourceGuardian:
             inference=True,
             model=provider.model if local else None,
         )
-        active = db.execute(
-            "SELECT count(*) FROM compute_jobs WHERE status='running' OR local_inflight=1 OR cloud_inflight=1"
-        ).fetchone()[0]
-        reserved = db.execute(
-            "SELECT coalesce(sum(memory_bytes),0) FROM compute_resource_permits WHERE state IN ('RESERVED','RUNNING')"
-        ).fetchone()[0]
+        active, reserved = shared_inference_accounting(db, self.profile.data.get("model_memory_bytes", {}))
         decision = self.profile.decide(
             observation,
             workload,
@@ -637,6 +796,13 @@ class ResourceGuardian:
                 (job["id"], *values, self.clock()),
             )
         db.execute("UPDATE compute_resource_policy SET recovering=? WHERE id=1", (int(decision.recovering),))
+        if decision.admitted:
+            # The caller claims the job in this same BEGIN IMMEDIATE transaction.
+            db.execute(
+                "INSERT INTO compute_resource_job_reservations VALUES(?,?,?,?,?,?,?)",
+                (job["id"], int(job["attempts"]) + 1, provider.model, provider.kind,
+                 workload.peak_memory_bytes, self.profile.digest, self.clock()),
+            )
         return decision
 
     def record_outcome(self, db, job, actual_cost):

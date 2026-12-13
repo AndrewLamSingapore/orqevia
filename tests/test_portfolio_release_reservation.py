@@ -39,6 +39,7 @@ class TestPortfolioReleaseReservation(unittest.TestCase):
                 "CI": {
                     "source_sha": "a" * 40,
                     "conclusion": "success",
+                    "completed_at": stamp,
                     "observed_at": stamp,
                 }
             },
@@ -50,17 +51,21 @@ class TestPortfolioReleaseReservation(unittest.TestCase):
                 "observed_at": stamp,
             },
         }
-        for key in ("review", "build", "security", "functional", "public_claims"):
+        for key in ("review", "build", "security", "functional", "public_claims", "assessment", "canary", "recovery"):
             row[key] = {
                 "source_sha": "a" * 40,
                 "result": "pass",
                 "evidence_sha256": "d" * 64,
                 "observed_at": stamp,
             }
+        for gate in ("canary", "recovery"):
+            row[gate].update(artifact_sha256=row["artifact_sha256"], environment="isolated")
+        row["recovery"].update(recovery_artifact_sha256=row["deployed_artifact_sha256"], data_compatible=True)
         return row
 
     def admit(self, rows, now=None):
-        return reserve(self.path, self.inventory, self.inventory, rows, now=now or self.now)
+        return reserve(self.path, self.inventory, self.inventory, rows, now=now or self.now,
+                       required_checks_by_repository={name: ["CI"] for name in self.inventory})
 
     def close(self, identifier):
         return close_review(
@@ -126,6 +131,7 @@ class TestPortfolioReleaseReservation(unittest.TestCase):
         self.assertEqual(self.admit([row])["decision"], "HOLD_OR_NO_CHANGE")
         row["quota"]["restricted"] = False
         row["deployed_artifact_sha256"] = row["artifact_sha256"]
+        row["recovery"]["recovery_artifact_sha256"] = row["artifact_sha256"]
         self.assertEqual(self.admit([row])["decision"], "HOLD_OR_NO_CHANGE")
         self.assertEqual(snapshot(self.path), [])
 

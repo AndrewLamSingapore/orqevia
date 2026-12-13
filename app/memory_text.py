@@ -41,7 +41,6 @@ def extract_fact(text):
     k, v = body.split(" is ", 1)
     k, v = canon(k), v.strip().rstrip(".!?")
     return (k, v, "preference" if "favorite" in k else "fact") if k and v else None
-    return None
 
 
 def recall_key(text):

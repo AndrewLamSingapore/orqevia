@@ -86,5 +86,35 @@ class MultiSpecialistEvidenceTests(unittest.TestCase):
         self.assertEqual(events, ["started", "failed"])
 
 
+    def test_same_agent_and_duplicate_text_do_not_establish_consensus(self):
+        responses = {f"specialist:{role}": "same  conclusion" if index % 2 else "same conclusion"
+                     for index, role in enumerate(SPECIALISTS)}
+        runtime, authority, gateway = self.run_fixture(responses)
+        authority.resolve_path = lambda role, intent: ["a01"]
+        result = runtime.run(intent="Compare observations", context="x" * 6001, evidence="y" * 12001)
+        provenance = result["collective_provenance"]
+        self.assertEqual(provenance["completed_roles"], 6)
+        self.assertEqual(provenance["distinct_agents"], 1)
+        self.assertEqual(provenance["identical_normalized_contribution_groups"], [list(SPECIALISTS)])
+        self.assertEqual(provenance["independent_verification_count"], 0)
+        self.assertFalse(provenance["consensus_verified"])
+        self.assertTrue(provenance["context_truncated"])
+        self.assertTrue(provenance["evidence_truncated"])
+        for stage in ("specialist_critique", "specialist_synthesis"):
+            payload = gateway.prompts[stage].split("Contribution provenance and evidence limits (JSON):\n", 1)[1]
+            observed, _ = json.JSONDecoder().raw_decode(payload)
+            self.assertEqual(observed, provenance)
+
+    def test_distinct_agents_with_distinct_outputs_are_not_independent_verification(self):
+        runtime, _, _ = self.run_fixture()
+        result = runtime.run(intent="Compare observations")
+        provenance = result["collective_provenance"]
+        self.assertEqual(provenance["distinct_agents"], 6)
+        self.assertEqual(provenance["identical_normalized_contribution_groups"], [])
+        self.assertFalse(provenance["consensus_verified"])
+        self.assertEqual(provenance["disagreement_status"], "MODEL_JUDGMENT_ONLY")
+        self.assertFalse(result["independently_verified"])
+
+
 if __name__ == "__main__":
     unittest.main()

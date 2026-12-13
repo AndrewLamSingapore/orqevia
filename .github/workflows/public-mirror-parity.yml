@@ -4,8 +4,6 @@ on:
     paths:
       - '.github/workflows/public-mirror-parity.yml'
   workflow_dispatch:
-  schedule:
-    - cron: '23 3 * * *'
 permissions:
   contents: read
 jobs:

@@ -21,10 +21,10 @@ def main():
            'interface_server','consequential_intent','stable_spine','sink_guard',
            'provider_failure_boundaries','interface_cloud_policy',
            'direct_execution','connector_sdk']
-    names.extend(['agent_coaching','coaching_observation','autonomy_sync_receipts'])
+    names.extend(['agent_coaching','coaching_observation','autonomy_sync_receipts','reconciliation_register_archive'])
     names.extend(['academy', 'academy_api', 'probability_curriculum'])
     names.extend(['activity_pockets', 'pif_acceleration', 'docker_storage'])
-    names.append('docker_model_init')
+    names.extend(['docker_model_init', 'retired_http_bootstrap'])
     names.extend(['pif', 'pif_validation_performance', 'mel', 'intelligence_capabilities_api'])
     names.append('workspace_observation')
     names.append('supreme_intelligence_benchmark')
@@ -34,6 +34,8 @@ def main():
     names.append('model_capability_verifier')
     names.append('governed_knowledge')
     names.append('governed_knowledge_durability')
+    names.append('hybrid_memory_coherence')
+    names.append('cognitive_exact_execution')
     names.append('memory_durability_verifier')
     names.append('canonical_secret_scan')
     names.append('structured_output')
