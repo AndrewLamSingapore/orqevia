@@ -172,6 +172,7 @@ def main() -> int:
     started = time.monotonic()
     job = request("/media/v1/jobs", headers=headers, body=submission(True))
     plan["billable_request_submitted"] = True
+    provenance = job.get("submission_provenance") or {}
     polls = 0
     delay = 2.0
     while not terminal(job.get("status")):
@@ -198,6 +199,8 @@ def main() -> int:
         "error_code": job.get("error_code"),
         "outputs": artifacts,
         "result_urls_exported": False,
+        "provider_contract_sha256": provenance.get("provider_contract_sha256"),
+        "credential_fingerprint_sha256": provenance.get("credential_fingerprint_sha256"),
     }
     raw = (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode("utf-8")
     stem = OUTPUT_ROOT / f"higgsfield-acceptance-{job.get('request_id', 'unknown')}.json"

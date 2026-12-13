@@ -105,6 +105,20 @@ def publish(acceptance_receipt: Path, *, output: Path, secret_file: Path) -> dic
         raise SystemExit("acceptance receipt cost fields are invalid") from None
     if not 0 <= estimated_usd <= maximum_cost_usd <= 0.25 or not maximum_cost_usd > 0:
         raise SystemExit("acceptance receipt cost bound is invalid")
+    # A receipt can only describe the contract and credential observed at execution.
+    # Never upgrade historical evidence by attaching today's identity to it.
+    contract = value.get("provider_contract_sha256")
+    executed_fingerprint = value.get("credential_fingerprint_sha256")
+    if (
+        not isinstance(contract, str)
+        or re.fullmatch(r"[a-f0-9]{64}", contract) is None
+        or not isinstance(executed_fingerprint, str)
+        or re.fullmatch(r"[a-f0-9]{64}", executed_fingerprint) is None
+    ):
+        raise SystemExit("execution-time provenance is unavailable; preserve historical receipt")
+    if contract != higgsfield_generation_contract_sha256():
+        raise SystemExit("execution-time provider contract does not match current source")
+
     outputs = []
     for output_record in value["outputs"]:
         if not isinstance(output_record, dict):
@@ -145,6 +159,8 @@ def publish(acceptance_receipt: Path, *, output: Path, secret_file: Path) -> dic
     fingerprint = provider.credential_fingerprint()
     if fingerprint is None:
         raise SystemExit("credential fingerprint is unavailable")
+    if fingerprint != executed_fingerprint:
+        raise SystemExit("execution-time credential fingerprint does not match current credential")
 
     published = {
         "schema_version": "orqevia.higgsfield-generation-acceptance.v1",
@@ -162,8 +178,8 @@ def publish(acceptance_receipt: Path, *, output: Path, secret_file: Path) -> dic
         "maximum_cost_usd": str(value["maximum_cost_usd"]),
         "outputs": outputs,
         "result_urls_exported": False,
-        "credential_fingerprint_sha256": fingerprint,
-        "provider_contract_sha256": higgsfield_generation_contract_sha256(),
+        "credential_fingerprint_sha256": executed_fingerprint,
+        "provider_contract_sha256": contract,
         "entitlement_scope": "SELECTED_MODEL_EXECUTION",
         "source_receipt_sha256": digest,
     }

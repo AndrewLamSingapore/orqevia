@@ -105,6 +105,10 @@ def test_api_provider_estimate_and_submit_use_documented_contracts():
     assert observed[1].headers["idempotency-key"] == "fixture-key"
     assert json.loads(observed[1].content) == {"prompt": "a neutral fixture"}
     assert "key-secret" not in str(job.as_public_dict())
+    assert job.submission_provenance == {
+        "provider_contract_sha256": higgsfield_generation_contract_sha256(),
+        "credential_fingerprint_sha256": provider.credential_fingerprint(),
+    }
 
 
 def test_api_provider_fails_closed_without_credentials():
@@ -580,6 +584,10 @@ def test_live_generation_receipt_is_digest_contract_and_store_bound(tmp_path):
                 "status": "completed",
                 "estimated_usd": "0.004",
                 "outputs_json": json.dumps([{"url": "https://cdn.example.invalid/output.png"}]),
+                "submission_provenance_json": json.dumps({
+                    "provider_contract_sha256": contract_hash,
+                    "credential_fingerprint_sha256": "a" * 64,
+                }),
             }
 
     service = HiggsfieldMediaService(
@@ -654,3 +662,142 @@ def test_media_routes_require_owner_auth(monkeypatch):
     response = client.get("/media/v1/health", headers={"Authorization": "Bearer fixture-owner-token"})
     assert response.status_code == 200
     assert response.json()["provider"] == "higgsfield"
+
+
+@pytest.mark.parametrize(("ceiling", "estimate"), (("0", "0"), ("0.01", "0.02")))
+def test_direct_provider_enforces_media_ceiling_before_transport(ceiling, estimate):
+    def unexpected(request):
+        pytest.fail("provider transport must not run")
+
+    provider = HiggsfieldApiProvider(
+        settings(max_cost_usd=Decimal(ceiling)),
+        secret_resolver=lambda _: "id:secret",
+        transport=httpx.MockTransport(unexpected),
+    )
+    with pytest.raises(MediaProviderError, match="COST_LIMIT_EXCEEDED"):
+        asyncio.run(provider.submit(media_request(), MediaEstimate(Decimal(estimate))))
+
+
+def test_zero_media_budget_blocks_new_submission_before_estimate(tmp_path):
+    def unexpected(request):
+        pytest.fail("provider transport must not run")
+
+    policy = settings(max_cost_usd=Decimal("0"), database_path=str(tmp_path / "media.db"))
+    provider = HiggsfieldApiProvider(
+        policy, secret_resolver=lambda _: "id:secret", transport=httpx.MockTransport(unexpected),
+    )
+    service = HiggsfieldMediaService(policy, provider=provider, store=MediaJobStore(tmp_path / "media.db"))
+    with pytest.raises(MediaProviderError, match="COST_LIMIT_EXCEEDED"):
+        asyncio.run(service.submit(media_request(), owner_id="owner"))
+    assert service.store.get_by_idempotency("fixture-key", owner_id="owner") is None
+
+
+@pytest.mark.parametrize("provenance,expected", [
+    ({}, "execution-time provenance is unavailable"),
+    ({"provider_contract_sha256": "b" * 64, "credential_fingerprint_sha256": "a" * 64},
+     "execution-time provider contract does not match"),
+])
+def test_publisher_cannot_relabel_historical_execution(tmp_path, provenance, expected):
+    from pathlib import Path
+    import runpy
+
+    publisher = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                   "scripts" / "Publish-HiggsfieldGenerationAcceptance.py"))
+    receipt = tmp_path / "historical.json"
+    output = tmp_path / "published.json"
+    original = {
+        "schema_version": "orqevia.higgsfield-generation-acceptance.v1",
+        "terminal_status": "completed",
+        "error_code": None,
+        "request_id": REQUEST_ID,
+        "task_id": "historical-fixture",
+        "model": "official/model/path",
+        "idempotency_key": "historical-fixture",
+        "observed_at_utc": "2026-10-19T00:00:00Z",
+        "polls": 1,
+        "result_urls_exported": False,
+        "estimated_usd": "0.10",
+        "maximum_cost_usd": "0.25",
+        "outputs": [{}],
+        **provenance,
+    }
+    write_signed_json(receipt, original)
+    raw = receipt.read_bytes()
+    with pytest.raises(SystemExit, match=expected):
+        publisher["publish"](receipt, output=output, secret_file=tmp_path / "never-read")
+    assert receipt.read_bytes() == raw
+    assert not output.exists()
+    assert not output.with_name(output.name + ".sha256").exists()
+
+
+def test_submission_provenance_persisted_and_replayed_without_transport(tmp_path):
+    calls = []
+    def handler(request):
+        calls.append(request)
+        if request.url.path.startswith("/estimate/"):
+            return httpx.Response(200, json={"credits": "1", "usd": "0.01"})
+        return httpx.Response(200, json=submit_body())
+
+    policy = settings(database_path=str(tmp_path / "media.db"))
+    provider = HiggsfieldApiProvider(policy, secret_resolver=lambda _: "id:secret",
+                                    transport=httpx.MockTransport(handler))
+    service = HiggsfieldMediaService(policy, provider=provider)
+    request = media_request()
+    first = asyncio.run(service.submit(request, owner_id="owner"))
+    expected = {"provider_contract_sha256": higgsfield_generation_contract_sha256(),
+                "credential_fingerprint_sha256": provider.credential_fingerprint()}
+    assert first["submission_provenance"] == expected
+    assert json.loads(service.store.get_by_idempotency(request.idempotency_key, owner_id="owner")[
+        "submission_provenance_json"]) == expected
+    reopened = HiggsfieldMediaService(policy, provider=provider)
+    assert asyncio.run(reopened.submit(request, owner_id="owner"))["submission_provenance"] == expected
+    assert len(calls) == 2
+    with pytest.raises(MediaProviderError, match="IDEMPOTENCY_CONFLICT"):
+        asyncio.run(reopened.submit(media_request(payload={"prompt": "different"}), owner_id="owner"))
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("limit,expected", [
+    ("concurrent", "MAX_CONCURRENT_JOBS"),
+    ("daily", "DAILY_JOB_LIMIT"),
+])
+def test_service_rechecks_quota_after_concurrent_estimates(tmp_path, limit, expected):
+    class Provider:
+        provider_id = "higgsfield"
+
+        def __init__(self):
+            self.estimates = self.submits = 0
+            self.ready = asyncio.Event()
+
+        async def estimate(self, request):
+            self.estimates += 1
+            if self.estimates == 2:
+                self.ready.set()
+            await asyncio.wait_for(self.ready.wait(), timeout=5)
+            return MediaEstimate(Decimal("0.01"), Decimal("1"))
+
+        async def submit(self, request, estimate):
+            self.submits += 1
+            return MediaJob(request_id=REQUEST_ID, status="queued", provider="higgsfield",
+                            operation=request.operation, model_path=request.model_path,
+                            task_id=request.task_id, estimated_usd=estimate.usd)
+
+    async def run():
+        provider = Provider()
+        policy = settings(database_path=str(tmp_path / "race.db"),
+                          max_concurrent_jobs=1 if limit == "concurrent" else 10,
+                          max_jobs_per_day=1 if limit == "daily" else 10)
+        service = HiggsfieldMediaService(policy, provider=provider)
+        results = await asyncio.gather(
+            service.submit(media_request(key="race-fixture-1"), owner_id="owner"),
+            service.submit(media_request(key="race-fixture-2"), owner_id="owner"),
+            return_exceptions=True,
+        )
+        assert provider.estimates == 2
+        assert provider.submits == 1
+        assert sum(isinstance(result, dict) for result in results) == 1
+        errors = [result for result in results if isinstance(result, MediaProviderError)]
+        assert len(errors) == 1 and errors[0].code == expected and errors[0].pre_execution
+        assert service.store.active_count(owner_id="owner", provider_id="higgsfield") == 1
+
+    asyncio.run(run())

@@ -337,9 +337,16 @@ class HiggsfieldApiProvider:
             raise MediaProviderError("DATA_LOCALITY", pre_execution=True)
         if request.charge_authorized is not True:
             raise MediaProviderError("CHARGE_NOT_AUTHORIZED", pre_execution=True)
-        if estimate.usd > request.max_cost_usd:
+        if (self.settings.max_cost_usd <= 0 or estimate.usd > self.settings.max_cost_usd
+                or estimate.usd > request.max_cost_usd):
             raise MediaProviderError("COST_LIMIT_EXCEEDED", pre_execution=True)
         headers = self._headers(idempotency_key=request.idempotency_key)
+        provenance = {
+            "provider_contract_sha256": higgsfield_generation_contract_sha256(),
+            "credential_fingerprint_sha256": hashlib.sha256(
+                VALIDATION_FINGERPRINT_CONTEXT + headers["Authorization"][4:].encode("ascii")
+            ).hexdigest(),
+        }
         last: MediaProviderError | None = None
         for attempt in range(2):
             try:
@@ -373,6 +380,7 @@ class HiggsfieldApiProvider:
                     updated_at=utcnow(),
                     status_url=status_url,
                     cancel_url=cancel_url,
+                    submission_provenance=provenance,
                 )
             except MediaProviderError as error:
                 last = error
@@ -1235,7 +1243,13 @@ class HiggsfieldMediaService:
             if not row:
                 return False
             outputs = json.loads(row.get("outputs_json") or "[]")
+            provenance = json.loads(row.get("submission_provenance_json") or "null")
             return (
+                provenance == {
+                    "provider_contract_sha256": evidence.get("provider_contract_sha256"),
+                    "credential_fingerprint_sha256": evidence.get("credential_fingerprint_sha256"),
+                }
+                and
                 row.get("provider_id") == "higgsfield"
                 and row.get("request_id") == evidence["request_id"]
                 and row.get("task_id") == evidence["task_id"]
@@ -1290,6 +1304,7 @@ class HiggsfieldMediaService:
     def _public_or_existing(self, row: Mapping[str, Any]) -> dict[str, Any]:
         return {
             "idempotency_key": row["idempotency_key"],
+            "submission_provenance": json.loads(row.get("submission_provenance_json") or "null"),
             "request_id": row["request_id"],
             "status": row["status"],
             "provider": row["provider_id"],
@@ -1312,8 +1327,14 @@ class HiggsfieldMediaService:
         if request.charge_authorized is not True:
             raise MediaProviderError("CHARGE_NOT_AUTHORIZED", pre_execution=True)
         existing = self.store.get_by_idempotency(request.idempotency_key, owner_id=owner_id)
-        if existing and existing["request_id"]:
-            return self._public_or_existing(existing)
+        if existing:
+            row = self.store.begin(request, owner_id=owner_id, provider_id=self.provider_id(),
+                                   reject_pending_replay=True)
+            return self._public_or_existing(row)
+        # Zero media budget disables new provider submissions before estimation.
+        # Existing job retrieval, status and cancellation remain available.
+        if self.settings.max_cost_usd <= 0:
+            raise MediaProviderError("COST_LIMIT_EXCEEDED", pre_execution=True)
         if (
             self.store.active_count(owner_id=owner_id, provider_id=self.provider_id())
             >= self.settings.max_concurrent_jobs
@@ -1328,7 +1349,11 @@ class HiggsfieldMediaService:
         estimate = await self.provider.estimate(request)
         if estimate.usd > self.settings.max_cost_usd or estimate.usd > request.max_cost_usd:
             raise MediaProviderError("COST_LIMIT_EXCEEDED", pre_execution=True)
-        row = self.store.begin(request, owner_id=owner_id, provider_id=self.provider_id())
+        row = self.store.begin(
+            request, owner_id=owner_id, provider_id=self.provider_id(),
+            reject_pending_replay=True, max_concurrent_jobs=self.settings.max_concurrent_jobs,
+            max_jobs_per_day=self.settings.max_jobs_per_day, since=since,
+        )
         if row.get("request_id"):
             return self._public_or_existing(row)
         try:
@@ -1343,7 +1368,6 @@ class HiggsfieldMediaService:
                 model_path=request.model_path,
                 estimated_usd=str(estimate.usd),
             )
-            self.store.update(job.request_id, job)
             record_counter(
                 "orqevia.media.jobs",
                 1,
@@ -1352,6 +1376,7 @@ class HiggsfieldMediaService:
             return {
                 **job.as_public_dict(),
                 "idempotency_key": request.idempotency_key,
+                "submission_provenance": job.submission_provenance,
             }
         except MediaProviderError as error:
             record_counter(
