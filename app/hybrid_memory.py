@@ -37,6 +37,7 @@ class HybridMemory:
 
     def _embed(self, text: str) -> list[float]:
         from .compute_profile import require_compute_capacity
+        from .resource_guardian import local_inference_permit
 
         require_compute_capacity(self.embedding_model, self.ollama_url,
                                  context_tokens=self.settings.context_tokens)
@@ -47,10 +48,15 @@ class HybridMemory:
         }).encode("utf-8")
         request = urllib.request.Request(f"{self.ollama_url}/api/embed", data=payload,
                                          headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(request, timeout=15) as response:
-            data = json.loads(response.read().decode("utf-8"))
-        embeddings = data.get("embeddings") or []
-        return self._validate_vector(embeddings[0]) if embeddings else []
+        with local_inference_permit(self.embedding_model, self.ollama_url,
+                                    context_tokens=self.settings.context_tokens, timeout_seconds=15) as complete:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            embeddings = data.get("embeddings") or []
+            vector = self._validate_vector(embeddings[0]) if embeddings else []
+            if vector:
+                complete()
+            return vector
 
     @staticmethod
     def _validate_vector(value: Any) -> list[float]:

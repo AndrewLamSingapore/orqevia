@@ -530,6 +530,7 @@ class AgentNotebookStore:
 
     def _default_embedder(self, text: str) -> list[float]:
         from .compute_profile import require_compute_capacity
+        from .resource_guardian import local_inference_permit
         from .settings import PrimeSettings
 
         settings = PrimeSettings.from_env()
@@ -544,12 +545,17 @@ class AgentNotebookStore:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urlopen(request, timeout=int(os.getenv("EMBED_REQUEST_TIMEOUT_SECONDS", "20"))) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        embeddings = payload.get("embeddings") or []
-        if not embeddings:
-            raise RuntimeError("embedding service returned no vector")
-        return self._embedding_dimensions(embeddings[0])
+        timeout = int(os.getenv("EMBED_REQUEST_TIMEOUT_SECONDS", "20"))
+        with local_inference_permit(model, base, context_tokens=settings.context_tokens,
+                                    timeout_seconds=timeout) as complete:
+            with urlopen(request, timeout=timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            embeddings = payload.get("embeddings") or []
+            if not embeddings:
+                raise RuntimeError("embedding service returned no vector")
+            vector = self._embedding_dimensions(embeddings[0])
+            complete()
+            return vector
 
     def _embedding_identity(self) -> str:
         return os.getenv("ORQEVIA_EMBED_MODEL", "embeddinggemma:300m-qat-q4_0").strip() or "embeddinggemma:300m-qat-q4_0"
