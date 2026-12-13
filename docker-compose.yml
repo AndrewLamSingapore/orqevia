@@ -309,18 +309,20 @@ services:
           sleep 2
         done
         ORQEVIA_EVALUATOR_MODEL="$${ORQEVIA_EVALUATOR_MODEL:-$${ORQEVIA_DEEP_MODEL}}"
+        # Check each distinct model once, preserving first role order.
         # Independent profiles must never download weights during startup.
-        # Missing pre-staged models fail startup rather than trigger remote pulls.
-        if [ "$${ORQEVIA_LOCAL_ONLY}" != "0" ] || [ "$${ORQEVIA_INDEPENDENT_AI}" != "0" ] || [ "$${ORQEVIA_CHINA_CLOUD}" != "0" ]; then
-          for model in "$${ORQEVIA_FAST_MODEL}" "$${ORQEVIA_DEEP_MODEL}" "$${ORQEVIA_EVALUATOR_MODEL}" "$${ORQEVIA_EMBED_MODEL}"; do
-            timeout -k 2 15 ollama show "$$model" >/dev/null || exit 1
+        set --
+        for model in "$${ORQEVIA_FAST_MODEL}" "$${ORQEVIA_DEEP_MODEL}" "$${ORQEVIA_EVALUATOR_MODEL}" "$${ORQEVIA_EMBED_MODEL}"; do
+          for seen in "$$@"; do
+            if [ "$$model" = "$$seen" ]; then continue 2; fi
           done
-          exit 0
-        fi
-        timeout -k 5 1800 ollama pull "$${ORQEVIA_FAST_MODEL}"
-        if [ "$${ORQEVIA_DEEP_MODEL}" != "$${ORQEVIA_FAST_MODEL}" ]; then timeout -k 5 1800 ollama pull "$${ORQEVIA_DEEP_MODEL}"; fi
-        if [ "$${ORQEVIA_EVALUATOR_MODEL}" != "$${ORQEVIA_FAST_MODEL}" ] && [ "$${ORQEVIA_EVALUATOR_MODEL}" != "$${ORQEVIA_DEEP_MODEL}" ]; then timeout -k 5 1800 ollama pull "$${ORQEVIA_EVALUATOR_MODEL}"; fi
-        timeout -k 5 1800 ollama pull "$${ORQEVIA_EMBED_MODEL}"
+          set -- "$$@" "$$model"
+          if [ "$${ORQEVIA_LOCAL_ONLY}" != "0" ] || [ "$${ORQEVIA_INDEPENDENT_AI}" != "0" ] || [ "$${ORQEVIA_CHINA_CLOUD}" != "0" ]; then
+            timeout -k 2 15 ollama show "$$model" >/dev/null || exit 1
+          else
+            timeout -k 5 1800 ollama pull "$$model"
+          fi
+        done
     depends_on:
       ollama:
         condition: service_healthy

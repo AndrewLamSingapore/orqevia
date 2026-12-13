@@ -80,14 +80,8 @@ def local_verifier_authorization(request: Request):
 
 @asynccontextmanager
 async def _lifespan(application):
-    """Start the governed compute worker pool with the application.
-
-    Idempotent (WorkerPool.start returns when threads exist). Without this the
-    shared queue accepts jobs but nothing claims them until an operator starts
-    a pool manually — the exact silent stall class observed on 16 October 2026.
-    """
+    """Reuse the direct entrypoint's queue lifecycle; add only pocket workers."""
     async with direct_entry.lifespan(application) as state:
-        compute_queue_api.start_compute_queue()
         from .activity_pockets.api import default_factory
         from .activity_pockets.worker import Worker
         import logging

@@ -135,7 +135,7 @@ def run_guarded(
         # live orphan stopped. Never kill it or start an overlapping duplicate.
         rows = db.execute("SELECT * FROM compute_resource_permits WHERE state IN ('RESERVED','RUNNING')").fetchall()
         for row in rows:
-            if not _alive(row):
+            if row["lane"] != "inference" and not _alive(row):
                 db.execute("UPDATE compute_resource_permits SET state='ORPHAN_EXITED' WHERE id=?", (row["id"],))
         rows = db.execute("SELECT * FROM compute_resource_permits WHERE state IN ('RESERVED','RUNNING')").fetchall()
         state = db.execute("SELECT mode,recovering FROM compute_resource_policy WHERE id=1").fetchone()
