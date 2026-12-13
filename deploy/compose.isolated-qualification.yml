@@ -3,6 +3,8 @@ services:
   backend:
     image: ${ORQEVIA_QUALIFICATION_IMAGE:?Set a reviewed locally available candidate image}
     pull_policy: never
+    labels:
+      com.orqevia.qualification-run: ${ORQEVIA_QUALIFICATION_RUN:?Set a unique qualification run identity}
     network_mode: none
     user: "10001:10001"
     read_only: true

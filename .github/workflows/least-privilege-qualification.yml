@@ -41,9 +41,12 @@ jobs:
           docker image inspect orqevia:least-privilege --format '{{.Id}}' > evidence/image-id.txt
           test "$(docker image inspect orqevia:least-privilege --format '{{.Architecture}}')" = "${{ matrix.arch }}"
           test -z "$(docker ps -aq --filter label=com.docker.compose.project=orqevia-lp)"
-          ! docker volume inspect "$ORQEVIA_QUALIFICATION_VOLUME" >/dev/null 2>&1
-          ! docker volume inspect orqevia-lp-interface >/dev/null 2>&1
-          ! docker container inspect orqevia-lp-interface >/dev/null 2>&1
+          if docker volume inspect "$ORQEVIA_QUALIFICATION_VOLUME" >/dev/null 2>&1 ||
+             docker volume inspect orqevia-lp-interface >/dev/null 2>&1 ||
+             docker container inspect orqevia-lp-interface >/dev/null 2>&1; then
+            echo "Preexisting qualification resource; refusing reuse" >&2
+            exit 1
+          fi
           docker volume create --label "com.orqevia.qualification-run=$ORQEVIA_QUALIFICATION_RUN" "$ORQEVIA_QUALIFICATION_VOLUME"
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount "type=volume,source=$ORQEVIA_QUALIFICATION_VOLUME,target=/data,volume-nocopy" --entrypoint chown "$(cat evidence/image-id.txt)" 10001:10001 /data
       - name: Verify non-root model-free gateway and persistence
@@ -80,6 +83,7 @@ jobs:
           m=c["Mounts"][0]
           assert (m["Destination"],m["Type"],m["Name"],m["RW"])==("/data","volume",os.environ["ORQEVIA_QUALIFICATION_VOLUME"],True)
           assert c["Config"]["Labels"]["com.docker.compose.project"]=="orqevia-lp"
+          assert c["Config"]["Labels"]["com.orqevia.qualification-run"]==os.environ["ORQEVIA_QUALIFICATION_RUN"]
           '
             docker exec -i "$cid" python - <<'PY'
           import errno, os, json, socket, time, urllib.request
@@ -248,6 +252,11 @@ jobs:
             test "$(docker volume inspect "$1" --format '{{index .Labels "com.orqevia.qualification-run"}}' 2>/dev/null)" = "$ORQEVIA_QUALIFICATION_RUN"
           }
           if own_volume "$ORQEVIA_QUALIFICATION_VOLUME"; then
+            # Never perform a project-wide cleanup on foreign containers.
+            project_ids="$(docker ps -aq --filter label=com.docker.compose.project=orqevia-lp)"
+            for id in $project_ids; do
+              test "$(docker inspect "$id" --format '{{index .Config.Labels "com.orqevia.qualification-run"}}')" = "$ORQEVIA_QUALIFICATION_RUN"
+            done
             docker compose --env-file /dev/null -p orqevia-lp -f deploy/compose.isolated-qualification.yml down
             own_volume "$ORQEVIA_QUALIFICATION_VOLUME"
             docker volume rm "$ORQEVIA_QUALIFICATION_VOLUME"

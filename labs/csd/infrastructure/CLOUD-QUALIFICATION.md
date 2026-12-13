@@ -93,7 +93,8 @@ ID and source revision and prepare a new disposable volume owned by UID/GID
 10001. Never reuse an ABEX, DELL or production volume. Supply
 ORQEVIA_QUALIFICATION_IMAGE (reviewed local image reference),
 ORQEVIA_QUALIFICATION_VOLUME (new synthetic-only volume name) and
-ORQEVIA_QUALIFICATION_TOKEN (dedicated disposable value) through a private
+ORQEVIA_QUALIFICATION_TOKEN (dedicated disposable value) and
+ORQEVIA_QUALIFICATION_RUN (unique run identity matching the dedicated volume label) through a private
 operator-controlled environment. Verify the image ID separately; the file
 disables pulling but a local tag is mutable. Record the expected image ID
 before launch and verify both the local reference and the created container
@@ -116,7 +117,9 @@ source/image identity, denial of application writes, writable dedicated data,
 zero capabilities, model unavailability, deterministic execution and recovery
 through a new container identity. Stop with the same Compose file/project
 using down without volume deletion. Verify that the exact external volume
-and its run label still exist. Delete only a separately authorized disposable
+and its run label still exist. Verify every project container carries the
+same run label before any project-wide cleanup; stop if a foreign container
+is present. Delete only a separately authorized disposable
 volume after verifying its run identity, never a persistent owner volume.
 Do not mix this profile with production, expose ports, or infer cloud reboot
 or distributed inference qualification from this test.
