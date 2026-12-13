@@ -31,13 +31,17 @@ Callers cannot supply arbitrary prompts or select additional agents.
 ## Durability and recovery
 
 - Database: `/data/project-workflows.db`, SQLite WAL with `synchronous=FULL`.
-- Artifacts: `/data/project-workflows/<project>/<run-id>/`.
+- Artifacts: `/data/project-workflows/<project>/<run-id>/`. Initial files are preserved; verified versions are stored under `.verification/<sha256>/<name>`. Use the authenticated artifact API to resolve the registered version, not direct reads of the original filename.
+- Verification stages new content-addressed files before committing all three artifact hashes and the settled workflow state in one SQLite transaction. An interrupted registration retains the previous readable evidence and can be retried. Unregistered staged versions may remain for later governed cleanup.
+- Semantic promotion is idempotent per run but uses a separate database; it can precede the workflow registration commit. This is not a cross-database atomic transaction or power-loss guarantee.
 - Queue: existing `/data/compute-queue.db`.
 - Handoffs: existing `/data/agent-authority.db`.
 - Queue submissions use deterministic idempotency keys.
 - Failed tasks use a bounded retry schedule with exponential backoff.
-- On backend startup, unfinished workflows are reloaded. Local queue jobs that
-  belonged to a dead worker process are requeued; cloud jobs are never replayed.
+- On backend startup, unfinished workflows are reloaded and exact committed
+  queue receipts reconciled. Workflow startup alone does not prove executor death.
+  The existing queue lease reaper recovers expired attempts within queue retry
+  limits; active leases are preserved and cloud jobs are never replayed.
 - Cancellation records the request, cancels queued/running jobs where present,
   and marks unfinished tasks rather than reporting completion.
 

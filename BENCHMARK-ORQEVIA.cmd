@@ -1,20 +1,22 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title JARVIS Local Model Benchmark
+title ORQEVIA Local Model Benchmark
 
 set "SCRIPT=%~dp0scripts\benchmark_local_models.py"
 set "REPORT=%~dp0local-model-benchmark.json"
 set "CONTAINER="
+set "PROJECT=orqevia"
+if defined COMPOSE_PROJECT_NAME set "PROJECT=!COMPOSE_PROJECT_NAME!"
 
 if not exist "%SCRIPT%" (
-  echo ERROR: Benchmark script is missing. Keep this file in the JARVIS Operations Pack.
+  echo ERROR: Benchmark script is missing. Keep this file in the ORQEVIA Operations Pack.
   pause
   exit /b 1
 )
 
-for /f "usebackq delims=" %%C in (`docker ps --filter "label=com.docker.compose.project=prime" --filter "label=com.docker.compose.service=prime" --format "{{.Names}}"`) do (
+for /f "usebackq delims=" %%C in (`docker ps --filter "label=com.docker.compose.project=!PROJECT!" --filter "label=com.docker.compose.service=backend" --filter "label=com.orqevia.managed=true" --filter "label=com.orqevia.role=backend" --format "{{.Names}}"`) do (
   if defined CONTAINER (
-    echo ERROR: More than one canonical PRIME container is running.
+    echo ERROR: More than one canonical ORQEVIA backend container is running.
     pause
     exit /b 1
   )
@@ -22,7 +24,7 @@ for /f "usebackq delims=" %%C in (`docker ps --filter "label=com.docker.compose.
 )
 
 if not defined CONTAINER (
-  echo ERROR: The canonical PRIME container is not running.
+  echo ERROR: The canonical ORQEVIA backend container is not running.
   pause
   exit /b 1
 )
@@ -39,7 +41,7 @@ docker cp "!CONTAINER!:/tmp/local-model-benchmark.json" "%REPORT%" >nul
 if errorlevel 1 goto :failed
 
 echo.
-echo JARVIS local model benchmark completed successfully.
+echo ORQEVIA local model benchmark completed successfully.
 echo Report: %REPORT%
 echo No prompts were sent outside the private Docker network.
 echo.
@@ -49,7 +51,7 @@ exit /b 0
 :failed
 echo.
 echo ERROR: Benchmark stopped with exit code !ERRORLEVEL!.
-echo PRIME and its Docker volumes were not changed.
+echo ORQEVIA and its Docker volumes were not changed.
 echo.
 pause
 exit /b 1

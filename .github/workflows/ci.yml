@@ -33,13 +33,19 @@ jobs:
         with:
           node-version: '26'
       - name: Install test dependencies on isolated CI runner
-        run: python -m pip install -r requirements.txt -r requirements-sandbox.txt pytest
+        run: python -m pip install -r requirements.txt -r requirements-sandbox.txt pytest==9.2.0
       - name: Verify source integrity and run offline security and integration tests
         run: |
           export ORQEVIA_DATA_DIR="$RUNNER_TEMP/prime-fixtures"
           export ORQEVIA_COMPUTE_QUEUE_DB="$ORQEVIA_DATA_DIR/queue.db"
           python scripts/check_canonical_state.py
           python scripts/run_canonical_ci.py
+      - name: Grouped ultra-small calibration research and deterministic controls
+        run: python -B -m scripts.benchmark_tiny_calibration
+      - name: Prospective multi-seed atomic calibration and tuned lookup controls
+        run: python -B -m scripts.benchmark_atomic_calibration_v2
+      - name: Portfolio release qualification and planning reference contracts
+        run: python -B -m unittest discover -s tests -p 'test_portfolio_release_*.py' -v
       - name: Explicit scaffolding regression and independent generated application qualification
         env:
           ORQEVIA_SCAFFOLD_CONTAINER_TEST: '1'

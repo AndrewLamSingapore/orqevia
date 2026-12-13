@@ -114,22 +114,6 @@ CONTRACTS = {
             "RGB/RGBA PNG-only; other bit depths, interlaced PNG and other image formats are rejected.",
         ],
     },
-    "f31": {
-        "version": "0.1.0",
-        "operations": [],
-        "availability": "UNAVAILABLE",
-        "reason": "No tested backend STT/TTS runtime; existing browser Web Speech needs device permission and physical verification.",
-        "limitations": [
-            "Browser implementation: clients/pwa/voice.mjs; generic audio parsing does not establish speech recognition."
-        ],
-    },
-    "f33": {
-        "version": "0.1.0",
-        "operations": [],
-        "availability": "UNAVAILABLE",
-        "reason": "No authorized connected physical device, telemetry adapter or tested action interlock is configured.",
-        "limitations": ["No physical actions or fabricated device telemetry."],
-    },
 }
 
 
@@ -311,6 +295,4 @@ def execute(fabric_id, operation, payload):
         }
     if (fabric_id, operation) in {("f17", "image.inspect"), ("f32", "image.measure")}:
         return _inspect_image(payload, measure=fabric_id == "f32")
-    if fabric_id in {"f31", "f33"}:
-        raise ValueError("Fabric execution unavailable: " + CONTRACTS[fabric_id]["reason"])
     raise ValueError("Unsupported multimodal fabric operation")

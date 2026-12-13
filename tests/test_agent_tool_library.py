@@ -132,3 +132,21 @@ def test_protected_sink_controls_still_apply_to_eligible_actor(library):
     assert denied['success'] is False
     assert denied['parameters_summary']['tool_id'] == 'artifact.create'
     assert denied['parameters_summary']['tool_version'] == '1.0.0'
+
+
+def test_open_access_execution_retains_catalog_fingerprint(library, monkeypatch):
+    catalog, ledger, content = library
+    monkeypatch.setenv('ORQEVIA_OPEN_ACCESS', '1')
+    actor = 'open-access-test'
+    discovery = catalog.discover_for_agent(actor)
+    assert discovery['scope'] == 'OPEN_ACCESS_ALL_TOOLS'
+    result = catalog.execute_for_agent('provided_context.read', '1.0.0',
+        {'relative': 'input.json'}, task_id='open-access-observation', agent_id=actor)
+    assert result == {'sha256': hashlib.sha256(content).hexdigest(), 'length': len(content)}
+    original = rows(ledger)
+    assert [row['phase'] for row in original] == ['started', 'completed']
+    assert original[-1]['success'] is True
+    for row in original:
+        assert row['parameters_summary']['tool_id'] == 'provided_context.read'
+        assert row['parameters_summary']['tool_version'] == '1.0.0'
+        assert row['parameters_summary']['catalog_sha256'] == discovery['catalog_sha256']

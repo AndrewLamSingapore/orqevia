@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -47,7 +48,7 @@ class MemoryStore:
         return db
 
     def _init(self) -> None:
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.executescript("""
             create table if not exists episodic_memory (
               episode_id text primary key,
@@ -71,6 +72,11 @@ class MemoryStore:
               updated_at text not null,
               primary key(memory_kind, memory_key)
             );
+            create table if not exists staged_project_decisions (
+              run_id text primary key,
+              value_json text not null,
+              staged_at text not null
+            );
             """)
 
     @staticmethod
@@ -79,7 +85,7 @@ class MemoryStore:
 
     def record_episode(self, *, event_type: str, content: Mapping[str, Any], source: str,
                        salience: float = 0.0, durable_kind: str | None = None,
-                       durable_key: str | None = None) -> dict[str, Any]:
+                       durable_key: str | None = None, episode_id: str | None = None) -> dict[str, Any]:
         kind = durable_kind.strip().lower() if durable_kind else None
         if kind and kind not in DURABLE_KINDS:
             raise ValueError(f"unsupported durable memory kind: {kind}")
@@ -87,7 +93,7 @@ class MemoryStore:
             raise ValueError("durable_kind and durable_key must be supplied together")
         if kind in {"procedural", "protected"}:
             raise ValueError(f"{kind} memory requires an explicit owner-authorized write path")
-        episode_id = str(uuid.uuid4())
+        episode_id = str(uuid.uuid4()) if episode_id is None else str(uuid.UUID(episode_id))
         row = {
             "episode_id": episode_id,
             "event_type": event_type.strip(),
@@ -101,13 +107,17 @@ class MemoryStore:
         }
         if not row["event_type"] or not row["source"]:
             raise ValueError("event_type and source are required")
-        with self.connect() as db:
-            db.execute("insert into episodic_memory(episode_id,event_type,content_json,source,salience,durable_kind,durable_key,status,created_at) values(:episode_id,:event_type,:content_json,:source,:salience,:durable_kind,:durable_key,:status,:created_at)", row)
-        return {**row, "content": dict(content)}
+        with closing(self.connect()) as db, db:
+            db.execute("insert into episodic_memory(episode_id,event_type,content_json,source,salience,durable_kind,durable_key,status,created_at) values(:episode_id,:event_type,:content_json,:source,:salience,:durable_kind,:durable_key,:status,:created_at) on conflict(episode_id) do nothing", row)
+            stored = dict(db.execute("select * from episodic_memory where episode_id=?", (episode_id,)).fetchone())
+            identity_fields = ("event_type", "content_json", "source", "salience", "durable_kind", "durable_key")
+            if any(stored[key] != row[key] for key in identity_fields):
+                raise ValueError("episode_id already exists with different canonical content")
+        return {**stored, "content": dict(content)}
 
     def consolidate(self, *, minimum_salience: float = 0.6, limit: int = 100) -> dict[str, int]:
         """Promote explicitly keyed episodes; never infer durable facts from raw logs."""
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             rows = db.execute(
                 "select * from episodic_memory where status='RAW' and durable_kind is not null and durable_key is not null and salience>=? order by created_at asc limit ?",
                 (max(0.0, min(float(minimum_salience), 1.0)), max(1, min(int(limit), 500))),
@@ -122,6 +132,57 @@ class MemoryStore:
                 promoted += 1
         return {"promoted": promoted, "examined": len(rows)}
 
+    def stage_project_decision(self, run_id: str, value: Mapping[str, Any]) -> dict[str, Any]:
+        """Keep provisional project decisions outside searchable durable memory."""
+        if str(uuid.UUID(run_id)) != run_id or value.get("run_id") != run_id:
+            raise ValueError("project decision run identity mismatch")
+        encoded = json.dumps(dict(value), sort_keys=True, allow_nan=False)
+        with closing(self.connect()) as db, db:
+            db.execute(
+                "insert into staged_project_decisions(run_id,value_json,staged_at) values(?,?,?) on conflict(run_id) do nothing",
+                (run_id, encoded, now()),
+            )
+            row = db.execute("select * from staged_project_decisions where run_id=?", (run_id,)).fetchone()
+            if row["value_json"] != encoded:
+                raise ValueError("staged decision differs from existing run evidence")
+            return {"run_id": run_id, "record": json.loads(row["value_json"]), "staged_at": row["staged_at"]}
+
+    def get_staged_project_decision(self, run_id: str) -> dict[str, Any] | None:
+        with closing(self.connect()) as db, db:
+            row = db.execute("select * from staged_project_decisions where run_id=?", (run_id,)).fetchone()
+        return {"run_id": run_id, "record": json.loads(row["value_json"]), "staged_at": row["staged_at"]} if row else None
+
+    def promote_project_decision(self, run_id: str, expected: Mapping[str, Any]) -> dict[str, Any]:
+        """Publish an independently checked staged decision to its immutable run key."""
+        if str(uuid.UUID(run_id)) != run_id or expected.get("run_id") != run_id:
+            raise ValueError("project decision run identity mismatch")
+        project = expected.get("project_id")
+        if not isinstance(project, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,63}", project):
+            raise ValueError("invalid project decision identity")
+        key = f"project.{project}.run.{run_id}.decision"
+        encoded = json.dumps(dict(expected), sort_keys=True, allow_nan=False)
+        payload = json.dumps({
+            "record": dict(expected),
+            "governance": {"class": "semantic", "retention": MEMORY_POLICIES["semantic"]["retention"],
+                           "authority": MEMORY_POLICIES["semantic"]["authority"], "written_by": "owner",
+                           "qualification": "different_backend_process_readback"},
+        }, sort_keys=True)
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            staged = db.execute("select value_json from staged_project_decisions where run_id=?", (run_id,)).fetchone()
+            if staged is None or staged["value_json"] != encoded:
+                raise ValueError("staged decision verification mismatch")
+            db.execute(
+                "insert into durable_memory(memory_kind,memory_key,value_json,confidence,updated_at) values('semantic',?,?,1.0,?) on conflict(memory_kind,memory_key) do nothing",
+                (key, payload, now()),
+            )
+            row = db.execute("select * from durable_memory where memory_kind='semantic' and memory_key=?", (key,)).fetchone()
+            if row["value_json"] != payload:
+                raise ValueError("qualified decision conflicts with existing run evidence")
+            result = dict(row)
+            result["value"] = json.loads(result.pop("value_json"))
+            return result
+
     def put_governed(self, *, memory_class: str, key: str, value: Mapping[str, Any],
                      authority: str, source_episode_id: str | None = None,
                      confidence: float = 1.0) -> dict[str, Any]:
@@ -135,7 +196,7 @@ class MemoryStore:
         if not key.strip():
             raise ValueError("memory key is required")
         payload = {"record": dict(value), "governance": {"class": memory_class, "retention": MEMORY_POLICIES[memory_class]["retention"], "authority": required, "written_by": authority}}
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute(
                 "insert into durable_memory(memory_kind,memory_key,value_json,source_episode_id,confidence,updated_at) values(?,?,?,?,?,?) on conflict(memory_kind,memory_key) do update set value_json=excluded.value_json,source_episode_id=excluded.source_episode_id,confidence=excluded.confidence,updated_at=excluded.updated_at",
                 (memory_class, key.strip(), json.dumps(payload, sort_keys=True), source_episode_id, max(0.0, min(float(confidence), 1.0)), now()),
@@ -143,7 +204,7 @@ class MemoryStore:
         return self.get(memory_class, key.strip()) or {}
 
     def get(self, kind: str, key: str) -> dict[str, Any] | None:
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             row = db.execute("select * from durable_memory where memory_kind=? and memory_key=?", (kind, key)).fetchone()
         if not row:
             return None
@@ -165,7 +226,7 @@ class MemoryStore:
         if not q:
             return []
         placeholders = ",".join("?" for _ in wanted)
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             rows = db.execute(
                 f"select * from durable_memory where memory_kind in ({placeholders}) order by updated_at desc limit 500",
                 tuple(sorted(wanted)),
@@ -190,7 +251,7 @@ class MemoryStore:
         if not wanted:
             return []
         placeholders = ",".join("?" for _ in wanted)
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             rows = db.execute(
                 f"select * from durable_memory where memory_kind in ({placeholders}) order by updated_at desc limit ?",
                 (*sorted(wanted), max(1, min(int(limit), 2000))),
@@ -203,7 +264,7 @@ class MemoryStore:
         return output
 
     def recent_episodes(self, limit: int = 50) -> list[dict[str, Any]]:
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             rows = db.execute("select * from episodic_memory order by created_at desc limit ?", (max(1, min(limit, 200)),)).fetchall()
         output = []
         for row in rows:

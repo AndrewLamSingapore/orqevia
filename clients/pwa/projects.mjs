@@ -1,9 +1,24 @@
 const $ = id => document.getElementById(id);
 let selectedRun = null, selectedAgent = null, session = null;
+let notebookGeneration = 0, searchGeneration = 0, notebookReady = false, notebookWritePending = false;
+let selectedProfile = null;
+function showConditioning(profile) {
+  if (!profile || typeof profile.enabled !== 'boolean' || typeof profile.profile_id !== 'string' || !['balanced','analytical','empathetic'].includes(profile.decision_style) || !['constructive','skeptical','none'].includes(profile.challenge_style) || !['verbosity','directness','exploration','collaboration'].every(key => typeof profile[key] === 'number' && Number.isFinite(profile[key]) && profile[key] >= 0 && profile[key] <= 1) || (profile.mbti_tag !== null && typeof profile.mbti_tag !== 'string')) throw new Error('Conditioning profile unavailable or invalid.');
+  const fields = $("conditioning-form").elements;
+  for (const key of ['decision_style','challenge_style','verbosity','mbti_tag']) fields[key].value = String(profile[key] ?? '');
+  selectedProfile = profile;
+  $("conditioning-state").textContent = profile.enabled ? 'Enabled' : 'Disabled';
+  $("conditioning-state").className = 'pill ' + (profile.enabled ? 'warn' : '');
+}
+const currentNotebook = (agent, generation) => selectedAgent === agent && notebookGeneration === generation;
+function notebookMessage(text) {
+  $("notebook-search-results").textContent = text;
+}
 const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED", "PARTIAL"]);
 
 async function request(path, options = {}) {
   const response = await fetch(path, {
+    ...options,
     credentials: "same-origin",
     cache: "no-store",
     headers: {
@@ -11,7 +26,6 @@ async function request(path, options = {}) {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...(options.headers || {}),
     },
-    ...options,
   });
   const type = response.headers.get("content-type") || "";
   const value = type.includes("json") ? await response.json() : await response.text();
@@ -89,7 +103,7 @@ function renderRun(run) {
   meta.className = "muted";
   meta.textContent = `Run ${run.run_id} · ${run.summary.handoffs} handoffs · ${run.summary.failed} failed`;
   detail.append(meta);
-  if (!terminal.has(run.state) && !run.cancel_requested) {
+  if (["QUEUED", "RUNNING", "RETRYING"].includes(run.state) && !run.cancel_requested) {
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "secondary";
@@ -100,6 +114,12 @@ function renderRun(run) {
       renderRun(selectedRun);
     });
     detail.append(cancel);
+  }
+  if (run.state === "FINALIZING") {
+    const note = document.createElement("p");
+    note.className = "message";
+    note.textContent = "Finalizing durable results. New cancellation requests are no longer accepted.";
+    detail.append(note);
   }
   if (run.state === "AWAITING_RESTART_VERIFICATION") {
     const note = document.createElement("p");
@@ -230,7 +250,7 @@ async function loadNotebooks() {
       const role = document.createElement("small");
       role.textContent = agent.role;
       button.append(name, role);
-      button.addEventListener("click", () => openNotebook(agent.agent_id, button));
+      button.addEventListener("click", () => { void openNotebook(agent.agent_id, button); });
       node.append(button);
     }
   } catch (error) {
@@ -240,17 +260,42 @@ async function loadNotebooks() {
 }
 
 async function openNotebook(agentId, button) {
+  if (notebookWritePending) { notebookMessage("A notebook change is pending. Wait for its outcome before switching."); return; }
+  if (selectedAgent && selectedAgent !== agentId && $("record-form").elements.content.value.trim()) {
+    notebookMessage("Save or clear your current memory draft before switching notebooks.");
+    return;
+  }
+  const generation = ++notebookGeneration;
+  ++searchGeneration;
   selectedAgent = agentId;
+  notebookReady = false;
+  selectedProfile = null;
   for (const item of document.querySelectorAll(".agent-button")) item.classList.remove("active");
   button?.classList.add("active");
   $("notebook-title").textContent = agentId.toUpperCase();
-  $("export-notebook").disabled = false;
-  $("record-form").classList.remove("hidden");
-  const value = await request(`/pwa/api/notebooks/${encodeURIComponent(agentId)}?limit=100`);
-  renderRecords(value.records || []);
-  const profile = await request(`/pwa/api/notebooks/conditioning/${encodeURIComponent(agentId)}`);
-  $("conditioning-state").textContent = profile.profile.enabled ? "Enabled" : "Disabled by default";
-  $("conditioning-state").className = "pill " + (profile.profile.enabled ? "warn" : "");
+  $("export-notebook").disabled = true;
+  $("record-form").classList.add("hidden");
+  $("notebook-records").replaceChildren();
+  $("conditioning-state").textContent = "Loading";
+  $("conditioning-state").className = "pill";
+  notebookMessage("Loading selected notebook…");
+  try {
+    const value = await request(`/pwa/api/notebooks/${encodeURIComponent(agentId)}?limit=100`);
+    if (!currentNotebook(agentId, generation)) return;
+    const profile = await request(`/pwa/api/notebooks/conditioning/${encodeURIComponent(agentId)}`);
+    if (!currentNotebook(agentId, generation)) return;
+    showConditioning(profile.profile);
+    renderRecords(value.records || []);
+    notebookReady = true;
+    $("export-notebook").disabled = false;
+    $("record-form").classList.remove("hidden");
+    notebookMessage("");
+  } catch {
+    if (!currentNotebook(agentId, generation)) return;
+    $("conditioning-state").textContent = "Unavailable";
+    $("conditioning-state").className = "pill bad";
+    notebookMessage("Notebook unavailable. Select it again to retry.");
+  }
 }
 
 function renderRecords(records) {
@@ -284,11 +329,13 @@ function renderRecords(records) {
 
 $("notebook-search").addEventListener("submit", async event => {
   event.preventDefault();
-  if (!selectedAgent) return;
+  if (!selectedAgent || !notebookReady || notebookWritePending) return;
+  const agent = selectedAgent, generation = notebookGeneration, search = ++searchGeneration;
   const query = String(new FormData(event.currentTarget).get("query") || "").trim();
   if (!query) return;
   try {
-    const value = await mutate("/pwa/api/notebooks/search", "POST", { query, agent_id: selectedAgent, limit: 20 });
+    const value = await mutate("/pwa/api/notebooks/search", "POST", { query, agent_id: agent, limit: 20 });
+    if (!currentNotebook(agent, generation) || search !== searchGeneration) return;
     $("notebook-search-results").replaceChildren();
     const summary = document.createElement("p");
     summary.className = "muted";
@@ -296,16 +343,22 @@ $("notebook-search").addEventListener("submit", async event => {
     $("notebook-search-results").append(summary);
     renderRecords(value.results);
   } catch (error) {
-    $("notebook-search-results").textContent = error.message;
+    if (currentNotebook(agent, generation) && search === searchGeneration) notebookMessage(error.message);
   }
 });
 
 $("record-form").addEventListener("submit", async event => {
   event.preventDefault();
-  if (!selectedAgent) return;
-  const form = new FormData(event.currentTarget);
+  if (!selectedAgent || !notebookReady || notebookWritePending) return;
+  const agent = selectedAgent, generation = notebookGeneration;
+  const element = event.currentTarget;
+  const form = new FormData(element);
+  notebookWritePending = true;
+  ++searchGeneration;
+  const submit = element.querySelector('button[type="submit"]');
+  submit.disabled = true;
   try {
-    await mutate(`/pwa/api/notebooks/${encodeURIComponent(selectedAgent)}/records`, "POST", {
+    await mutate(`/pwa/api/notebooks/${encodeURIComponent(agent)}/records`, "POST", {
       section: String(form.get("section")),
       content: { text: String(form.get("content")) },
       source: String(form.get("source")),
@@ -313,37 +366,45 @@ $("record-form").addEventListener("submit", async event => {
       confidence: 0.7,
       idempotency_key: `ui-note-${crypto.randomUUID()}`,
     });
-    event.currentTarget.reset();
-    await openNotebook(selectedAgent, document.querySelector(".agent-button.active"));
+    if (currentNotebook(agent, generation)) element.reset();
   } catch (error) {
-    $("notebook-search-results").textContent = error.message;
+    if (currentNotebook(agent, generation)) notebookMessage(error.message);
+    return;
+  } finally {
+    notebookWritePending = false;
+    submit.disabled = false;
   }
+  if (currentNotebook(agent, generation)) await openNotebook(agent, document.querySelector(".agent-button.active"));
 });
 
 $("export-notebook").addEventListener("click", () => {
-  if (selectedAgent) location.href = `/pwa/api/notebooks/${encodeURIComponent(selectedAgent)}/export`;
+  if (selectedAgent && notebookReady) location.href = `/pwa/api/notebooks/${encodeURIComponent(selectedAgent)}/export`;
 });
 
 async function setConditioning(enabled) {
-  if (!selectedAgent) return;
+  if (!selectedAgent || !notebookReady || notebookWritePending || !selectedProfile) return;
+  const agent = selectedAgent, generation = notebookGeneration, profile = selectedProfile;
   const form = new FormData($("conditioning-form"));
   const mbti = String(form.get("mbti_tag") || "").trim().toUpperCase() || null;
+  notebookWritePending = true;
   try {
-    await mutate(`/pwa/api/notebooks/conditioning/${encodeURIComponent(selectedAgent)}`, "PUT", {
+    const saved = await mutate(`/pwa/api/notebooks/conditioning/${encodeURIComponent(agent)}`, "PUT", {
       enabled,
-      profile_id: enabled ? "owner-configured" : "neutral",
-      decision_style: String(form.get("decision_style")),
-      challenge_style: String(form.get("challenge_style")),
-      directness: 0.5,
-      exploration: 0.5,
-      collaboration: 0.5,
-      verbosity: Number(form.get("verbosity")),
-      mbti_tag: mbti,
+      profile_id: enabled && profile.profile_id === 'neutral' ? 'owner-configured' : profile.profile_id,
+      decision_style: enabled ? String(form.get('decision_style')) : profile.decision_style,
+      challenge_style: enabled ? String(form.get('challenge_style')) : profile.challenge_style,
+      directness: profile.directness,
+      exploration: profile.exploration,
+      collaboration: profile.collaboration,
+      verbosity: enabled ? Number(form.get('verbosity')) : profile.verbosity,
+      mbti_tag: enabled ? mbti : profile.mbti_tag,
     });
-    $("conditioning-state").textContent = enabled ? "Enabled" : "Disabled by default";
-    $("conditioning-state").className = "pill " + (enabled ? "warn" : "");
+    if (!currentNotebook(agent, generation)) return;
+    showConditioning(saved);
   } catch (error) {
-    $("notebook-search-results").textContent = error.message;
+    if (currentNotebook(agent, generation)) notebookMessage(error.message);
+  } finally {
+    notebookWritePending = false;
   }
 }
 

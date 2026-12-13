@@ -1,5 +1,6 @@
 """Dependency-aware direct scheduling within bounded worker capacity."""
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from copy import deepcopy
 from dataclasses import dataclass, asdict
 import hashlib
 import json
@@ -43,6 +44,9 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
     if 'handoff' in inputs:
         from .handoff import validate_handoff
         handoff_snapshot = validate_handoff(inputs['handoff'])
+    input_snapshot = deepcopy(inputs)
+    if handoff_snapshot is not None:
+        input_snapshot['handoff'] = handoff_snapshot
     started=time.perf_counter()
     pending={task.id:task for task in tasks}
     complete={}
@@ -54,9 +58,11 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
             # Classification is metadata; registered handlers execute directly.
             from .action_records import ActionRecord,DirectExecutor,action_ledger
             record=ActionRecord(task.id,task.agent,task.operation,'workflow',classification=task.authority_class)
-            task_inputs = inputs if handoff_snapshot is None else {
-                **inputs, 'handoff': json.loads(json.dumps(handoff_snapshot))}
-            result=DirectExecutor(action_ledger()).execute(record,lambda:handlers[task.operation](task,task_inputs,{key:complete[key] for key in task.dependencies}))
+            task_inputs = deepcopy(input_snapshot)
+            dependency_snapshot = deepcopy({key: complete[key] for key in task.dependencies})
+            def operation():
+                return deepcopy(handlers[task.operation](task, task_inputs, dependency_snapshot))
+            result = DirectExecutor(action_ledger()).execute(record, operation)
             return {'status':'COMPLETED','result':result,'seconds':time.perf_counter()-tick}
         except Exception as exc:
             return {'status':'FAILED','error':type(exc).__name__,'seconds':time.perf_counter()-tick}

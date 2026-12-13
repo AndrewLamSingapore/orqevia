@@ -38,7 +38,7 @@ def _dimension_scores(
     result: Any, elapsed: float, router: AdaptiveInferenceRouter,
 ) -> dict[str, float]:
     channels = list(result.channels_selected)
-    verified = bool(result.verification.get("verified_result"))
+    verified = result.conclusion.get("verified") is True and result.verification.get("candidate_verified") is True
     confidence = float(result.conclusion.get("confidence", 0.0))
     escalated = bool(result.escalation.get("required"))
     evidence_requests = list(result.evidence_requests)
@@ -54,7 +54,8 @@ def _dimension_scores(
         cost_classes.append(COST_WEIGHT.get(CHANNEL_SPECS[channel_id]["cost_class"], 1.0))
     cost_per_channel = sum(cost_classes) / len(channels) if channels else 1.0
 
-    grounded = result.evidence_retrieved > 0 or "grounding evidence for objective" in evidence_requests
+    # Evidence availability is only a proxy, not proof of claim-level support.
+    grounded = result.evidence_retrieved > 0
     uncertainty_ok = (confidence < 0.5 and escalated) or (confidence >= 0.5 and not escalated)
 
     return {
@@ -97,12 +98,12 @@ def run_uief_benchmark(router: AdaptiveInferenceRouter | None = None) -> dict[st
     """Run two held-out passes and derive UIEF samples from measured outcomes."""
     selected_router = router or AdaptiveInferenceRouter()
     first, first_timings = _run_pass(selected_router)
-    second, _ = _run_pass(selected_router)
+    second, second_timings = _run_pass(selected_router)
 
     samples: list[dict[str, Any]] = []
     for index, result in enumerate(first):
         first_scores = _dimension_scores(result, first_timings[index], selected_router)
-        second_scores = _dimension_scores(second[index], first_timings[index], selected_router)
+        second_scores = _dimension_scores(second[index], second_timings[index], selected_router)
         stable = (
             result.task_class == second[index].task_class
             and result.escalation["required"] == second[index].escalation["required"]
@@ -128,6 +129,9 @@ def run_uief_benchmark(router: AdaptiveInferenceRouter | None = None) -> dict[st
     return {
         "scorecard": scorecard.as_dict(),
         "sample_count": len(samples),
+        "qualification_scope": "synthetic_advisory_diagnostics_only",
+        "production_quality_validated": False,
+        "empirical_confidence_calibrated": False,
         "exercises": len(first),
         "qualification": academy_qualification([
             {

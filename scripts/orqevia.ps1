@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet("start", "stop", "status", "doctor", "repair", "open", "update", "contract")]
-    [string]$Action = "start",
+    [string]$Action = "status",
     [string]$Image = "",
     [switch]$Tunnel,
     [switch]$NoOpen,
@@ -158,15 +158,18 @@ function Adopt-PersistentVolumes {
     $rows = Get-ContainerRows
     if (-not (Get-EnvValue "ORQEVIA_DATA_VOLUME")) {
         # "prime" is kept in the adoption match only, to recover volumes from pre-rename stacks.
-        $source = $rows | Where-Object { $_.Service -in @("backend", "prime") } | Select-Object -First 1
+        $candidates = @($rows | Where-Object { $_.Project -eq $Project -and $_.Service -in @("backend", "prime") })
+        if ($candidates.Count -gt 1) { throw "Ambiguous backend recovery identity; configure an independently verified volume explicitly." }
+        $source = if ($candidates.Count -eq 1) { $candidates[0] } else { $null }
         if ($source) {
             $volume = Get-VolumeForContainer $source.Id "/data"
             if ($volume) { Set-EnvValue "ORQEVIA_DATA_VOLUME" $volume; Write-Step "Adopted the existing ORQEVIA data volume." }
         }
     }
     if (-not (Get-EnvValue "OLLAMA_DATA_VOLUME")) {
-        $source = $rows | Where-Object { $_.Name -eq "prime-github-ready1-ollama-1" } | Select-Object -First 1
-        if (-not $source) { $source = $rows | Where-Object { $_.Service -eq "ollama" } | Select-Object -First 1 }
+        $candidates = @($rows | Where-Object { $_.Project -eq $Project -and $_.Service -eq "ollama" })
+        if ($candidates.Count -gt 1) { throw "Ambiguous model recovery identity; configure an independently verified volume explicitly." }
+        $source = if ($candidates.Count -eq 1) { $candidates[0] } else { $null }
         if ($source) {
             $volume = Get-VolumeForContainer $source.Id "/root/.ollama"
             if ($volume) { Set-EnvValue "OLLAMA_DATA_VOLUME" $volume; Write-Step "Adopted the existing Ollama model volume." }
@@ -279,10 +282,10 @@ function Resolve-TunnelMode {
 function Start-OrqeviaStack([switch]$RepairOnly) {
     Assert-Docker
     Invoke-Docker -Arguments (Get-ComposeArgs @("config", "--quiet")) | Out-Null
-    Adopt-PersistentVolumes
-    Assert-PersistentVolumes
     Assert-PortAvailable
     Assert-NoConflictingCoreContainers
+    Adopt-PersistentVolumes
+    Assert-PersistentVolumes
     if ($RepairOnly) { return }
 
     $useTunnel = [bool](Resolve-TunnelMode)

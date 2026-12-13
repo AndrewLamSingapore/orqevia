@@ -122,6 +122,9 @@ def _execute(job: dict, provider: Provider) -> dict:
             raise PermissionError('External inference retired in local-only profile')
         from .cloud_execution import execute_cloud
         return execute_cloud(job,provider,DATA,lambda:queue.get(job['id'])['status']=='cancelled')
+    if job.get('local_inflight') and not queue.enter_local_dispatch_protocol(
+            job['id'],provider.name,expected_attempt=job['attempts']):
+        raise PermissionError('Local dispatch protocol entry denied')
     record=ActionRecord(job['id'],job['agent'],'inference.run','ollama',
         classification=job.get('classification','R0'),model_backend=provider.model)
     # Persist actual local usage before the queue exposes completion. A later
@@ -140,16 +143,21 @@ def _execute(job: dict, provider: Provider) -> dict:
             raise PermissionError('Local provider is not an existing configured role')
     metrics=OutcomeMetrics(DATA/'compute-ledger.db')
     started=time.monotonic();answer=None;failure='LOCAL_INFERENCE_FAILED'
-    capacity=(lambda model:require_compute_capacity(model,already_admitted=True)
-              if job.get('lifecycle_state')=='ADMITTED' and queue.guardian is not None
-              else require_compute_capacity(model))
+    capacity=(lambda model:require_compute_capacity(
+        model, SETTINGS.ollama_base_url,
+        already_admitted=job.get('lifecycle_state')=='ADMITTED' and queue.guardian is not None,
+        context_tokens=SETTINGS.context_tokens, output_tokens=SETTINGS.max_output_tokens))
     try:
         answer=DirectExecutor(action_ledger()).execute(record,lambda:asyncio.run(infer(job,provider,
             settings=SETTINGS,capacity=capacity,
             options=generation_options,
-            cancelled=lambda:queue.get(job['id'])['status']=='cancelled',
-            progress=lambda text:queue.update_progress(job['id'],text),
-            stage=lambda phase:queue.transition(job['id'],phase))))
+            cancelled=lambda:(current := queue.get(job['id']))['status'] != 'running' or current['attempts'] != job['attempts'],
+            progress=lambda text:queue.update_progress(job['id'],text,expected_attempt=job['attempts']),
+            stage=lambda phase:queue.transition(job['id'],phase,expected_attempt=job['attempts']),
+            dispatch=lambda receipt:queue.record_local_request_dispatch(
+                job['id'],provider.name,receipt,expected_attempt=job['attempts']),
+            completion=lambda receipt:queue.record_local_request_completion(
+                job['id'],provider.name,receipt,expected_attempt=job['attempts']))))
         failure='STRICT_JSON_CONTRACT_FAILED' if answer.get('error')=='STRICT_JSON_CONTRACT_FAILED' else None
         return answer
     finally:
@@ -203,10 +211,20 @@ def _heartbeat_loop() -> None:
 
 
 def _run_direct(job_id: str) -> None:
-    claimed = queue.claim_direct(job_id, providers())
+    # Claim and execute against the same immutable provider snapshot. A
+    # refreshed catalogue can otherwise change identity after admission.
+    try:
+        available = providers()
+        if len({p.name for p in available}) != len(available):
+            raise ValueError("Duplicate provider identity")
+        claimed = queue.claim_direct(job_id, available)
+    except Exception:
+        record_counter('orqevia.queue.admission_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
+        return
     if not claimed:
         return
-    provider = next(p for p in providers() if p.name == claimed["provider"])
+    provider = next(p for p in available if p.name == claimed["provider"])
+    attempt = claimed['attempts']
     started = time.perf_counter()
     outcome = "ERROR"
     with span('agent.job.execute', {'component': 'compute-queue', 'provider': provider.name,
@@ -218,15 +236,16 @@ def _run_direct(job_id: str) -> None:
                 try:
                     result = future.result(timeout=deadline + 30)
                 except FutureTimeout as exc:
-                    queue.record_execution_failure(claimed['id'], exc, provider.kind)
-                    queue.abort(claimed["id"], "LOCAL_EXECUTION_TIMEOUT")
+                    queue.record_execution_failure(claimed['id'], exc, provider.kind, expected_attempt=attempt)
+                    queue.abort(claimed["id"], "EXTERNAL_EXECUTION_TIMEOUT" if provider.kind == "cloud" else "LOCAL_EXECUTION_TIMEOUT", expected_attempt=attempt)
                     outcome = "TIMEOUT"
                     current.set_attribute('status', 'TIMEOUT')
                     return
             try:
-                queue.finish(claimed["id"], **result)
+                queue.finish(claimed["id"], expected_attempt=attempt, **result)
             except ValueError:
-                if queue.get(claimed['id'])['status'] == 'running':
+                current_job = queue.get(claimed['id'])
+                if current_job['status'] == 'running' and current_job['attempts'] == attempt:
                     raise
                 outcome = 'ALREADY_TERMINAL'
             else:
@@ -234,23 +253,35 @@ def _run_direct(job_id: str) -> None:
             current.set_attribute('status', outcome)
         except (Exception, CancelledError) as exc:
             current.set_attribute('status', 'ERROR')
-            queue.record_execution_failure(claimed['id'], exc, provider.kind)
+            queue.record_execution_failure(claimed['id'], exc, provider.kind, expected_attempt=attempt)
             if provider.kind == 'cloud':
                 from .provider_runtime import ProviderFailure
                 code = exc.code if isinstance(exc, ProviderFailure) else 'EXTERNAL_EXECUTION_FAILED'
                 try:
-                    queue.finish(claimed['id'], error=code, retryable=False,
+                    queue.finish(claimed['id'], error=code, retryable=False, expected_attempt=attempt,
                                  actual_cost_usd=None, input_tokens=None, output_tokens=None)
                 except ValueError:
                     pass
             else:
                 try:
-                    queue.finish(claimed["id"],
+                    queue.finish(claimed["id"], expected_attempt=attempt,
                                  error='LOCAL_EXECUTION_TIMEOUT' if isinstance(exc, TimeoutError) else 'LOCAL_EXECUTION_FAILED',
                                  retryable=not isinstance(exc, (PermissionError, TimeoutError, CancelledError)))
                 except ValueError:
                     pass
         finally:
+            # The executor context has settled before releasing a timed-out
+            # external request. Billing remains unknown until reconciled.
+            if outcome == "TIMEOUT" and provider.kind == "cloud":
+                try:
+                    queue.finish(claimed['id'], expected_attempt=attempt, actual_cost_usd=None, input_tokens=None, output_tokens=None)
+                except Exception:
+                    record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
+            if provider.kind == "local" and claimed.get("local_inflight"):
+                try:
+                    queue.settle_local(claimed['id'], expected_attempt=attempt)
+                except Exception:
+                    record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
             attributes = {'component': 'compute-queue', 'provider': provider.name,
                           'job_type': claimed.get('task_class', 'auto'), 'status': outcome}
             record_counter('orqevia.agent.jobs', 1, attributes)
@@ -286,10 +317,10 @@ def _direct_reap_loop() -> None:
         queue.wake.clear()
         try:
             queue.recover_expired()
-            for row in queue.list(status="queued", limit=500):
-                dispatch(row["id"])
+            for job_id in queue.dispatchable_ids():
+                dispatch(job_id)
         except Exception:
-            pass
+            record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
         queue.wake.wait(15)
 
 
@@ -399,6 +430,8 @@ def submit_hf_qa(body: SubmitHFQA, authorization: str | None = Header(None)):
 @router.post("/jobs",status_code=202)
 def submit_job(body: SubmitJob,authorization: str|None=Header(None)):
     authorize(authorization)
+    if body.idempotency_key and body.idempotency_key.startswith('objective-inference:'):
+        raise HTTPException(422, 'Objective inference submission keys are reserved for the internal dispatcher')
     from .local_inference_policy import local_only, china_cloud
     if local_only() and (body.allow_cloud or body.external_execution):
         raise HTTPException(422, 'Local-only inference excludes external execution')

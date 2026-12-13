@@ -13,6 +13,7 @@ import random
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from .constraint_contract import validate_integer_problem, verify_integer_assignment
 from .engines import EngineResult, InferenceEngineRegistry, run_engine
 
 
@@ -173,17 +174,27 @@ def _rank_evidence(task: dict[str, Any], evidence: list[dict[str, Any]]) -> list
 
 
 def _hypotheses(task: dict[str, Any]) -> list[dict[str, Any]]:
-    return list(task.get("hypotheses") or [])
+    rows = list(task.get("hypotheses") or [])
+    if len(rows) > 256:
+        raise ValueError("hypothesis limit exceeded")
+    return rows
 
 
 def _score_hypotheses(task: dict[str, Any], hypotheses: list[dict[str, Any]]) -> list[dict[str, Any]]:
     observations = task.get("observations") or task.get("evidence") or []
+    if len(observations) > 10000:
+        raise ValueError("observation limit exceeded")
     payload = {"observations": observations, "hypotheses": hypotheses}
     result = run_engine("reasoning.abductive", payload)
     return result.conclusion.get("ranked_hypotheses", [])
 
 
 def _direct(task: dict[str, Any]) -> ChannelResult:
+    if "constraint_problem" in task:
+        problem = validate_integer_problem(task["constraint_problem"])
+        solved = run_engine("reasoning.constraint", problem)
+        return ChannelResult("channel.direct", solved.ok, solved.conclusion, 0.0,
+                             trace=solved.trace)
     if task.get("rule"):
         result = run_engine("reasoning.deductive", {
             "antecedent": task.get("antecedent", ""),
@@ -191,7 +202,7 @@ def _direct(task: dict[str, Any]) -> ChannelResult:
             "antecedent_true": task.get("antecedent_true"),
             "consequent_true": task.get("consequent_true"),
             "rule": task["rule"],
-            "premise_evidence": bool(task.get("premise_evidence")),
+            "premise_evidence": task.get("premise_evidence", False),
         })
     elif task.get("hypotheses"):
         ranked = _score_hypotheses(task, _hypotheses(task))
@@ -205,7 +216,10 @@ def _direct(task: dict[str, Any]) -> ChannelResult:
                 {"name": "bounded_default", "expected_information_gain": 1.0, "cost": 1.0},
             ],
         })
-    return ChannelResult("channel.direct", True, result.conclusion, result.confidence,
+    if result.engine_id == "reasoning.meta":
+        return ChannelResult("channel.direct", result.ok, {**result.conclusion, "planning_only": True}, 0.0,
+                             evidence_ids=result.evidence_ids, trace=result.trace)
+    return ChannelResult("channel.direct", result.ok, result.conclusion, result.confidence,
                          evidence_ids=result.evidence_ids, trace=result.trace)
 
 
@@ -223,7 +237,10 @@ def _sequential_refinement(task: dict[str, Any]) -> ChannelResult:
         return ChannelResult("channel.sequential-refinement", False, {}, 0.0,
                              contradictions=("no_initial_hypothesis",))
     refined = dict(hypotheses[0])
-    for _ in range(min(3, int(task.get("max_refinements", 3)))):
+    refinements = task.get("max_refinements", 3)
+    if type(refinements) is not int or not 0 <= refinements <= 3:
+        raise ValueError("max_refinements must be an integer in [0,3]")
+    for _ in range(refinements):
         critique = run_engine("reasoning.meta", {
             "objective": refined.get("proposition", task.get("objective", "")),
             "strategies": [
@@ -234,26 +251,37 @@ def _sequential_refinement(task: dict[str, Any]) -> ChannelResult:
         })
         selected = critique.conclusion.get("selected_strategy") or {}
         refined["refinements"] = refined.get("refinements", []) + [selected.get("name")]
-    return ChannelResult("channel.sequential-refinement", True, {"refined_hypothesis": refined},
-                         refined.get("prior", 0.5), trace=("refined",))
+    return ChannelResult("channel.sequential-refinement", True,
+                         {"refined_hypothesis": refined, "planning_only": True, "evidence_updated": False},
+                         0.0, trace=("strategy_proposals_only",))
 
 
 def _tree_search(task: dict[str, Any]) -> ChannelResult:
     children = task.get("children") or {}
     start = task.get("root", "root")
     goal = task.get("goal", "goal")
-    beam = int(task.get("beam_width", 3))
+    beam = max(1, min(64, int(task.get("beam_width", 3))))
+    max_depth = max(1, min(64, int(task.get("max_depth", 32))))
+    max_nodes = max(1, min(10000, int(task.get("max_nodes", 10000))))
+    expanded = 0
     best: tuple[float, list[str]] | None = None
     frontier = [(0.0, [start])]
     while frontier:
+        if expanded >= max_nodes:
+            return ChannelResult("channel.tree-search", False, {}, 0.0,
+                                 contradictions=("search_budget_exhausted",))
+        expanded += 1
         score, path = frontier.pop(0)
         node = path[-1]
         if node == goal:
             if best is None or score > best[0]:
                 best = (score, path)
             continue
+        if len(path) >= max_depth + 1:
+            continue
         for child in children.get(node, []):
-            frontier.append((score + child.get("score", 0.0), path + [child["id"]]))
+            if child["id"] not in path:
+                frontier.append((score + child.get("score", 0.0), path + [child["id"]]))
         frontier.sort(key=lambda item: -item[0])
         frontier = frontier[:beam]
     if best is None:
@@ -268,14 +296,21 @@ def _graph_search(task: dict[str, Any]) -> ChannelResult:
     goal = task.get("goal")
     if start is None or goal is None:
         raise ValueError("graph search requires start and goal")
+    if len(graph) > 10000:
+        raise ValueError("graph node limit exceeded")
     queue = [(start, [start])]
     seen = {start}
+    inspected_edges = 0
     while queue:
         node, path = queue.pop(0)
         if node == goal:
             return ChannelResult("channel.graph-search", True, {"path": path}, 1.0,
                                  trace=("bfs_shortest_path",))
         for neighbor in graph.get(node, []):
+            inspected_edges += 1
+            if inspected_edges > 100000 or len(seen) >= 10000 and neighbor not in seen:
+                return ChannelResult("channel.graph-search", False, {}, 0.0,
+                                     contradictions=("search_budget_exhausted",))
             if neighbor not in seen:
                 seen.add(neighbor)
                 queue.append((neighbor, path + [neighbor]))
@@ -296,29 +331,42 @@ def _multi_agent_debate(task: dict[str, Any]) -> ChannelResult:
         if hypothesis.get("prior", 0.5) < 0.5:
             objections.append(f"{hypothesis.get('id', '?')} has low prior support")
     disposition = "CONTESTED" if objections else "SUPPORTED"
-    confidence = 0.5 if objections else max((h.get("prior", 0.0) for h in hypotheses), default=0.0)
     return ChannelResult("channel.multi-agent-debate", True, {"disposition": disposition,
-                                                              "objections": objections}, confidence,
+                         "objections": objections, "diagnostic_only": True,
+                         "independent_review_verified": False}, 0.0,
                          contradictions=tuple(objections), trace=("adversarial_review",))
 
 
 def _independent_critique(task: dict[str, Any]) -> ChannelResult:
     candidate = task.get("candidate") or {}
     objections: list[str] = []
-    if not candidate.get("proposition"):
+    explanation = candidate.get("best_explanation")
+    has_proposition = bool(candidate.get("proposition") or candidate.get("conclusion"))
+    if isinstance(explanation, dict):
+        has_proposition = has_proposition or bool(explanation.get("proposition"))
+        observations = task.get("observations") or task.get("evidence") or []
+        if observations:
+            explained = explanation.get("explains", ())
+            if not isinstance(explained, (list, tuple, set)) or any(
+                type(index) is not int or not 0 <= index < len(observations) for index in explained
+            ):
+                objections.append("candidate has invalid observation references")
+            elif set(explained) != set(range(len(observations))):
+                objections.append("candidate leaves observations unexplained")
+    if not has_proposition:
         objections.append("candidate lacks a proposition")
-    if candidate.get("confidence", 0.0) > 0.99:
+    if task.get("candidate_confidence", candidate.get("confidence", 0.0)) > 0.99:
         objections.append("candidate confidence is implausibly certain")
-    confidence = max(0.0, 1.0 - 0.2 * len(objections))
-    return ChannelResult("channel.independent-critique", True, {"objections": objections},
-                         confidence, contradictions=tuple(objections), trace=("critique",))
+    return ChannelResult("channel.independent-critique", True,
+                         {"objections": objections, "rule_based_only": True,
+                          "diagnostic_only": True, "independent_review_verified": False},
+                         0.0, contradictions=tuple(objections), trace=("critique",))
 
 
 def _retrieval_grounded(task: dict[str, Any]) -> ChannelResult:
     evidence = _rank_evidence(task, list(task.get("evidence") or []))
-    confidence = min(1.0, len(evidence) / max(1, int(task.get("required_evidence", 1))))
     return ChannelResult("channel.retrieval-grounded", bool(evidence),
-                         {"grounded_evidence": evidence}, confidence,
+                         {"grounded_evidence": evidence, "lexical_matches_only": True}, 0.0,
                          trace=(f"grounded={len(evidence)}",))
 
 
@@ -327,22 +375,43 @@ def _simulation_driven(task: dict[str, Any]) -> ChannelResult:
     if not scenarios:
         return ChannelResult("channel.simulation-driven", False, {}, 0.0,
                              contradictions=("no_scenarios",))
+    if len(scenarios) > 64:
+        raise ValueError("simulation scenario limit exceeded")
     rng = random.Random(int(task.get("seed", 0)))
     outcomes: list[dict[str, Any]] = []
+    total_trials = 0
     for scenario in scenarios:
-        base = float(scenario.get("base_probability", 0.5))
-        count = sum(1 for _ in range(int(scenario.get("trials", 20)))
-                    if rng.random() < base)
+        base = scenario.get("base_probability", 0.5)
+        trials = scenario.get("trials", 20)
+        if type(base) not in (int, float) or not math.isfinite(base) or not 0 <= base <= 1:
+            raise ValueError("simulation probability must be finite within [0,1]")
+        if type(trials) is not int or not 1 <= trials <= 10000:
+            raise ValueError("simulation trials must be in [1,10000]")
+        total_trials += trials
+        if total_trials > 100000:
+            raise ValueError("total simulation trial limit exceeded")
+        count = sum(1 for _ in range(trials) if rng.random() < base)
         outcomes.append({"scenario": scenario.get("id"), "successes": count,
-                         "trials": scenario.get("trials", 20),
-                         "rate": round(count / max(1, int(scenario.get("trials", 20))), 4)})
-    confidence = min(1.0, len(outcomes) / max(1, len(scenarios)))
-    return ChannelResult("channel.simulation-driven", True, {"outcomes": outcomes}, confidence,
+                         "trials": trials, "rate": round(count / trials, 4)})
+    # Synthetic completion is not empirical confidence in a real-world claim.
+    return ChannelResult("channel.simulation-driven", True,
+                         {"outcomes": outcomes, "synthetic_only": True}, 0.0,
                          trace=(f"scenarios={len(scenarios)}",))
 
 
 def _verifier_guided(task: dict[str, Any]) -> ChannelResult:
     candidate = task.get("candidate") or {}
+    if "constraint_problem" in task:
+        problem = validate_integer_problem(task["constraint_problem"])
+        verified, reason = verify_integer_assignment(problem, candidate.get("assignment"))
+        result = {"candidate_verified": verified, "reason": reason,
+                  "verification_scope": "supplied_integer_constraints_only",
+                  "external_truth_verified": False}
+        if verified:
+            result["verified_result"] = {"assignment": candidate["assignment"]}
+        return ChannelResult("channel.verifier-guided", verified, result, 0.0,
+                             contradictions=() if verified else (reason,),
+                             trace=("independent_predicate_check",))
     constraints = task.get("constraints") or {}
     if constraints.get("variables"):
         result = run_engine("reasoning.constraint", {
@@ -351,14 +420,22 @@ def _verifier_guided(task: dict[str, Any]) -> ChannelResult:
             "constraints": constraints["constraints"],
         })
         ok = bool(result.conclusion.get("satisfiable"))
-        return ChannelResult("channel.verifier-guided", ok,
-                             {"verified_result": candidate, "constraint_check": result.conclusion},
-                             float(ok), trace=("constraint_verification",))
-    if candidate.get("confidence", 0.0) >= 0.5:
-        return ChannelResult("channel.verifier-guided", True, {"verified_result": candidate},
-                             candidate.get("confidence", 0.5), trace=("threshold_verification",))
-    return ChannelResult("channel.verifier-guided", False, {}, 0.0,
-                         contradictions=("candidate_below_confidence_threshold",))
+        # Satisfiability alone does not prove that a particular candidate is valid.
+        payload = {"constraint_check": result.conclusion, "candidate_verified": False}
+        assignment = candidate.get("assignment")
+        if ok and isinstance(assignment, dict) and set(assignment) == set(constraints["variables"]):
+            if all(assignment[var] in constraints["domains"][var] for var in constraints["variables"]):
+                check = run_engine("reasoning.constraint", {
+                    "variables": constraints["variables"],
+                    "domains": {var: [assignment[var]] for var in constraints["variables"]},
+                    "constraints": constraints["constraints"],
+                })
+                if check.ok and check.conclusion.get("satisfiable") is True:
+                    payload.update(candidate_verified=True, verified_result=candidate)
+        return ChannelResult("channel.verifier-guided", ok, payload,
+                             float(payload["candidate_verified"]), trace=("constraint_verification",))
+    return ChannelResult("channel.verifier-guided", False, {"candidate_verified": False}, 0.0,
+                         contradictions=("independent_evidence_required",))
 
 
 _CHANNEL_DISPATCH = {

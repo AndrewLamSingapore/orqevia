@@ -285,9 +285,12 @@ def test_container_packages_every_dashboard_shell_asset():
     dockerfile=(root/'Dockerfile').read_text(encoding='utf-8')
     copies=[line.split() for line in dockerfile.splitlines() if line.startswith('COPY clients/pwa/')]
     packaged={part for parts in copies for part in parts[1:-1]}
-    for name in ('dashboard.mjs','dashboard.css'):
+    for name in ('dashboard.mjs','style.css'):
         assert f'clients/pwa/{name}' in packaged
         assert (root/'clients/pwa'/name).is_file()
+    for name in ('dashboard.css','intelligence.css','knowledge.css','command-center.css','sovereign.css'):
+        assert f'clients/pwa/{name}' not in packaged
+        assert not (root/'clients/pwa'/name).exists()
 
 
 def test_dashboard_styles_are_allowed_by_the_existing_real_csp(monkeypatch):

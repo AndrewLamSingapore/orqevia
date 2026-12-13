@@ -359,3 +359,101 @@ def test_equal_timestamps_tiebreak_keeps_submission_order(tmp_path, monkeypatch)
                  for agent in agents]
     claimed = [q.claim(f"worker-{index}", [backend]) for index in range(len(agents))]
     assert [job["id"] for job in claimed] == [job["id"] for job in submitted]
+
+
+def test_submission_receipt_exact_readback_survives_restart_without_replay(tmp_path):
+    import hashlib
+    q = queue(tmp_path)
+    key = 'objective-inference:v1:fixture'
+    job = q.submit(agent='a02', prompt='fixture', idempotency_key=key)
+    with q.connect(read_only=True) as db:
+        digest = db.execute('SELECT request_sha256 FROM compute_submission_keys WHERE agent=? AND key_sha256=?',
+                            ('a02', hashlib.sha256(key.encode()).hexdigest())).fetchone()[0]
+    restarted = JobQueue(q.db_path, q.policy)
+    expected = {'job_id': job['id'], 'agent': 'a02', 'request_sha256': digest, 'status': 'queued'}
+    assert restarted.submission_receipt(agent='a02', idempotency_key=key, request_sha256=digest) == expected
+    assert restarted.submission_receipt(agent='a04', idempotency_key=key, request_sha256=digest) is None
+    assert restarted.submission_receipt(agent='a02', idempotency_key='missing', request_sha256=digest) is None
+    with pytest.raises(ValueError, match='binding conflict'):
+        restarted.submission_receipt(agent='a02', idempotency_key=key, request_sha256='0' * 64)
+    assert len(restarted.list()) == 1
+    # A dangling binding must not become a successful receipt.
+    with restarted.connect() as db:
+        db.execute('DELETE FROM compute_jobs WHERE id=?', (job['id'],))
+    with pytest.raises(ValueError, match='binding conflict'):
+        restarted.submission_receipt(agent='a02', idempotency_key=key, request_sha256=digest)
+
+
+def test_admission_intent_callback_precedes_commit_and_uses_actual_digest(tmp_path):
+    q = queue(tmp_path)
+    captured = []
+
+    def before(agent, key, digest):
+        assert q.submission_receipt(agent=agent, idempotency_key=key, request_sha256=digest) is None
+        captured.append((agent, key, digest))
+
+    job = q.submit(agent='a02', prompt='fixture', idempotency_key='intent-fixture', before_admission=before)
+    agent, key, digest = captured[0]
+    assert q.submission_receipt(agent=agent, idempotency_key=key, request_sha256=digest)['job_id'] == job['id']
+    assert q.submit(agent='a02', prompt='fixture', idempotency_key=key)['id'] == job['id']
+
+    def unavailable(*_):
+        raise RuntimeError('intent storage unavailable')
+
+    with pytest.raises(RuntimeError, match='intent storage unavailable'):
+        q.submit(agent='a02', prompt='other fixture', idempotency_key='unavailable', before_admission=unavailable)
+    assert len(q.list()) == 1
+
+
+def test_exact_submission_cancellation_precedes_late_admission(tmp_path):
+    q = queue(tmp_path)
+    captured = []
+
+    def cancel_after_intent(agent, key, digest):
+        captured.append((agent, key, digest))
+        assert q.cancel_submission(agent=agent, idempotency_key=key, request_sha256=digest) is None
+
+    with pytest.raises(ValueError, match="SUBMISSION_CANCELLED"):
+        q.submit(agent="a02", prompt="fixture", idempotency_key="cancel-before-admission", before_admission=cancel_after_intent)
+    assert not q.list()
+    agent, key, digest = captured[0]
+    restarted = JobQueue(q.db_path, q.policy)
+    assert restarted.cancel_submission(agent=agent, idempotency_key=key, request_sha256=digest) is None
+    with pytest.raises(ValueError, match="SUBMISSION_CANCELLED"):
+        restarted.submit(agent=agent, prompt="fixture", idempotency_key=key)
+    with pytest.raises(ValueError, match="conflicts with a cancelled request"):
+        restarted.submit(agent=agent, prompt="changed", idempotency_key=key)
+    with pytest.raises(ValueError, match="cancellation binding conflict"):
+        restarted.cancel_submission(agent=agent, idempotency_key=key, request_sha256="0"*64)
+    assert not restarted.list()
+    assert restarted.submit(agent=agent, prompt="unrelated", idempotency_key="other")["status"] == "queued"
+
+
+def test_exact_submission_cancellation_after_admission_retains_receipt(tmp_path):
+    q = queue(tmp_path)
+    captured = []
+    job = q.submit(agent="a02", prompt="fixture", idempotency_key="cancel-after-admission",
+                   before_admission=lambda agent,key,digest: captured.append((agent,key,digest)))
+    agent, key, digest = captured[0]
+    assert q.cancel_submission(agent=agent, idempotency_key=key, request_sha256=digest) == job["id"]
+    assert q.cancel_submission(agent=agent, idempotency_key=key, request_sha256=digest) == job["id"]
+    assert q.submission_receipt(agent=agent, idempotency_key=key, request_sha256=digest)["status"] == "cancelled"
+    assert q.submit(agent=agent, prompt="fixture", idempotency_key=key)["id"] == job["id"]
+    assert len(q.list()) == 1
+
+
+def test_direct_recovery_scan_excludes_occupied_jobs_before_limit(tmp_path):
+    q = queue(tmp_path)
+    local = q.submit(agent="a02", prompt="local owner", priority="critical")
+    cloud = q.submit(agent="a04", prompt="cloud owner", priority="critical")
+    ready = q.submit(agent="a01", prompt="eligible", priority="low")
+    with q.connect() as db:
+        db.execute("UPDATE compute_jobs SET local_inflight=1 WHERE id=?", (local["id"],))
+        db.execute("UPDATE compute_jobs SET cloud_inflight=1 WHERE id=?", (cloud["id"],))
+    assert q.dispatchable_ids(limit=1) == [ready["id"]]
+    assert len(q.list(status="queued")) == 3
+    assert q.dispatchable_ids(limit=0) == []
+    assert q.dispatchable_ids(limit=-1) == []
+    q.settle_local(local["id"], expected_attempt=0)
+    assert q.dispatchable_ids(limit=1) == [local["id"]]
+    assert q.dispatchable_ids() == [local["id"], ready["id"]]
