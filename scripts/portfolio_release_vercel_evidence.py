@@ -1,13 +1,12 @@
 """Read-only Vercel project and deployment observations; never authorizes release."""
 
 from datetime import datetime, timezone
-import json
 import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from scripts.portfolio_release_github_evidence import EvidenceUnavailable
+from scripts.portfolio_release_github_evidence import EvidenceUnavailable, decode_provider_json
 
 _TEAM = re.compile(r"team_[A-Za-z0-9]+")
 _PROJECT = re.compile(r"prj_[A-Za-z0-9]+")
@@ -35,7 +34,7 @@ def _get(token, team, path, params=None):
             body = response.read(_MAX_BODY + 1)
             if len(body) > _MAX_BODY:
                 raise EvidenceUnavailable("Vercel response exceeds bound")
-            result = json.loads(body)
+            result = decode_provider_json(body)
             if not isinstance(result, dict):
                 raise EvidenceUnavailable("Malformed Vercel response")
             return result

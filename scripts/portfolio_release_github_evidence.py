@@ -18,6 +18,22 @@ class EvidenceUnavailable(RuntimeError):
     """A bounded read could not establish provider evidence."""
 
 
+def decode_provider_json(body):
+    """Reject ambiguous object keys and non-JSON numeric constants."""
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate provider response key")
+            result[key] = value
+        return result
+
+    def invalid_constant(_value):
+        raise ValueError("Invalid provider response constant")
+
+    return json.loads(body, object_pairs_hook=pairs, parse_constant=invalid_constant)
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -43,7 +59,7 @@ def _get(token, path, params=None):
             body = response.read(_MAX_BODY + 1)
             if len(body) > _MAX_BODY:
                 raise EvidenceUnavailable("GitHub response exceeds bound")
-            return json.loads(body)
+            return decode_provider_json(body)
     except (HTTPError, URLError, OSError, ValueError):
         raise EvidenceUnavailable("GitHub read unavailable") from None
 
@@ -89,12 +105,16 @@ def discover(token, owner):
     }
 
 
-def observe_branch(token, repository, branch):
+def observe_branch(token, repository, branch, *, now=None, max_age=900):
     """Collect exact-head required-check observations; ambiguity remains a hold."""
     if not isinstance(repository, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise EvidenceUnavailable("Invalid repository")
     if not isinstance(branch, str) or not branch or len(branch) > 255:
         raise EvidenceUnavailable("Invalid branch")
+    if now is not None and (not isinstance(now, datetime) or now.utcoffset() is None):
+        raise ValueError("timezone-aware observation clock required")
+    if type(max_age) is not int or not 0 < max_age <= 3600:
+        raise ValueError("bounded check age required")
     path = "/repos/" + repository
     branch_path = path + "/branches/" + quote(branch, safe="")
     before = _get(token, branch_path)
@@ -125,7 +145,8 @@ def observe_branch(token, repository, branch):
             matches = [
                 run
                 for run in runs
-                if run.get("name") == name and isinstance(run.get("app"), dict) and run["app"].get("id") == app
+                if run.get("name") == name and isinstance(run.get("app"), dict)
+                and type(run["app"].get("id")) is int and run["app"]["id"] == app
             ]
             if len(matches) != 1:
                 reasons.append("required_check_missing_or_ambiguous")
@@ -134,19 +155,36 @@ def observe_branch(token, repository, branch):
             if run.get("head_sha") != sha or run.get("status") != "completed" or run.get("conclusion") != "success":
                 reasons.append("required_check_not_successful")
                 continue
-            observations.append({"context": name, "app_id": app, "head_sha": sha, "conclusion": "success"})
+            completed = run.get("completed_at")
+            try:
+                stamp = datetime.fromisoformat(completed.replace("Z", "+00:00"))
+                age = ((now or datetime.now(timezone.utc)) - stamp).total_seconds()
+                if stamp.utcoffset() is None or not 0 <= age <= max_age:
+                    raise ValueError("invalid check age")
+            except (AttributeError, ValueError, TypeError, OverflowError):
+                reasons.append("required_check_completion_unqualified")
+                continue
+            observations.append({
+                "context": name, "app_id": app, "head_sha": sha,
+                "conclusion": "success", "completed_at": completed,
+            })
         if not isinstance(contexts, list) or any(not isinstance(name, str) for name in contexts):
             reasons.append("required_context_inventory_unverified")
-        elif set(contexts) != seen:
+        elif len(contexts) != len(set(contexts)) or set(contexts) != seen:
             reasons.append("required_context_inventory_mismatch")
     after = _get(token, branch_path)
+    collected = now or datetime.now(timezone.utc)
+    # Revalidate at the end of the provider read, not just when each row arrived.
+    if any(not 0 <= (collected - datetime.fromisoformat(row["completed_at"].replace("Z", "+00:00"))).total_seconds() <= max_age
+           for row in observations):
+        reasons.append("required_check_completion_unqualified")
     if after != before:
         reasons.append("branch_or_policy_changed_during_read")
     return {
         "repository": repository,
         "branch": branch,
         "source_sha": sha,
-        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "observed_at": collected.isoformat(),
         "checks": observations,
         "reasons": sorted(set(reasons)),
         "required_checks_observed": not reasons,
