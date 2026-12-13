@@ -73,6 +73,10 @@ def digest(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
+def _merge_evidence_digests(existing: list[str], evidence: list[dict]) -> list[str]:
+    return sorted(set(existing) | {item["data"]["sha256"] for item in evidence})
+
+
 class CollectiveError(RuntimeError):
     """Safe, bounded error suitable for an authenticated API response."""
 
@@ -1080,7 +1084,7 @@ class CollectiveStore:
         body = {
             **item["data"],
             "evidence_ids": list(dict.fromkeys(item["data"]["evidence_ids"] + data["evidence_ids"])),
-            "evidence_digests": sorted(set(item["data"]["evidence_digests"]) | {e["data"]["sha256"] for e in evidence}),
+            "evidence_digests": _merge_evidence_digests(item["data"]["evidence_digests"], evidence),
         }
         result = self._update(db, p, item, body, state=data["state"], expected_version=data["expected_version"])
         self._audit(db, p, "challenge.transition", result, reason=data["reason"], evidence=data["evidence_ids"])
@@ -1195,9 +1199,7 @@ class CollectiveStore:
                 "last_reopened_epoch": self._clock(),
                 "review_cycles": item["data"]["review_cycles"] + 1,
                 "evidence_ids": list(dict.fromkeys(item["data"]["evidence_ids"] + data["evidence_ids"])),
-                "evidence_digests": sorted(
-                    set(item["data"]["evidence_digests"]) | {ev["data"]["sha256"] for ev in evidence}
-                ),
+                "evidence_digests": _merge_evidence_digests(item["data"]["evidence_digests"], evidence),
             },
             state="REOPENED",
             expected_version=data["expected_version"],
@@ -1567,9 +1569,7 @@ class CollectiveStore:
             {
                 **item["data"],
                 "review_cycles": item["data"].get("review_cycles", 1) + 1,
-                "evidence_digests": sorted(
-                    set(item["data"]["evidence_digests"]) | {ev["data"]["sha256"] for ev in evidence}
-                ),
+                "evidence_digests": _merge_evidence_digests(item["data"]["evidence_digests"], evidence),
                 "last_reopened_epoch": self._clock(),
                 "closure_evidence_id": None,
                 "next_action": "ACCOUNTABLE_OWNER_TRIAGE",
@@ -1777,9 +1777,7 @@ class CollectiveStore:
                 **item["data"],
                 "review_cycles": item["data"]["review_cycles"] + 1,
                 "completion_evidence_ids": [],
-                "evidence_digests": sorted(
-                    set(item["data"]["evidence_digests"]) | {ev["data"]["sha256"] for ev in evidence}
-                ),
+                "evidence_digests": _merge_evidence_digests(item["data"]["evidence_digests"], evidence),
             },
             state="ACTIVE",
             expected_version=data["expected_version"],

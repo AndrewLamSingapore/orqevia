@@ -584,6 +584,7 @@ def test_reopen_cooldown_new_evidence_and_bounded_cycles(board):
         evidence_ids=[high["id"]],
     )
     assert reopened["state"] == "REOPENED" and reopened["data"]["review_cycles"] == 2
+    assert reopened["data"]["evidence_digests"] == sorted(set(resolved["data"]["evidence_digests"]) | {high["data"]["sha256"]})
     now[0] += 1900
     reopened = command(
         store,
@@ -1032,6 +1033,7 @@ def test_puzzle_assembly_missing_contradiction_independent_verification_and_reva
         reason="Investigate changed evidence",
         evidence_ids=[fresh["id"]],
     )
+    assert reopened["data"]["evidence_digests"] == sorted(set(invalidated["data"]["evidence_digests"]) | {fresh["data"]["sha256"]})
     proof2 = proof(
         store,
         verifier,
