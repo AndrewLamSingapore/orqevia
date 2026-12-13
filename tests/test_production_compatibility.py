@@ -13,6 +13,8 @@ def shell(monkeypatch, tmp_path):
     monkeypatch.setenv('ORQEVIA_SPINE_TOKEN', 'fixture-owner-secret')
     monkeypatch.setenv('ORQEVIA_REGISTRY_V1_ENABLED', '1')
     from app import production_entry as entry
+    from app.settings import PrimeSettings
+    monkeypatch.setattr(PrimeSettings, "ollama_readiness", lambda self, timeout=5.0: {"ready": False})
     from app import compute_queue_api as compute
     from app.job_queue import JobQueue
     from app.action_records import close_ledgers
@@ -242,6 +244,7 @@ def test_survival_queue_is_real_durable_and_fail_closed(shell):
     assert status.json()['queue_durable'] is True
     assert status.json()['internet'] == 'UNKNOWN'
     assert status.json()['cloud_model'] == 'UNKNOWN'
+    assert status.json()['local_model'] == 'UNVERIFIED'
     assert status.json()['mode'] == 'CAPABILITY_UNVERIFIED'
     assert status.json()['actions']['github.push'] == 'UNVERIFIED'
     assert status.json()['actions']['memory.index'] == 'AVAILABLE'
@@ -272,6 +275,16 @@ def test_survival_queue_is_real_durable_and_fail_closed(shell):
                      'payload': {'items': [{'api_token': 'must-not-persist'}]}}
     assert client.post('/control/api/survival/queue', json=nested_secret, headers=headers).status_code == 422
     assert 'must-not-persist' not in Path(status.json()['queue_path']).read_bytes().decode('latin1')
+
+
+def test_survival_uses_gateway_model_readiness_not_http_reachability(shell, monkeypatch):
+    _, client = shell
+    from app import production_survival
+    from app.settings import PrimeSettings
+    monkeypatch.setattr(production_survival, "_probe", lambda url: True)
+    assert client.get('/control/api/survival/status').json()['local_model'] == 'UNVERIFIED'
+    monkeypatch.setattr(PrimeSettings, "ollama_readiness", lambda self, timeout=5.0: {"ready": True})
+    assert client.get('/control/api/survival/status').json()['local_model'] == 'READY'
 
 
 def test_survival_mutation_requires_local_same_origin(shell):
