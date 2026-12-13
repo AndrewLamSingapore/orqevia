@@ -106,3 +106,25 @@ test('keyboard navigation transfers focus to the destination heading and the ski
  const height=await page.locator('#live-system-health .card-heading button').first().evaluate(node=>getComputedStyle(node).minHeight);
  expect(parseFloat(height)).toBeGreaterThanOrEqual(44);
 });
+
+test('long active task identifiers stay inside an accessible scroll region at compact widths',async({page})=>{
+ const id='task-'+ 'a'.repeat(123);
+ await page.route('**/interface/v1/telemetry',route=>{
+  const stamp=new Date().toISOString();
+  return route.fulfill({status:200,contentType:'application/json',headers:{'X-ORQEVIA-Protocol':'orqevia.interface.v1'},body:JSON.stringify({
+   schema_version:'orqevia.telemetry.v1',observed_at:stamp,freshness_seconds:60,audience:{client_id:'browser-owner'},metrics:[],agents:[],
+   source:{instance:'fixture',revision:'a'.repeat(40)},work_observation:{schema_version:'orqevia.owned-work.v1',status:'OBSERVED',scope:'OWNER_ACCOUNT',observed_at:stamp,tasks:[{id,state:'RUNNING',revision:1,agents:['a02'],progress:50,updated_at:stamp}],activity:[],has_more:false}
+  })});
+ });
+ await page.setViewportSize({width:320,height:844});await page.goto('/pwa/?view=live-systems');await waitForSession(page);
+ const region=page.getByRole('region',{name:'Active task records'}),task=page.getByRole('button',{name:'Open task '+id,exact:true});
+ await expect(task).toHaveText(id);
+ for(const width of [320,390,768,1440]){
+  await page.setViewportSize({width,height:844});await expectNoHorizontalOverflow(page);
+  const sizes=await region.evaluate(node=>({client:node.clientWidth,scroll:node.scrollWidth,table:node.querySelector('table').getBoundingClientRect().width}));
+  if(width<=390)expect(sizes.scroll).toBeGreaterThan(sizes.client);
+  expect(sizes.table).toBeGreaterThanOrEqual(560);
+  await region.focus();await expect(region).toBeFocused();
+ }
+ await expect(region.getByRole('columnheader')).toHaveCount(5);
+});
