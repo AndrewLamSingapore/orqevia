@@ -574,6 +574,28 @@ class JobQueue:
             ).fetchall()
         return [row["id"] for row in rows]
 
+    def iter_dispatchable_ids(self):
+        """Page a finite priority scan without retaining a read lock during work."""
+        with self.connect(read_only=True) as c:
+            high = c.execute("SELECT COALESCE(MAX(rowid),0) FROM compute_jobs").fetchone()[0]
+        cursor = None
+        while True:
+            query = """SELECT id,priority,created_at,rowid FROM compute_jobs
+                WHERE status='queued' AND local_inflight=0 AND cloud_inflight=0 AND rowid<=?"""
+            params = [high]
+            if cursor is not None:
+                priority, created, rowid = cursor
+                query += """ AND (priority<? OR (priority=? AND
+                    (created_at>? OR (created_at=? AND rowid>?))))"""
+                params.extend([priority, priority, created, created, rowid])
+            with self.connect(read_only=True) as c:
+                rows = c.execute(query + " ORDER BY priority DESC,created_at,rowid LIMIT 500", params).fetchall()
+            if not rows:
+                return
+            cursor = tuple(rows[-1])[1:]
+            for row in rows:
+                yield row[0]
+
     def record_worker_heartbeat(self, source_revision: str, state: str) -> None:
         """Monotonic native worker tick with fixed vocabulary; no free text."""
         if not isinstance(source_revision, str) or not source_revision.strip():

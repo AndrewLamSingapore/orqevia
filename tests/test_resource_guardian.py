@@ -359,16 +359,18 @@ def test_direct_resource_waiter_runs_when_capacity_is_released(tmp_path, monkeyp
     attempted, completed = threading.Event(), threading.Event()
     stop = threading.Event()
 
-    def dispatch(identifier):
+    def run(identifier):
         claimed = queue.claim_direct(identifier, [provider])
         attempted.set()
         if claimed:
             queue.finish(identifier, result="deterministic fixture result")
             completed.set()
+        return bool(claimed)
 
     monkeypatch.setattr(api, "queue", queue)
     monkeypatch.setattr(api, "_direct_stop", stop)
-    monkeypatch.setattr(api, "dispatch", dispatch)
+    monkeypatch.setattr(api, "_direct_launch_active", False)
+    monkeypatch.setattr(api, "_run_direct", run)
     worker = threading.Thread(target=api._direct_reap_loop)
     worker.start()
     try:
@@ -1293,6 +1295,7 @@ def test_guarded_direct_launcher_has_no_duplicate_threads_or_memory_backlog(tmp_
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     calls = []
     original = api._run_guarded_direct
+    monkeypatch.setattr(queue, "iter_dispatchable_ids", lambda: iter(["first"]))
 
     def run(job_id):
         calls.append(job_id)
@@ -1300,9 +1303,9 @@ def test_guarded_direct_launcher_has_no_duplicate_threads_or_memory_backlog(tmp_
         assert release.wait(5)
         return True
 
-    def wrapped(job_id):
+    def wrapped():
         try:
-            original(job_id)
+            original()
         finally:
             finished.set()
 
@@ -1327,8 +1330,34 @@ def test_guarded_direct_denial_does_not_create_retry_spin(tmp_path, monkeypatch)
     queue = JobQueue(tmp_path / "denial.db", guardian=guardian())
     monkeypatch.setattr(api, "queue", queue)
     monkeypatch.setattr(api, "_direct_launch_active", True)
+    monkeypatch.setattr(api, "_direct_stop", threading.Event())
+    monkeypatch.setattr(queue, "iter_dispatchable_ids", lambda: iter(["denied"]))
     monkeypatch.setattr(api, "_run_direct", lambda _: False)
     queue.wake.clear()
-    api._run_guarded_direct("denied")
+    api._run_guarded_direct()
     assert not api._direct_launch_active
     assert not queue.wake.is_set()
+
+
+def test_guarded_launcher_skips_blocked_head_and_pages_past_scan_limit(tmp_path, monkeypatch):
+    from app import compute_queue_api as api
+
+    queue = JobQueue(tmp_path / "priority.db", guardian=guardian())
+    # Synthetic queued identities; no provider or external work.
+    jobs = [queue.submit(agent="a17", prompt=f"fixture {i}", priority="high",
+                         idempotency_key=f"fixture-{i}")["id"] for i in range(501)]
+    assert list(queue.iter_dispatchable_ids()) == jobs
+    monkeypatch.setattr(api, "queue", queue)
+    monkeypatch.setattr(api, "_direct_stop", threading.Event())
+    monkeypatch.setattr(api, "_direct_launch_active", True)
+    calls = []
+
+    def run(identifier):
+        calls.append(identifier)
+        return identifier == jobs[-1]
+
+    monkeypatch.setattr(api, "_run_direct", run)
+    queue.wake.clear()
+    api._run_guarded_direct()
+    assert calls == jobs
+    assert queue.wake.is_set() and not api._direct_launch_active

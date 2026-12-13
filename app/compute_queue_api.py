@@ -308,11 +308,18 @@ def _run_direct(job_id: str) -> bool:
     return True
 
 
-def _run_guarded_direct(job_id: str) -> None:
+def _run_guarded_direct() -> None:
     global _direct_launch_active
     admitted = False
     try:
-        admitted = _run_direct(job_id)
+        # A denied first identity must not block later eligible work.
+        # The durable queue determines priority, not arrival at this launcher.
+        for job_id in queue.iter_dispatchable_ids():
+            if _direct_stop.is_set():
+                break
+            if _run_direct(job_id):
+                admitted = True
+                break
     finally:
         with _direct_launch_lock:
             _direct_launch_active = False
@@ -324,7 +331,6 @@ def _run_guarded_direct(job_id: str) -> None:
 
 def dispatch(job_id: str) -> None:
     """Attempt direct execution; durable queue remains the only backlog."""
-    global _direct_launch_active
     if OUTPUT_QUEUE_MODE != 'direct':
         queue.wake.set()
         return
@@ -333,15 +339,19 @@ def dispatch(job_id: str) -> None:
         threading.Thread(target=_run_direct, args=(job_id,), daemon=True,
                          name="direct-" + job_id[:8]).start()
         return
-    # The guardian qualifies exactly one inference slot. Do not spawn a
-    # contender per queued item or idempotent retry while one launcher owns it.
+    _launch_guarded_direct()
+
+
+def _launch_guarded_direct() -> None:
+    global _direct_launch_active
+    # One qualified inference slot, one launcher, no in-memory backlog.
     with _direct_launch_lock:
         if _direct_stop.is_set() or _direct_launch_active:
             return
         _direct_launch_active = True
         try:
-            threading.Thread(target=_run_guarded_direct, args=(job_id,), daemon=True,
-                             name="direct-" + job_id[:8]).start()
+            threading.Thread(target=_run_guarded_direct, daemon=True,
+                             name="direct-guarded").start()
         except BaseException:
             _direct_launch_active = False
             raise
@@ -352,8 +362,11 @@ def _direct_reap_loop() -> None:
         queue.wake.clear()
         try:
             queue.recover_expired()
-            for job_id in queue.dispatchable_ids():
-                dispatch(job_id)
+            if queue.guardian is not None:
+                _launch_guarded_direct()
+            else:
+                for job_id in queue.dispatchable_ids():
+                    dispatch(job_id)
         except Exception:
             record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
         queue.wake.wait(15)
