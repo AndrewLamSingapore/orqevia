@@ -71,7 +71,9 @@ jobs:
               "    && adduser -D -u 10001 -G orqevia -h /home/orqevia -s /bin/false orqevia " + chr(92),
               "    && python -c 'import os; os.mkdir(\"/data\", 0o700); os.chown(\"/data\", 10001, 10001)'",
           ]
-          recipe = root / "Dockerfile.alpine-canary"
+          # Buildx Bake restricts Dockerfile reads to the build context.
+          # .github is excluded from the copied runtime context.
+          recipe = Path(".github/Dockerfile.alpine-canary")
           recipe.write_text("\n".join(lines) + "\n")
           override = {"services": {"backend": {
               "build": {"dockerfile": str(recipe), "args": {"ORQEVIA_POSTGRES_ENABLED": "1"}},
@@ -81,7 +83,7 @@ jobs:
           (root / "alpine-canary.override.json").write_text(json.dumps(override))
           PY
             files+=(-f "$RUNNER_TEMP/alpine-canary.override.json")
-            sha256sum Dockerfile "$RUNNER_TEMP/Dockerfile.alpine-canary"
+            sha256sum Dockerfile .github/Dockerfile.alpine-canary
           else
             test "$CANARY_RUNTIME" = debian
           fi
