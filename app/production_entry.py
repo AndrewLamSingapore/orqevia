@@ -80,7 +80,7 @@ def local_verifier_authorization(request: Request):
 
 @asynccontextmanager
 async def _lifespan(application):
-    """Delegate compute lifecycle to the canonical direct application."""
+    """Reuse the direct entrypoint's queue lifecycle; add only pocket workers."""
     async with direct_entry.lifespan(application) as state:
         from .activity_pockets.api import default_factory
         from .activity_pockets.worker import Worker
