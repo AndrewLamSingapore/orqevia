@@ -108,10 +108,9 @@ if (typeof document !== 'undefined' && document.getElementById('depot-view')) {
   }
   for(const [id,action] of [['lens-read','read'],['lens-record','record'],['lens-inspect','inspect']])$(id)?.addEventListener('click',()=>void lens(action));
   $('command-objective-form').addEventListener('submit',event=>{
-    event.preventDefault();const input=$('command-objective'),text=input.value.trim();if(!text)return;
-    window.dispatchEvent(new CustomEvent('orqevia-objective-draft',{detail:{text}}));
+    event.preventDefault();const input=$('command-objective'),draft=input.value,text=draft.trim();if(!text)return;
+    window.dispatchEvent(new CustomEvent('orqevia-objective-draft',{detail:{text,onAccepted:()=>{if(input.value===draft)input.value='';}}}));
     window.dispatchEvent(new CustomEvent('orqevia-open-view',{detail:{name:'missions'}}));
-    input.value='';$('objective')?.focus();
   });
   window.addEventListener('orqevia-view',event=>{active=canonicalView(event.detail?.name);pending?.abort();pending=null;if(relevant())void load();if(active==='evolution')void loadHistory();});
   window.addEventListener('orqevia-session',event=>{const next=event.detail;if(next?.clientId!==session?.clientId||next?.role!==session?.role||next?.generation!==session?.generation)clear();session=next;controls();void load();void loadHistory();});
