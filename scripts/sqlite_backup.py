@@ -132,7 +132,7 @@ def run_backup(
 ) -> dict:
     root = Path(data_dir).resolve()
     output = Path(backup_dir).resolve()
-    if output == root or root in output.parents:
+    if inventory is not None and (output == root or root in output.parents):
         raise ValueError("Backup destination must be outside the source data tree")
     if inventory is None:
         sources = [(p, Path(p.name)) for p in discover_databases(root)]
