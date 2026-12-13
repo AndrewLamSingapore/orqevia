@@ -358,6 +358,83 @@ def test_https_verification_failure_has_no_plaintext_fallback(context):
     assert row["source"] == "https://localhost:8443/pwa/"
 
 
+@pytest.mark.parametrize("raw", [
+    b'{"status":"FAIL","status":"PASS"}',
+    b'{"nested":{"status":"FAIL","status":"PASS"}}',
+    b'[]',
+])
+def test_observation_file_rejects_ambiguous_or_nonobject_json(tmp_path, raw):
+    path = tmp_path / "receipt.json"
+    path.write_bytes(raw)
+    with pytest.raises(ValueError):
+        producer.load_json(path)
+
+
+def test_observation_file_bounds_bytes_even_if_stat_underreports(tmp_path, monkeypatch):
+    path = tmp_path / "receipt.json"
+    path.write_bytes(b'{"value":"too long"}')
+    original = type(path).stat
+
+    def fake_stat(self, *args, **kwargs):
+        if self == path and kwargs.get("follow_symlinks", True):
+            class Size:
+                st_size = 1
+            return Size()
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "stat", fake_stat)
+    with pytest.raises(ValueError):
+        producer.load_json(path, maximum=8)
+
+
+def test_observation_file_accepts_exact_limit_and_bom(tmp_path):
+    path = tmp_path / "receipt.json"
+    raw = b"\xef\xbb\xbf" + b'{"ok":true}'
+    path.write_bytes(raw)
+    assert producer.load_json(path, maximum=len(raw)) == {"ok": True}
+
+
+def test_malformed_archive_does_not_suppress_other_history(tmp_path):
+    good = {"schema_version": "orqevia.full-stack-canary.v1",
+            "checks": [{"name": "fixture", "status": "PASS", "observed_at": producer.iso(NOW - 1)}]}
+    (tmp_path / "FULL-STACK-CANARY-01.json").write_text('{"x":1,"x":2}')
+    (tmp_path / "FULL-STACK-CANARY-02.json").write_text(json.dumps(good))
+    invalid = {"schema_version": "orqevia.full-stack-canary.v1", "checks": None}
+    assert producer.history_for(invalid, {}, tmp_path)["fixture"]["last_success_at"] == producer.iso(NOW - 1)
+
+
+def test_history_retains_all_48_small_archives_within_byte_budget(tmp_path):
+    for i in range(49):
+        record = {"schema_version": "orqevia.full-stack-canary.v1",
+                  "checks": [{"name": f"fixture-{i}", "status": "PASS",
+                              "observed_at": producer.iso(NOW - 49 + i)}]}
+        (tmp_path / f"FULL-STACK-CANARY-{i:02}.json").write_text(json.dumps(record))
+    result = producer.history_for({}, {}, tmp_path)
+    assert set(result) == {f"fixture-{i}" for i in range(1, 49)}
+
+
+def test_history_prioritizes_newest_archives_when_byte_budget_is_exhausted(tmp_path):
+    for i in range(20):
+        record = {"schema_version": "orqevia.full-stack-canary.v1", "padding": "x" * 120000,
+                  "checks": [{"name": f"fixture-{i}", "status": "PASS",
+                              "observed_at": producer.iso(NOW - 20 + i)}]}
+        (tmp_path / f"FULL-STACK-CANARY-{i:02}.json").write_text(json.dumps(record))
+    result = producer.history_for({}, {}, tmp_path)
+    assert set(result) == {f"fixture-{i}" for i in range(4, 20)}
+
+
+def test_duplicate_historical_check_names_do_not_change_prior_evidence(tmp_path):
+    prior = {"canary_check_history": {"fixture": {"first_failure_at": producer.iso(NOW - 10)}}}
+    record = {"schema_version": "orqevia.full-stack-canary.v1", "checks": [
+        {"name": "fixture", "status": "PASS", "observed_at": producer.iso(NOW - 1)},
+        {"name": "fixture", "status": "FAIL", "observed_at": producer.iso(NOW - 2)},
+        {"name": "other", "status": "PASS", "observed_at": producer.iso(NOW - 1)},
+    ]}
+    result = producer.history_for(record, prior, tmp_path)
+    assert result["fixture"] == prior["canary_check_history"]["fixture"]
+    assert result["other"]["last_success_at"] == producer.iso(NOW - 1)
+
+
 def test_original_canary_and_history_are_not_redated(context, tmp_path):
     passed = {
         "schema_version": "orqevia.full-stack-canary.v1",
