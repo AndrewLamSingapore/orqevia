@@ -57,7 +57,6 @@ body[data-view=home] .workspace-title { display: none; }
 #system-overview, #live-system-health { grid-column: 1/-1; }
 .overview-grid { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 16px; }
 .overview-grid > div { padding: 12px; border-left: 2px solid var(--oq-subtle-line); min-width: 0; }
-.overview-grid > div > span { display: none; }
 .overview-grid strong { display: block; font-size: 1.5rem; overflow-wrap: anywhere; }
 .overview-grid small { display: block; }
 .gauges { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; }
@@ -68,7 +67,11 @@ body[data-view=home] .workspace-title { display: none; }
 .health-observations > div { border-bottom: 1px solid var(--oq-subtle-line); padding: 10px 0; }
 .health-detail summary { font-size: .75rem; }
 .empty-record { color: var(--oq-muted); padding: 12px 0; font-size: .85rem; }
-#dashboard-task-rows td { font-size: .78rem; }
+.task-table-scroll { max-width: 100%; min-width: 0; overflow-x: auto; padding: 5px; }
+.task-table-scroll table { table-layout: fixed; min-width: 560px; }
+.task-table-scroll th:nth-child(2) { width: 32%; }
+#dashboard-task-rows td { font-size: .85rem; }
+#dashboard-task-rows button { max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 #dashboard-activity-rows > div { padding: 12px 0; border-bottom: 1px solid var(--oq-subtle-line); }
 .oq-detail { display: flex; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--oq-subtle-line); padding: 12px 0; }
 .oq-detail strong { min-width: 0; font-size: .85rem; overflow-wrap: anywhere; }
