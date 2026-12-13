@@ -239,3 +239,22 @@ test('partially observed host gauges preserve known values and disclose incomple
  assert.equal(f.nodes.get('metric-memory').textContent,'UNKNOWN');
  assert.match(f.nodes.get('telemetry-source').textContent,/1 of 4 host gauges observed; remaining gauges unavailable/);
 });
+
+test('unchanged observations retain task and agent DOM nodes while changed facts update',async()=>{
+ const f=await fixture();f.session({role:'OWNER'});
+ const timestamp=new Date().toISOString();
+ const task={id:'owned-task',state:'RUNNING',revision:1,agents:['a02'],progress:10,updated_at:timestamp};
+ const observation={schema_version:'orqevia.owned-work.v1',status:'OBSERVED',scope:'OWNER_ACCOUNT',observed_at:timestamp,tasks:[task],activity:[],has_more:false};
+ f.respond(0,'CURRENT',Date.now(),'fixture-client',null,observation);await settle();
+ const tasks=f.nodes.get('dashboard-task-rows'),agents=f.nodes.get('agent-provenance-list');
+ const firstTask=tasks.children[0],firstAgent=agents.children[0];
+ f.intervals.find(x=>x.ms===5000).fn();
+ assert.equal(tasks.children[0],firstTask);assert.equal(agents.children[0],firstAgent);
+ f.intervals.find(x=>x.ms===30000).fn();
+ f.respond(1,'CURRENT',Date.now(),'fixture-client',null,{...observation,observed_at:new Date().toISOString()});await settle();
+ assert.equal(tasks.children[0],firstTask);assert.equal(agents.children[0],firstAgent);
+ f.intervals.find(x=>x.ms===30000).fn();
+ f.respond(2,'CURRENT',Date.now(),'fixture-client',null,{...observation,tasks:[{...task,progress:50}]});await settle();
+ assert.notEqual(tasks.children[0],firstTask);assert.equal(tasks.children[0].children[3].textContent,'50%');assert.equal(agents.children[0],firstAgent);
+ f.session(null);assert.equal(agents.children.length,0);assert.notEqual(tasks.children[0],firstTask);
+});

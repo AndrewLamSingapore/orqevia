@@ -241,13 +241,18 @@ if(typeof document!=='undefined') {
     const root=$('dashboard');
     for(const [key,value] of [['snapshot-id',facts.snapshotId],['observed-at',facts.observedAt||'UNKNOWN'],['source-revision',facts.sourceRevision],['telemetry-state',facts.status],['work-state',facts.work.status]])root?.setAttribute('data-'+key,value);
   }
+  let renderedWork=null,renderedAgents=null;
   function renderWork(facts){
-    const work=facts.work,rows=$('dashboard-task-rows'),activity=$('dashboard-activity-rows');rows.replaceChildren();activity.replaceChildren();
+    const work=facts.work,active=work.tasks.filter(task=>!terminal(task.state));
+    // Compare the displayed fields, not the enclosing observation timestamp.
+    const signature=JSON.stringify([work.status,Boolean(work.has_more),active.map(task=>[task.id,task.state,task.revision===null,task.agents,task.progress,task.updated_at]),work.activity.map(row=>[row.task_id,row.state,row.timestamp])]);
+    if(signature===renderedWork)return;
+    renderedWork=signature;
+    const rows=$('dashboard-task-rows'),activity=$('dashboard-activity-rows');rows.replaceChildren();activity.replaceChildren();
     const emptyRow=message=>{const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=5;cell.textContent=message;row.append(cell);rows.append(row);};
     if(work.status!=='OBSERVED'){
       emptyRow('Active task observations '+work.status+'.');text('activity-state',work.status);activity.textContent='Live activity observations '+work.status+'.';return;
     }
-    const active=work.tasks.filter(task=>!terminal(task.state));
     if(!active.length)emptyRow(work.has_more?'No active tasks in this page of authorized records. Older records may exist.':'No active tasks in the authorized observation.');
     for(const task of active){
       const row=document.createElement('tr');row.setAttribute('data-task-id',task.id);row.setAttribute('data-task-state',task.state);
@@ -264,7 +269,7 @@ if(typeof document!=='undefined') {
     for(const record of work.activity){const entry=document.createElement('div');entry.className='agent-record';entry.setAttribute('data-task-id',record.task_id);entry.setAttribute('data-task-state',record.state);entry.textContent=`${record.task_id} · ${record.state} · ${record.timestamp}`;activity.append(entry);}
   }
   function unavailable(state){
-    latest=null;$('coaching-roles').replaceChildren();$('coaching-summary').replaceChildren();text('coaching-state',state);text('coaching-source','No current authenticated coaching observation');$('agent-provenance-list').replaceChildren();text('telemetry-state',state);
+    latest=null;renderedWork=null;renderedAgents=null;$('coaching-roles').replaceChildren();$('coaching-summary').replaceChildren();text('coaching-state',state);text('coaching-source','No current authenticated coaching observation');$('agent-provenance-list').replaceChildren();text('telemetry-state',state);
     for(const id of ['registered-count','ready-agent-count','active-count','critical-count','core-services-count','metric-cpu','metric-memory','metric-disk','metric-network_latency']){text(id,'UNKNOWN');$(id)?.setAttribute('data-collection-status','UNAVAILABLE');}
     renderHealth(null);
     text('telemetry-source','No current authenticated measurement');
@@ -325,8 +330,16 @@ if(typeof document!=='undefined') {
       text(id,ok?(Number.isInteger(value)?String(value):value.toFixed(1))+(name==='network_latency'?' ms':'%'):'UNKNOWN');
     }
     text('telemetry-source',`${latest.source.instance} · ${readiness||'agent readiness UNKNOWN'} · observed ${new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(latest.observed_at))} · ${hostObserved===4?'host metrics OBSERVED':hostObserved===0?'host gauges unavailable':`${hostObserved} of 4 host gauges observed; remaining gauges unavailable`}`);
-    const list=$('agent-provenance-list');list.replaceChildren();
-    for(const agent of latest.agents){const row=document.createElement('div');row.className='agent-record';const title=document.createElement('strong'),status=document.createElement('span');title.textContent=`${agent.agent_id.toUpperCase()} · ${agent.name}`;status.textContent=`${agent.registration} · ${agent.readiness_status||'UNCONFIRMED'} · ${agent.reason_code||'READINESS_NOT_MEASURED'} · last success ${sampleLabel(agent.last_success?.completed_at)} · last failure ${sampleLabel(agent.last_failure?.completed_at)} · heartbeat ${agent.heartbeat_status||'NOT_COLLECTED'} · on-demand execution, role competence not established`;row.append(title,status);list.append(row);}
+    const agentRows=latest.agents.map(agent=>[
+      `${agent.agent_id.toUpperCase()} · ${agent.name}`,
+      `${agent.registration} · ${agent.readiness_status||'UNCONFIRMED'} · ${agent.reason_code||'READINESS_NOT_MEASURED'} · last success ${sampleLabel(agent.last_success?.completed_at)} · last failure ${sampleLabel(agent.last_failure?.completed_at)} · heartbeat ${agent.heartbeat_status||'NOT_COLLECTED'} · on-demand execution, role competence not established`
+    ]);
+    const agentSignature=JSON.stringify(agentRows);
+    if(agentSignature!==renderedAgents){
+      renderedAgents=agentSignature;
+      const list=$('agent-provenance-list');list.replaceChildren();
+      for(const [name,details] of agentRows){const row=document.createElement('div');row.className='agent-record';const title=document.createElement('strong'),status=document.createElement('span');title.textContent=name;status.textContent=details;row.append(title,status);list.append(row);}
+    }
   }
   let diagnosticFailures=0,nextDiagnosticAttempt=0;
   async function poll(){
