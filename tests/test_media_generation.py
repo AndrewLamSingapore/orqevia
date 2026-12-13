@@ -99,3 +99,66 @@ def test_uncertain_submission_cannot_acquire_new_execution_provenance(tmp_path):
         store.begin(value, owner_id="other", provider_id="higgsfield")
     assert store.get_by_idempotency(value.idempotency_key, owner_id="owner")[
         "submission_provenance_json"] is None
+
+
+def test_legacy_media_database_migrates_without_relabeling_or_losing_jobs(tmp_path):
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "legacy-media.db"
+    value = request()
+    # Actual pre-provenance schema, with a completed historical job.
+    with sqlite3.connect(path) as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS media_jobs (
+                idempotency_key TEXT PRIMARY KEY,
+                request_sha256 TEXT NOT NULL,
+                request_id TEXT UNIQUE,
+                task_id TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                model_path TEXT NOT NULL,
+                status TEXT NOT NULL,
+                estimated_usd TEXT,
+                correlation_id TEXT,
+                error_code TEXT,
+                outputs_json TEXT NOT NULL DEFAULT '[]',
+                status_url TEXT,
+                cancel_url TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        db.execute(
+            """INSERT INTO media_jobs (
+                idempotency_key, request_sha256, request_id, task_id, owner_id,
+                provider_id, operation, model_path, status, estimated_usd,
+                outputs_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (value.idempotency_key, "a" * 64, "d7e6c0f3-6699-4f6c-bb45-2ad7fd9158ff",
+             value.task_id, "owner", "higgsfield", value.operation, value.model_path,
+             "completed", "0.01", '[{"url":"https://example.invalid/output.png"}]',
+             "2026-10-19T00:00:00Z", "2026-10-19T00:01:00Z"),
+        )
+        db.row_factory = sqlite3.Row
+        original = dict(db.execute("SELECT * FROM media_jobs").fetchone())
+
+    def reopen(_):
+        return MediaJobStore(path).get_by_idempotency(value.idempotency_key, owner_id="owner")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rows = list(pool.map(reopen, range(8)))
+    for row in rows:
+        assert row == {**original, "submission_provenance_json": None}
+
+    backup = tmp_path / "restored.db"
+    with sqlite3.connect(path) as source, sqlite3.connect(backup) as target:
+        source.backup(target)
+        assert target.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        columns = [row[1] for row in target.execute("PRAGMA table_info(media_jobs)")]
+        assert columns.count("submission_provenance_json") == 1
+    restored = MediaJobStore(backup)
+    assert restored.get_by_idempotency(value.idempotency_key, owner_id="owner") == {
+        **original, "submission_provenance_json": None,
+    }
