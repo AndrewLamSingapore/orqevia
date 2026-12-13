@@ -67,7 +67,7 @@ def test_normal():
 def test_no_pull(flag):
     p = run(**{flag: "1"})
     assert p.returncode == 0
-    assert p.stderr.splitlines() == ["show fast", "show deep", "show deep", "show embed"]
+    assert p.stderr.splitlines() == ["show fast", "show deep", "show embed"]
 
 
 def test_missing_local():
@@ -118,3 +118,16 @@ def test_timeout_pull():
     p = run(TIMEOUT_CALL="ollama pull")
     assert p.returncode == 124
     assert not p.stderr
+
+
+@pytest.mark.parametrize("offline", ["0", "1"])
+@pytest.mark.parametrize("roles, expected", [
+    ({"ORQEVIA_EMBED_MODEL": "fast"}, ["fast", "deep"]),
+    ({"ORQEVIA_DEEP_MODEL": "fast", "ORQEVIA_EVALUATOR_MODEL": "fast", "ORQEVIA_EMBED_MODEL": "fast"}, ["fast"]),
+    ({"ORQEVIA_EVALUATOR_MODEL": "judge"}, ["fast", "deep", "judge", "embed"]),
+])
+def test_distinct_models_once_in_first_role_order(offline, roles, expected):
+    p = run(ORQEVIA_LOCAL_ONLY=offline, **roles)
+    verb = "show" if offline == "1" else "pull"
+    assert p.returncode == 0
+    assert p.stderr.splitlines() == [f"{verb} {model}" for model in expected]

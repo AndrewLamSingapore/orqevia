@@ -29,6 +29,7 @@ class TestPortfolioReleasePlanning(unittest.TestCase):
                 "CI": {
                     "source_sha": source,
                     "conclusion": "success",
+                    "completed_at": stamp,
                     "observed_at": stamp,
                 }
             },
@@ -40,13 +41,16 @@ class TestPortfolioReleasePlanning(unittest.TestCase):
                 "observed_at": stamp,
             },
         }
-        for key in ("review", "build", "security", "functional", "public_claims"):
+        for key in ("review", "build", "security", "functional", "public_claims", "assessment", "canary", "recovery"):
             candidate[key] = {
                 "source_sha": source,
                 "result": "pass",
                 "evidence_sha256": "d" * 64,
                 "observed_at": stamp,
             }
+        for gate in ("canary", "recovery"):
+            candidate[gate].update(artifact_sha256=candidate["artifact_sha256"], environment="isolated")
+        candidate["recovery"].update(recovery_artifact_sha256=candidate["deployed_artifact_sha256"], data_compatible=True)
         return candidate
 
     def run_plan(self, rows, observed=None):
@@ -55,6 +59,7 @@ class TestPortfolioReleasePlanning(unittest.TestCase):
             self.inventory if observed is None else observed,
             rows,
             now=self.now,
+            required_checks_by_repository={name: ["CI"] for name in self.inventory},
         )
 
     def test_serializes_and_is_order_independent(self):
@@ -73,6 +78,8 @@ class TestPortfolioReleasePlanning(unittest.TestCase):
     def test_conflicting_artifacts_hold_target(self):
         other = deepcopy(self.a)
         other["artifact_sha256"] = "e" * 64
+        for gate in ("canary", "recovery"):
+            other[gate]["artifact_sha256"] = other["artifact_sha256"]
         result = self.run_plan([self.a, other, self.b])
         self.assertEqual(result["conflicting_repositories"], ["owner/a"])
         self.assertEqual(result["review_candidate"]["repository"], "owner/b")
@@ -86,6 +93,7 @@ class TestPortfolioReleasePlanning(unittest.TestCase):
 
     def test_identical_artifact_no_review(self):
         self.a["deployed_artifact_sha256"] = self.a["artifact_sha256"]
+        self.a["recovery"]["recovery_artifact_sha256"] = self.a["artifact_sha256"]
         result = self.run_plan([self.a])
         self.assertIsNone(result["review_candidate"])
         self.assertEqual(len(result["identical"]), 1)
@@ -98,6 +106,14 @@ class TestPortfolioReleasePlanning(unittest.TestCase):
     def test_batch_bound(self):
         with self.assertRaises(ValueError):
             self.run_plan([self.a] * 101)
+
+    def test_conflicting_evidence_for_same_artifact_holds(self):
+        other = deepcopy(self.a)
+        other["canary"]["evidence_sha256"] = "e" * 64
+        result = self.run_plan([self.a, other])
+        self.assertEqual(result, self.run_plan([other, self.a]))
+        self.assertIsNone(result["review_candidate"])
+        self.assertEqual(result["conflicting_repositories"], ["owner/a"])
 
 
 if __name__ == "__main__":
