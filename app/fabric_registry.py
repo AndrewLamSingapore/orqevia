@@ -878,6 +878,8 @@ def _runtime_contract(item, runtime):
     }
     if identifier in {"f02", "f03", "f11", "f31"}:
         item["configuration"]["service_base"] = "http://host.docker.internal:8150"
+        item["configuration"]["service_base_environment"] = "ORQEVIA_LOCAL_INTELLIGENCE_URL"
+        item["configuration"]["allowed_service_bases"] = ["http://host.docker.internal:8150", "http://knowledge:8150"]
     elif identifier == "f19":
         from .fabric_research import APPROVED_HOSTS, MAX_BODY, MAX_REDIRECTS, TOTAL_SECONDS
 

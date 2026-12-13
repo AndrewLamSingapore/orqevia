@@ -220,3 +220,50 @@ def test_default_relay_transport_refuses_redirects(monkeypatch):
     for destination in ("https://other.example/relay", "http://portal.example/relay", "https://portal.example/new"):
         assert captured[0].redirect_request(None, None, 302, "Found", {}, destination) is None
     assert poller.pull_once() == {"claimed": 0, "ingested": 0, "acknowledged": 0}
+
+
+def test_runtime_relay_rejects_missing_and_shared_credentials(monkeypatch):
+    from app import portfolio_relay
+
+    monkeypatch.setenv("PORTFOLIO_RELAY_URL", "https://portal.example/relay")
+    monkeypatch.setenv("PORTFOLIO_RELAY_TOKEN", "fixture-shared")
+    monkeypatch.delenv("PORTFOLIO_RELAY_CONSUMER_TOKEN", raising=False)
+    monkeypatch.setattr(portfolio_relay, "PortfolioRelayPoller", lambda *a, **kw: pytest.fail("unexpected relay"))
+    assert portfolio_relay.start_configured_relay() is None
+    monkeypatch.setenv("PORTFOLIO_RELAY_CONSUMER_TOKEN", "fixture-shared")
+    assert portfolio_relay.start_configured_relay() is None
+
+
+def test_runtime_relay_uses_scoped_credentials_and_canonical_store(monkeypatch):
+    from threading import Event
+    from app import portfolio_relay, runtime
+
+    fabric = Fabric()
+    monkeypatch.setitem(runtime._services, "events", fabric)
+    token = "fixture-consumer-credential-distinct"
+    url = "https://portal.example/relay"
+    monkeypatch.setenv("PORTFOLIO_RELAY_URL", url)
+    monkeypatch.setenv("PORTFOLIO_RELAY_TOKEN", "fixture-shared")
+    monkeypatch.setenv("PORTFOLIO_RELAY_CONSUMER_TOKEN", token)
+    called = Event()
+    seen = []
+
+    def opener(request, timeout):
+        seen.append((request.method, request.get_header("Authorization")))
+        called.set()
+        return Response({"events": []})
+
+    def factory(store, **kwargs):
+        assert store is fabric
+        assert kwargs == {"url": url, "token": token}
+        return PortfolioRelayPoller(store, opener=opener, **kwargs)
+
+    monkeypatch.setattr(portfolio_relay, "PortfolioRelayPoller", factory)
+    relay = portfolio_relay.start_configured_relay()
+    assert relay is not None
+    try:
+        assert called.wait(timeout=5)
+    finally:
+        relay.stop()
+    assert not relay._thread.is_alive()
+    assert seen == [("GET", "Bearer " + token)]

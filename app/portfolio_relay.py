@@ -9,7 +9,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-LOGGER = logging.getLogger("prime.portfolio_relay")
+LOGGER = logging.getLogger(__name__)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -58,6 +58,8 @@ class PortfolioRelayPoller:
         events = events if isinstance(events, list) else []
         acknowledged = []
         for event in events:
+            if self._stop.is_set():
+                break
             try:
                 result = self.event_fabric.ingest(event)
                 if (result.get("accepted") is True and result.get("projected") is True
@@ -92,10 +94,31 @@ class PortfolioRelayPoller:
         if not self.enabled or (self._thread and self._thread.is_alive()):
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="prime-portfolio-relay", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="orqevia-portfolio-relay", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         if self._thread:
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=45)
+            if self._thread.is_alive():
+                LOGGER.warning("portfolio_relay_shutdown_pending")
+
+def start_configured_relay():
+    """Start the existing consumer only with an explicitly scoped credential."""
+    token = os.getenv("PORTFOLIO_RELAY_CONSUMER_TOKEN", "").strip()
+    url = os.getenv("PORTFOLIO_RELAY_URL", "").strip()
+    if not token or not url:
+        return None
+    if token == os.getenv("PORTFOLIO_RELAY_TOKEN", "").strip():
+        LOGGER.error("portfolio_relay_shared_credential_rejected")
+        return None
+    try:
+        from . import runtime
+
+        poller = PortfolioRelayPoller(runtime.events, url=url, token=token)
+        poller.start()
+        return poller
+    except (ValueError, OSError, TypeError) as exc:
+        LOGGER.warning("portfolio_relay_start_failed type=%s", type(exc).__name__)
+        return None

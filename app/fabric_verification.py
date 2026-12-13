@@ -11,6 +11,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 
@@ -21,10 +22,48 @@ MAX_EVIDENCE_BYTES = 16 * 1024 * 1024
 
 
 def _timestamp(value):
+    if not isinstance(value, str):
+        raise ValueError("INVALID_EVIDENCE_WINDOW")
     result = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if result.tzinfo is None:
         raise ValueError("Evidence timestamp must include a timezone")
     return result
+
+
+def _strict_json(raw):
+    def object_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("DUPLICATE_JSON_KEY")
+            result[key] = value
+        return result
+
+    def reject_constant(_value):
+        raise ValueError("INVALID_JSON_CONSTANT")
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("INVALID_JSON_CONSTANT")
+        return number
+
+    def check_depth(value, depth=0):
+        if depth > 64:
+            raise ValueError("EVIDENCE_NESTING_EXCEEDED")
+        if isinstance(value, dict):
+            for child in value.values():
+                check_depth(child, depth + 1)
+        elif isinstance(value, list):
+            for child in value:
+                check_depth(child, depth + 1)
+
+    try:
+        value = json.loads(raw, object_pairs_hook=object_pairs, parse_constant=reject_constant, parse_float=finite_float)
+        check_depth(value)
+        return value
+    except (RecursionError, UnicodeError) as error:
+        raise ValueError("INVALID_EVIDENCE_JSON") from error
 
 
 def apply_evidence(registry, index, evidence_root: Path, *, runtime_revision: str, now=None):
@@ -40,7 +79,8 @@ def apply_evidence(registry, index, evidence_root: Path, *, runtime_revision: st
     by_id = {item["id"]: item for item in result["fabrics"]}
     seen = set()
     for observation in observations:
-        if not isinstance(observation, dict) or observation.get("fabric_id") not in by_id:
+        if (not isinstance(observation, dict) or not isinstance(observation.get("fabric_id"), str)
+                or observation["fabric_id"] not in by_id):
             raise ValueError("Unknown fabric observation")
         identifier = observation["fabric_id"]
         if identifier in seen:
@@ -67,7 +107,10 @@ def apply_evidence(registry, index, evidence_root: Path, *, runtime_revision: st
             expires = _timestamp(observation["expires_at"])
             if observed > now or not 0 < (expires - observed).total_seconds() <= 86400:
                 raise ValueError("INVALID_EVIDENCE_WINDOW")
-            path = root / observation["path"]
+            relative_path = observation["path"]
+            if not isinstance(relative_path, str) or not relative_path or Path(relative_path).is_absolute():
+                raise ValueError("INVALID_EVIDENCE_PATH")
+            path = root / relative_path
             resolved = path.resolve(strict=True)
             if path.is_symlink() or not resolved.is_relative_to(root) or not resolved.is_file():
                 raise ValueError("INVALID_EVIDENCE_PATH")
@@ -82,11 +125,14 @@ def apply_evidence(registry, index, evidence_root: Path, *, runtime_revision: st
                     raise ValueError("INVALID_EVIDENCE_PATH")
             if resolved.stat().st_size > MAX_EVIDENCE_BYTES or not _HASH.fullmatch(observation["sha256"]):
                 raise ValueError("INVALID_EVIDENCE_SIZE_OR_HASH")
-            raw = resolved.read_bytes()
+            with resolved.open("rb") as handle:
+                raw = handle.read(MAX_EVIDENCE_BYTES + 1)
+            if len(raw) > MAX_EVIDENCE_BYTES:
+                raise ValueError("INVALID_EVIDENCE_SIZE_OR_HASH")
             if hashlib.sha256(raw).hexdigest() != observation["sha256"]:
                 raise ValueError("EVIDENCE_HASH_MISMATCH")
-            receipt = json.loads(raw)
-            if not isinstance(receipt, dict) or receipt.get("status") not in {"PASS", "FAIL"}:
+            receipt = _strict_json(raw)
+            if not isinstance(receipt, dict) or receipt.get("status") not in ("PASS", "FAIL"):
                 raise ValueError("EXECUTED_RECEIPT_REQUIRED")
             # A receipt must bind itself to the exact fabric/version/source/window.
             for field in ("fabric_id", "version", "runtime_revision", "kind", "scope", "observed_at", "expires_at"):
@@ -100,7 +146,7 @@ def apply_evidence(registry, index, evidence_root: Path, *, runtime_revision: st
                     isinstance(check, dict)
                     and isinstance(check.get("name"), str)
                     and check["name"].strip()
-                    and check.get("status") in {"PASS", "FAIL"}
+                    and check.get("status") in ("PASS", "FAIL")
                     for check in checks
                 )
             ):
@@ -118,7 +164,7 @@ def apply_evidence(registry, index, evidence_root: Path, *, runtime_revision: st
                 "runtime_revision": runtime_revision,
                 "evidence_sha256": observation["sha256"],
             }
-        except (KeyError, TypeError, ValueError, OSError, json.JSONDecodeError) as error:
+        except (KeyError, TypeError, ValueError, OSError, OverflowError, RecursionError) as error:
             reason = (
                 str(error)
                 if isinstance(error, ValueError) and re.fullmatch(r"[A-Z_]+", str(error))
@@ -137,4 +183,8 @@ def load_evidence(path: Path):
     path = Path(path)
     if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_INDEX_BYTES:
         raise ValueError("Evidence index unavailable or oversized")
-    return json.loads(path.read_text(encoding="utf-8"))
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_INDEX_BYTES + 1)
+    if len(raw) > MAX_INDEX_BYTES:
+        raise ValueError("Evidence index unavailable or oversized")
+    return _strict_json(raw.decode("utf-8"))

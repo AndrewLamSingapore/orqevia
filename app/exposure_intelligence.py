@@ -203,8 +203,15 @@ class ExposureIntelligence:
         records = self.ledger.query(namespace=self.namespace)
         output = []
         for record in records[-limit:]:
-            if (not isinstance(record, dict) or not isinstance(record.get('action_id'), str)
-                    or self.ledger.verify_chain(record['action_id'], namespace=self.namespace)['verdict'] != 'VALID'):
+            if not isinstance(record, dict) or not isinstance(record.get('action_id'), str):
+                raise ValueError('PXI_LEDGER_INTEGRITY_FAILED')
+            # Discovery is not verification. Use the envelope from the very
+            # snapshot whose chain was checked, not the earlier query result.
+            try:
+                record, integrity = self.ledger.read_with_integrity(record['action_id'], namespace=self.namespace)
+            except KeyError:
+                raise ValueError('PXI_LEDGER_INTEGRITY_FAILED') from None
+            if record is None or integrity['verdict'] != 'VALID':
                 raise ValueError('PXI_LEDGER_INTEGRITY_FAILED')
             observations = record['observations']
             if len(observations) == 1:

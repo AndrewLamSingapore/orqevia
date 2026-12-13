@@ -551,3 +551,48 @@ def test_output_guard_supports_the_entire_current_operation_vocabulary():
             runtime._output_schema_supported(operation["output_schema"], [10000])
     assert seen <= runtime.OUTPUT_SCHEMA_KEYWORDS
     assert {"oneOf", "anyOf", "const", "patternProperties", "contentEncoding", "propertyNames"} <= seen
+
+
+def test_capacity_refusal_does_not_consume_execution_identity(tmp_path, monkeypatch):
+    import threading
+
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(runtime, "SLOTS", slots)
+    existing = run(tmp_path)
+    candidate = str(uuid.uuid4())
+    slots.acquire()
+    try:
+        assert run(tmp_path, execution_id=existing["execution_id"]) == existing
+        with pytest.raises(runtime.FabricUnavailable, match="capacity"):
+            run(tmp_path, execution_id=candidate)
+        with pytest.raises(KeyError):
+            runtime.read_execution(tmp_path, candidate, principal())
+    finally:
+        slots.release()
+    completed = run(tmp_path, execution_id=candidate)
+    assert completed["status"] == "COMPLETED"
+    assert run(tmp_path, execution_id=candidate) == completed
+
+
+def test_late_result_cannot_overwrite_interrupted_execution(tmp_path):
+    original = runtime._builtin
+
+    def interrupted(*args, **kwargs):
+        assert runtime.recover_interrupted(tmp_path) == 1
+        return original(*args, **kwargs)
+
+    with patch.object(runtime, "_builtin", side_effect=interrupted):
+        receipt = run(tmp_path)
+    assert receipt["status"] == "INTERRUPTED"
+    assert receipt["result"] is None
+    assert receipt["result_sha256"] is None
+    assert receipt["error_code"] == "PROCESS_RESTARTED"
+    assert run(tmp_path, execution_id=receipt["execution_id"]) == receipt
+
+
+def test_malformed_stored_result_fails_as_integrity_error(tmp_path):
+    receipt = run(tmp_path)
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        db.execute("UPDATE executions SET result_json=? WHERE execution_id=?", ("{", receipt["execution_id"]))
+    with pytest.raises(runtime.FabricUnavailable, match="integrity"):
+        runtime.read_execution(tmp_path, receipt["execution_id"], principal())

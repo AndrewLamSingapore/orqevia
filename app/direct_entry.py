@@ -25,15 +25,29 @@ install_direct_dispatch_conditioning()
 
 @asynccontextmanager
 async def lifespan(app):
+    from .portfolio_recovery_worker import start_recovery
+    from .portfolio_relay import start_configured_relay
+
+    recovery = relay = None
     try:
         start_compute_queue()
         get_project_workflow_service().recover_pending()
+        recovery = start_recovery()
+        relay = start_configured_relay()
         yield
     finally:
         try:
-            stop_compute_queue()
+            try:
+                if relay is not None:
+                    relay.stop()
+            finally:
+                if recovery is not None:
+                    recovery.stop()
         finally:
-            close_ledgers()
+            try:
+                stop_compute_queue()
+            finally:
+                close_ledgers()
 
 
 app=FastAPI(title='ORQEVIA direct-execution candidate',lifespan=lifespan,telemetry=PRIVACY_FASTAPI_TELEMETRY)
