@@ -405,6 +405,20 @@ def test_admission_intent_callback_precedes_commit_and_uses_actual_digest(tmp_pa
     assert len(q.list()) == 1
 
 
+def test_submission_receipt_rejects_ambiguous_reverse_binding(tmp_path):
+    q = queue(tmp_path)
+    job = q.submit(agent='a02', prompt='first', idempotency_key='first-key')
+    other = q.submit(agent='a02', prompt='second', idempotency_key='second-key')
+    with q.connect() as c:
+        first = c.execute('SELECT request_sha256 FROM compute_submission_keys WHERE job_id=?', (job['id'],)).fetchone()[0]
+        second = c.execute('SELECT request_sha256 FROM compute_submission_keys WHERE job_id=?', (other['id'],)).fetchone()[0]
+        c.execute('UPDATE compute_submission_keys SET job_id=? WHERE job_id=?', (job['id'], other['id']))
+    for key, digest in [('first-key', first), ('second-key', second)]:
+        with pytest.raises(ValueError, match='binding conflict'):
+            q.submission_receipt(agent='a02', idempotency_key=key, request_sha256=digest)
+    assert len(q.list()) == 2
+
+
 def test_exact_submission_cancellation_precedes_late_admission(tmp_path):
     q = queue(tmp_path)
     captured = []
