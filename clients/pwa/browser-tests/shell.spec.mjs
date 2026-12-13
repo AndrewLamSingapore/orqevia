@@ -96,7 +96,7 @@ test('home mission handoff cannot replace an existing unsent mission draft',asyn
 
 test('home draft is protected on shell updates and cleared on authenticated identity change',async({page})=>{
  let identity='browser-owner';
- await page.route(/\\/pwa\\/api\\/session(?:\\?.*)?$/,route=>route.fulfill({
+ await page.route(/\/pwa\/api\/session(?:\?.*)?$/,route=>route.fulfill({
   status:200,contentType:'application/json',headers:{'Cache-Control':'no-store'},
   body:JSON.stringify({...sessionBody(),clientId:identity})
  }));
