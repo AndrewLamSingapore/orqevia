@@ -134,6 +134,10 @@ async def gods_eye_proof(task_id: str) -> JSONResponse:
     return _gods_eye_unavailable("GODS_EYE_EVIDENCE_PROOF_UNAVAILABLE")
 
 
+# Old observation bookmarks reuse the canonical redirect.
+@app.api_route("/gods-eye", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/gods-eye/", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/gods-eye/index.html", methods=["GET", "HEAD"], include_in_schema=False)
 @app.get("/")
 def index() -> RedirectResponse:
     return RedirectResponse("/pwa/?view=intelligence", status_code=307, headers={"Cache-Control": "no-store"})
@@ -166,5 +170,5 @@ async def proxy(path: str) -> JSONResponse:
     return JSONResponse({"connected": True, "path": path, "data": data})
 
 
-# Retain the useful map assets without exposing the retired alternate shell.
+# Keep the geospatial viewer and its shared stylesheet for existing consumers.
 app.mount("/gods-eye", StaticFiles(directory=STATIC_DIR / "gods-eye", html=True), name="gods-eye-assets")
