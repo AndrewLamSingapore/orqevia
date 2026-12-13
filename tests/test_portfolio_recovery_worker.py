@@ -3,6 +3,8 @@
 from contextlib import closing
 from threading import Event
 
+import pytest
+
 from app.event_fabric import EventFabric
 from app.portfolio_recovery_worker import RecoveryWorker
 
@@ -68,3 +70,42 @@ def test_background_worker_retries_transient_failure_and_stops():
         worker.stop()
     assert not worker.thread.is_alive()
     assert len(calls) >= 2
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        {"attempted": 1, "projected": 2, "next_after_event_id": None},
+        {"attempted": 2, "projected": 0, "next_after_event_id": "a"},
+        {"attempted": 0, "projected": 0, "next_after_event_id": "z"},
+        {"attempted": 2, "projected": 0, "next_after_event_id": None},
+    ],
+)
+def test_invalid_receipt_preserves_cursor(receipt):
+    class Store:
+        def recover_pending(self, **kwargs):
+            return receipt
+
+    worker = RecoveryWorker(Store, limit=2)
+    worker.cursor = "b"
+    with pytest.raises(ValueError, match="invalid recovery receipt"):
+        worker.once()
+    assert worker.cursor == "b"
+
+
+def test_failed_full_page_advances_then_restarts():
+    calls = []
+
+    class Store:
+        def recover_pending(self, *, limit, after_event_id):
+            calls.append(after_event_id)
+            if not after_event_id:
+                return {"attempted": 1, "projected": 0, "next_after_event_id": "a"}
+            return {"attempted": 0, "projected": 0, "next_after_event_id": None}
+
+    worker = RecoveryWorker(Store, limit=1)
+    worker.once()
+    worker.once()
+    worker.once()
+    assert calls == ["", "a", ""]
+    assert worker.stop() is True
