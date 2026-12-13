@@ -144,7 +144,7 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${ORQEVIA_HIGGSFIELD_CATALOG_DIR:-C:/ProgramData/ORQEVIA/inputs}
+        source: ${ORQEVIA_HIGGSFIELD_CATALOG_DIR:-./deploy/unconfigured-media-inputs}
         target: /run/orqevia-inputs
         read_only: true
         bind:
@@ -404,4 +404,4 @@ volumes:
 
 secrets:
   higgsfield_api_key:
-    file: ${ORQEVIA_HIGGSFIELD_API_KEY_FILE:-C:/Users/Admin/Documents/ABEX/secrets/higgsfield_api_key.txt}
+    file: ${ORQEVIA_HIGGSFIELD_API_KEY_FILE:-./deploy/unconfigured-higgsfield-key}
