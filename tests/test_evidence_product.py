@@ -68,7 +68,11 @@ def test_claim_reference_and_verified_effect_require_real_binding(tmp_path):
 
 def test_append_history_idempotency_namespace_and_chain_tamper(tmp_path):
     ledger,item,_=build(tmp_path); count=len(ledger.events(item.action_id,namespace='demo'))
-    item.observe('health-endpoint',{'status':200},verification_ref='http:17',idempotency_key='observe:health:17')
+    recorded = item.envelope['observations'][1]
+    assert item.observe('health-endpoint', {'status': 200}, verification_ref=recorded['verification_ref'],
+                        idempotency_key='observe:health:17') == recorded['observation_id']
+    with pytest.raises(ValueError, match='idempotency_collision'):
+        item.observe('health-endpoint', {'status': 200}, verification_ref='http:17', idempotency_key='observe:health:17')
     assert len(ledger.events(item.action_id,namespace='demo'))==count
     with pytest.raises(KeyError): ledger.get(item.action_id,namespace='other-customer')
     with sqlite3.connect(ledger.path) as db: db.execute("update evidence_events set payload_json='{}' where action_id=? and sequence=(select max(sequence) from evidence_events where action_id=?)",(item.action_id,item.action_id))
@@ -375,3 +379,52 @@ def test_malformed_stored_envelope_fails_closed(tmp_path, payload):
     assert "LEDGER_INTEGRITY:invalid_envelope_payload" in result["errors"]
     with pytest.raises(ValueError, match="mutation_denied"):
         item.claim("synthetic follow-up", idempotency_key="claim:corrupted")
+
+
+def test_sdk_replay_returns_durable_ids_and_rejects_changed_content(tmp_path):
+    from app.evidence_product import EvidenceAction
+
+    ledger, item, artifact = build(tmp_path)
+    before = ledger.events(item.action_id, namespace="demo")
+    envelope = item.envelope
+    reopened = EvidenceAction(EvidenceLedger(ledger.path), "demo", envelope)
+    observation = envelope["observations"][1]
+    assert reopened.observe("health-endpoint", observation["value"],
+                            verification_ref=observation["verification_ref"],
+                            idempotency_key="observe:health:17") == observation["observation_id"]
+    claim = envelope["claims"][0]
+    assert reopened.claim(claim["text"], state=claim["state"], evidence_refs=claim["evidence_refs"],
+                          idempotency_key="claim:invoke:17") == claim["claim_id"]
+    effect = envelope["effects"][0]
+    assert reopened.effect(effect["description"], state=effect["state"],
+                           observation_refs=effect["observation_refs"],
+                           idempotency_key="effect:health:17") == effect["effect_id"]
+    assert reopened.attach(artifact, idempotency_key="artifact:17") == envelope["artifacts"][0]["artifact_id"]
+    with pytest.raises(ValueError, match="idempotency_collision"):
+        reopened.claim("changed", idempotency_key="claim:invoke:17")
+    with pytest.raises(ValueError, match="idempotency_collision"):
+        reopened.invoke(tool_ref="different-tool", idempotency_key="invoke:17")
+    artifact.write_bytes(b"changed fixture")
+    with pytest.raises(ValueError, match="idempotency_collision"):
+        reopened.attach(artifact, idempotency_key="artifact:17")
+    assert ledger.events(item.action_id, namespace="demo") == before
+    assert ledger.get(item.action_id, namespace="demo") == envelope
+    assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"
+
+
+def test_legacy_sdk_mutation_remains_readable_but_replay_denied(tmp_path, monkeypatch):
+    ledger, item, _ = build(tmp_path)
+    original_append = ledger._append
+
+    def append_legacy(db, action_id, key, event_type, created_at, payload):
+        return original_append(db, action_id, key, event_type, created_at,
+                               {k: v for k, v in payload.items() if k != "mutation_request_digest"})
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(ledger, "_append", append_legacy)
+        item.claim("historical fixture", idempotency_key="claim:legacy")
+    before = ledger.events(item.action_id, namespace="demo")
+    with pytest.raises(ValueError, match="legacy_mutation_replay_unverified"):
+        item.claim("historical fixture", idempotency_key="claim:legacy")
+    assert ledger.events(item.action_id, namespace="demo") == before
+    assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"

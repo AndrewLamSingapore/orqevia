@@ -170,7 +170,6 @@ def validate_envelope(envelope: dict[str, Any], *, artifact_bytes: dict[str, byt
         errors.append("INVALID_REFERENCE:verified_with_unresolved_evidence")
     if verification.get("state") == "VERIFIED":
         for ref in verification_refs:
-            proof=observations[ref].get("verification_ref") if ref in observations else None
             if ref in observations and ref not in governed_observations:
                 errors.append("INVALID_REFERENCE:unverified_observation")
     verdict = "INVALID" if errors else "UNVERIFIED" if unresolved else "VALID"
@@ -282,9 +281,10 @@ class EvidenceLedger:
                 return json.loads(previous["envelope_json"])
             if db.execute("select 1 from evidence_actions where action_id=?", (action_id,)).fetchone():
                 raise ValueError("LEDGER_INTEGRITY:missing_creation_event")
-            envelope_digest=content_digest(canonical_bytes(envelope))["value"]
+            encoded = canonical_bytes(envelope)
+            envelope_digest = content_digest(encoded)["value"]
             db.execute("insert into evidence_actions values(?,?,?,?,?,?,?)",
-                       (action_id, namespace, canonical_bytes(envelope).decode(), envelope_digest, 1, envelope["started_at"], envelope["started_at"]))
+                       (action_id, namespace, encoded.decode(), envelope_digest, 1, envelope["started_at"], envelope["started_at"]))
             self._append(db, action_id, idempotency_key or f"create:{action_id}", "ACTION_CREATED", envelope["started_at"], {"objective": objective,"envelope_digest":envelope_digest,"revision":1,
                             "creation_request_digest":request_digest})
         return envelope
@@ -308,14 +308,20 @@ class EvidenceLedger:
         return json.loads(row["envelope_json"])
 
     def mutate(self, action_id: str, *, namespace: str, event_type: str, idempotency_key: str,
-               apply: Any) -> dict[str, Any]:
+               apply: Any, request: dict[str, Any] | None = None) -> dict[str, Any]:
+        request_digest = content_digest(canonical_bytes(request))["value"] if request is not None else None
         with self._lock, self._connect() as db:
             db.execute("begin immediate")
             if self._verify_chain_in_snapshot(db, action_id, namespace=namespace)["verdict"] != "VALID":
                 raise ValueError("LEDGER_INTEGRITY:mutation_denied")
-            duplicate = db.execute("select action_id,event_type from evidence_events where idempotency_key=?", (idempotency_key,)).fetchone()
+            duplicate = db.execute("select action_id,event_type,payload_json from evidence_events where idempotency_key=?", (idempotency_key,)).fetchone()
             if duplicate:
                 if duplicate["action_id"] != action_id or duplicate["event_type"] != event_type:
+                    raise ValueError("INVALID_REFERENCE:idempotency_collision")
+                stored_digest = json.loads(duplicate["payload_json"]).get("mutation_request_digest")
+                if request_digest is not None and stored_digest is None:
+                    raise ValueError("LEDGER_INTEGRITY:legacy_mutation_replay_unverified")
+                if stored_digest != request_digest:
                     raise ValueError("INVALID_REFERENCE:idempotency_collision")
                 row = db.execute("select envelope_json from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
                 if row is None: raise KeyError("UNKNOWN_ACTION")
@@ -325,10 +331,14 @@ class EvidenceLedger:
             envelope = json.loads(row["envelope_json"])
             apply(envelope)
             now = _now(); revision = row["revision"] + 1
-            envelope_digest=content_digest(canonical_bytes(envelope))["value"]
+            encoded = canonical_bytes(envelope)
+            envelope_digest = content_digest(encoded)["value"]
             db.execute("update evidence_actions set envelope_json=?,envelope_digest=?,revision=?,updated_at=? where action_id=?",
-                       (canonical_bytes(envelope).decode(), envelope_digest, revision, now, action_id))
-            self._append(db, action_id, idempotency_key, event_type, now, {"revision": revision,"envelope_digest":envelope_digest})
+                       (encoded.decode(), envelope_digest, revision, now, action_id))
+            payload = {"revision": revision, "envelope_digest": envelope_digest}
+            if request_digest is not None:
+                payload["mutation_request_digest"] = request_digest
+            self._append(db, action_id, idempotency_key, event_type, now, payload)
         return envelope
 
     def events(self, action_id: str, *, namespace: str) -> list[dict[str, Any]]:
@@ -402,47 +412,55 @@ class EvidenceAction:
     @property
     def action_id(self) -> str: return self.envelope["action_id"]
 
-    def _change(self, event: str, key: str, fn: Any) -> dict[str, Any]:
+    def _change(self, event: str, key: str, fn: Any, request: dict[str, Any]) -> dict[str, Any]:
         self.envelope = self.ledger.mutate(self.action_id, namespace=self.namespace, event_type=event,
-                                           idempotency_key=key, apply=fn)
+                                           idempotency_key=key, apply=fn, request=request)
         return self.envelope
+
+    def _record_id(self, prefix: str, key: str) -> str:
+        # Replay must return the same durable identity, even after reopening.
+        name = canonical_bytes([self.action_id, prefix, key]).decode("utf-8")
+        return f"{prefix}_{uuid.uuid5(uuid.NAMESPACE_URL, name)}"
 
     def invoke(self, *, tool_ref: str, idempotency_key: str) -> dict[str, Any]:
         def apply(e): e.update(status="INVOKED"); e["provenance"]["tool_ref"] = tool_ref
-        return self._change("ACTION_INVOKED", idempotency_key, apply)
+        return self._change("ACTION_INVOKED", idempotency_key, apply, {"tool_ref": tool_ref})
 
     def claim(self, text: str, *, state: str = "INFERRED", evidence_refs: list[str] | None = None,
               claim_id: str | None = None, idempotency_key: str) -> str:
         if state not in CLAIM_STATES: raise ValueError("INVALID_SCHEMA:claim_state")
-        claim_id = claim_id or _id("clm")
+        claim_id = claim_id or self._record_id("clm", idempotency_key)
+        request = {"claim_id": claim_id, "text": text, "state": state, "evidence_refs": evidence_refs or []}
         self._change("CLAIM_RECORDED", idempotency_key,
-                     lambda e: e["claims"].append({"claim_id": claim_id, "text": text, "state": state,
-                                                   "evidence_refs": evidence_refs or [], "created_at": _now()}))
+                     lambda e: e["claims"].append({**request, "created_at": _now()}), request)
         return claim_id
 
     def observe(self, source: str, value: Any, *, verification_ref: dict[str, Any] | None = None,
                 observation_id: str | None = None, idempotency_key: str) -> str:
-        observation_id = observation_id or _id("obs")
-        item = {"observation_id": observation_id, "source": source, "value": value,
-                "observed_at": _now(), "verification_ref": verification_ref}
-        self._change("OBSERVATION_RECORDED", idempotency_key, lambda e: e["observations"].append(item))
+        observation_id = observation_id or self._record_id("obs", idempotency_key)
+        request = {"observation_id": observation_id, "source": source, "value": value,
+                   "verification_ref": verification_ref}
+        self._change("OBSERVATION_RECORDED", idempotency_key,
+                     lambda e: e["observations"].append({**request, "observed_at": _now()}), request)
         return observation_id
 
     def effect(self, description: str, *, state: str, observation_refs: list[str],
                effect_id: str | None = None, idempotency_key: str) -> str:
-        effect_id = effect_id or _id("eff")
-        item = {"effect_id": effect_id, "description": description, "state": state,
-                "observation_refs": observation_refs, "recorded_at": _now()}
-        self._change("EFFECT_RECORDED", idempotency_key, lambda e: e["effects"].append(item))
+        effect_id = effect_id or self._record_id("eff", idempotency_key)
+        request = {"effect_id": effect_id, "description": description, "state": state,
+                   "observation_refs": observation_refs}
+        self._change("EFFECT_RECORDED", idempotency_key,
+                     lambda e: e["effects"].append({**request, "recorded_at": _now()}), request)
         return effect_id
 
     def attach(self, path: str | Path, *, artifact_id: str | None = None,
                idempotency_key: str) -> str:
-        path = Path(path); raw = path.read_bytes(); artifact_id = artifact_id or _id("art")
-        item = {"artifact_id": artifact_id, "name": path.name, "media_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
-                "bytes": len(raw), "digest": content_digest(raw), "created_at": _now(), "action_id": self.action_id,
-                "availability": "HOST_MANAGED"}
-        self._change("ARTIFACT_ATTACHED", idempotency_key, lambda e: e["artifacts"].append(item))
+        path = Path(path); raw = path.read_bytes(); artifact_id = artifact_id or self._record_id("art", idempotency_key)
+        request = {"artifact_id": artifact_id, "name": path.name, "media_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                   "bytes": len(raw), "digest": content_digest(raw), "action_id": self.action_id,
+                   "availability": "HOST_MANAGED"}
+        self._change("ARTIFACT_ATTACHED", idempotency_key,
+                     lambda e: e["artifacts"].append({**request, "created_at": _now()}), request)
         return artifact_id
 
     def verify(self, state: str, evidence_refs: list[str], *, idempotency_key: str) -> dict[str, Any]:
@@ -454,13 +472,14 @@ class EvidenceAction:
             e["verification"] = {"state": state, "evidence": list(evidence_refs)}
             e["status"] = "COMPLETED" if state in {"VERIFIED", "PARTIAL", "UNVERIFIED", "CONTRADICTED"} else "FAILED"
             e["completed_at"] = _now()
-        return self._change("VERIFICATION_RECORDED", idempotency_key, apply)
+        return self._change("VERIFICATION_RECORDED", idempotency_key, apply,
+                            {"state": state, "evidence": list(evidence_refs)})
 
     def relate(self, relation: str, record_id: str, *, reason: str, idempotency_key: str) -> dict[str, Any]:
         if relation not in RELATIONS: raise ValueError("INVALID_SUPERSESSION")
+        request = {"type": relation, "record_id": record_id, "reason": reason}
         return self._change("RELATION_RECORDED", idempotency_key,
-                            lambda e: e["relations"].append({"type": relation, "record_id": record_id,
-                                                             "reason": reason, "created_at": _now()}))
+                            lambda e: e["relations"].append({**request, "created_at": _now()}), request)
 
     def receipt(self, *, observation_verifier=None) -> dict[str, Any]:
         return make_receipt(self.envelope, observation_verifier=observation_verifier)
