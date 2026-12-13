@@ -10,7 +10,6 @@ import json
 import os
 import re
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
@@ -51,29 +50,49 @@ class CognitivePlan:
 
 
 class PortalGrounder:
+    MAX_RESPONSE_BYTES = 1_000_000
+
     def __init__(self, base_url: str | None = None, timeout: float = 3.0):
-        self.base_url = (base_url or os.getenv("PORTAL_BASE_URL") or "").rstrip("/")
+        self.base_url = (base_url if base_url is not None else os.getenv("PORTAL_BASE_URL") or "").rstrip("/")
         self.timeout = timeout
 
     def query(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
-        if not self.base_url:
+        from .local_inference_policy import local_only
+        from .portfolio_relay import _NoRedirect
+
+        if not self.base_url or local_only():
             return []
-        capped = max(1, min(int(limit), 20))
-        params = urllib.parse.urlencode({"q": query, "limit": capped})
         try:
+            endpoint = urllib.parse.urlsplit(self.base_url)
+            if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None
+                    or endpoint.password is not None or endpoint.query or endpoint.fragment
+                    or endpoint.path not in ("", "/")):
+                return []
+            if not isinstance(query, str) or len(query.encode("utf-8")) > 4096:
+                return []
+            capped = max(1, min(int(limit), 20))
+            params = urllib.parse.urlencode({"q": query, "limit": capped})
             request = urllib.request.Request(f"{self.base_url}/api/graph?{params}", headers={"Accept": "application/json"})
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                graph = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError):
+            opener = urllib.request.build_opener(_NoRedirect())
+            with opener.open(request, timeout=self.timeout) as response:
+                raw = response.read(self.MAX_RESPONSE_BYTES + 1)
+            if len(raw) > self.MAX_RESPONSE_BYTES:
+                return []
+            graph = json.loads(raw)
+        except (OSError, ValueError, TypeError, RecursionError, OverflowError):
             return []
+        nodes = graph.get("nodes") if isinstance(graph, dict) else None
+        if not isinstance(nodes, list):
+            return []
+        query_tokens = tokens(query)
         ranked: list[tuple[int, dict[str, Any]]] = []
-        for node in graph.get("nodes", []) if isinstance(graph, dict) else []:
+        for node in nodes[:1000]:
             if not isinstance(node, dict):
                 continue
-            score = int(node.get("grounding_score") or 0)
-            if not score:
-                text = " ".join(str(node.get(k, "")) for k in ("label", "title", "name", "summary", "description", "type"))
-                score = len(tokens(query) & tokens(text))
+            # Remote ranking hints cannot manufacture local grounding relevance.
+            text = " ".join(node[k][:4096] for k in ("label", "title", "name", "summary", "description", "type")
+                            if isinstance(node.get(k), str))
+            score = len(query_tokens & tokens(text))
             if score:
                 ranked.append((score, node))
         ranked.sort(key=lambda pair: pair[0], reverse=True)
