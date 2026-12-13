@@ -72,6 +72,33 @@ class CloudQualificationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     target_check(approved, {**observed, "identity": changed})
 
+    def test_aws_root_and_malformed_principals_are_rejected(self):
+        account = "123456789012"
+        for cloud, partition, region in (
+            ("aws-global", "aws", "ap-southeast-1"),
+            ("aws-china", "aws-cn", "cn-north-1"),
+        ):
+            approved = {"cloud": cloud, "account": account, "region": region,
+                        "scope": "isolated-qualification", "monthly_limit_minor": 5000, "currency": "USD"}
+            for arn in (
+                f"arn:{partition}:iam::{account}:root",
+                f"arn:{partition}:iam::{account}:role/lab",
+                f"arn:{partition}:sts::{account}:assumed-role/lab/",
+                f"arn:{partition}:sts::{account}:federated-user/lab",
+                f"arn:{partition}:iam:region:{account}:user/lab",
+            ):
+                with self.subTest(arn=arn), self.assertRaises(ValueError):
+                    target_check(approved, {"region": region, "identity": {"Account": account, "Arn": arn}})
+            for arn in (
+                f"arn:{partition}:iam::{account}:user/lab",
+                f"arn:{partition}:iam::{account}:user/qualification/lab",
+                f"arn:{partition}:sts::{account}:assumed-role/lab/session",
+            ):
+                with self.subTest(arn=arn):
+                    result = target_check(approved, {"region": region, "identity": {"Account": account, "Arn": arn}})
+                    self.assertEqual(result["status"], "PASS")
+                    self.assertFalse(result["deployment_authorized"])
+
     def test_alibaba_targets(self):
         account = "1234567890123456"
         user = {"AccountId": account, "Arn": f"acs:ram::{account}:user/lab", "PrincipalId": "10001"}
@@ -116,6 +143,8 @@ class CloudQualificationTests(unittest.TestCase):
 
     def test_reboot_evidence(self):
         first = {
+            "host_id_sha256": "d" * 64,
+            "invocation_id": "e" * 32,
             "boot_id": "20000000-0000-4000-8000-000000000001",
             "revision": "a" * 40,
             "receipt_sha256": "b" * 64,
@@ -123,11 +152,21 @@ class CloudQualificationTests(unittest.TestCase):
             "service_active": True,
             "replay": False,
         }
-        second = {**first, "boot_id": "20000000-0000-4000-8000-000000000002", "replay": True}
+        second = {**first, "boot_id": "20000000-0000-4000-8000-000000000002",
+                  "invocation_id": "f" * 32, "replay": True}
         self.assertEqual(reboot_check(first, second)["status"], "PASS")
         self.assertFalse(reboot_check(first, second)["independent_attestation"])
+        for field in ("host_id_sha256", "invocation_id"):
+            missing = dict(second)
+            del missing[field]
+            with self.assertRaises(ValueError):
+                reboot_check(first, missing)
         for mutation in (
             {"boot_id": first["boot_id"]},
+            {"host_id_sha256": "c" * 64},
+            {"host_id_sha256": "0" * 64},
+            {"invocation_id": first["invocation_id"]},
+            {"invocation_id": "0" * 32},
             {"revision": "c" * 40},
             {"receipt_sha256": "c" * 64},
             {"uid": 0},

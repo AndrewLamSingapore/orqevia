@@ -78,8 +78,12 @@ def target_check(approved, observed):
             len(parts) == 6
             and parts[:2] == ["arn", partition]
             and parts[2] in ("iam", "sts")
+            and parts[3] == ""
             and parts[4] == account
-            and bool(parts[5]),
+            and (
+                (parts[2] == "iam" and re.fullmatch(r"user/(?:[A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]+", parts[5]))
+                or (parts[2] == "sts" and re.fullmatch(r"assumed-role/[A-Za-z0-9_+=,.@-]+/[A-Za-z0-9_+=,.@-]+", parts[5]))
+            ),
             "cloud_mismatch",
         )
         require(
@@ -102,15 +106,20 @@ def reboot_check(before, after):
     for record in (before, after):
         require(
             isinstance(record, dict)
-            and set(record) == {"boot_id", "revision", "receipt_sha256", "replay", "service_active", "uid"},
+            and set(record) == {"host_id_sha256", "invocation_id", "boot_id", "revision",
+                                "receipt_sha256", "replay", "service_active", "uid"},
             "invalid_receipt",
         )
         require(uuid_valid(record["boot_id"]), "invalid_boot_id")
-        for field, length in (("revision", 40), ("receipt_sha256", 64)):
+        for field, length in (("revision", 40), ("receipt_sha256", 64),
+                              ("host_id_sha256", 64), ("invocation_id", 32)):
             value = record[field]
-            require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{%d}" % length, value), "invalid_digest")
+            require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{%d}" % length, value)
+                    and any(char != "0" for char in value), "invalid_digest")
         require(type(record["uid"]) is int and record["uid"] > 0, "nonroot_required")
         require(record["service_active"] is True and type(record["replay"]) is bool, "service_not_active")
+    require(before["host_id_sha256"] == after["host_id_sha256"], "host_changed")
+    require(before["invocation_id"] != after["invocation_id"], "same_invocation")
     require(before["boot_id"] != after["boot_id"], "same_boot")
     require(before["revision"] == after["revision"], "revision_changed")
     require(before["receipt_sha256"] == after["receipt_sha256"], "receipt_changed")
@@ -120,6 +129,8 @@ def reboot_check(before, after):
         "status": "PASS",
         "scope": "observation-comparison-only",
         "boot_changed": True,
+        "reported_host_equal": True,
+        "invocation_changed": True,
         "receipt_equal": True,
         "independent_attestation": False,
     }
