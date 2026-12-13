@@ -1,4 +1,5 @@
 """Resolve the real Compose model without containers, credentials or billing."""
+
 import json
 import os
 from pathlib import Path
@@ -17,26 +18,45 @@ def test_cloud_candidate_resolved_configuration():
     if probe.returncode:
         pytest.skip("Docker Compose unavailable")
     env = {key: os.environ[key] for key in ("PATH", "HOME", "SYSTEMROOT") if key in os.environ}
-    env.update({
-        "OLLAMA_IMAGE": "ollama/ollama:synthetic",
-        "CADDY_IMAGE": "caddy:synthetic",
-        "CLOUDFLARED_IMAGE": "cloudflare/cloudflared:synthetic",
-        "ORQEVIA_SPINE_TOKEN": "synthetic-fixture-only",
-        "ORQEVIA_CLOUD_DATA_VOLUME": "synthetic-cloud-state",
-        "ORQEVIA_CLOUD_MODEL_VOLUME": "synthetic-cloud-models",
-        "ORQEVIA_BIND_ADDRESS": "0.0.0.0",
-        "ORQEVIA_INTERFACE_BIND_ADDRESS": "0.0.0.0",
-        "ORQEVIA_HIGGSFIELD_API_KEY_FILE": "/not-an-approved-key",
-        "ORQEVIA_HIGGSFIELD_CATALOG_DIR": "/not-an-approved-catalog",
-        "ORQEVIA_HF_TOKEN_FILE": "/not-an-approved-token",
-        "ORQEVIA_FRONTIER_API_KEY": "not-an-approved-provider",
-        "ORQEVIA_OPEN_ACCESS": "1",
-        "ORQEVIA_LOCAL_ONLY": "0",
-    })
-    command = ["docker", "compose", "--env-file", os.devnull, "-p", "synthetic-cloud",
-               "-f", "docker-compose.yml", "-f", "deploy/compose.cloud-candidate.yml"]
-    result = subprocess.run(command + ["--profile", "*", "config", "--format", "json"],
-                            cwd=ROOT, env=env, capture_output=True, text=True, check=True, timeout=30)
+    env.update(
+        {
+            "OLLAMA_IMAGE": "ollama/ollama:synthetic",
+            "CADDY_IMAGE": "caddy:synthetic",
+            "CLOUDFLARED_IMAGE": "cloudflare/cloudflared:synthetic",
+            "ORQEVIA_SPINE_TOKEN": "synthetic-fixture-only",
+            "ORQEVIA_CLOUD_DATA_VOLUME": "synthetic-cloud-state",
+            "ORQEVIA_CLOUD_MODEL_VOLUME": "synthetic-cloud-models",
+            "ORQEVIA_BIND_ADDRESS": "0.0.0.0",
+            "ORQEVIA_INTERFACE_BIND_ADDRESS": "0.0.0.0",
+            "ORQEVIA_HIGGSFIELD_API_KEY_FILE": "/not-an-approved-key",
+            "ORQEVIA_HIGGSFIELD_CATALOG_DIR": "/not-an-approved-catalog",
+            "ORQEVIA_HF_TOKEN_FILE": "/not-an-approved-token",
+            "ORQEVIA_FRONTIER_API_KEY": "not-an-approved-provider",
+            "ORQEVIA_OPEN_ACCESS": "1",
+            "ORQEVIA_LOCAL_ONLY": "0",
+        }
+    )
+    command = [
+        "docker",
+        "compose",
+        "--env-file",
+        os.devnull,
+        "-p",
+        "synthetic-cloud",
+        "-f",
+        "docker-compose.yml",
+        "-f",
+        "deploy/compose.cloud-candidate.yml",
+    ]
+    result = subprocess.run(
+        command + ["--profile", "*", "config", "--format", "json"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
     model = json.loads(result.stdout)
     services = model["services"]
     backend = services["backend"]
@@ -56,12 +76,12 @@ def test_cloud_candidate_resolved_configuration():
     assert backend["environment"]["ORQEVIA_HIGGSFIELD_ENABLED"] == "0"
     assert model["volumes"]["orqevia-data"]["name"] == "synthetic-cloud-state"
     assert model["volumes"]["orqevia-ollama-data"]["name"] == "synthetic-cloud-models"
-    assert all(model["volumes"][key]["external"] for key in
-               ("orqevia-data", "orqevia-ollama-data"))
+    assert all(model["volumes"][key]["external"] for key in ("orqevia-data", "orqevia-ollama-data"))
     assert model["secrets"]["higgsfield_api_key"]["file"].endswith("deploy/unconfigured-higgsfield-key")
     mounts = {v["target"]: v for v in backend["volumes"]}
     assert mounts["/run/secrets/hf_token"]["source"].endswith("deploy/unconfigured-hf-token")
     assert mounts["/run/orqevia-inputs"]["source"].endswith("deploy/unconfigured-media-inputs")
-    default = subprocess.run(command + ["config", "--services"], cwd=ROOT, env=env,
-                             capture_output=True, text=True, check=True, timeout=30)
+    default = subprocess.run(
+        command + ["config", "--services"], cwd=ROOT, env=env, capture_output=True, text=True, check=True, timeout=30
+    )
     assert default.stdout.split() == ["backend"]
