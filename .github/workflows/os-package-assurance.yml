@@ -435,7 +435,7 @@ jobs:
       - name: Restricted native compatibility smoke (not advisory clearance)
         run: |
           set -euo pipefail
-          docker run --rm -i --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --env ORQEVIA_DATA_DIR=/tmp --env HOME=/tmp --entrypoint python orqevia:alpine-compatibility - <<'PY' | tee alpine-evidence/smoke.json
+          docker run --rm -i --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --env ORQEVIA_DATA_DIR=/tmp --env HOME=/tmp --env ORQEVIA_MAX_JOB_COST_USD=0 --env ORQEVIA_DAILY_COST_USD=0 --entrypoint python orqevia:alpine-compatibility - <<'PY' | tee alpine-evidence/smoke.json
           import json
           import os
           import socket
