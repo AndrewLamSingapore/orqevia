@@ -70,16 +70,22 @@ def benchmark():
     control_val = {name: mae(fn, val_x, val_y) for name, fn in controls.items()}
     selected_control = min(control_val, key=lambda name: (control_val[name], name))
     comparator = controls[selected_control]
-    models, diagnostic = {}, {}
+    models, diagnostic, rejected = {}, {}, []
     for width in WIDTHS:
         for seed in TRAINING_SEEDS:
             started = time.perf_counter()
-            model = train_candidate(
-                MLPConfig("regression", ("reading",), hidden_layers=(width,), seed=seed, epochs=250),
-                train_x,
-                train_y,
-                dataset_reference="fictional:grouped-sensor-calibration-v2",
-            )
+            try:
+                model = train_candidate(
+                    MLPConfig("regression", ("reading",), hidden_layers=(width,), seed=seed, epochs=250),
+                    train_x,
+                    train_y,
+                    dataset_reference="fictional:grouped-sensor-calibration-v2",
+                )
+            except ValueError as error:
+                if str(error) != "training compute budget exceeded":
+                    raise
+                rejected.append({"width": width, "seed": seed, "reason": "training compute budget exceeded"})
+                continue
             elapsed_ms = (time.perf_counter() - started) * 1000
             validate_artifact(model)
             assert model["approval_state"] == "CANDIDATE"
@@ -94,8 +100,11 @@ def benchmark():
                 "artifact_sha256": model["model_artifact_hash"],
                 "training_ms": elapsed_ms,
             }
-    mean_val = {w: statistics.mean(diagnostic[w, s]["validation_mae"] for s in TRAINING_SEEDS) for w in WIDTHS}
-    selected_width = min(w for w in WIDTHS if mean_val[w] <= 1.05 * min(mean_val.values()))
+    eligible = [w for w in WIDTHS if all((w, seed) in models for seed in TRAINING_SEEDS)]
+    mean_val = {w: statistics.mean(diagnostic[w, s]["validation_mae"] for s in TRAINING_SEEDS) for w in eligible}
+    if not eligible:
+        raise RuntimeError("No predeclared calibration candidate fits the compute budget")
+    selected_width = min(w for w in eligible if mean_val[w] <= 1.05 * min(mean_val.values()))
     # The test rows are not constructed until selection is frozen.
     test_x, test_y = combine(TEST)
     control_test = {name: mae(fn, test_x, test_y) for name, fn in controls.items()}
@@ -144,6 +153,8 @@ def benchmark():
         "training_seeds": TRAINING_SEEDS,
         "selection": "smallest width within 5% of best mean validation MAE",
         "candidate_diagnostics": list(diagnostic.values()),
+        "budget_rejections": rejected,
+        "all_predeclared_candidates_executed": not rejected,
         "mean_validation_mae": mean_val,
         "control_validation_mae": control_val,
         "control_test_mae": control_test,
@@ -153,7 +164,7 @@ def benchmark():
         "selected_parameter_count": 3 * selected_width + 1,
         "control_warm_prediction_median_ns": baseline_ns,
         "test_results": results,
-        "all_research_gates": all(all(row["gates"].values()) for row in results),
+        "all_research_gates": not rejected and all(all(row["gates"].values()) for row in results),
         "limitations": "Generated calibration function; no blind test, physical observations, cold load, RSS or energy measurement. Warm prediction includes preprocessing but excludes training and runtime admission. Table knot bytes and full model JSON are not equivalent package scopes. Timing is diagnostic, shared-runner noise possible.",
     }
 
