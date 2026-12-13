@@ -109,11 +109,16 @@ def _metadata(row: dict) -> dict:
     }
 
 
+def repair_environment() -> str:
+    """Canonical environment identity for notebook repair observations and receipts."""
+    return os.getenv("ORQEVIA_NODE_ID", "LOCAL").strip() or "LOCAL"
+
+
 def inspect_pending_index(board, principal: CollectivePrincipal) -> dict:
     """Inspect eligible private repair work without disclosing text or paths."""
     _owner(principal)
     notebooks = get_notebook_store()
-    environment = os.getenv("ORQEVIA_NODE_ID", "LOCAL").strip() or "LOCAL"
+    environment = repair_environment()
     held = _review_required_targets(board, principal, environment)
     with closing(_connection(notebooks.path)) as connection:
         count, row, deferred = _pending(connection, held)
@@ -267,7 +272,7 @@ def repair_notebook_index(principal: CollectivePrincipal, gap_id: str, expected_
     revision = os.getenv("ORQEVIA_RUNTIME_REVISION", "").strip()
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise CollectiveDenied("a source-bound runtime revision is required")
-    environment = os.getenv("ORQEVIA_NODE_ID", "LOCAL").strip() or "LOCAL"
+    environment = repair_environment()
     # Import only at dispatch to avoid a composition cycle with the runtime.
     from .collective_runtime import get_store
 

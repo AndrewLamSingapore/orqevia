@@ -94,6 +94,8 @@ def test_capability_observation_does_not_migrate_historical_memory(monkeypatch, 
     monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("ORQEVIA_MEMORY_DB", raising=False)
     monkeypatch.setattr(production_survival, "_probe", lambda url: False)
+    from app.settings import PrimeSettings
+    monkeypatch.setattr(PrimeSettings, "ollama_readiness", lambda self, timeout: {"ready": False})
     legacy = tmp_path / "jarvis-memory.db"
     with sqlite3.connect(legacy) as database:
         database.execute("CREATE TABLE legacy_only(value TEXT)")
