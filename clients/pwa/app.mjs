@@ -36,10 +36,13 @@ async function renderTask(task,owner=context()){
   show('active-section',true);$('task-id').textContent=id;
   const executionMetadata=authoritativeMetadataText(task);$('execution-metadata').textContent=executionMetadata;show('execution-metadata',Boolean(executionMetadata));
   $('task-state').textContent=`${task.internal_state||task.state} · revision ${revision}`;
-  $('active-title').textContent=terminal(task.state)?(currentResult?'Your result':'Turn finished without a text result'):'Working on your objective';
-  $('active-section').querySelector('.eyebrow').textContent=terminal(task.state)?'RETURNED BY ORQEVIA':'LIVE WORK';
-  $('progress-track').classList.toggle('done',terminal(task.state));
-  $('task-result').textContent=currentResult?(terminal(task.state)?currentResult:`Intermediate contribution — the objective is not complete.\n\n${currentResult}`):'';show('task-result',Boolean(currentResult));
+  const finished=terminal(task.state),success=task.state==='COMPLETED';
+  const outcome=task.state==='FAILED'?'Mission failed':task.state==='CANCELLED'?'Mission cancelled':task.state==='COMPLETED_WITH_FAILURES'?'Mission completed with failures':success?(currentResult?'Your result':'Turn finished without a text result'):'Working on your objective';
+  $('active-title').textContent=outcome;
+  $('active-section').querySelector('.eyebrow').textContent=finished?'RETURNED BY ORQEVIA':'LIVE WORK';
+  $('progress-track').classList.toggle('done',success);
+  show('progress-track',!finished);
+  $('task-result').textContent=currentResult?(success?currentResult:finished?`Recorded output — ${outcome.toLowerCase()}.\n\n${currentResult}`:`Intermediate contribution — the objective is not complete.\n\n${currentResult}`):'';show('task-result',Boolean(currentResult));
   $('previous-result-label').textContent=presentation.previous?.label||'Previous result';
   $('previous-result-text').textContent=presentation.previous?.text||'';
   show('previous-result',Boolean(presentation.previous));
@@ -75,7 +78,14 @@ $('reconnect').addEventListener('click',()=>{if(currentTask)openTask(taskID(curr
 $('account-button').addEventListener('click',()=>openDialog('account-dialog'));$('close-account').addEventListener('click',()=>closeDialog('account-dialog'));$('logout-button').addEventListener('click',()=>action(async()=>{const clientId=session?.clientId;++sessionRequest;setSession(null);voice.stop();await api.logout();accessState='untrusted';if(clientId)await store.clear(clientId);setComposerMode({kind:'new'});$('objective').value='';$('task-result').textContent='';$('previous-result-text').textContent='';$('artifact-list').replaceChildren();$('history-list').replaceChildren();renderAttachments();location.hash='';show('active-section',false);closeDialog('account-dialog');message('Signed out. This device’s task references were cleared.');}));
 $('mobile-account-button').addEventListener('click',()=>openDialog('account-dialog'));
 $('verify-owner-button').addEventListener('click',async()=>{if(busy)return;const owner=context();if(!owner){message('This device is not connected to ORQEVIA yet. Complete device pairing with a pairing code, then verify again.',true);closeDialog('account-dialog');return;}busy=true;controls();try{requireCurrent(owner);await api.ownerAuthorityCheck();requireCurrent(owner);message('Owner authority verified by ORQEVIA.');}catch(error){if(!current(owner))return;if(error.status===403)message('Owner authority denied. This device remains Member.',true);else{message(errorMessage(error),true);if(error.status===401){setSession(null);}}}finally{busy=false;controls();closeDialog('account-dialog');}});
-for(const button of document.querySelectorAll('[data-example]'))button.addEventListener('click',()=>{$('objective').value=button.dataset.example;$('objective').focus();});
+for(const button of document.querySelectorAll('[data-example]'))button.addEventListener('click',()=>{
+  const objective=$('objective');
+  if(busy||composerAction.kind==='continue'||objective.value.trim()||attachments.length){
+    message('Your existing draft is preserved. Use a starting point only for an empty new objective.',true);
+    objective.focus();return;
+  }
+  objective.value=button.dataset.example;objective.focus();
+});
 $('resume-button').addEventListener('click',()=>$('resume-dialog').showModal());$('resume-close').addEventListener('click',()=>$('resume-dialog').close());$('resume-form').addEventListener('submit',event=>{event.preventDefault();const id=$('resume-id').value.trim();if(!safeID(id)){message('Check the task ID.',true);return;}$('resume-dialog').close();void openTask(id,{reveal:true});});
 const voice=new Voice({onText:text=>{$('objective').value=(voiceBase?voiceBase+'\n':'')+text;},onState:(text,state)=>{message(text,state==='error');$('audio-status').textContent=text;show('audio-status',Boolean(text));$('record-button').classList.toggle('recording',state==='recording');show('stop-audio',Boolean(state));}});
 $('record-button').addEventListener('click',()=>{if(!voice.available){message('Dictation is unavailable in this browser. You can still type and read results.');return;}$('voice-dialog').showModal();});$('voice-decline').addEventListener('click',()=>$('voice-dialog').close());$('voice-accept').addEventListener('click',()=>{$('voice-dialog').close();voiceBase=$('objective').value.trim();voice.start();});$('stop-audio').addEventListener('click',()=>voice.stop());$('read-result').addEventListener('click',()=>voice.speak(spokenText(currentTask)));$('audio-output-test').addEventListener('click',()=>voice.testOutput());

@@ -36,7 +36,7 @@ export async function mockTaskApi(page, observations = {}) {
   const task = {
     task_id: TASK_ID,
     revision: 1,
-    state: "COMPLETED",
+    state: observations.taskState || "COMPLETED",
     updated_at: "2026-10-19T01:00:00Z",
     result: { text: observations.resultText || "Browser verification result." },
     steps: [
