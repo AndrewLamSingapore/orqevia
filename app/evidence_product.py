@@ -422,6 +422,15 @@ class EvidenceAction:
         name = canonical_bytes([self.action_id, prefix, key]).decode("utf-8")
         return f"{prefix}_{uuid.uuid5(uuid.NAMESPACE_URL, name)}"
 
+    @staticmethod
+    def _append_evidence(envelope, collection, identifier, record):
+        if not isinstance(identifier, str) or not identifier.strip():
+            raise ValueError("INVALID_SCHEMA:evidence_identifier")
+        if (any(item["observation_id"] == identifier for item in envelope["observations"])
+                or any(item["artifact_id"] == identifier for item in envelope["artifacts"])):
+            raise ValueError("INVALID_SCHEMA:duplicate_evidence_identifier")
+        envelope[collection].append(record)
+
     def invoke(self, *, tool_ref: str, idempotency_key: str) -> dict[str, Any]:
         def apply(e): e.update(status="INVOKED"); e["provenance"]["tool_ref"] = tool_ref
         return self._change("ACTION_INVOKED", idempotency_key, apply, {"tool_ref": tool_ref})
@@ -441,7 +450,8 @@ class EvidenceAction:
         request = {"observation_id": observation_id, "source": source, "value": value,
                    "verification_ref": verification_ref}
         self._change("OBSERVATION_RECORDED", idempotency_key,
-                     lambda e: e["observations"].append({**request, "observed_at": _now()}), request)
+                     lambda e: self._append_evidence(e, "observations", observation_id,
+                                                     {**request, "observed_at": _now()}), request)
         return observation_id
 
     def effect(self, description: str, *, state: str, observation_refs: list[str],
@@ -460,15 +470,17 @@ class EvidenceAction:
                    "bytes": len(raw), "digest": content_digest(raw), "action_id": self.action_id,
                    "availability": "HOST_MANAGED"}
         self._change("ARTIFACT_ATTACHED", idempotency_key,
-                     lambda e: e["artifacts"].append({**request, "created_at": _now()}), request)
+                     lambda e: self._append_evidence(e, "artifacts", artifact_id,
+                                                     {**request, "created_at": _now()}), request)
         return artifact_id
 
     def verify(self, state: str, evidence_refs: list[str], *, idempotency_key: str) -> dict[str, Any]:
         if state not in VERIFICATION_STATES: raise ValueError("INVALID_SCHEMA:verification_state")
-        available={item["observation_id"] for item in self.envelope["observations"]}|{item["artifact_id"] for item in self.envelope["artifacts"]}
-        if any(ref not in available for ref in evidence_refs): raise ValueError("INVALID_REFERENCE:verification_evidence")
         if state=="VERIFIED" and not evidence_refs: raise ValueError("INVALID_REFERENCE:verified_without_evidence")
         def apply(e):
+            available = {item["observation_id"] for item in e["observations"]} | {item["artifact_id"] for item in e["artifacts"]}
+            if any(ref not in available for ref in evidence_refs):
+                raise ValueError("INVALID_REFERENCE:verification_evidence")
             e["verification"] = {"state": state, "evidence": list(evidence_refs)}
             e["status"] = "COMPLETED" if state in {"VERIFIED", "PARTIAL", "UNVERIFIED", "CONTRADICTED"} else "FAILED"
             e["completed_at"] = _now()

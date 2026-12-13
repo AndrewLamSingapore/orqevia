@@ -428,3 +428,33 @@ def test_legacy_sdk_mutation_remains_readable_but_replay_denied(tmp_path, monkey
         item.claim("historical fixture", idempotency_key="claim:legacy")
     assert ledger.events(item.action_id, namespace="demo") == before
     assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"
+
+
+def test_sdk_duplicate_evidence_ids_rejected_without_mutating_ledger(tmp_path):
+    from app.evidence_product import EvidenceAction
+
+    ledger, item, artifact = build(tmp_path)
+    before = ledger.get(item.action_id, namespace="demo")
+    events = ledger.events(item.action_id, namespace="demo")
+    stale = EvidenceAction(EvidenceLedger(ledger.path), "demo", before)
+    obs = before["observations"][0]["observation_id"]
+    art = before["artifacts"][0]["artifact_id"]
+    for identifier in (obs, art):
+        with pytest.raises(ValueError, match="duplicate_evidence_identifier"):
+            stale.observe("duplicate", 1, observation_id=identifier, idempotency_key="new:obs:" + identifier)
+        with pytest.raises(ValueError, match="duplicate_evidence_identifier"):
+            stale.attach(artifact, artifact_id=identifier, idempotency_key="new:art:" + identifier)
+    assert ledger.get(item.action_id, namespace="demo") == before
+    assert ledger.events(item.action_id, namespace="demo") == events
+    assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"
+
+
+def test_sdk_verification_uses_current_transaction_snapshot(tmp_path):
+    from app.evidence_product import EvidenceAction
+
+    ledger, item, _ = build(tmp_path)
+    stale = EvidenceAction(EvidenceLedger(ledger.path), "demo", item.envelope)
+    observation = item.observe("new fixture", 1, idempotency_key="observe:later")
+    result = stale.verify("PARTIAL", [observation], idempotency_key="verify:later")
+    assert result["verification"] == {"state": "PARTIAL", "evidence": [observation]}
+    assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"
