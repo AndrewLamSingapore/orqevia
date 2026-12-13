@@ -301,6 +301,15 @@ def test_duplicate_container_observations_are_not_last_writer_wins(reverse):
     assert set(metadata) == {ollama}
 
 
+def test_all_docker_probes_use_inspected_ids(context, tmp_path):
+    runner = FakeRunner()
+    collect(context, tmp_path, runner=runner)
+    names = {spec[0] for spec in producer.SERVICES.values()}
+    calls = [args for args in runner.calls if "exec" in args or "logs" in args]
+    assert calls
+    assert all(not names.intersection(args) for args in calls)
+
+
 def test_invalid_health_observations_do_not_overwrite_identity():
     name = producer.SERVICES["backend"][0]
     raw = json.dumps({"name": "/" + name, "container_id": "a", "health_observations": [None]})
@@ -320,7 +329,9 @@ def test_ambiguous_backend_is_not_probed_by_name(context, tmp_path):
     backend = report["services"][0]
     assert backend["process_state"] == "UNKNOWN"
     assert backend["checks"][1]["status"] == "UNKNOWN"
-    assert not any("exec" in args and producer.SERVICES["backend"][0] in args for args in runner.calls)
+    assert not any("exec" in args and any(target in args for target in ("backend-id", producer.SERVICES["backend"][0])) for args in runner.calls)
+    for service in report["services"][-2:]:
+        assert service["checks"][0]["status"] == "UNKNOWN"
 
 
 def test_otel_cannot_pass_without_both_current_start_timestamps():

@@ -39,6 +39,7 @@ class TestPortfolioReleaseReservation(unittest.TestCase):
                 "CI": {
                     "source_sha": "a" * 40,
                     "conclusion": "success",
+                    "completed_at": stamp,
                     "observed_at": stamp,
                 }
             },

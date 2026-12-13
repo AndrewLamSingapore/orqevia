@@ -593,13 +593,15 @@ def tunnel_https_check(service_id, url, context, budget, *, reader=https_url_get
     )
 
 
-def tunnel_connection_check(service_id, name, runner, budget, now):
+def tunnel_connection_check(service_id, name, runner, budget, now, *, backend_id=None, connector_id=None):
     """Current ready tunnel connections from the connector's own readiness endpoint."""
     script = "NAME=" + repr(name) + "\n" + TUNNEL_READY_READ
     data = {}
     try:
+        if not backend_id or not connector_id:
+            raise ValueError("Backend or connector identity unavailable")
         code, raw = runner.run(
-            [DOCKER, "exec", "-i", SERVICES["backend"][0], "python", "-B", "-"],
+            [DOCKER, "exec", "-i", backend_id, "python", "-B", "-"],
             script=script,
             timeout=3,
         )
@@ -873,6 +875,12 @@ def collect(
         rows = by_id[service_id]["checks"]
         rows[next(index for index, row in enumerate(rows) if row["check_id"] == item["check_id"])] = item
 
+    def target_id(service_id):
+        container_id = metadata.get(SERVICES[service_id][0], {}).get("container_id")
+        if not isinstance(container_id, str) or not container_id:
+            raise ValueError("Container identity unavailable")
+        return container_id
+
     backend = by_id["backend"]
     set_check(
         "backend",
@@ -893,9 +901,7 @@ def collect(
     backend_data = {}
     try:
         backend_identity = metadata.get(SERVICES["backend"][0], {})
-        container_id = backend_identity.get("container_id")
-        if not isinstance(container_id, str) or not container_id:
-            raise ValueError("Backend identity unavailable")
+        container_id = target_id("backend")
         code, raw = runner.run([DOCKER, "exec", "-i", container_id, "python", "-B", "-"], script=BACKEND_READ)
         backend_data = json.loads(raw) if code == 0 else {}
         old_backend = next(
@@ -920,7 +926,7 @@ def collect(
             ),
         )
     try:
-        code, raw = runner.run([DOCKER, "exec", SERVICES["ollama"][0], "ollama", "list"])
+        code, raw = runner.run([DOCKER, "exec", target_id("ollama"), "ollama", "list"])
         required = backend_data.get("required_models", [])
         installed = {line.split()[0] for line in raw.splitlines()[1:] if line.split()}
         status = (
@@ -959,7 +965,7 @@ def collect(
         )
     try:
         code, raw = runner.run(
-            [DOCKER, "exec", "-i", SERVICES["coaching"][0], "python", "-B", "-"], script=COACHING_READ
+            [DOCKER, "exec", "-i", target_id("coaching"), "python", "-B", "-"], script=COACHING_READ
         )
         row = json.loads(raw) if code == 0 else {}
         tick = row.get("tick_epoch")
@@ -996,7 +1002,7 @@ def collect(
             ),
         )
     try:
-        _, raw = runner.run([DOCKER, "logs", "--timestamps", "--tail", "96", SERVICES["otel-collector"][0]], timeout=2)
+        _, raw = runner.run([DOCKER, "logs", "--timestamps", "--tail", "96", target_id("otel-collector")], timeout=2)
         set_check("otel-collector", otel_check(metadata, raw, time.time()))
     except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
         set_check("otel-collector", otel_check(metadata, "", time.time()))
@@ -1012,7 +1018,11 @@ def collect(
     for service_id in ("cloudflared", "cloudflared-dual"):
         set_check(
             service_id,
-            tunnel_connection_check(service_id, SERVICES[service_id][0], runner, budget, now),
+            tunnel_connection_check(
+                service_id, SERVICES[service_id][0], runner, budget, now,
+                backend_id=metadata.get(SERVICES["backend"][0], {}).get("container_id"),
+                connector_id=metadata.get(SERVICES[service_id][0], {}).get("container_id"),
+            ),
         )
         set_check(
             service_id,
