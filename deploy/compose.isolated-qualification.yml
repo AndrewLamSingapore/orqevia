@@ -1,0 +1,38 @@
+# Isolated synthetic qualification only; never combine with production Compose.
+services:
+  backend:
+    image: ${ORQEVIA_QUALIFICATION_IMAGE:?Set a reviewed locally available candidate image}
+    pull_policy: never
+    labels:
+      com.orqevia.qualification-run: ${ORQEVIA_QUALIFICATION_RUN:?Set a unique qualification run identity}
+    network_mode: none
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
+    environment:
+      HOME: /tmp
+      ORQEVIA_DATA_DIR: /data
+      ORQEVIA_LOCAL_ONLY: "1"
+      ORQEVIA_INDEPENDENT_AI: "0"
+      ORQEVIA_CHINA_CLOUD: "0"
+      ORQEVIA_OPEN_ACCESS: "0"
+      OLLAMA_BASE_URL: http://127.0.0.1:11434
+      ORQEVIA_SPINE_TOKEN: ${ORQEVIA_QUALIFICATION_TOKEN:?Set a dedicated disposable qualification token}
+      ORQEVIA_REGISTRY_V1_ENABLED: "1"
+      ORQEVIA_OTEL_ENABLED: "0"
+      ORQEVIA_MAX_JOB_COST_USD: "0"
+      ORQEVIA_DAILY_COST_USD: "0"
+    volumes:
+      - type: volume
+        source: qualification-data
+        target: /data
+        volume:
+          nocopy: true
+    restart: "no"
+volumes:
+  qualification-data:
+    external: true
+    name: ${ORQEVIA_QUALIFICATION_VOLUME:?Set an independently prepared synthetic-only volume}

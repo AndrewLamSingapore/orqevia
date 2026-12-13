@@ -403,3 +403,57 @@ def test_admission_intent_callback_precedes_commit_and_uses_actual_digest(tmp_pa
     with pytest.raises(RuntimeError, match='intent storage unavailable'):
         q.submit(agent='a02', prompt='other fixture', idempotency_key='unavailable', before_admission=unavailable)
     assert len(q.list()) == 1
+
+
+def test_exact_submission_cancellation_precedes_late_admission(tmp_path):
+    q = queue(tmp_path)
+    captured = []
+
+    def cancel_after_intent(agent, key, digest):
+        captured.append((agent, key, digest))
+        assert q.cancel_submission(agent=agent, idempotency_key=key, request_sha256=digest) is None
+
+    with pytest.raises(ValueError, match="SUBMISSION_CANCELLED"):
+        q.submit(agent="a02", prompt="fixture", idempotency_key="cancel-before-admission", before_admission=cancel_after_intent)
+    assert not q.list()
+    agent, key, digest = captured[0]
+    restarted = JobQueue(q.db_path, q.policy)
+    assert restarted.cancel_submission(agent=agent, idempotency_key=key, request_sha256=digest) is None
+    with pytest.raises(ValueError, match="SUBMISSION_CANCELLED"):
+        restarted.submit(agent=agent, prompt="fixture", idempotency_key=key)
+    with pytest.raises(ValueError, match="conflicts with a cancelled request"):
+        restarted.submit(agent=agent, prompt="changed", idempotency_key=key)
+    with pytest.raises(ValueError, match="cancellation binding conflict"):
+        restarted.cancel_submission(agent=agent, idempotency_key=key, request_sha256="0"*64)
+    assert not restarted.list()
+    assert restarted.submit(agent=agent, prompt="unrelated", idempotency_key="other")["status"] == "queued"
+
+
+def test_exact_submission_cancellation_after_admission_retains_receipt(tmp_path):
+    q = queue(tmp_path)
+    captured = []
+    job = q.submit(agent="a02", prompt="fixture", idempotency_key="cancel-after-admission",
+                   before_admission=lambda agent,key,digest: captured.append((agent,key,digest)))
+    agent, key, digest = captured[0]
+    assert q.cancel_submission(agent=agent, idempotency_key=key, request_sha256=digest) == job["id"]
+    assert q.cancel_submission(agent=agent, idempotency_key=key, request_sha256=digest) == job["id"]
+    assert q.submission_receipt(agent=agent, idempotency_key=key, request_sha256=digest)["status"] == "cancelled"
+    assert q.submit(agent=agent, prompt="fixture", idempotency_key=key)["id"] == job["id"]
+    assert len(q.list()) == 1
+
+
+def test_direct_recovery_scan_excludes_occupied_jobs_before_limit(tmp_path):
+    q = queue(tmp_path)
+    local = q.submit(agent="a02", prompt="local owner", priority="critical")
+    cloud = q.submit(agent="a04", prompt="cloud owner", priority="critical")
+    ready = q.submit(agent="a01", prompt="eligible", priority="low")
+    with q.connect() as db:
+        db.execute("UPDATE compute_jobs SET local_inflight=1 WHERE id=?", (local["id"],))
+        db.execute("UPDATE compute_jobs SET cloud_inflight=1 WHERE id=?", (cloud["id"],))
+    assert q.dispatchable_ids(limit=1) == [ready["id"]]
+    assert len(q.list(status="queued")) == 3
+    assert q.dispatchable_ids(limit=0) == []
+    assert q.dispatchable_ids(limit=-1) == []
+    q.settle_local(local["id"], expected_attempt=0)
+    assert q.dispatchable_ids(limit=1) == [local["id"]]
+    assert q.dispatchable_ids() == [local["id"], ready["id"]]

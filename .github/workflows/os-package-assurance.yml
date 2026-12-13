@@ -383,3 +383,104 @@ jobs:
           name: debian-package-assurance-${{ matrix.candidate }}-${{ matrix.arch }}
           path: evidence/
           retention-days: 14
+
+  alpine-compatibility:
+    # Distinct diagnostic only: the Debian assurance job and its gates remain intact.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build isolated Alpine candidate using binary wheels only
+        run: |
+          set -euo pipefail
+          mkdir -p alpine-evidence
+          base=python:3.12.16-alpine3.25
+          docker pull "$base"
+          pinned="$(docker image inspect "$base" --format '{{index .RepoDigests 0}}')"
+          [[ "$pinned" =~ @sha256:[0-9a-f]{64}$ ]]
+          test "$(docker image inspect "$pinned" --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+          case "$(head -n 1 Dockerfile)" in
+            'FROM python:3.12-slim') stage_suffix='' ;;
+            'FROM python:3.12-slim AS runtime') stage_suffix=' AS runtime' ;;
+            *) exit 1 ;;
+          esac
+          recipe="$RUNNER_TEMP/Dockerfile.alpine-compatibility"
+          {
+            printf 'FROM %s%s\n' "$pinned" "$stage_suffix"
+            printf '%s\n' 'ENV PIP_ONLY_BINARY=:all:'
+            tail -n +2 Dockerfile
+          } > "$recipe"
+          cp "$recipe" alpine-evidence/Dockerfile.candidate
+          sha256sum Dockerfile "$recipe" > alpine-evidence/recipe-digests.txt
+          printf 'source=%s\nbase=%s\n' "$(git rev-parse HEAD)" "$pinned" > alpine-evidence/source.txt
+          docker build --file "$recipe" --build-arg ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)" -t orqevia:alpine-compatibility .
+          test "$(docker image inspect orqevia:alpine-compatibility --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+          docker image inspect orqevia:alpine-compatibility --format '{{.Id}} {{.Architecture}} {{.Size}}' >> alpine-evidence/source.txt
+          docker run --rm --network none --entrypoint cat orqevia:alpine-compatibility /etc/os-release > alpine-evidence/os-release.txt
+          grep -qx 'ID=alpine' alpine-evidence/os-release.txt
+          docker run --rm --network none --entrypoint apk orqevia:alpine-compatibility info -vv > alpine-evidence/apk-packages.txt
+          test -s alpine-evidence/apk-packages.txt
+          docker run --rm --network none --entrypoint python orqevia:alpine-compatibility -m pip check | tee alpine-evidence/pip-check.txt
+          docker run --rm --network none --entrypoint python orqevia:alpine-compatibility -m pip list --format=json > alpine-evidence/python-packages.json
+      - name: Restricted native compatibility smoke (not advisory clearance)
+        run: |
+          set -euo pipefail
+          docker run --rm -i --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --env ORQEVIA_DATA_DIR=/tmp --env HOME=/tmp --entrypoint python orqevia:alpine-compatibility - <<'PY' | tee alpine-evidence/smoke.json
+          import json
+          import os
+          import socket
+          import sqlite3
+          import ssl
+          import sys
+          from pathlib import Path
+          import pandas
+          import psutil
+          import wasmtime
+          import lxml.etree
+          import cryptography
+          import uvloop
+          import httptools
+          from app.job_queue import QueuePolicy
+
+          assert sys.version_info[:2] == (3, 12)
+          assert os.getuid() == os.getgid() == 10001
+          status = dict(line.rstrip().split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+          assert int(status["CapEff"].strip(), 16) == int(status["CapBnd"].strip(), 16) == 0
+          assert status["NoNewPrivs"].strip() == "1"
+          assert os.statvfs("/").f_flag & os.ST_RDONLY
+          assert {name for _, name in socket.if_nameindex()} == {"lo"}
+          policy = QueuePolicy.from_env()
+          assert policy.max_job_cost_usd == policy.daily_cost_ceiling_usd == 0
+          with sqlite3.connect("/tmp/alpine-probe.db") as db:
+              db.execute("CREATE TABLE fixture (value TEXT NOT NULL)")
+              db.execute("INSERT INTO fixture VALUES ('qualified')")
+          with sqlite3.connect("/tmp/alpine-probe.db") as db:
+              assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+              assert db.execute("SELECT value FROM fixture").fetchone()[0] == "qualified"
+          engine = wasmtime.Engine()
+          store = wasmtime.Store(engine)
+          module = wasmtime.Module(engine, '(module (func (export "answer") (result i32) i32.const 42))')
+          instance = wasmtime.Instance(store, module, [])
+          assert instance.exports(store)["answer"](store) == 42
+          assert int(pandas.Series([1, 2, 3]).sum()) == 6
+          assert lxml.etree.fromstring(b"<probe/>").tag == "probe"
+          assert ssl.create_default_context().cert_store_stats()["x509_ca"] > 0
+          print(json.dumps({"scope": "isolated Alpine ABI and binary-wheel compatibility only; advisory clearance not established", "python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version, "openssl": ssl.OPENSSL_VERSION, "wasm": "PASS", "restricted": True}))
+          PY
+      - name: Preserve alternate runtime compatibility evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: alpine-compatibility-${{ matrix.arch }}
+          path: alpine-evidence/
+          retention-days: 14
