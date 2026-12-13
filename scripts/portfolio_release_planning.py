@@ -6,7 +6,7 @@ No queue reservation, trusted provenance, provider calls or publication authorit
 from scripts.portfolio_release_qualification import evaluate
 
 
-def plan(inventory, observed, candidates, *, now, max_age=900):
+def plan(inventory, observed, candidates, *, now, max_age=900, required_checks_by_repository=None):
     """Select at most one review candidate; never dispatch or reserve quota.
 
     Input ordering does not affect selection. Conflicting source/artifact
@@ -15,7 +15,11 @@ def plan(inventory, observed, candidates, *, now, max_age=900):
     """
     if not isinstance(candidates, list) or len(candidates) > 100:
         raise ValueError("bounded candidate list required")
-    receipts = [evaluate(inventory, observed, candidate, now=now, max_age=max_age) for candidate in candidates]
+    receipts = [
+        evaluate(inventory, observed, candidate, now=now, max_age=max_age,
+                 required_checks_by_repository=required_checks_by_repository)
+        for candidate in candidates
+    ]
     # Include raw target only from a valid inventory mapping, not caller metadata.
     groups = {}
     held = []
