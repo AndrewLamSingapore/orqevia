@@ -755,3 +755,49 @@ def test_submission_provenance_persisted_and_replayed_without_transport(tmp_path
     with pytest.raises(MediaProviderError, match="IDEMPOTENCY_CONFLICT"):
         asyncio.run(reopened.submit(media_request(payload={"prompt": "different"}), owner_id="owner"))
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("limit,expected", [
+    ("concurrent", "MAX_CONCURRENT_JOBS"),
+    ("daily", "DAILY_JOB_LIMIT"),
+])
+def test_service_rechecks_quota_after_concurrent_estimates(tmp_path, limit, expected):
+    class Provider:
+        provider_id = "higgsfield"
+
+        def __init__(self):
+            self.estimates = self.submits = 0
+            self.ready = asyncio.Event()
+
+        async def estimate(self, request):
+            self.estimates += 1
+            if self.estimates == 2:
+                self.ready.set()
+            await asyncio.wait_for(self.ready.wait(), timeout=5)
+            return MediaEstimate(Decimal("0.01"), Decimal("1"))
+
+        async def submit(self, request, estimate):
+            self.submits += 1
+            return MediaJob(request_id=REQUEST_ID, status="queued", provider="higgsfield",
+                            operation=request.operation, model_path=request.model_path,
+                            task_id=request.task_id, estimated_usd=estimate.usd)
+
+    async def run():
+        provider = Provider()
+        policy = settings(database_path=str(tmp_path / "race.db"),
+                          max_concurrent_jobs=1 if limit == "concurrent" else 10,
+                          max_jobs_per_day=1 if limit == "daily" else 10)
+        service = HiggsfieldMediaService(policy, provider=provider)
+        results = await asyncio.gather(
+            service.submit(media_request(key="race-fixture-1"), owner_id="owner"),
+            service.submit(media_request(key="race-fixture-2"), owner_id="owner"),
+            return_exceptions=True,
+        )
+        assert provider.estimates == 2
+        assert provider.submits == 1
+        assert sum(isinstance(result, dict) for result in results) == 1
+        errors = [result for result in results if isinstance(result, MediaProviderError)]
+        assert len(errors) == 1 and errors[0].code == expected and errors[0].pre_execution
+        assert service.store.active_count(owner_id="owner", provider_id="higgsfield") == 1
+
+    asyncio.run(run())

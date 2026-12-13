@@ -162,3 +162,41 @@ def test_legacy_media_database_migrates_without_relabeling_or_losing_jobs(tmp_pa
     assert restored.get_by_idempotency(value.idempotency_key, owner_id="owner") == {
         **original, "submission_provenance_json": None,
     }
+
+
+@pytest.mark.parametrize("limit,expected", [
+    ("concurrent", "MAX_CONCURRENT_JOBS"),
+    ("daily", "DAILY_JOB_LIMIT"),
+])
+def test_media_quota_reserved_atomically_across_store_instances(tmp_path, limit, expected):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = tmp_path / "quota.db"
+    store = MediaJobStore(path)
+    # Initialize schema before starting competing independent connections.
+    assert store.active_count(owner_id="owner", provider_id="higgsfield") == 0
+    barrier = Barrier(4)
+    limits = {"max_concurrent_jobs": 1 if limit == "concurrent" else 10,
+              "max_jobs_per_day": 1 if limit == "daily" else 10,
+              "since": "2000-01-01T00:00:00+00:00"}
+
+    def admit(i):
+        value = request(idempotency_key=f"quota-fixture-{i}")
+        barrier.wait(timeout=5)
+        try:
+            MediaJobStore(path).begin(value, owner_id="owner", provider_id="higgsfield",
+                                      reject_pending_replay=True, **limits)
+            return "admitted"
+        except MediaProviderError as error:
+            assert error.pre_execution
+            return error.code
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(admit, range(4)))
+    assert results.count("admitted") == 1
+    assert results.count(expected) == 3
+    assert store.active_count(owner_id="owner", provider_id="higgsfield") == 1
+    assert store.count_since(owner_id="owner", provider_id="higgsfield",
+                             since=limits["since"]) == 1
+    assert store.active_count(owner_id="other", provider_id="higgsfield") == 0

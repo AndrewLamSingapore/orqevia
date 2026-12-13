@@ -1349,8 +1349,11 @@ class HiggsfieldMediaService:
         estimate = await self.provider.estimate(request)
         if estimate.usd > self.settings.max_cost_usd or estimate.usd > request.max_cost_usd:
             raise MediaProviderError("COST_LIMIT_EXCEEDED", pre_execution=True)
-        row = self.store.begin(request, owner_id=owner_id, provider_id=self.provider_id(),
-                               reject_pending_replay=True)
+        row = self.store.begin(
+            request, owner_id=owner_id, provider_id=self.provider_id(),
+            reject_pending_replay=True, max_concurrent_jobs=self.settings.max_concurrent_jobs,
+            max_jobs_per_day=self.settings.max_jobs_per_day, since=since,
+        )
         if row.get("request_id"):
             return self._public_or_existing(row)
         try:
@@ -1365,7 +1368,6 @@ class HiggsfieldMediaService:
                 model_path=request.model_path,
                 estimated_usd=str(estimate.usd),
             )
-            self.store.update(job.request_id, job)
             record_counter(
                 "orqevia.media.jobs",
                 1,

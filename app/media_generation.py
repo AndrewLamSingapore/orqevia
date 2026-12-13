@@ -292,7 +292,8 @@ class MediaJobStore:
 
     @traced("media.db.begin", {"component": "media", "operation": "db_begin"})
     def begin(self, request: MediaJobRequest, *, owner_id: str, provider_id: str,
-              reject_pending_replay: bool = False) -> dict[str, Any]:
+              reject_pending_replay: bool = False, max_concurrent_jobs: int | None = None,
+              max_jobs_per_day: int | None = None, since: str | None = None) -> dict[str, Any]:
         digest = payload_digest(request.payload)
         now = utcnow()
         with closing(self._connect()) as connection, connection:
@@ -313,6 +314,16 @@ class MediaJobStore:
                 if reject_pending_replay and not existing["request_id"]:
                     raise MediaProviderError("SUBMISSION_PROVENANCE_UNCERTAIN", pre_execution=True)
                 return dict(existing)
+            # Reserve quota in the same transaction as the durable admission.
+            # Ambiguous submissions count until their status is resolved.
+            if (max_concurrent_jobs is not None
+                    and self._active_count(connection, owner_id, provider_id) >= max_concurrent_jobs):
+                raise MediaProviderError("MAX_CONCURRENT_JOBS", pre_execution=True)
+            if max_jobs_per_day is not None:
+                if since is None:
+                    raise ValueError("daily admission requires a cutoff")
+                if self._count_since(connection, owner_id, provider_id, since) >= max_jobs_per_day:
+                    raise MediaProviderError("DAILY_JOB_LIMIT", pre_execution=True)
             connection.execute(
                 """
                 INSERT INTO media_jobs(
@@ -339,23 +350,30 @@ class MediaJobStore:
                 ).fetchone()
             )
 
+    @staticmethod
+    def _active_count(connection, owner_id: str, provider_id: str) -> int:
+        placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+        row = connection.execute(
+            f"SELECT COUNT(*) AS count FROM media_jobs WHERE owner_id=? AND provider_id=? AND status IN ({placeholders})",
+            (owner_id, provider_id, *sorted(ACTIVE_STATUSES)),
+        ).fetchone()
+        return int(row["count"])
+
     def active_count(self, *, owner_id: str, provider_id: str) -> int:
-        active = frozenset({"queued", "in_progress"})
         with closing(self._connect()) as connection, connection:
-            placeholders = ",".join("?" for _ in active)
-            row = connection.execute(
-                f"SELECT COUNT(*) AS count FROM media_jobs WHERE owner_id=? AND provider_id=? AND status IN ({placeholders})",
-                (owner_id, provider_id, *sorted(active)),
-            ).fetchone()
-            return int(row["count"])
+            return self._active_count(connection, owner_id, provider_id)
+
+    @staticmethod
+    def _count_since(connection, owner_id: str, provider_id: str, since: str) -> int:
+        row = connection.execute(
+            "SELECT COUNT(*) AS count FROM media_jobs WHERE owner_id=? AND provider_id=? AND created_at>=?",
+            (owner_id, provider_id, since),
+        ).fetchone()
+        return int(row["count"])
 
     def count_since(self, *, owner_id: str, provider_id: str, since: str) -> int:
         with closing(self._connect()) as connection, connection:
-            row = connection.execute(
-                "SELECT COUNT(*) AS count FROM media_jobs WHERE owner_id=? AND provider_id=? AND created_at>=?",
-                (owner_id, provider_id, since),
-            ).fetchone()
-            return int(row["count"])
+            return self._count_since(connection, owner_id, provider_id, since)
 
     @traced("media.db.update", {"component": "media", "operation": "db_update"})
     def update(self, request_id: str, job: MediaJob) -> None:
