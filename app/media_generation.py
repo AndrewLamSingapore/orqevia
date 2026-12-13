@@ -127,6 +127,7 @@ class MediaJob:
     updated_at: str = ""
     status_url: str | None = None
     cancel_url: str | None = None
+    submission_provenance: dict[str, str] | None = None
 
     def __post_init__(self):
         if not _UUID.fullmatch(self.request_id):
@@ -272,7 +273,8 @@ class MediaJobStore:
                 status_url TEXT,
                 cancel_url TEXT,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                submission_provenance_json TEXT
             )
             """
         )
@@ -280,13 +282,22 @@ class MediaJobStore:
             "CREATE INDEX IF NOT EXISTS media_jobs_owner_status ON media_jobs(owner_id, provider_id, status)"
         )
         connection.execute("CREATE INDEX IF NOT EXISTS media_jobs_created ON media_jobs(created_at)")
+        # Legacy rows have no execution-time binding. Never backfill them.
+        if "submission_provenance_json" not in {row[1] for row in connection.execute("PRAGMA table_info(media_jobs)")}:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if "submission_provenance_json" not in {row[1] for row in connection.execute("PRAGMA table_info(media_jobs)")}:
+                    connection.execute("ALTER TABLE media_jobs ADD COLUMN submission_provenance_json TEXT")
         return connection
 
     @traced("media.db.begin", {"component": "media", "operation": "db_begin"})
-    def begin(self, request: MediaJobRequest, *, owner_id: str, provider_id: str) -> dict[str, Any]:
+    def begin(self, request: MediaJobRequest, *, owner_id: str, provider_id: str,
+              reject_pending_replay: bool = False, max_concurrent_jobs: int | None = None,
+              max_jobs_per_day: int | None = None, since: str | None = None) -> dict[str, Any]:
         digest = payload_digest(request.payload)
         now = utcnow()
         with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
                 "SELECT * FROM media_jobs WHERE idempotency_key=?", (request.idempotency_key,)
             ).fetchone()
@@ -296,9 +307,23 @@ class MediaJobStore:
                     or existing["model_path"] != request.model_path
                     or existing["operation"] != request.operation
                     or existing["task_id"] != request.task_id
+                    or existing["owner_id"] != owner_id
+                    or existing["provider_id"] != provider_id
                 ):
                     raise MediaProviderError("IDEMPOTENCY_CONFLICT", pre_execution=True)
+                if reject_pending_replay and not existing["request_id"]:
+                    raise MediaProviderError("SUBMISSION_PROVENANCE_UNCERTAIN", pre_execution=True)
                 return dict(existing)
+            # Reserve quota in the same transaction as the durable admission.
+            # Ambiguous submissions count until their status is resolved.
+            if (max_concurrent_jobs is not None
+                    and self._active_count(connection, owner_id, provider_id) >= max_concurrent_jobs):
+                raise MediaProviderError("MAX_CONCURRENT_JOBS", pre_execution=True)
+            if max_jobs_per_day is not None:
+                if since is None:
+                    raise ValueError("daily admission requires a cutoff")
+                if self._count_since(connection, owner_id, provider_id, since) >= max_jobs_per_day:
+                    raise MediaProviderError("DAILY_JOB_LIMIT", pre_execution=True)
             connection.execute(
                 """
                 INSERT INTO media_jobs(
@@ -325,23 +350,30 @@ class MediaJobStore:
                 ).fetchone()
             )
 
+    @staticmethod
+    def _active_count(connection, owner_id: str, provider_id: str) -> int:
+        placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+        row = connection.execute(
+            f"SELECT COUNT(*) AS count FROM media_jobs WHERE owner_id=? AND provider_id=? AND status IN ({placeholders})",
+            (owner_id, provider_id, *sorted(ACTIVE_STATUSES)),
+        ).fetchone()
+        return int(row["count"])
+
     def active_count(self, *, owner_id: str, provider_id: str) -> int:
-        active = frozenset({"queued", "in_progress"})
         with closing(self._connect()) as connection, connection:
-            placeholders = ",".join("?" for _ in active)
-            row = connection.execute(
-                f"SELECT COUNT(*) AS count FROM media_jobs WHERE owner_id=? AND provider_id=? AND status IN ({placeholders})",
-                (owner_id, provider_id, *sorted(active)),
-            ).fetchone()
-            return int(row["count"])
+            return self._active_count(connection, owner_id, provider_id)
+
+    @staticmethod
+    def _count_since(connection, owner_id: str, provider_id: str, since: str) -> int:
+        row = connection.execute(
+            "SELECT COUNT(*) AS count FROM media_jobs WHERE owner_id=? AND provider_id=? AND created_at>=?",
+            (owner_id, provider_id, since),
+        ).fetchone()
+        return int(row["count"])
 
     def count_since(self, *, owner_id: str, provider_id: str, since: str) -> int:
         with closing(self._connect()) as connection, connection:
-            row = connection.execute(
-                "SELECT COUNT(*) AS count FROM media_jobs WHERE owner_id=? AND provider_id=? AND created_at>=?",
-                (owner_id, provider_id, since),
-            ).fetchone()
-            return int(row["count"])
+            return self._count_since(connection, owner_id, provider_id, since)
 
     @traced("media.db.update", {"component": "media", "operation": "db_update"})
     def update(self, request_id: str, job: MediaJob) -> None:
@@ -350,6 +382,7 @@ class MediaJobStore:
                 """
                 UPDATE media_jobs SET status=?,estimated_usd=?,correlation_id=?,error_code=?,
                     outputs_json=?,status_url=?,cancel_url=?,updated_at=? WHERE request_id=?
+                    AND (status NOT IN ('completed','failed','nsfw','canceled') OR status=?)
                 """,
                 (
                     job.status,
@@ -361,9 +394,12 @@ class MediaJobStore:
                     job.cancel_url,
                     job.updated_at or utcnow(),
                     request_id,
+                    job.status,
                 ),
             )
             if cursor.rowcount != 1:
+                if connection.execute("SELECT 1 FROM media_jobs WHERE request_id=?", (request_id,)).fetchone():
+                    raise MediaProviderError("MEDIA_TERMINAL_STATUS_CONFLICT")
                 raise MediaProviderError("JOB_NOT_FOUND", pre_execution=True)
 
     @traced("media.db.submitted", {"component": "media", "operation": "db_submitted"})
@@ -372,8 +408,8 @@ class MediaJobStore:
             cursor = connection.execute(
                 """
                 UPDATE media_jobs SET request_id=?,status=?,estimated_usd=?,correlation_id=?,
-                    error_code=?,outputs_json=?,status_url=?,cancel_url=?,updated_at=?
-                WHERE idempotency_key=?
+                    error_code=?,outputs_json=?,status_url=?,cancel_url=?,updated_at=?,submission_provenance_json=?
+                WHERE idempotency_key=? AND request_id IS NULL
                 """,
                 (
                     job.request_id,
@@ -385,6 +421,7 @@ class MediaJobStore:
                     job.status_url,
                     job.cancel_url,
                     job.updated_at or utcnow(),
+                    json.dumps(job.submission_provenance, sort_keys=True) if job.submission_provenance else None,
                     idempotency_key,
                 ),
             )
