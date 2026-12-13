@@ -1,7 +1,7 @@
 // Deterministic failure/recovery contract fixtures; never live health evidence.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {healthFacts,operationalFacts,sampleFreshness} from './dashboard.mjs';
+import {healthFacts,operationalFacts,sampleFreshness,syncObservationLines} from './dashboard.mjs';
 
 const now=Date.parse('2026-10-27T05:00:00Z'),iso=delta=>new Date(now+delta*1000).toISOString();
 const canaryNames=['docker-engine','persistent-containers','backend-health','cloud-inference-configuration','interface-local','cloudflare-tunnel','auth-boundary','host-telemetry-freshness','model-runtime','fabrics-and-ai-scaffold-imports','agent-liveness-receipt','deployment-identity','queue-runtime-and-cost','workflow-and-notebook-persistence','rollback-readiness','permanent-supervision-tasks','disaster-recovery-backup'];
@@ -104,4 +104,19 @@ test('validated execution growth retains its conservative clock and unavailable 
   facts=healthFacts(value,now);assert.equal(facts.core.status,'UNKNOWN');assert.equal(facts.critical.count,null);assert.equal(facts.services[0].checks[0].reason,check.reason);
   Object.assign(check,{status:'PASS',fresh:true,scope:'PERSISTENCE_AND_NATIVE_WORKER_HEARTBEAT',reason:'PERSISTENCE_AND_NATIVE_WORKER_HEARTBEAT_OBSERVED',observed_at:iso(-60)});backend.status='HEALTHY';value.service_health.functionality.status='HEALTHY';
   facts=healthFacts(value,now);assert.equal(facts.core.status,'HEALTHY');assert.equal(facts.services[0].checks[0].reason,'PERSISTENCE_AND_NATIVE_WORKER_HEARTBEAT_OBSERVED');
+});
+
+
+test('health observation reconciliation skips identical DOM writes and clears prior records',()=>{
+  let writes=0,created=0;
+  const target={childNodes:[],ownerDocument:{createElement(tag){created++;return {nodeName:tag.toUpperCase(),textContent:''};}},replaceChildren(...nodes){writes++;this.childNodes=nodes;}};
+  syncObservationLines(target,['HEALTHY','sample A']);
+  const first=target.childNodes[0];
+  syncObservationLines(target,['HEALTHY','sample A']);
+  assert.equal(writes,1);assert.equal(created,2);assert.equal(target.childNodes[0],first);
+  syncObservationLines(target,['STALE','sample A']);
+  assert.equal(writes,2);assert.equal(target.childNodes[0].textContent,'STALE');
+  syncObservationLines(target,[]);assert.equal(writes,3);assert.deepEqual(target.childNodes,[]);
+  syncObservationLines(target,[]);assert.equal(writes,3);
+  syncObservationLines(null,['ignored']);
 });

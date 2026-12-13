@@ -182,12 +182,19 @@ export function normalLatestLines(value, now=Date.now()) {
     `Assessment runtime ${value.assessment_runtime_revision.slice(0,7)}; observer ${value.observer_runtime_revision.slice(0,7)}. Historical waves and failures remain retained.`];
 }
 
+// Reconcile only changed displayed observations; retain no separate cache of private data.
+export function syncObservationLines(target, lines) {
+  if(!target)return;
+  if(target.childNodes.length===lines.length&&lines.every((line,i)=>target.childNodes[i].nodeName==='SMALL'&&target.childNodes[i].textContent===line))return;
+  target.replaceChildren(...lines.map(message=>{const row=target.ownerDocument.createElement('small');row.textContent=message;return row;}));
+}
+
 if(typeof document!=='undefined') {
   const api=new InterfaceAPI(), $=id=>document.getElementById(id);
   let latest=null, pending=null, events=new Map(), sessionEpoch=0, authenticated=false, clientId=null, interfaceClientId=null, generation=null;
   const panelIds=new Set(['system-overview','live-system-health','active-tasks','live-activity']);
   function invalidatePending(){sessionEpoch++;pending?.abort();pending=null;}
-  const text=(id,value)=>{if($(id))$(id).textContent=value;};
+  const text=(id,value)=>{const node=$(id);if(node&&node.textContent!==String(value))node.textContent=value;};
   function view(requested,updateRoute=true,panel=null){
     const name=canonicalView(requested);
     panel=panelIds.has(panel)?panel:null;
@@ -279,8 +286,8 @@ if(typeof document!=='undefined') {
   const bytes=value=>Number.isSafeInteger(value)&&value>=0?`${(value/1073741824).toFixed(2)} GiB`:'unavailable';
   function renderHealth(value){
     const health=healthFacts(value);
-    const details=$('health-observations');details?.replaceChildren();
-    const line=(target,message)=>{if(target){const row=document.createElement('small');row.textContent=message;target.append(row);}};
+    const details=[],services=[],incidents=[];
+    const line=(target,message)=>target.push(message);
     for(const name of ['cpu','memory','disk','network_latency']){
       const fact=health.metrics[name], label=$('metric-'+name+'-detail');
       text('metric-'+name+'-detail',`${fact.status}${fact.reason?' · '+fact.reason:''} · sample ${sampleLabel(fact.capturedAt)} · ${fact.hostId} · ${fact.source}`);
@@ -300,13 +307,14 @@ if(typeof document!=='undefined') {
     text('core-services-detail',`${health.core.reason==='COLLECTOR_RECEIPT_STALE'?'Collector receipt stale; current service health unverified · ':''}${health.core.reason} · sample ${sampleLabel(health.core.observedAt)} · last complete success ${sampleLabel(health.core.lastSuccessAt)}`);
     text('critical-count',health.critical.count===null?health.critical.status:String(health.critical.count));$('critical-count')?.setAttribute('data-collection-status',health.critical.count===null?collectionState(health.critical.status):'OBSERVED');
     text('critical-detail',`${health.critical.reason==='COLLECTOR_RECEIPT_STALE'?'Collector receipt stale; verify the host sampler and operational collector before trusting a current count · ':''}${health.critical.reason}${health.critical.count!==null||health.critical.knownCount===null?'':' · known critical records '+health.critical.knownCount+' (coverage incomplete)'} · sample ${sampleLabel(health.critical.observedAt)} · last complete success ${sampleLabel(health.critical.lastSuccessAt)}`);
-    const services=$('service-health-list');services?.replaceChildren();
     for(const service of health.services){line(services,`${service.service_id} · ${service.status} · ${service.reason} · process ${healthText(service.process_state)} · last success ${sampleLabel(service.last_success_at)}`);for(const check of service.checks)line(services,`${healthText(check?.check_id)}: ${healthText(check?.state??check?.status)} · ${healthText(check?.reason)} · ${healthText(check?.scope)} · sample ${sampleLabel(check?.observed_at)} · last success ${sampleLabel(check?.last_success_at)} · ${healthText(check?.source)}`);}
     if(!health.services.length)line(services,health.core.reason);
     line(services,`Broader monitoring coverage: ${health.monitoring.status}${health.monitoring.complete?'':' · '+health.monitoring.reason}`);
     for(const [scope,checks] of [['collector',health.collectorChecks],['verification',health.canaryChecks]])for(const check of checks)line(services,`${scope} / ${healthText(check?.check_id)}: ${healthText(check?.state??check?.status)} · ${healthText(check?.reason)} · sample ${sampleLabel(check?.observed_at)} · last success ${sampleLabel(check?.last_success_at)}`);
-    const incidents=$('critical-incident-list');incidents?.replaceChildren();
     for(const incident of health.critical.incidents)line(incidents,`${healthText(incident.service_id)} / ${healthText(incident.check_id)} · ${healthText(incident.severity)} · ${healthText(incident.state)} · ${healthText(incident.reason)}`);
+    syncObservationLines($('health-observations'),details);
+    syncObservationLines($('service-health-list'),services);
+    syncObservationLines($('critical-incident-list'),incidents);
   }
   function render(){
     const state=telemetryFreshness(latest);
@@ -364,7 +372,7 @@ if(typeof document!=='undefined') {
   document.addEventListener('visibilitychange',()=>{if(document.hidden){invalidatePending();}else{if(latest)render();void poll();}});
   window.addEventListener('pageshow',()=>{if(latest)render();void poll();});
   const clock=()=>text('dashboard-clock',new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'medium'}).format(new Date()));
-  clock();setInterval(clock,1000);setInterval(()=>void poll(),30000);setInterval(()=>{if(latest)render();},5000);void poll();
+  clock();setInterval(clock,1000);setInterval(()=>void poll(),30000);setInterval(()=>{if(latest&&!document.hidden)render();},5000);void poll();
   window.dispatchEvent(new CustomEvent('orqevia-dashboard-ready'));
 }
 

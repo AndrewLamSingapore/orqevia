@@ -257,6 +257,7 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
         data = service.artifact_path(run["run_id"], item["name"]).read_bytes()
         assert item["sha256"] == sha256(data).hexdigest()
         assert item["bytes"] == len(data)
+        assert item["media_type"] == ("text/markdown" if item["name"].endswith(".md") else "application/json")
     memory = project_workflows.MemoryStore(str(tmp_path / "agent-memory.db"))
     run_key = f"project.ORQ-T2.run.{run['run_id']}.decision"
     assert memory.get("semantic", run_key) is None
@@ -311,6 +312,7 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
         data = service.artifact_path(run["run_id"], item["name"]).read_bytes()
         assert item["sha256"] == sha256(data).hexdigest()
         assert item["bytes"] == len(data)
+        assert item["media_type"] == ("text/markdown" if item["name"].endswith(".md") else "application/json")
     qualified = memory.get("semantic", run_key)
     assert qualified["value"]["record"] == staged["record"]
     assert qualified == first_promotion
