@@ -132,25 +132,28 @@ def run_backup(
 ) -> dict:
     root = Path(data_dir).resolve()
     output = Path(backup_dir).resolve()
-    if inventory is not None and (output == root or root in output.parents):
+    if output == root or root in output.parents:
         raise ValueError("Backup destination must be outside the source data tree")
-    if inventory is None:
-        sources = [(p, Path(p.name)) for p in discover_databases(root)]
-    else:
-        sources = []
-        seen = set()
-        for item in inventory:
-            rel = Path(item)
-            if rel.is_absolute() or ".." in rel.parts or rel.suffix != ".db":
-                raise ValueError("Inventory must contain relative SQLite .db paths")
-            source = (root / rel).resolve(strict=True)
-            if root not in source.parents or not source.is_file() or source in seen:
-                raise ValueError("Invalid or duplicate SQLite inventory entry")
-            seen.add(source)
-            sources.append((source, rel))
+    items = ([p.name for p in discover_databases(root)] if inventory is None else inventory)
+    sources = []
+    seen = set()
+    for item in items:
+        rel = Path(item)
+        if rel.is_absolute() or ".." in rel.parts or rel.suffix != ".db":
+            raise ValueError("Inventory must contain relative SQLite .db paths")
+        source = (root / rel).resolve(strict=True)
+        if root not in source.parents or not source.is_file() or source in seen:
+            raise ValueError("Invalid or duplicate SQLite inventory entry")
+        seen.add(source)
+        destination = (output / rel.parent).resolve()
+        if (destination != output and output not in destination.parents) or (
+            destination == root or root in destination.parents
+        ):
+            raise ValueError("Backup subdirectory escapes the approved recovery tree")
+        sources.append((source, rel, destination))
     databases = []
-    for source, rel in sources:
-        result = backup_one(source, output / rel.parent)
+    for source, rel, destination in sources:
+        result = backup_one(source, destination)
         result["relative_source"] = rel.as_posix()
         if verify_restores and result["status"] == "PASS":
             restored = restore_test(result["backup"], result["row_counts"],

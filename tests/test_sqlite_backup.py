@@ -173,8 +173,39 @@ def test_explicit_inventory_rejects_escape_and_duplicate(tmp_path, inventory):
     assert not (tmp_path / "backup").exists()
 
 
-def test_backup_destination_cannot_be_nested_in_source(tmp_path):
+@pytest.mark.parametrize("inventory", [None, ["state.db"]])
+def test_backup_destination_cannot_be_nested_in_source(tmp_path, inventory):
     data = tmp_path / "data"
     _make_db(data / "state.db")
-    with pytest.raises(ValueError):
-        run_backup(data, data / "backups", inventory=["state.db"])
+    with pytest.raises(ValueError, match="outside the source"):
+        run_backup(data, data / "backups", inventory=inventory)
+    assert not (data / "backups").exists()
+
+
+def test_default_discovery_rejects_database_symlink_outside_source(tmp_path):
+    data = tmp_path / "data"
+    _make_db(data / "state.db")
+    outside = _make_db(tmp_path / "outside.db")
+    try:
+        (data / "escape.db").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation not available")
+    with pytest.raises(ValueError, match="Invalid or duplicate"):
+        run_backup(data, tmp_path / "backups")
+    assert not (tmp_path / "backups").exists()
+
+
+def test_nested_backup_rejects_destination_symlink_before_any_copy(tmp_path):
+    data = tmp_path / "data"
+    _make_db(data / "state.db")
+    _make_db(data / "nested" / "state.db")
+    output = tmp_path / "backups"
+    output.mkdir()
+    try:
+        (output / "nested").symlink_to(data, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlink creation not available")
+    with pytest.raises(ValueError, match="escapes the approved recovery tree"):
+        run_backup(data, output, inventory=["state.db", "nested/state.db"])
+    assert not list(data.glob("*.bak"))
+    assert not list(output.glob("*.bak"))
