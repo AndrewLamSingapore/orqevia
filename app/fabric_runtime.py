@@ -1348,6 +1348,9 @@ def read_execution(data_root, execution_id, principal):
                 raise ValueError("Result mismatch")
         elif raw is not None or result["result_sha256"] is not None:
             raise ValueError("Unexpected result on incomplete execution")
+        else:
+            # Preserve the published incomplete-receipt contract.
+            result["result_json"] = None
     except (ValueError, TypeError, OverflowError, RecursionError):
         raise FabricUnavailable("Execution integrity failed") from None
     return result
