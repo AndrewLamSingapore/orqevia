@@ -458,3 +458,51 @@ def test_sdk_verification_uses_current_transaction_snapshot(tmp_path):
     result = stale.verify("PARTIAL", [observation], idempotency_key="verify:later")
     assert result["verification"] == {"state": "PARTIAL", "evidence": [observation]}
     assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"
+
+
+def test_namespace_reassignment_cannot_expose_another_envelope(tmp_path):
+    ledger, item, _ = build(tmp_path)
+    before = ledger.events(item.action_id, namespace="demo")
+    with sqlite3.connect(ledger.path) as db:
+        db.execute("update evidence_actions set namespace=? where action_id=?",
+                   ("other", item.action_id))
+    # The envelope and all event digests remain byte-identical. A matching
+    # SQL namespace alone must not establish the original evidence identity.
+    assert ledger.verify_chain(item.action_id, namespace="other")["verdict"] == "INVALID"
+    assert "LEDGER_INTEGRITY:envelope_identity" in ledger.verify_chain(
+        item.action_id, namespace="other")["errors"]
+    for read in (lambda: ledger.get(item.action_id, namespace="other"),
+                 lambda: ledger.query(namespace="other"),
+                 lambda: ledger.events(item.action_id, namespace="other")):
+        with pytest.raises(ValueError, match="envelope_identity"):
+            read()
+    with pytest.raises(KeyError, match="UNKNOWN_ACTION"):
+        ledger.get(item.action_id, namespace="demo")
+    with pytest.raises(ValueError, match="mutation_denied"):
+        ledger.mutate(item.action_id, namespace="other", event_type="TEST",
+                      idempotency_key="relocated", apply=lambda e: None)
+    with sqlite3.connect(ledger.path) as db:
+        db.execute("update evidence_actions set namespace=? where action_id=?",
+                   ("demo", item.action_id))
+    assert ledger.events(item.action_id, namespace="demo") == before
+    assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"
+
+
+@pytest.mark.parametrize("field", ["action_id", "namespace"])
+def test_mutation_cannot_rebind_envelope_identity(tmp_path, field):
+    ledger, item, _ = build(tmp_path)
+    before = ledger.get(item.action_id, namespace="demo")
+    events = ledger.events(item.action_id, namespace="demo")
+
+    def rebind(envelope):
+        if field == "action_id":
+            envelope["action_id"] = "other"
+        else:
+            envelope["provenance"]["namespace"] = "other"
+
+    with pytest.raises(ValueError, match="envelope_identity"):
+        ledger.mutate(item.action_id, namespace="demo", event_type="TEST",
+                      idempotency_key="rebind", apply=rebind)
+    assert ledger.get(item.action_id, namespace="demo") == before
+    assert ledger.events(item.action_id, namespace="demo") == events
+    assert ledger.verify_chain(item.action_id, namespace="demo")["verdict"] == "VALID"

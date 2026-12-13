@@ -201,6 +201,23 @@ def validate_receipt(receipt: dict[str, Any], *, artifact_bytes: dict[str, bytes
     return {"verdict": verdict, "errors": sorted(set(errors)), "unresolved": current["unresolved"]}
 
 
+def _envelope_identity_matches(envelope, action_id, namespace):
+    """Bind the relational lookup identity to the hashed envelope identity."""
+    if not isinstance(envelope, dict):
+        return False
+    provenance = envelope.get("provenance")
+    return (envelope.get("action_id") == action_id
+            and isinstance(provenance, dict)
+            and provenance.get("namespace") == namespace)
+
+
+def _read_bound_envelope(raw, action_id, namespace):
+    envelope = json.loads(raw)
+    if not _envelope_identity_matches(envelope, action_id, namespace):
+        raise ValueError("LEDGER_INTEGRITY:envelope_identity")
+    return envelope
+
+
 class EvidenceLedger:
     """SQLite reference ledger: append-only events with a per-action hash chain."""
 
@@ -303,9 +320,9 @@ class EvidenceLedger:
 
     def get(self, action_id: str, *, namespace: str) -> dict[str, Any]:
         with self._connect() as db:
-            row = db.execute("select * from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
+            row = db.execute("select envelope_json from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
         if row is None: raise KeyError("UNKNOWN_ACTION")
-        return json.loads(row["envelope_json"])
+        return _read_bound_envelope(row["envelope_json"], action_id, namespace)
 
     def mutate(self, action_id: str, *, namespace: str, event_type: str, idempotency_key: str,
                apply: Any, request: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -330,6 +347,8 @@ class EvidenceLedger:
             if row is None: raise KeyError("UNKNOWN_ACTION")
             envelope = json.loads(row["envelope_json"])
             apply(envelope)
+            if not _envelope_identity_matches(envelope, action_id, namespace):
+                raise ValueError("LEDGER_INTEGRITY:envelope_identity")
             now = _now(); revision = row["revision"] + 1
             encoded = canonical_bytes(envelope)
             envelope_digest = content_digest(encoded)["value"]
@@ -384,6 +403,8 @@ class EvidenceLedger:
             if not isinstance(envelope, dict):
                 raise ValueError("envelope must be an object")
             canonical_bytes(envelope)
+            if not _envelope_identity_matches(envelope, action_id, namespace):
+                errors.append("LEDGER_INTEGRITY:envelope_identity")
             actual = content_digest(raw.encode())["value"]
             if actual != action_row["envelope_digest"]:
                 errors.append("LEDGER_INTEGRITY:envelope_digest")
@@ -397,8 +418,8 @@ class EvidenceLedger:
     def query(self, *, namespace: str, actor_id: str | None = None,
               verification_state: str | None = None) -> list[dict[str, Any]]:
         with self._connect() as db:
-            rows = db.execute("select envelope_json from evidence_actions where namespace=? order by created_at", (namespace,)).fetchall()
-        values = [json.loads(row[0]) for row in rows]
+            rows = db.execute("select action_id,envelope_json from evidence_actions where namespace=? order by created_at", (namespace,)).fetchall()
+        values = [_read_bound_envelope(row["envelope_json"], row["action_id"], namespace) for row in rows]
         if actor_id: values = [item for item in values if item["actor"]["id"] == actor_id]
         if verification_state: values = [item for item in values if item["verification"]["state"] == verification_state]
         return values
