@@ -1361,3 +1361,58 @@ def test_guarded_launcher_skips_blocked_head_and_pages_past_scan_limit(tmp_path,
     api._run_guarded_direct()
     assert calls == jobs
     assert queue.wake.is_set() and not api._direct_launch_active
+
+
+@pytest.mark.parametrize("failure", [None, "start", "recover"])
+def test_production_compute_lifecycle_has_one_owner_and_cleans_failed_start(monkeypatch, failure):
+    import asyncio
+    from app import direct_entry, production_entry
+    from app.activity_pockets import api as pocket_api, worker as pocket_worker
+
+    events = []
+
+    def start():
+        events.append("start")
+        if failure == "start":
+            raise RuntimeError("fixture startup failure")
+
+    class Workflows:
+        def recover_pending(self):
+            events.append("recover")
+            if failure == "recover":
+                raise RuntimeError("fixture recovery failure")
+
+    class Worker:
+        def __init__(self, factory):
+            pass
+
+        def start(self):
+            events.append("pocket_start")
+            return self
+
+        def stop(self):
+            events.append("pocket_stop")
+
+    def unexpected_start():
+        pytest.fail("production wrapper redundantly started compute")
+
+    monkeypatch.setattr(direct_entry, "start_compute_queue", start)
+    monkeypatch.setattr(direct_entry, "get_project_workflow_service", Workflows)
+    monkeypatch.setattr(direct_entry, "stop_compute_queue", lambda: events.append("stop"))
+    monkeypatch.setattr(direct_entry, "close_ledgers", lambda: events.append("close"))
+    monkeypatch.setattr(production_entry.compute_queue_api, "start_compute_queue", unexpected_start)
+    monkeypatch.setattr(pocket_api, "default_factory", lambda: None)
+    monkeypatch.setattr(pocket_worker, "Worker", Worker)
+
+    async def exercise():
+        async with production_entry._lifespan(production_entry.app):
+            events.append("ready")
+
+    if failure:
+        with pytest.raises(RuntimeError, match="fixture"):
+            asyncio.run(exercise())
+        assert events == (["start", "stop", "close"] if failure == "start"
+                          else ["start", "recover", "stop", "close"])
+    else:
+        asyncio.run(exercise())
+        assert events == ["start", "recover", "pocket_start", "ready", "pocket_stop", "stop", "close"]
