@@ -415,7 +415,7 @@ def _publish_investigation(store: CollectiveStore, agent: CollectivePrincipal, j
     )["record"]
     reported_gap = None
     if output.get("gap_detected") is True and definition.get("pending_index_target"):
-        from .collective_repair import inspect_pending_index
+        from .collective_repair import inspect_pending_index, repair_environment
 
         fresh = inspect_pending_index(store, _configured_principal("OWNER", "authorized-notebook-index-reconciler"))
         oldest = fresh.get("oldest")
@@ -434,7 +434,7 @@ def _publish_investigation(store: CollectiveStore, agent: CollectivePrincipal, j
                     + output.get("gap_description", "")[:2000],
                     "owner_agent_id": "a09",
                     "severity": "LOW",
-                    "environment": os.getenv("ORQEVIA_NODE_ID", "LOCAL"),
+                    "environment": repair_environment(),
                     "evidence_ids": [ev["id"]],
                 },
                 "agent-observed-index-gap:" + job["id"],
@@ -797,7 +797,7 @@ def repair_notebook_index(principal: CollectivePrincipal, gap_id: str, expected_
 
 def _bounded_notebook_repair(store: CollectiveStore) -> dict:
     global _LAST_AUTO_REPAIR
-    from .collective_repair import inspect_pending_index
+    from .collective_repair import inspect_pending_index, repair_environment
 
     p = _configured_principal("OWNER", "authorized-notebook-index-reconciler")
     observation = inspect_pending_index(store, p)
@@ -809,7 +809,7 @@ def _bounded_notebook_repair(store: CollectiveStore) -> dict:
             "review_required_pending": observation.get("review_required_pending"),
         }
     memory_id = oldest["memory_id"]
-    environment = os.getenv("ORQEVIA_NODE_ID", "LOCAL")
+    environment = repair_environment()
     ev = _command(
         store,
         _configured_principal(),
