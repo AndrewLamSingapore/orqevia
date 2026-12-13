@@ -17,3 +17,9 @@ __pycache__
 venv
 node_modules
 **/node_modules
+
+# Historical source evidence stays in Git, outside the Docker build context.
+docs/history/
+
+# Retired renderer logo; the identical active PWA master remains packaged.
+app/orqevia/static/assets/orqevia/generated-original.png
