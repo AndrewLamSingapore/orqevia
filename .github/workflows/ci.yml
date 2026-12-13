@@ -89,6 +89,14 @@ jobs:
           python scripts/build_source_release.py --output "$RUNNER_TEMP/prime-build-a"
           python scripts/build_source_release.py --output "$RUNNER_TEMP/prime-build-b"
           cmp "$RUNNER_TEMP/prime-build-a/SOURCE_MANIFEST.json" "$RUNNER_TEMP/prime-build-b/SOURCE_MANIFEST.json"
+          pwa="$RUNNER_TEMP/prime-build-a/app/pwa_static"
+          test -f "$pwa/sw.js"
+          test -f "$pwa/vendor/MAPLIBRE-ASSET-PROVENANCE.json"
+          test -f "$pwa/icons/orqevia-official-v1-master.png"
+          for name in browser-tests browser-test-server.mjs playwright.config.mjs package.json pnpm-lock.yaml build-map-assets.mjs make-icons.mjs tests.mjs README.md; do
+            test ! -e "$pwa/$name"
+          done
+          test -z "$(find "$pwa" -type f -name '*-tests.mjs' -print -quit)"
           git diff --exit-code
 
   tooling-governance:

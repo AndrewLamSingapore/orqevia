@@ -3,38 +3,26 @@ from dataclasses import dataclass
 
 SPECIALISTS = {
     "strategy": {
-        "name": "Strategy Specialist",
-        "purpose": "Turns objectives into bounded internal strategy, priorities and decision-ready plans.",
         "departments": {"strategy"},
         "keywords": {"strategy", "priority", "objective", "plan", "roadmap", "portfolio", "decision"},
     },
     "research": {
-        "name": "Research Specialist",
-        "purpose": "Synthesizes supplied evidence and frames research gaps without inventing external evidence.",
         "departments": {"research", "knowledge"},
         "keywords": {"research", "evidence", "source", "market", "compare", "knowledge", "benchmark"},
     },
     "data": {
-        "name": "Data Specialist",
-        "purpose": "Analyzes only real local datasets explicitly available to ORQEVIA; never invents rows, databases, measurements, users, percentages, locations or behavioral observations.",
         "departments": {"data"},
         "keywords": {"data", "metric", "baseline", "measure", "analysis", "cash flow", "forecast"},
     },
     "engineering": {
-        "name": "Engineering Specialist",
-        "purpose": "Designs, validates and improves internal technical artifacts within ORQEVIA's existing safety boundary.",
         "departments": {"engineering"},
         "keywords": {"code", "build", "test", "system", "architecture", "engineering", "implement"},
     },
     "quality": {
-        "name": "Quality Specialist",
-        "purpose": "Critiques, verifies and audits internal outputs for completeness, consistency and unsupported claims.",
         "departments": {"quality"},
         "keywords": {"verify", "audit", "review", "quality", "risk", "contradiction", "validate"},
     },
     "economic": {
-        "name": "Economic Specialist",
-        "purpose": "Connects objectives to income, cash flow, assets, liabilities, career capital and long-term wealth.",
         "departments": set(),
         "keywords": {"economic", "income", "wealth", "cash flow", "asset", "liability", "monetize", "revenue", "job", "career"},
     },
@@ -81,7 +69,7 @@ def choose_specialist(department: str, title: str, description: str) -> RouteDec
         if dep and dep in cfg["departments"]:
             score += 8
             reasons.append(f"department={department}")
-        for kw in cfg["keywords"]:
+        for kw in sorted(cfg["keywords"]):
             if kw in text:
                 score += 2 if " " in kw else 1
                 reasons.append(kw)
