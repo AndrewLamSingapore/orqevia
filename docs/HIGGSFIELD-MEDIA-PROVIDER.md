@@ -110,6 +110,14 @@ Do not copy the key into `.env`, Compose, command-line arguments, prompts,
 logs, receipts, browser code or test output. The adapter resolves the value
 only at the HTTP transport boundary.
 
+Portable Compose defaults use inert repository placeholders for the optional
+credential and catalog mounts; they are not provider credentials or evidence.
+For an existing ABEX deployment, preserve the protected host paths by explicitly
+setting ORQEVIA_HIGGSFIELD_API_KEY_FILE and ORQEVIA_HIGGSFIELD_CATALOG_DIR in its
+private environment before any recreation. Do not copy the credential into Git.
+Verify the resolved mount paths against the current installation before rollout.
+No production migration or live provider validation is implied.
+
 The provider remains disabled until explicitly validated:
 
 ```text
