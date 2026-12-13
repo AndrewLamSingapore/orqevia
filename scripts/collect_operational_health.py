@@ -675,18 +675,41 @@ def otel_check(metadata, text, now):
 
 
 def inspect_metadata(raw):
-    """Retain valid whitelisted observations when another record is malformed."""
+    """Retain unambiguous whitelisted observations only.
+
+    Repeated names or shared container IDs cannot establish service identity.
+    Reject all affected rows, irrespective of input order.
+    """
     expected = {spec[0] for spec in SERVICES.values()}
     result = {}
+    seen_names = set()
+    ambiguous = set()
+    ids = {}
     for line in raw.splitlines():
         try:
             row = json.loads(line)
             name = row.get("name", "").lstrip("/")
-            if name in expected:
-                result[name] = row
+            if name not in expected:
+                continue
+            if name in seen_names:
+                ambiguous.add(name)
+            seen_names.add(name)
+            container_id = row.get("container_id")
+            if not isinstance(container_id, str) or not container_id:
+                ambiguous.add(name)
+                continue
+            ids.setdefault(container_id, set()).add(name)
+            observations = row.get("health_observations", [])
+            if not isinstance(observations, list) or any(not isinstance(item, dict) for item in observations):
+                ambiguous.add(name)
+                continue
+            result[name] = row
         except (ValueError, AttributeError, TypeError):
             continue
-    return result
+    for names in ids.values():
+        if len(names) > 1:
+            ambiguous.update(names)
+    return {name: row for name, row in result.items() if name not in ambiguous}
 
 
 def history_for(canary, previous, archive_root):
@@ -871,8 +894,9 @@ def collect(
     try:
         backend_identity = metadata.get(SERVICES["backend"][0], {})
         container_id = backend_identity.get("container_id")
-        target = container_id if isinstance(container_id, str) and container_id else SERVICES["backend"][0]
-        code, raw = runner.run([DOCKER, "exec", "-i", target, "python", "-B", "-"], script=BACKEND_READ)
+        if not isinstance(container_id, str) or not container_id:
+            raise ValueError("Backend identity unavailable")
+        code, raw = runner.run([DOCKER, "exec", "-i", container_id, "python", "-B", "-"], script=BACKEND_READ)
         backend_data = json.loads(raw) if code == 0 else {}
         old_backend = next(
             (row for row in bounded_rows(previous.get("services"), 32) if row.get("service_id") == "backend"), {}

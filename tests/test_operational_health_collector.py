@@ -284,6 +284,45 @@ def test_no_healthcheck_metadata_survives_an_unrelated_malformed_record():
     assert row["observed_at"] == producer.iso(NOW - 1)
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_container_observations_are_not_last_writer_wins(reverse):
+    backend = producer.SERVICES["backend"][0]
+    interface = producer.SERVICES["interface"][0]
+    ollama = producer.SERVICES["ollama"][0]
+    rows = [
+        {"name": "/" + backend, "container_id": "a", "process_state": "running"},
+        {"name": "/" + backend, "container_id": "b", "process_state": "exited"},
+        {"name": "/" + interface, "container_id": "b"},
+        {"name": "/" + ollama, "container_id": "c"},
+    ]
+    if reverse:
+        rows.reverse()
+    metadata = producer.inspect_metadata("\n".join(json.dumps(row) for row in rows))
+    assert set(metadata) == {ollama}
+
+
+def test_invalid_health_observations_do_not_overwrite_identity():
+    name = producer.SERVICES["backend"][0]
+    raw = json.dumps({"name": "/" + name, "container_id": "a", "health_observations": [None]})
+    assert producer.inspect_metadata(raw) == {}
+
+
+def test_ambiguous_backend_is_not_probed_by_name(context, tmp_path):
+    class AmbiguousRunner(FakeRunner):
+        def run(self, args, **kwargs):
+            code, raw = super().run(args, **kwargs)
+            if "inspect" in args:
+                raw += "\n" + raw.splitlines()[0]
+            return code, raw
+
+    runner = AmbiguousRunner()
+    report = collect(context, tmp_path, runner=runner)
+    backend = report["services"][0]
+    assert backend["process_state"] == "UNKNOWN"
+    assert backend["checks"][1]["status"] == "UNKNOWN"
+    assert not any("exec" in args and producer.SERVICES["backend"][0] in args for args in runner.calls)
+
+
 def test_otel_cannot_pass_without_both_current_start_timestamps():
     metadata = {
         producer.SERVICES['backend'][0]: {'container_id': 'backend-id', 'network_mode': 'project-net'},
