@@ -26,6 +26,7 @@ jobs:
           export ORQEVIA_SPINE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
           export ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)"
           project="oq-canary-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          export ORQEVIA_CANARY_DATA_VOLUME=canary-data
           compose() { docker compose -p "$project" -f docker-compose.cloud-canary.yml "$@"; }
           trap 'compose down --volumes' EXIT
           compose config --quiet
@@ -119,7 +120,11 @@ jobs:
           # Replace rather than merely restart the service. The original
           # synthetic database remains untouched by the restored service.
           original_id="$(compose ps -q backend)"
-          export ORQEVIA_CANARY_QUEUE_DB=/data/canary-qualification-restored.db
+          # Transfer only the two synthetic backup artifacts into a separate
+          # disposable volume; every service reader keeps the canonical path.
+          compose exec -T backend python -c 'import sys,tarfile; t=tarfile.open(fileobj=sys.stdout.buffer,mode="w|"); t.add("/data/canary-qualification-restored.db",arcname="compute-queue.db"); t.add("/data/canary-qualification-id",arcname="canary-qualification-id"); t.close()' |
+            ORQEVIA_CANARY_DATA_VOLUME=restored-data compose run --rm --no-deps -T backend python -c 'import sys,tarfile,shutil; from pathlib import Path; t=tarfile.open(fileobj=sys.stdin.buffer,mode="r|"); expected={"compute-queue.db","canary-qualification-id"}; exec("for member in t:\n assert member.name in expected and member.isfile()\n with Path(\"/data\",member.name).open(\"xb\") as out: shutil.copyfileobj(t.extractfile(member),out)\n expected.remove(member.name)"); assert not expected'
+          export ORQEVIA_CANARY_DATA_VOLUME=restored-data
           compose up --no-build --force-recreate --wait --wait-timeout 120
           restored_id="$(compose ps -q backend)"
           test -n "$restored_id" && test "$restored_id" != "$original_id"
@@ -130,10 +135,9 @@ jobs:
           from pathlib import Path
           from app.background_admission import BackgroundAdmission
 
-          original = Path("/data/compute-queue.db")
           restored = Path(os.environ["ORQEVIA_COMPUTE_QUEUE_DB"])
-          assert restored == Path("/data/canary-qualification-restored.db")
-          assert original.is_file() and restored.is_file()
+          assert restored == Path("/data/compute-queue.db") and restored.is_file()
+          assert not Path("/data/canary-qualification-restored.db").exists()
           fixture = json.loads(Path("/data/canary-qualification-id").read_text())
           job_id, body = fixture["id"], fixture["body"]
           base = "http://127.0.0.1:8000/api/compute-queue/jobs"
@@ -158,15 +162,31 @@ jobs:
           code, fresh = call(payload=dict(body,idempotency_key="restored-canary-only",
                                          prompt="restored service fixture"))
           assert code == 202 and fresh["status"] == "queued" and fresh["attempts"] == 0
-          for path in (original, restored):
-              pause = BackgroundAdmission(path).state()
-              assert pause["paused"] and pause["generation"] == fixture["pause_generation"] and pause["database_trigger_installed"]
-              with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
-                  assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-                  assert not db.execute("PRAGMA foreign_key_check").fetchall()
-                  assert db.execute("SELECT status,attempts FROM compute_jobs WHERE id=?",(job_id,)).fetchone() == ("queued",0)
-                  count = db.execute("SELECT count(*) FROM compute_jobs WHERE id=?",(fresh["id"],)).fetchone()[0]
-                  assert count == int(path == restored)
-          print("Replacement container serving restored queue, exact replay, conflict denial and isolated fresh write: PASS")
+          pause = BackgroundAdmission(restored).state()
+          assert pause["paused"] and pause["generation"] == fixture["pause_generation"] and pause["database_trigger_installed"]
+          with closing(sqlite3.connect(restored.as_uri()+"?mode=ro",uri=True)) as db:
+              assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+              assert not db.execute("PRAGMA foreign_key_check").fetchall()
+              for identifier in (job_id, fresh["id"]):
+                  assert db.execute("SELECT status,attempts FROM compute_jobs WHERE id=?",(identifier,)).fetchone() == ("queued",0)
+          Path("/data/canary-fresh-id").write_text(fresh["id"])
+          PY
+          fresh_id="$(compose exec -T backend python -c 'from pathlib import Path; print(Path("/data/canary-fresh-id").read_text())')"
+          ORQEVIA_CANARY_DATA_VOLUME=canary-data compose run --rm --no-deps -T -e "CANARY_FRESH_ID=$fresh_id" backend python - <<'PY'
+          import json, os, sqlite3
+          from contextlib import closing
+          from pathlib import Path
+          from app.background_admission import BackgroundAdmission
+          path = Path("/data/compute-queue.db")
+          fixture = json.loads(Path("/data/canary-qualification-id").read_text())
+          pause = BackgroundAdmission(path).state()
+          assert pause["paused"] and pause["generation"] == fixture["pause_generation"]
+          assert pause["database_trigger_installed"]
+          with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+              assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+              assert not db.execute("PRAGMA foreign_key_check").fetchall()
+              assert db.execute("SELECT status,attempts FROM compute_jobs WHERE id=?",(fixture["id"],)).fetchone() == ("queued",0)
+              assert not db.execute("SELECT 1 FROM compute_jobs WHERE id=?",(os.environ["CANARY_FRESH_ID"],)).fetchone()
+          print("Replacement service restored canonical queue; original isolated volume preserved: PASS")
           PY
           echo "Non-root, network-disabled canonical API and restored service replacement: PASS (not cross-host or production recovery)"

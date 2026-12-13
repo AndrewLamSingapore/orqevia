@@ -12,7 +12,7 @@ services:
     environment:
       ORQEVIA_SPINE_TOKEN: ${ORQEVIA_SPINE_TOKEN:?Set a disposable canary token}
       ORQEVIA_DATA_DIR: /data
-      ORQEVIA_COMPUTE_QUEUE_DB: ${ORQEVIA_CANARY_QUEUE_DB:-/data/compute-queue.db}
+      ORQEVIA_COMPUTE_QUEUE_DB: /data/compute-queue.db
       ORQEVIA_LOCAL_ONLY: "1"
       OLLAMA_BASE_URL: http://127.0.0.1:11434
       ORQEVIA_HIGGSFIELD_ENABLED: "0"
@@ -23,7 +23,7 @@ services:
     security_opt:
       - no-new-privileges:true
     volumes:
-      - canary-data:/data
+      - ${ORQEVIA_CANARY_DATA_VOLUME:-canary-data}:/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()"]
       interval: 10s
@@ -32,3 +32,4 @@ services:
       start_period: 30s
 volumes:
   canary-data:
+  restored-data:
