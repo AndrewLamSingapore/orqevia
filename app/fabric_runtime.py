@@ -1338,9 +1338,18 @@ def read_execution(data_root, execution_id, principal):
     if row is None:
         raise KeyError("Execution not found")
     result = dict(row)
-    result["result"] = json.loads(result.pop("result_json")) if result["result_json"] is not None else None
-    if result["status"] == "COMPLETED" and _hash(result["result"]) != result["result_sha256"]:
-        raise FabricUnavailable("Execution integrity failed")
+    raw = result.pop("result_json")
+    try:
+        if raw is not None and (not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_RESULT):
+            raise ValueError("Invalid result size")
+        result["result"] = json.loads(raw) if raw is not None else None
+        if result["status"] == "COMPLETED":
+            if not isinstance(result["result"], dict) or _hash(result["result"]) != result["result_sha256"]:
+                raise ValueError("Result mismatch")
+        elif raw is not None or result["result_sha256"] is not None:
+            raise ValueError("Unexpected result on incomplete execution")
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        raise FabricUnavailable("Execution integrity failed") from None
     return result
 
 
@@ -1616,43 +1625,45 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
         raise ValueError("Parameters exceed bound")
     _validate(parameters, selected["input_schema"])
     fingerprint = _hash({"fabric_id": identifier, "operation": operation, "parameters": parameters})
-    with closing(_connect(data_root)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT * FROM executions WHERE execution_id=?", (execution_id,)).fetchone()
-        if row is not None:
-            if (
-                row["owner"] != principal.owner_id
-                or row["tenant"] != principal.tenant_id
-                or row["input_sha256"] != fingerprint
-                or row["version"] != contracts[identifier]["version"]
-            ):
-                raise FabricConflict("Execution identity is already bound")
-            db.rollback()
-            return read_execution(data_root, execution_id, principal)
-        if db.execute("SELECT COUNT(*) FROM executions").fetchone()[0] >= MAX_RECORDS:
-            raise FabricUnavailable("Execution journal retention limit reached")
-        db.execute(
-            "INSERT INTO executions (execution_id,owner,tenant,fabric_id,operation,version,runtime_revision,input_sha256,status,started_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (
-                execution_id,
-                principal.owner_id,
-                principal.tenant_id,
-                identifier,
-                operation,
-                contracts[identifier]["version"],
-                os.getenv("ORQEVIA_RUNTIME_REVISION", "UNKNOWN"),
-                fingerprint,
-                "RUNNING",
-                datetime.now(timezone.utc).isoformat(),
-            ),
-        )
-    if not SLOTS.acquire(blocking=False):
+    acquired = False
+    try:
         with closing(_connect(data_root)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM executions WHERE execution_id=?", (execution_id,)).fetchone()
+            if row is not None:
+                if (
+                    row["owner"] != principal.owner_id
+                    or row["tenant"] != principal.tenant_id
+                    or row["input_sha256"] != fingerprint
+                    or row["version"] != contracts[identifier]["version"]
+                ):
+                    raise FabricConflict("Execution identity is already bound")
+                db.rollback()
+                return read_execution(data_root, execution_id, principal)
+            if db.execute("SELECT COUNT(*) FROM executions").fetchone()[0] >= MAX_RECORDS:
+                raise FabricUnavailable("Execution journal retention limit reached")
+            if not SLOTS.acquire(blocking=False):
+                raise FabricUnavailable("Bounded fabric capacity exceeded")
+            acquired = True
             db.execute(
-                "UPDATE executions SET status='FAILED',error_code='CAPACITY_EXCEEDED' WHERE execution_id=?",
-                (execution_id,),
+                "INSERT INTO executions (execution_id,owner,tenant,fabric_id,operation,version,runtime_revision,input_sha256,status,started_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    execution_id,
+                    principal.owner_id,
+                    principal.tenant_id,
+                    identifier,
+                    operation,
+                    contracts[identifier]["version"],
+                    os.getenv("ORQEVIA_RUNTIME_REVISION", "UNKNOWN"),
+                    fingerprint,
+                    "RUNNING",
+                    datetime.now(timezone.utc).isoformat(),
+                ),
             )
-        raise FabricUnavailable("Bounded fabric capacity exceeded")
+    except BaseException:
+        if acquired:
+            SLOTS.release()
+        raise
     tick, result, error = time.monotonic(), None, "INTERRUPTED"
     try:
         from .observability import span
@@ -1695,17 +1706,19 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
         error = type(exception).__name__
         raise
     finally:
-        SLOTS.release()
-        with closing(_connect(data_root)) as db, db:
-            db.execute(
-                "UPDATE executions SET status=?,result_json=?,result_sha256=?,duration_ms=?,error_code=? WHERE execution_id=?",
-                (
-                    "FAILED" if error else "COMPLETED",
-                    None if error else _json(result),
-                    None if error else _hash(result),
-                    round((time.monotonic() - tick) * 1000, 3),
-                    error,
-                    execution_id,
-                ),
-            )
+        try:
+            with closing(_connect(data_root)) as db, db:
+                db.execute(
+                    "UPDATE executions SET status=?,result_json=?,result_sha256=?,duration_ms=?,error_code=? WHERE execution_id=? AND status='RUNNING'",
+                    (
+                        "FAILED" if error else "COMPLETED",
+                        None if error else _json(result),
+                        None if error else _hash(result),
+                        round((time.monotonic() - tick) * 1000, 3),
+                        error,
+                        execution_id,
+                    ),
+                )
+        finally:
+            SLOTS.release()
     return read_execution(data_root, execution_id, principal)
