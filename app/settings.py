@@ -30,6 +30,11 @@ def _keep_alive_env(name: str, default: str) -> str | int:
     return numeric
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 @dataclass(frozen=True)
 class PrimeSettings:
     ollama_base_url: str
@@ -83,9 +88,33 @@ class PrimeSettings:
     def ollama_readiness(self, timeout: float = 5.0) -> dict[str, Any]:
         try:
             request = urllib.request.Request(f"{self.ollama_base_url}/api/tags", headers={"Accept": "application/json"})
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-            installed = sorted({str(model.get("name") or model.get("model") or "") for model in payload.get("models", []) if isinstance(model, dict)})
+            with urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
+                if not 200 <= response.status < 300:
+                    raise ValueError("model inventory unavailable")
+                raw = response.read(1048577)
+            if len(raw) > 1048576:
+                raise ValueError("model inventory exceeds limit")
+            def unique(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError("duplicate inventory field")
+                    result[key] = value
+                return result
+            payload = json.loads(raw, object_pairs_hook=unique)
+            if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
+                raise ValueError("invalid model inventory")
+            names = set()
+            for model in payload["models"]:
+                if not isinstance(model, dict):
+                    raise ValueError("invalid model row")
+                name = model.get("name") or model.get("model")
+                if not isinstance(name, str) or not name or name in names:
+                    raise ValueError("invalid or duplicate model name")
+                if "name" in model and "model" in model and model["name"] != model["model"]:
+                    raise ValueError("ambiguous model identity")
+                names.add(name)
+            installed = sorted(names)
             missing = [model for model in self.required_models if model not in installed]
             return {"ready": not missing, "installed_models": installed, "required_models": list(self.required_models), "missing_models": missing, "error": None}
         except Exception as exc:
