@@ -177,4 +177,4 @@ def test_backup_destination_cannot_be_nested_in_source(tmp_path):
     data = tmp_path / "data"
     _make_db(data / "state.db")
     with pytest.raises(ValueError):
-        run_backup(data, data / "backups")
+        run_backup(data, data / "backups", inventory=["state.db"])
