@@ -95,7 +95,15 @@ ORQEVIA_QUALIFICATION_IMAGE (reviewed local image reference),
 ORQEVIA_QUALIFICATION_VOLUME (new synthetic-only volume name) and
 ORQEVIA_QUALIFICATION_TOKEN (dedicated disposable value) through a private
 operator-controlled environment. Verify the image ID separately; the file
-disables pulling but a local tag is mutable. Use a unique project name.
+disables pulling but a local tag is mutable. Record the expected image ID
+before launch and verify both the local reference and the created container
+against that fixed value, not against a second lookup of a mutable tag.
+Create a new local volume (no driver options) with a unique qualification-run
+label, after checking the name does not exist. Independently verify the exact
+volume name, label, driver and mount target before use; labels are operational
+markers, not cryptographic proof of ownership. Use a unique project name and
+reject preexisting project containers. Never relabel or chown an existing
+volume to make the check pass.
 From the repository root, inspect only the service names and launch:
 
     docker compose --env-file /dev/null -p orqevia-qualification -f deploy/compose.isolated-qualification.yml config --services
@@ -107,7 +115,9 @@ the existing AMD64/ARM64 least-privilege qualification workflow to verify
 source/image identity, denial of application writes, writable dedicated data,
 zero capabilities, model unavailability, deterministic execution and recovery
 through a new container identity. Stop with the same Compose file/project
-using down without volume deletion. The external volume is preserved.
+using down without volume deletion. Verify that the exact external volume
+and its run label still exist. Delete only a separately authorized disposable
+volume after verifying its run identity, never a persistent owner volume.
 Do not mix this profile with production, expose ports, or infer cloud reboot
 or distributed inference qualification from this test.
 
