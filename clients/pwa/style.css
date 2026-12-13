@@ -26,6 +26,8 @@ body[data-view=home] .workspace-title { display: none; }
 .command-start label { display: block; font-size: 1.2rem; margin-bottom: 12px; }
 .command-start form { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px; }
 .command-start input { min-width: 0; width: 100%; }
+#workspace :is(input:not([type=checkbox]):not([type=radio]),textarea,select) { border-color: var(--oq-muted); }
+#workspace :is(input,textarea,select):focus { border-color: var(--oq-line); }
 .command-start form button { min-height: 44px; }
 .command-start p { color: var(--oq-muted); font-size: .85rem; margin: 10px 0 0; }
 .command-directory-heading { font-size: 1.15rem; margin: 0 0 12px; }
@@ -51,7 +53,7 @@ body[data-view=home] .workspace-title { display: none; }
 .depot-meta { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
 .card-heading, .card-title, .section-heading, .active-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .card-heading h2 { margin: 0; font-size: 1.2rem; }
-.card-heading button { font-size: .75rem; padding: .5rem .7rem; min-height: 36px; }
+.card-heading button { font-size: .85rem; padding: .5rem .7rem; }
 #system-overview, #live-system-health { grid-column: 1/-1; }
 .overview-grid { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 16px; }
 .overview-grid > div { padding: 12px; border-left: 2px solid var(--oq-subtle-line); min-width: 0; }
@@ -155,6 +157,7 @@ footer, .footer { display: flex; flex-wrap: wrap; justify-content: space-between
 @media(min-width: 1600px) { .app-shell { width: min(1440px,100%); } }
 @media(max-width: 1023px) { .command-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } .desktop-navigation button span { font-size: .7rem; } }
 @media(max-width: 639px) {
+  html { scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom)); }
   .app-shell { padding: 0 16px; }
   .topbar { min-height: 64px; gap: 8px; }
   .brand { font-size: 16px; letter-spacing: .09em; }
