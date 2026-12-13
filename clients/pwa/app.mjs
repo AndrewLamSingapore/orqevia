@@ -14,7 +14,7 @@ function controls(){renderControls();document.documentElement.dataset.orqeviaUpd
 function context(){return {clientId:session?.clientId,epoch:sessionEpoch};}
 function current(context){return Boolean(sessionActive(session)&&context.clientId===session.clientId&&context.epoch===sessionEpoch);}
 function requireCurrent(context){if(!current(context))throw new DOMException('Session changed','AbortError');}
-function clearPrivateView(){monitor?.abort();$('session-detail').textContent='Not connected.';$('objective').value='';voiceBase='';composerAction={kind:'new'};currentTask=null;currentResult='';resultMemory=null;attachments=[];$('file-input').value='';$('task-result').textContent='';$('previous-result-text').textContent='';$('execution-metadata').textContent='';$('artifact-list').replaceChildren();$('history-list').replaceChildren();$('agent-list').replaceChildren();renderAttachments();show('active-section',false);show('artifact-section',false);}
+function clearPrivateView(){monitor?.abort();$('session-detail').textContent='Not connected.';$('objective').value='';$('command-objective').value='';voiceBase='';composerAction={kind:'new'};currentTask=null;currentResult='';resultMemory=null;attachments=[];$('file-input').value='';$('task-result').textContent='';$('previous-result-text').textContent='';$('execution-metadata').textContent='';$('artifact-list').replaceChildren();$('history-list').replaceChildren();$('agent-list').replaceChildren();renderAttachments();show('active-section',false);show('artifact-section',false);}
 function announceSession(){window.dispatchEvent(new CustomEvent('orqevia-session',{detail:session?.authenticated?{clientId:session.clientId,interfaceClientId:session.interfaceClientId||session.clientId,role:session.role,generation:sessionEpoch}:null}));}
 function setSession(value){const before=session?.clientId,changed=before!==value?.clientId||session?.role!==value?.role||session?.ownerAccountId!==value?.ownerAccountId;session=value;if(changed){if(before)location.hash='';sessionEpoch++;clearPrivateView();}announceSession();}
 window.addEventListener('orqevia-dashboard-ready',announceSession);
@@ -102,7 +102,7 @@ window.addEventListener('orqevia-objective-draft',event=>{
 });
 
 window.addEventListener('orqevia-before-shell-update',event=>{
-  if(busy||attachments.length||$('file-input').files?.length||$('objective').value.trim())event.preventDefault();
+  if(busy||attachments.length||$('file-input').files?.length||$('objective').value.trim()||$('command-objective').value.trim())event.preventDefault();
 });
 window.addEventListener('orqevia-open-owned-task',event=>{
   const id=event.detail?.id;if(!safeID(id)||!sessionActive(session))return;

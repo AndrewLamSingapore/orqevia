@@ -1,5 +1,5 @@
 ﻿import {expect,test} from '@playwright/test';
-import {expectNoHorizontalOverflow,mockSession,waitForSession} from './fixtures.mjs';
+import {expectNoHorizontalOverflow,mockSession,waitForSession,sessionBody} from './fixtures.mjs';
 
 test.beforeEach(async({page})=>{await mockSession(page);});
 
@@ -92,4 +92,28 @@ test('home mission handoff cannot replace an existing unsent mission draft',asyn
  await expect(page.locator('#message')).toHaveText('Finish your existing mission draft before reviewing another. Your new draft remains on the Command Center.');
  await expect(page.locator('#objective')).toHaveValue('Keep the existing unsent mission');
  await expect(page.locator('#command-objective')).toHaveValue('Another research objective');
+});
+
+test('home draft is protected on shell updates and cleared on authenticated identity change',async({page})=>{
+ let identity='browser-owner';
+ await page.route(/\\/pwa\\/api\\/session(?:\\?.*)?$/,route=>route.fulfill({
+  status:200,contentType:'application/json',headers:{'Cache-Control':'no-store'},
+  body:JSON.stringify({...sessionBody(),clientId:identity})
+ }));
+ await page.goto('/pwa/');await waitForSession(page);
+ const home=page.locator('#command-objective');
+ await home.fill('Private unsent research draft');
+ const mayReload=()=>page.evaluate(()=>window.dispatchEvent(new CustomEvent('orqevia-before-shell-update',{cancelable:true})));
+ expect(await mayReload()).toBe(false);
+ const refresh=async()=>{
+  const response=page.waitForResponse(r=>r.url().includes('/pwa/api/session'));
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await response;
+  await expect(page.locator('#session-detail')).toContainText(identity);
+ };
+ await refresh();await expect(home).toHaveValue('Private unsent research draft');
+ identity='browser-member-two';await refresh();
+ await expect(home).toHaveValue('');
+ await expect(page.locator('#objective')).toHaveValue('');
+ expect(await mayReload()).toBe(true);
 });
