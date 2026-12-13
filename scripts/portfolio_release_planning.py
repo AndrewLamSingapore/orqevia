@@ -36,7 +36,7 @@ def plan(inventory, observed, candidates, *, now, max_age=900, required_checks_b
         if any(row["repository"] == repo for row in held):
             conflicts.append(repo)
             continue
-        identities = {(row["source_sha"], row["artifact_sha256"], row["decision"]) for row in rows}
+        identities = {(row["source_sha"], row["artifact_sha256"], row["decision"], row["receipt_sha256"]) for row in rows}
         if len(identities) != 1:
             conflicts.append(repo)
             continue
