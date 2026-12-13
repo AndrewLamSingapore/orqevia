@@ -519,6 +519,17 @@ class ProjectWorkflowStore:
             result.append(item)
         return result
 
+    @staticmethod
+    def _record_artifact(db: sqlite3.Connection, run_id: str, path: Path) -> None:
+        """Record an artifact in the caller's existing workflow transaction."""
+        db.execute(
+            """INSERT INTO project_artifacts(run_id,name,media_type,sha256,bytes,created_at)
+            VALUES(?,?,?,?,?,?)
+            ON CONFLICT(run_id,name) DO UPDATE SET sha256=excluded.sha256,bytes=excluded.bytes,created_at=excluded.created_at""",
+            (run_id, path.name, "text/markdown" if path.suffix == ".md" else "application/json",
+             sha256_file(path), path.stat().st_size, utcnow()),
+        )
+
     def artifacts(self, run_id: str) -> list[dict[str, Any]]:
         with self.connect() as db:
             return [
@@ -1346,19 +1357,7 @@ class ProjectWorkflowService:
             if current["state"] != "FINALIZING" or current["cancel_requested"]:
                 raise ValueError("workflow finalization boundary changed")
             for path in (report_path, results_path, matrix_path, execution_path, memory_path, verification_path):
-                db.execute(
-                    """INSERT INTO project_artifacts(run_id,name,media_type,sha256,bytes,created_at)
-                    VALUES(?,?,?,?,?,?)
-                    ON CONFLICT(run_id,name) DO UPDATE SET sha256=excluded.sha256,bytes=excluded.bytes,created_at=excluded.created_at""",
-                    (
-                        run_id,
-                        path.name,
-                        "text/markdown" if path.suffix == ".md" else "application/json",
-                        sha256_file(path),
-                        path.stat().st_size,
-                        utcnow(),
-                    ),
-                )
+                self.store._record_artifact(db, run_id, path)
             state = "AWAITING_RESTART_VERIFICATION" if workflow_ok and financial_ok else "FAILED"
             db.execute(
                 "UPDATE project_runs SET state=?,updated_at=?,completed_at=? WHERE run_id=?",
@@ -1579,19 +1578,7 @@ Run-specific qualified semantic memory: **{"PUBLISHED" if qualified else "WITHHE
             if current["state"] != "AWAITING_RESTART_VERIFICATION" or current["cancel_requested"]:
                 raise ValueError("workflow verification boundary changed")
             for path in versions:
-                db.execute(
-                    """INSERT INTO project_artifacts(run_id,name,media_type,sha256,bytes,created_at)
-                    VALUES(?,?,?,?,?,?)
-                    ON CONFLICT(run_id,name) DO UPDATE SET sha256=excluded.sha256,bytes=excluded.bytes,created_at=excluded.created_at""",
-                    (
-                        run_id,
-                        path.name,
-                        "text/markdown" if path.suffix == ".md" else "application/json",
-                        sha256_file(path),
-                        path.stat().st_size,
-                        utcnow(),
-                    ),
-                )
+                self.store._record_artifact(db, run_id, path)
             state = "COMPLETED" if passed else "PARTIAL"
             db.execute(
                 "UPDATE project_runs SET state=?,updated_at=? WHERE run_id=?",

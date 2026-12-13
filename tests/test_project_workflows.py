@@ -301,6 +301,12 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
     )
     assert service.verify_restart(run["run_id"]) == verified
     assert verified["state"] == "COMPLETED"
+    assert len(verified["artifacts"]) == 6
+    for item in verified["artifacts"]:
+        recorded_path = service.artifact_path(run["run_id"], item["name"])
+        assert item["sha256"] == project_workflows.sha256_file(recorded_path)
+        assert item["bytes"] == recorded_path.stat().st_size
+        assert item["media_type"] == ("text/markdown" if recorded_path.suffix == ".md" else "application/json")
     qualified = memory.get("semantic", run_key)
     assert qualified["value"]["record"] == staged["record"]
     assert qualified == first_promotion
