@@ -26,13 +26,21 @@ def build(output):
             target = output / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
-        if name.startswith("clients/pwa/") and source.name not in {
-            "tests.mjs",
-            "followup-tests.mjs",
-            "revision-tests.mjs",
-            "make-icons.mjs",
-            "README.md",
-        }:
+        if (
+            name.startswith("clients/pwa/")
+            and not name.startswith("clients/pwa/browser-tests/")
+            and not source.name.endswith("-tests.mjs")
+            and source.name not in {
+                "tests.mjs",
+                "browser-test-server.mjs",
+                "playwright.config.mjs",
+                "package.json",
+                "pnpm-lock.yaml",
+                "build-map-assets.mjs",
+                "make-icons.mjs",
+                "README.md",
+            }
+        ):
             target = output / "app/pwa_static" / source.relative_to(ROOT / "clients/pwa")
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
