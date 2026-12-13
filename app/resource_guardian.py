@@ -703,7 +703,10 @@ def _shared_inference_permit(guardian, workload, timeout_seconds):
     except sqlite3.Error as exc:
         raise PermissionError("Shared inference ledger unavailable") from exc
 
+    dispatched = False
+
     def dispatch():
+        nonlocal dispatched
         # No external execution is permitted before this durable fence commits.
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -716,6 +719,7 @@ def _shared_inference_permit(guardian, workload, timeout_seconds):
             )
             if changed.rowcount != 1:
                 raise PermissionError("Shared inference dispatch reservation expired or already used")
+        dispatched = True
 
     def complete():
         with connect() as db:
@@ -732,10 +736,11 @@ def _shared_inference_permit(guardian, workload, timeout_seconds):
     finally:
         # The same durable fence makes an undispatched reservation safe to
         # release; no client exception, PID or timeout settles RUNNING work.
-        with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("""UPDATE compute_resource_permits SET state='NOT_DISPATCHED'
-                WHERE id=? AND lane='inference' AND state='RESERVED'""", (permit,))
+        if not dispatched:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""UPDATE compute_resource_permits SET state='NOT_DISPATCHED'
+                    WHERE id=? AND lane='inference' AND state='RESERVED'""", (permit,))
 
 
 class ResourceGuardian:

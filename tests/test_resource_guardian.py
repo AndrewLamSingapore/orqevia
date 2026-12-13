@@ -1197,7 +1197,7 @@ def test_undispatched_expiry_fences_delayed_executor(tmp_path, monkeypatch):
     data = copy.deepcopy(profile().data)
     data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
     clock = [time.time()]
-    g = ResourceGuardian(Profile(data), sampler=lambda _: observation(), clock=lambda: clock[0])
+    g = ResourceGuardian(Profile(data), sampler=lambda _: replace(observation(), captured_at=clock[0]), clock=lambda: clock[0])
     path = tmp_path / "queue.db"
     queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
     BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
