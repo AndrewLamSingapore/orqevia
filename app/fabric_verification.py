@@ -11,6 +11,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 
@@ -41,8 +42,26 @@ def _strict_json(raw):
     def reject_constant(_value):
         raise ValueError("INVALID_JSON_CONSTANT")
 
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("INVALID_JSON_CONSTANT")
+        return number
+
+    def check_depth(value, depth=0):
+        if depth > 64:
+            raise ValueError("EVIDENCE_NESTING_EXCEEDED")
+        if isinstance(value, dict):
+            for child in value.values():
+                check_depth(child, depth + 1)
+        elif isinstance(value, list):
+            for child in value:
+                check_depth(child, depth + 1)
+
     try:
-        return json.loads(raw, object_pairs_hook=object_pairs, parse_constant=reject_constant)
+        value = json.loads(raw, object_pairs_hook=object_pairs, parse_constant=reject_constant, parse_float=finite_float)
+        check_depth(value)
+        return value
     except (RecursionError, UnicodeError) as error:
         raise ValueError("INVALID_EVIDENCE_JSON") from error
 
