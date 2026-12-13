@@ -32,7 +32,12 @@ assert.equal(mobileButtons.filter(button=>button.includes('id="mobile-more-open"
 const moreDialog=html.match(/<dialog id="mobile-more-dialog"[\s\S]*?<\/dialog>/)?.[0];
 assert.ok(moreDialog?.includes('data-view="console"'),'Console operations must remain available in More');
 assert.ok(moreDialog?.includes('href="/pwa/projects.html"'),'Preserve Projects and notebooks');
-const commandCenter=html.match(/<div class="command-grid"[^>]*>[\s\S]*?<div class="command-start">/)?.[0];
+const home=html.match(/<section id="dashboard"[^>]*>[\s\S]*?<\/section>/)?.[0];
+assert.ok(home,'Command Center must remain present');
+const composerStart=home.indexOf('<div class="command-start">');
+const directoryStart=home.indexOf('<div class="command-grid"');
+assert.ok(composerStart>=0&&directoryStart>composerStart,'Mission review precedes the navigation directory');
+const commandCenter=home.match(/<div class="command-grid"[^>]*>[\s\S]*?<\/div>/)?.[0];
 const commandGridTag=commandCenter?.match(/^<div\b[^>]*>/)?.[0]||'';
 assert.match(commandGridTag,/\brole="navigation"/,'Home command cards expose their actual navigation landmark');
 assert.match(commandGridTag,/\baria-label="Command Center navigation"/,'Home navigation has a descriptive accessible landmark label');
