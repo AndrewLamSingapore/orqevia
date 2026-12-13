@@ -140,17 +140,24 @@ class PostgresKnowledgeEngine(KnowledgeEngine):
             raise ValueError('top_k must be between 1 and 5')
         if document_ids is not None and (not isinstance(document_ids,list) or len(document_ids)>50 or any(not isinstance(v,str) or not re.fullmatch('[a-f0-9]{64}',v) for v in document_ids)):
             raise ValueError('Invalid document selection')
-        query = vector(self._embed([question])[0])
-        with self.database.transaction(self.owner) as conn:
-            # Ownership and latest version selection happen BEFORE exact ranking.
-            rows = conn.execute('''SELECT c.document_id,d.source,d.version,c.page,c.content,c.content_sha256,
-                1-(c.embedding <=> %s::vector) AS similarity
-                FROM orqevia.document_chunks c JOIN orqevia.document_versions d USING(owner_id,document_id)
+        # Use identical owner, model and latest-version predicates for the
+        # cheap eligibility probe and the post-inference ranking transaction.
+        eligible = '''FROM orqevia.document_chunks c JOIN orqevia.document_versions d USING(owner_id,document_id)
                 WHERE c.owner_id=%s AND c.embedding_model=%s
                 AND (%s::text[] IS NULL OR c.document_id=ANY(%s::text[]))
-                AND NOT EXISTS(SELECT 1 FROM orqevia.document_versions newer WHERE newer.owner_id=d.owner_id AND newer.source=d.source AND newer.version>d.version)
-                ORDER BY c.embedding <=> %s::vector,c.document_id,c.ordinal LIMIT %s''',
-                (query,self.owner,EMBEDDING_MODEL,document_ids,document_ids,query,top_k)).fetchall()
+                AND NOT EXISTS(SELECT 1 FROM orqevia.document_versions newer WHERE newer.owner_id=d.owner_id AND newer.source=d.source AND newer.version>d.version)'''
+        params = (self.owner,EMBEDDING_MODEL,document_ids,document_ids)
+        with self.database.transaction(self.owner) as conn:
+            present = conn.execute('SELECT 1 ' + eligible + ' LIMIT 1', params).fetchone()
+        if present:
+            query = vector(self._embed([question])[0])
+            with self.database.transaction(self.owner) as conn:
+                rows = conn.execute('''SELECT c.document_id,d.source,d.version,c.page,c.content,c.content_sha256,
+                    1-(c.embedding <=> %s::vector) AS similarity ''' + eligible +
+                    ' ORDER BY c.embedding <=> %s::vector,c.document_id,c.ordinal LIMIT %s',
+                    (query,*params,query,top_k)).fetchall()
+        else:
+            rows = []
         results=[]
         for row in rows:
             if sha(row['content'].encode())!=row['content_sha256']:

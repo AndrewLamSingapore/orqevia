@@ -251,19 +251,29 @@ def submit(body: Objective,x_client_id: str | None=Header(None),authorization: s
             db.rollback()
             if prior[0]!=digest:raise HTTPException(409,'Idempotency payload mismatch')
             if not prior[1]:raise HTTPException(409,'Dispatch outcome requires reconciliation; no automatic replay')
+            # A reservation may predate the objective insert. Do not claim that
+            # execution exists or replay a possibly active initial request.
+            try:
+                objective_db=objective_api.connect(read_only=True)
+                try: exists=objective_db.execute('SELECT 1 FROM objectives WHERE id=?',(prior[1],)).fetchone()
+                finally: objective_db.close()
+            except (HTTPException, sqlite3.Error):
+                exists=None
+            if not exists:raise HTTPException(409,'Dispatch outcome requires reconciliation; no automatic replay')
             return {'task_id':prior[1],'state':'RECEIVED','idempotent_replay':True}
-        db.execute('INSERT INTO requests VALUES(?,?,?,NULL)',(client,body.idempotency_key,digest))
+        import uuid
+        task_id=str(uuid.uuid4())
+        db.execute('INSERT INTO requests VALUES(?,?,?,?)',(client,body.idempotency_key,digest,task_id))
         db.commit()
         # The shared dispatcher and cloud executor still apply secret filtering,
         # tier selection, queue limits and cost reservation. No client overrides.
-        result=objective_api.submit(objective_api.ObjectiveRequest(objective=body.objective,context=body.context,
+        result=objective_api.submit_reserved(objective_api.ObjectiveRequest(objective=body.objective,context=body.context,
             deterministic_operation=body.deterministic_operation,
             data_classification=policy.get('data_classification','LOCAL_ONLY'),
             max_cost_usd=policy.get('max_cost_usd',0),
-            priority=dispatch_priority(policy)),owner_transport())
-        db.execute('UPDATE requests SET task=? WHERE client=? AND key=?',(result['id'],client,body.idempotency_key))
-        db.commit()
-        return {'task_id':result['id'],'state':'ROUTED','idempotent_replay':False}
+            priority=dispatch_priority(policy)),owner_transport(),task_id=task_id)
+        if result['id']!=task_id:raise RuntimeError('Reserved objective identity mismatch')
+        return {'task_id':task_id,'state':'ROUTED','idempotent_replay':False}
     finally:db.close()
 
 
