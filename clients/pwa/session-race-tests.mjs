@@ -148,3 +148,28 @@ test('failed upload preserves the selected file and defers a shell update',async
   assert.equal(input.value,'note.txt');assert.equal(f.nodes.get('attachment-list').children.length,0);
   const update=new Event('orqevia-before-shell-update',{cancelable:true});f.listeners.get(update.type)(update);assert.equal(update.defaultPrevented,true);
 });
+
+
+test('same-account refresh preserves home draft but an account change clears it',async()=>{
+ const f=await fixture();await f.authenticated('member-a');
+ f.nodes.get('command-objective').value='PRIVATE HOME DRAFT';
+ f.periodic();await f.authenticated('member-a');
+ assert.equal(f.nodes.get('command-objective').value,'PRIVATE HOME DRAFT');
+ f.periodic();await f.authenticated('member-b');
+ assert.equal(f.nodes.get('command-objective').value,'');
+});
+test('home draft defers an application shell update until it is cleared',async()=>{
+ const f=await fixture();await f.authenticated();
+ const draft=f.nodes.get('command-objective');draft.value='Unsubmitted research';
+ const blocked=new Event('orqevia-before-shell-update',{cancelable:true});
+ f.listeners.get(blocked.type)(blocked);assert.equal(blocked.defaultPrevented,true);
+ draft.value='';const clear=new Event('orqevia-before-shell-update',{cancelable:true});
+ f.listeners.get(clear.type)(clear);assert.equal(clear.defaultPrevented,false);
+});
+test('sign out clears home draft before the remote logout finishes',async()=>{
+ const f=await fixture();await f.authenticated();
+ f.nodes.get('command-objective').value='PRIVATE HOME DRAFT';
+ const logout=f.nodes.get('logout-button').listeners.get('click')();
+ assert.equal(f.nodes.get('command-objective').value,'');
+ f.response(f.requests.length-1,{});await logout;
+});

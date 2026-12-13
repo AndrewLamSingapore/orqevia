@@ -16,7 +16,7 @@ function current(context){return Boolean(sessionActive(session)&&context.clientI
 function requireCurrent(context){if(!current(context))throw new DOMException('Session changed','AbortError');}
 function clearPrivateView(){monitor?.abort();$('session-detail').textContent='Not connected.';$('objective').value='';voiceBase='';composerAction={kind:'new'};currentTask=null;currentResult='';resultMemory=null;attachments=[];$('file-input').value='';$('task-result').textContent='';$('previous-result-text').textContent='';$('execution-metadata').textContent='';$('artifact-list').replaceChildren();$('history-list').replaceChildren();$('agent-list').replaceChildren();renderAttachments();show('active-section',false);show('artifact-section',false);}
 function announceSession(){window.dispatchEvent(new CustomEvent('orqevia-session',{detail:session?.authenticated?{clientId:session.clientId,interfaceClientId:session.interfaceClientId||session.clientId,role:session.role,generation:sessionEpoch}:null}));}
-function setSession(value){const before=session?.clientId,changed=before!==value?.clientId||session?.role!==value?.role||session?.ownerAccountId!==value?.ownerAccountId;session=value;if(changed){if(before)location.hash='';sessionEpoch++;clearPrivateView();}announceSession();}
+function setSession(value){const before=session?.clientId,changed=before!==value?.clientId||session?.role!==value?.role||session?.ownerAccountId!==value?.ownerAccountId;session=value;if(changed){if(before){location.hash='';$('command-objective').value='';}sessionEpoch++;clearPrivateView();}announceSession();}
 window.addEventListener('orqevia-dashboard-ready',announceSession);
 function setComposerMode(action){composerAction=action;const follow=action.kind==='continue';$('compose-title').textContent=follow?t('followUp'):t('newObjective');$('submit-button').textContent=follow?t('sendFollowUp'):t('sendObjective');$('composer-mode').textContent=follow?`Continuing task ${action.targetTaskId}. Earlier results remain available. Files cannot be attached to a follow-up yet.`:'';show('composer-mode',follow);show('new-objective-button',follow);controls();}
 async function switchComposer(action,{preserveDraft=false}={}){const owner=context();if(session){const saved=await store.load(owner.clientId);requireCurrent(owner);if(saved.pending&&!saved.pending.taskId)throw new ClientError('pending');}if(preserveDraft&&($('objective').value.trim()||attachments.length||$('file-input').files?.length)){message('Finish your existing mission draft before reviewing another. Your new draft remains on the Command Center.',true);return false;}voice.stop({announce:false});attachments=[];renderAttachments();$('objective').value='';setComposerMode(action);$('compose').scrollIntoView({behavior:'smooth',block:'start'});$('objective').focus();return true;}
@@ -111,8 +111,9 @@ window.addEventListener('orqevia-objective-draft',event=>{
   });
 });
 
+$('command-objective').addEventListener('input',()=>{if(!$('command-objective').value.trim())window.dispatchEvent(new CustomEvent('orqevia-shell-update-safe'));});
 window.addEventListener('orqevia-before-shell-update',event=>{
-  if(busy||attachments.length||$('file-input').files?.length||$('objective').value.trim())event.preventDefault();
+  if(busy||attachments.length||$('file-input').files?.length||$('objective').value.trim()||$('command-objective').value.trim())event.preventDefault();
 });
 window.addEventListener('orqevia-open-owned-task',event=>{
   const id=event.detail?.id;if(!safeID(id)||!sessionActive(session))return;
