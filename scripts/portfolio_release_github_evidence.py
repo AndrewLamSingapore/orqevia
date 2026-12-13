@@ -18,6 +18,22 @@ class EvidenceUnavailable(RuntimeError):
     """A bounded read could not establish provider evidence."""
 
 
+def decode_provider_json(body):
+    """Reject ambiguous object keys and non-JSON numeric constants."""
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate provider response key")
+            result[key] = value
+        return result
+
+    def invalid_constant(_value):
+        raise ValueError("Invalid provider response constant")
+
+    return json.loads(body, object_pairs_hook=pairs, parse_constant=invalid_constant)
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -43,7 +59,7 @@ def _get(token, path, params=None):
             body = response.read(_MAX_BODY + 1)
             if len(body) > _MAX_BODY:
                 raise EvidenceUnavailable("GitHub response exceeds bound")
-            return json.loads(body)
+            return decode_provider_json(body)
     except (HTTPError, URLError, OSError, ValueError):
         raise EvidenceUnavailable("GitHub read unavailable") from None
 
@@ -129,7 +145,8 @@ def observe_branch(token, repository, branch, *, now=None, max_age=900):
             matches = [
                 run
                 for run in runs
-                if run.get("name") == name and isinstance(run.get("app"), dict) and run["app"].get("id") == app
+                if run.get("name") == name and isinstance(run.get("app"), dict)
+                and type(run["app"].get("id")) is int and run["app"]["id"] == app
             ]
             if len(matches) != 1:
                 reasons.append("required_check_missing_or_ambiguous")
@@ -153,12 +170,12 @@ def observe_branch(token, repository, branch, *, now=None, max_age=900):
             })
         if not isinstance(contexts, list) or any(not isinstance(name, str) for name in contexts):
             reasons.append("required_context_inventory_unverified")
-        elif set(contexts) != seen:
+        elif len(contexts) != len(set(contexts)) or set(contexts) != seen:
             reasons.append("required_context_inventory_mismatch")
     after = _get(token, branch_path)
     collected = now or datetime.now(timezone.utc)
     # Revalidate at the end of the provider read, not just when each row arrived.
-    if any((collected - datetime.fromisoformat(row["completed_at"].replace("Z", "+00:00"))).total_seconds() > max_age
+    if any(not 0 <= (collected - datetime.fromisoformat(row["completed_at"].replace("Z", "+00:00"))).total_seconds() <= max_age
            for row in observations):
         reasons.append("required_check_completion_unqualified")
     if after != before:
