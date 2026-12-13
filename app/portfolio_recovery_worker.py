@@ -16,11 +16,25 @@ class RecoveryWorker:
         self.cursor = ""
         self.stop_event = threading.Event()
         self.thread = None
+        self._lifecycle_lock = threading.Lock()
+        self._cycle_lock = threading.Lock()
 
     def once(self):
-        result = self.factory().recover_pending(limit=self.limit, after_event_id=self.cursor)
-        self.cursor = result["next_after_event_id"] or ""
-        return result
+        with self._cycle_lock:
+            result = self.factory().recover_pending(limit=self.limit, after_event_id=self.cursor)
+            attempted = result["attempted"]
+            projected = result["projected"]
+            cursor = result["next_after_event_id"]
+            if (
+                type(attempted) is not int
+                or type(projected) is not int
+                or not 0 <= projected <= attempted <= self.limit
+                or (cursor is not None and (not isinstance(cursor, str) or cursor <= self.cursor))
+                or (cursor is not None) != (attempted == self.limit)
+            ):
+                raise ValueError("invalid recovery receipt")
+            self.cursor = cursor or ""
+            return result
 
     def _run(self):
         while not self.stop_event.is_set():
@@ -37,18 +51,22 @@ class RecoveryWorker:
             self.stop_event.wait(self.interval)
 
     def start(self):
-        if self.thread is None or not self.thread.is_alive():
-            self.stop_event.clear()
-            self.thread = threading.Thread(target=self._run, name="orqevia-portfolio-recovery", daemon=True)
-            self.thread.start()
+        with self._lifecycle_lock:
+            if self.thread is None or not self.thread.is_alive():
+                self.stop_event.clear()
+                self.thread = threading.Thread(target=self._run, name="orqevia-portfolio-recovery", daemon=True)
+                self.thread.start()
         return self
 
     def stop(self):
-        self.stop_event.set()
-        if self.thread:
-            self.thread.join(timeout=30)
-            if self.thread.is_alive():
-                LOGGER.warning("portfolio_recovery_shutdown_pending")
+        with self._lifecycle_lock:
+            self.stop_event.set()
+            if self.thread:
+                self.thread.join(timeout=30)
+                if self.thread.is_alive():
+                    LOGGER.warning("portfolio_recovery_shutdown_pending")
+                    return False
+            return True
 
 
 def start_recovery():

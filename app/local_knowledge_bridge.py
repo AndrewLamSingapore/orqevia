@@ -3,7 +3,6 @@ import asyncio
 import hashlib
 import json
 import os
-from urllib.parse import urlsplit
 import httpx
 from fastapi import APIRouter,HTTPException,Request
 from fastapi.responses import Response
@@ -47,10 +46,11 @@ async def knowledge(request:Request,path:str):
         except RuntimeError:raise HTTPException(503,'Web search unavailable') from None
         return Response(json.dumps(result).encode(),media_type='application/json',
             headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
-    base=os.getenv('ORQEVIA_LOCAL_INTELLIGENCE_URL','http://host.docker.internal:8150')
-    parsed=urlsplit(base)
-    if parsed.scheme!='http' or parsed.netloc!='host.docker.internal:8150' or parsed.path or parsed.query or parsed.fragment:
-        raise HTTPException(503,'Local intelligence target unavailable')
+    from .local_inference_policy import private_knowledge_base
+    try:
+        base=private_knowledge_base()
+    except ValueError:
+        raise HTTPException(503,'Local intelligence target unavailable') from None
     token=os.getenv('ORQEVIA_SPINE_TOKEN','').strip()
     if len(token)<16:raise HTTPException(503,'Service authority unavailable')
     try:

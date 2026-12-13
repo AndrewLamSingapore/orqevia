@@ -114,3 +114,11 @@ def validate_local_runtime(url: str, models: tuple[str, ...]) -> None:
         raise ValueError("Local-only inference excludes cloud model references")
     if independent_ai():
         validate_approved_models(models)
+
+
+def private_knowledge_base() -> str:
+    """Only the existing host bridge or isolated Compose knowledge service."""
+    value = os.getenv("ORQEVIA_LOCAL_INTELLIGENCE_URL", "http://host.docker.internal:8150")
+    if value not in ("http://host.docker.internal:8150", "http://knowledge:8150"):
+        raise ValueError("Local intelligence target unavailable")
+    return value

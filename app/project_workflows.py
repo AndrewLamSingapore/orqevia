@@ -642,15 +642,21 @@ class ProjectWorkflowService:
             if run_id in _active:
                 return
             _active.add(run_id)
-        thread = threading.Thread(target=self._thread_main, args=(run_id,), name=f"project-{run_id[:8]}", daemon=True)
-        self.threads[run_id] = thread
-        thread.start()
+            try:
+                thread = threading.Thread(target=self._thread_main, args=(run_id,), name=f"project-{run_id[:8]}", daemon=True)
+                self.threads[run_id] = thread
+                thread.start()
+            except BaseException:
+                self.threads.pop(run_id, None)
+                _active.discard(run_id)
+                raise
 
     def _thread_main(self, run_id: str) -> None:
         try:
             self._advance(run_id)
         finally:
             with _service_lock:
+                self.threads.pop(run_id, None)
                 _active.discard(run_id)
 
     def recover_pending(self) -> list[str]:

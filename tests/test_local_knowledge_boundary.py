@@ -51,10 +51,11 @@ def test_private_bridge_uses_server_owner_binding_and_does_not_forward_cookies(m
     monkeypatch.setenv('ORQEVIA_SPINE_TOKEN','fixture-existing-authority-token')
     monkeypatch.setattr(bridge.existing,'access',lambda req,mutation: 'pwa:fixture')
     monkeypatch.setattr(bridge.existing.pwa_sessions,'require_session',lambda req:{'ownerAccountId':'owner:fixture'})
+    monkeypatch.delenv('ORQEVIA_LOCAL_INTELLIGENCE_URL',raising=False)
     recorded=[]
     def target(req):
         recorded.append(req)
-        assert req.url.host=='host.docker.internal' and req.url.port==8150
+        assert req.url.host in {'host.docker.internal','knowledge'} and req.url.port==8150
         assert req.headers['Authorization']=='Bearer fixture-existing-authority-token'
         assert req.headers['X-ORQEVIA-Owner']==hashlib.sha256(b'owner:fixture').hexdigest()
         assert 'cookie' not in req.headers
@@ -64,9 +65,13 @@ def test_private_bridge_uses_server_owner_binding_and_does_not_forward_cookies(m
     app=FastAPI();app.include_router(bridge.router)
     client=TestClient(app,base_url='https://abex.test',cookies={bridge.existing.pwa_sessions.COOKIE:'fixture'})
     assert client.get('/api/orqevia/knowledge/documents',headers={'X-ORQEVIA-Owner':'forged'}).status_code==200
-    assert len(recorded)==1
+    assert len(recorded)==1 and recorded[0].url.host=='host.docker.internal'
+    monkeypatch.setenv('ORQEVIA_LOCAL_INTELLIGENCE_URL','http://knowledge:8150')
+    assert client.get('/api/orqevia/knowledge/documents').status_code==200
+    assert len(recorded)==2 and recorded[1].url.host=='knowledge'
     monkeypatch.setenv('ORQEVIA_LOCAL_INTELLIGENCE_URL','http://evil.invalid')
     assert client.get('/api/orqevia/knowledge/documents').status_code==503
+    assert len(recorded)==2
 
 def test_open_access_owner_matches_configured_private_service_identity(monkeypatch):
     from types import SimpleNamespace
