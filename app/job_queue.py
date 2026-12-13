@@ -1031,7 +1031,19 @@ class JobQueue:
                 WHERE local_inflight=1 AND cloud_inflight=0 AND status!='running'
                   AND (lifecycle_state='SETTLEMENT_REQUIRED' OR lease_until<?)""",
                 (time.time(),)).fetchall():
-                if self._local_request_state(c, row) != 'RESPONSE_OBSERVED':
+                request_state = self._local_request_state(c, row)
+                if request_state == 'PRE_DISPATCH' and row['status'] in TERMINAL:
+                    # Terminal status already fences a delayed wire dispatch.
+                    # Exact protocol evidence proves this attempt never sent.
+                    c.execute("""UPDATE compute_jobs SET local_inflight=0,lease_until=NULL,
+                        lifecycle_state=upper(status),updated_at=? WHERE id=? AND attempts=?""",
+                        (utcnow(),row['id'],row['attempts']))
+                    self._event(c,row['id'],'local_pre_dispatch_reconciled',{
+                        'attempt':row['attempts'],'scope':'NO_AUTHORIZED_REQUEST',
+                        'replay_authorized':False})
+                    reconciled += int(row['id'] not in expired_ids)
+                    continue
+                if request_state != 'RESPONSE_OBSERVED':
                     continue
                 ts = utcnow()
                 c.execute("""UPDATE compute_jobs SET local_inflight=0,lease_until=NULL,
