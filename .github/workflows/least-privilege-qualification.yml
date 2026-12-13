@@ -26,8 +26,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence
-          git rev-parse HEAD > evidence/source.txt
-          docker build --build-arg ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)" -t orqevia:least-privilege .
+          sha="$(git rev-parse HEAD)"
+          test "$sha" = "$GITHUB_SHA"
+          printf '%s\n' "$sha" > evidence/source.txt
+          docker build --build-arg ORQEVIA_RUNTIME_REVISION="$sha" -t orqevia:least-privilege .
+          test "$(docker image inspect orqevia:least-privilege --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$sha"
           docker image inspect orqevia:least-privilege --format '{{.Id}} {{.Architecture}}' >> evidence/source.txt
           test "$(docker image inspect orqevia:least-privilege --format '{{.Architecture}}')" = "${{ matrix.arch }}"
           docker volume create orqevia-lp-test
@@ -49,16 +52,32 @@ jobs:
           assert len(c["Mounts"])==1 and c["Mounts"][0]["Destination"]=="/data" and c["Mounts"][0]["Type"]=="volume"
           '
             docker exec -i orqevia-lp python - <<'PY'
-          import os, json, socket, time, urllib.request
+          import errno, os, json, socket, time, urllib.request
+          from pathlib import Path
           assert os.getuid()==10001 and os.getgid()==10001
           for proc in ("self","1"):
               with open("/proc/"+proc+"/status") as f:
                   status=dict(line.rstrip().split(":",1) for line in f if ":" in line)
-              assert int(status["CapEff"].strip(),16)==0
-              assert int(status["CapBnd"].strip(),16)==0
+              assert all(int(status[field].strip(),16)==0 for field in ("CapEff","CapPrm","CapBnd","CapAmb","CapInh"))
               assert status["NoNewPrivs"].strip()=="1"
               assert all(int(v)==10001 for v in status["Uid"].split())
           assert {n for _,n in socket.if_nameindex()}=={"lo"}
+          assert not Path("/var/run/docker.sock").exists()
+          with socket.socket() as connection:
+              connection.settimeout(2)
+              assert connection.connect_ex(("127.0.0.1",11434)) != 0
+          try:
+              with Path("/app/.qualification-write-probe").open("xb") as probe:
+                  probe.write(b"unexpected")
+          except OSError as error:
+              assert error.errno in (errno.EROFS,errno.EACCES)
+          else:
+              raise AssertionError("application filesystem unexpectedly writable")
+          probe=Path("/data/.qualification-write-probe")
+          with probe.open("xb") as stream:
+              stream.write(b"disposable")
+          assert probe.read_bytes()==b"disposable"
+          probe.unlink()
           for _ in range(60):
               try:
                   with urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=2) as r:
@@ -78,6 +97,10 @@ jobs:
           def fetch(path,data=None,headers=None):
               with urllib.request.urlopen(urllib.request.Request(base+path,data=data,headers=headers or {}),timeout=10) as r:
                   return r.status,r.read()
+          code,raw=fetch("/control/api/survival/status")
+          status=json.loads(raw)
+          assert code==200 and status["local_model"]=="UNVERIFIED"
+          assert status["queue_durable"] is True
           for headers in ({"Host":"invalid.example"},{"Origin":"https://invalid.example","Content-Type":"application/json"},{"Content-Type":"application/json"}):
               try:
                   fetch("/control/api/objectives",body,headers)
@@ -96,7 +119,7 @@ jobs:
           artifact=dispatch["artifact"]["artifact_id"]
           code,raw=fetch("/control/api/artifacts/"+artifact)
           assert code==200 and hashlib.sha256(b"least-privilege-fixture").hexdigest().encode() in raw
-          print(json.dumps({"task":task,"artifact":artifact,"artifact_sha256":hashlib.sha256(raw).hexdigest(),"model_calls":0,"denied_invalid_requests":3}))
+          print(json.dumps({"task":task,"artifact":artifact,"artifact_sha256":hashlib.sha256(raw).hexdigest(),"model_calls":0,"denied_invalid_requests":3,"local_model":"UNVERIFIED","application_write_denied":True,"data_write_verified":True,"docker_socket_absent":True}))
           PY
           docker rm -f orqevia-lp
           launch
@@ -143,10 +166,11 @@ jobs:
           for proc in ("self","1"):
               with open("/proc/"+proc+"/status") as f:
                   status=dict(line.rstrip().split(":",1) for line in f if ":" in line)
-              assert int(status["CapEff"].strip(),16)==0 and int(status["CapBnd"].strip(),16)==0
+              assert all(int(status[field].strip(),16)==0 for field in ("CapEff","CapPrm","CapBnd","CapAmb","CapInh"))
               assert status["NoNewPrivs"].strip()=="1"
               assert all(int(v)==10001 for v in status["Uid"].split())
           assert {n for _,n in socket.if_nameindex()}=={"lo"}
+          assert not Path("/var/run/docker.sock").exists()
           key=Path("/run/orqevia-tls/server.key")
           assert key.stat().st_uid==10001 and stat.S_IMODE(key.stat().st_mode)==0o400
           assert not Path("/run/orqevia-tls/ca.key").exists()
