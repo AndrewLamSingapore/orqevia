@@ -77,7 +77,11 @@ class EventFabric:
                 "insert into semantic_graph_nodes(node_id,node_type,label,attributes_json,last_event_id,updated_at) "
                 "values(?,?,?,?,?,?) on conflict(node_id) do update set node_type=excluded.node_type,"
                 "label=excluded.label,attributes_json=excluded.attributes_json,"
-                "last_event_id=excluded.last_event_id,updated_at=excluded.updated_at",
+                "last_event_id=excluded.last_event_id,updated_at=excluded.updated_at "
+                "where semantic_graph_nodes.last_event_id != excluded.last_event_id "
+                "or semantic_graph_nodes.node_type != excluded.node_type "
+                "or semantic_graph_nodes.label != excluded.label "
+                "or semantic_graph_nodes.attributes_json != excluded.attributes_json",
                 (node_id, node_type, label, json.dumps(attributes, sort_keys=True), event["event_id"], now()),
             )
         return {"node_id": node_id, "node_type": node_type, "applied": True}

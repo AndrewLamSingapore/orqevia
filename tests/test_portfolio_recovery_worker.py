@@ -345,7 +345,7 @@ def test_shutdown_timeout_retains_fence_until_worker_exits(tmp_path, caplog):
 
 
 @pytest.mark.parametrize("projector", ["memory", "graph", "review", "evaluation"])
-def test_process_crash_after_projector_commit_before_receipt(tmp_path, projector):
+def test_process_crash_after_projector_commit_before_receipt(tmp_path, projector, monkeypatch):
     import subprocess
     import sys
     from contextlib import closing
@@ -397,6 +397,10 @@ fabric.ingest({
         assert db.execute("select count(*) from portfolio_events").fetchone()[0] == 1
         assert db.execute("select count(*) from portfolio_recovery_v1").fetchone()[0] == 1
         assert db.execute("select count(*) from event_projections").fetchone()[0] == receipt_count
+        graph_before = [dict(row) for row in db.execute("select * from semantic_graph_nodes")]
+
+    # A different clock makes a redundant graph update observable deterministically.
+    monkeypatch.setattr("app.event_fabric.now", lambda: "2030-01-01T00:00:00+00:00")
 
     # Capture the already committed memory identity and timestamp to ensure
     # recovery does not overwrite or duplicate that effect.
@@ -407,7 +411,10 @@ fabric.ingest({
     assert fabric.memory.recent_episodes() == episodes
     with closing(fabric.connect()) as db:
         assert db.execute("select count(*) from event_projections where status='projected'").fetchone()[0] == 4
-        assert db.execute("select count(*) from semantic_graph_nodes").fetchone()[0] == 1
+        graph_after = [dict(row) for row in db.execute("select * from semantic_graph_nodes")]
+        assert len(graph_after) == 1
+        if graph_before:
+            assert graph_after == graph_before
         assert db.execute("select count(*) from cognitive_review_queue").fetchone()[0] == 1
         assert db.execute("select count(*) from event_evaluations").fetchone()[0] == 1
 
