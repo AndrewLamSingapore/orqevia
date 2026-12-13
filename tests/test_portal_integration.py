@@ -49,6 +49,13 @@ class PortalIntegrationTests(unittest.TestCase):
         route = route_candidate(candidate())
         self.assertIn(route["specialist"], {"strategy", "research", "data", "engineering", "quality", "economic"})
 
+    def test_specialist_route_reason_has_stable_order(self):
+        from app.orchestration import choose_specialist
+
+        decision = choose_specialist("research", "source evidence benchmark", "compare market research")
+        self.assertEqual(decision.specialist, "research")
+        self.assertEqual(decision.reason, "department=research, benchmark, compare, evidence")
+
     def test_deterministic_experiment_id(self):
         one = build_experiment_spec(candidate())
         two = build_experiment_spec(candidate())
