@@ -171,10 +171,23 @@ def epoch(value):
         return None
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate observation key")
+        result[key] = value
+    return result
+
+
 def load_json(path, maximum=2_000_000):
-    if path.stat().st_size > maximum or path.is_symlink():
+    if path.is_symlink() or path.stat().st_size > maximum:
         raise ValueError("Invalid observation file")
-    value = json.loads(path.read_text(encoding="utf-8-sig"))
+    with path.open("rb") as stream:
+        raw = stream.read(maximum + 1)
+    if len(raw) > maximum:
+        raise ValueError("Invalid observation file")
+    value = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_object)
     if not isinstance(value, dict):
         raise ValueError("Observation object required")
     return value
@@ -727,18 +740,22 @@ def history_for(canary, previous, archive_root):
     try:
         paths = sorted(archive_root.glob("FULL-STACK-CANARY-*.json"))[-48:]
         for path in paths:
-            size = path.stat().st_size
-            if size > 131072 or total + size > 2_000_000:
+            try:
+                size = path.stat().st_size
+                if size > 131072 or total + size > 2_000_000:
+                    continue
+                allowance = min(131072, 2_000_000 - total)
+                total += allowance
+                records.append(load_json(path, allowance))
+            except (OSError, ValueError):
                 continue
-            total += size
-            records.append(load_json(path, 131072))
     except (OSError, ValueError):
         pass
     records.append(canary)
     for record in records:
         if record.get("schema_version") != "orqevia.full-stack-canary.v1":
             continue
-        for row in record.get("checks", []):
+        for row in bounded_rows(record.get("checks"), 128):
             if not isinstance(row, dict) or not isinstance(row.get("name"), str):
                 continue
             stamp = epoch(row.get("observed_at"))
