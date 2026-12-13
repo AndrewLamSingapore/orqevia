@@ -382,6 +382,7 @@ class MediaJobStore:
                 """
                 UPDATE media_jobs SET status=?,estimated_usd=?,correlation_id=?,error_code=?,
                     outputs_json=?,status_url=?,cancel_url=?,updated_at=? WHERE request_id=?
+                    AND (status NOT IN ('completed','failed','nsfw','canceled') OR status=?)
                 """,
                 (
                     job.status,
@@ -393,9 +394,12 @@ class MediaJobStore:
                     job.cancel_url,
                     job.updated_at or utcnow(),
                     request_id,
+                    job.status,
                 ),
             )
             if cursor.rowcount != 1:
+                if connection.execute("SELECT 1 FROM media_jobs WHERE request_id=?", (request_id,)).fetchone():
+                    raise MediaProviderError("MEDIA_TERMINAL_STATUS_CONFLICT")
                 raise MediaProviderError("JOB_NOT_FOUND", pre_execution=True)
 
     @traced("media.db.submitted", {"component": "media", "operation": "db_submitted"})

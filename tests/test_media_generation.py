@@ -200,3 +200,36 @@ def test_media_quota_reserved_atomically_across_store_instances(tmp_path, limit,
     assert store.count_since(owner_id="owner", provider_id="higgsfield",
                              since=limits["since"]) == 1
     assert store.active_count(owner_id="other", provider_id="higgsfield") == 0
+
+
+@pytest.mark.parametrize("late_status", ["queued", "in_progress", "failed", "canceled", "nsfw"])
+def test_delayed_media_status_cannot_overwrite_terminal_result(tmp_path, late_status):
+    from dataclasses import replace
+
+    path = tmp_path / "media.db"
+    store = MediaJobStore(path)
+    value = request()
+    store.begin(value, owner_id="owner", provider_id="higgsfield")
+    queued = MediaJob(
+        request_id="d7e6c0f3-6699-4f6c-bb45-2ad7fd9158ff",
+        status="queued",
+        provider="higgsfield",
+        operation=value.operation,
+        model_path=value.model_path,
+        task_id=value.task_id,
+        estimated_usd=Decimal("0.01"),
+    )
+    store.set_submitted(value.idempotency_key, queued)
+    stale_reader = MediaJobStore(path)
+    assert stale_reader.get(queued.request_id, owner_id="owner")["status"] == "queued"
+    completed = replace(queued, status="completed",
+                        outputs=({"type": "image", "url": "https://cdn.example.com/out.png"},))
+    store.update(queued.request_id, completed)
+    before = store.get(queued.request_id, owner_id="owner")
+    with pytest.raises(MediaProviderError, match="MEDIA_TERMINAL_STATUS_CONFLICT"):
+        stale_reader.update(queued.request_id, replace(queued, status=late_status))
+    assert store.get(queued.request_id, owner_id="owner") == before
+    assert store.active_count(owner_id="owner", provider_id="higgsfield") == 0
+    # An exact terminal-state refresh remains allowed.
+    stale_reader.update(queued.request_id, completed)
+    assert store.get(queued.request_id, owner_id="owner")["status"] == "completed"
