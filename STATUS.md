@@ -33,3 +33,12 @@ The same candidate now includes an opt-in `AdaptiveInferenceRouter.solve_constra
 ## CLI and MCP qualification candidate · 10 December 2026
 
 See [the staged qualification contract](docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md). This branch contains bounded source changes and synthetic regression cases; current physical-host inventory, external MCP interoperability, deployment and agent qualification remain unverified. No owner Verified status is changed.
+
+
+## Source minimization and integrity qualification · 13 December 2026
+
+Canonical source checkpoint [`11920368331c`](https://github.com/AndrewLamSingapore/orqevia/commit/11920368331c6e5011071426bca73c1b99d16e74): [#822](https://github.com/AndrewLamSingapore/orqevia/pull/822) excludes historical evidence from the Docker context; [#823](https://github.com/AndrewLamSingapore/orqevia/pull/823) removes four retired orchestration functions (126 lines); [#824](https://github.com/AndrewLamSingapore/orqevia/pull/824) deletes a byte-identical retired logo (1,531,581 tracked bytes); [#825](https://github.com/AndrewLamSingapore/orqevia/pull/825) removes unused specialist metadata, stabilizes explanations and excludes 31 development-only files from the runtime export (211,084 tracked bytes estimated). Source and regression checks passed; no deployed storage saving is asserted.
+
+At the same canonical base, [#766](https://github.com/AndrewLamSingapore/orqevia/pull/766) (`ef8f81b46f714df273da31e050283c61512acd96`), [#767](https://github.com/AndrewLamSingapore/orqevia/pull/767) (`2aa5877854f39633afd7b9ad9c2028f9faa0a961`) and [#821](https://github.com/AndrewLamSingapore/orqevia/pull/821) (`be8bf72e8100ba16344749ac3579b1def69212a7`) passed 10/10, 6/6 and 9/9 observed workflows respectively. These are unmerged candidates; independent consequential review remains outstanding. #826 is superseded by #825; #801 and #792 are superseded as separate integration routes by #821. Original source and history remain available.
+
+ABEX/DELL deployed revision, runtime acceptance, historical data reconciliation and production activation remain unverified. Respect the physical-host hold in #742; no owner Verified classification, paid execution, live mutation or deployment is implied.
