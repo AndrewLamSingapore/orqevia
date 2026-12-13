@@ -549,3 +549,62 @@ def test_projector_failure_receipt_does_not_persist_exception_text(tmp_path):
         stored = db.execute("select details_json from event_projections").fetchone()[0]
     assert private_marker not in stored
     assert fabric._once("synthetic-event", "governed_memory_candidate", lambda: {"ok": True})["status"] == "projected"
+
+
+def test_transport_replay_cannot_reproject_unmarked_historical_event(tmp_path, monkeypatch):
+    from contextlib import closing
+
+    from app.event_fabric import EventFabric
+
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    event = {
+        "schema_version": "1.0.0",
+        "event_id": "legacy-transport-replay",
+        "event_type": "velyqua.observation.recorded",
+        "source": "velyqua",
+        "occurred_at": "2026-12-06T00:00:00Z",
+        "correlation_id": "legacy-replay-synthetic",
+        "subject_id": None,
+        "evidence_level": "E1",
+        "provenance": ["synthetic-fixture"],
+        "payload": {"synthetic": True},
+    }
+
+    def interrupted(_event):
+        raise RuntimeError("synthetic interruption")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(fabric, "project", interrupted)
+        with pytest.raises(RuntimeError):
+            fabric.ingest(event)
+    with closing(fabric.connect()) as db, db:
+        db.execute("delete from portfolio_recovery_v1 where event_id=?", (event["event_id"],))
+    # Simulate the original projector's random episode ID and missing receipt.
+    fabric.memory.record_episode(
+        event_type="portfolio." + event["event_type"],
+        content={
+            "event_id": event["event_id"],
+            "payload": event["payload"],
+            "provenance": event["provenance"],
+            "evidence_level": event["evidence_level"],
+        },
+        source="portfolio:" + event["source"],
+        salience=0.25,
+    )
+
+    with pytest.raises(ValueError, match="historical event requires explicit reconciliation"):
+        fabric.ingest(event)
+    assert fabric.recover_pending()["attempted"] == 0
+    assert len(fabric.memory.recent_episodes()) == 1
+    with closing(fabric.connect()) as db:
+        assert db.execute("select count(*) from event_projections").fetchone()[0] == 0
+
+    # A fully projected historical row can still be acknowledged on exact replay.
+    complete = dict(event, event_id="legacy-completed-replay")
+    assert fabric.ingest(complete)["projected"]
+    with closing(fabric.connect()) as db, db:
+        db.execute("delete from portfolio_recovery_v1 where event_id=?", (complete["event_id"],))
+    receipt = fabric.ingest(complete)
+    assert receipt["projected"] and not receipt["inserted"]
+    assert all(item["replayed"] for item in receipt["projections"])
+    assert len(fabric.memory.recent_episodes()) == 2

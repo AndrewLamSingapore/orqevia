@@ -107,6 +107,18 @@ class EventFabric:
                 existing=db.execute("select schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?",(value["event_id"],)).fetchone()
                 incoming=row[1:-1]
                 if not existing or tuple(existing)!=incoming:raise ValueError("event_id already exists with a different canonical event")
+                # An old unmarked event may have committed a randomly keyed memory
+                # episode before losing its projection receipt. Transport replay
+                # must respect the same historical boundary as local recovery.
+                marked = db.execute("select 1 from portfolio_recovery_v1 where event_id=?", (value["event_id"],)).fetchone()
+                if not marked:
+                    completed = db.execute(
+                        "select count(*) from event_projections where event_id=? and status='projected' "
+                        "and projector in ('governed_memory_candidate','semantic_graph',"
+                        "'bounded_cognitive_review','evaluation_record')", (value["event_id"],)
+                    ).fetchone()[0]
+                    if completed != 4:
+                        raise ValueError("historical event requires explicit reconciliation")
         projections=self.project(value)
         return {"accepted":True,"inserted":inserted,"event_id":value["event_id"],"projections":projections,"projected":all(item["status"]=="projected" for item in projections)}
     def recover_pending(self, *, limit: int = 20, after_event_id: str = "") -> dict[str, Any]:
