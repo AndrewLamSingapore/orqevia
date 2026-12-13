@@ -191,7 +191,8 @@ class KnowledgeEngine:
                 or self.embedding_identity.get('model_sha256')!=digest or self._onnx_threads!=threads
             ):
                 raise PermissionError('Loaded CPU embedding runtime differs from qualified configuration')
-        with cpu_embedding_permit(digest,threads) as complete:
+        with cpu_embedding_permit(digest,threads) as (dispatch, complete):
+            dispatch()
             started=time.monotonic();parts=[];encoder=self._encoder()
             for start in range(0,len(texts),16):
                 if time.monotonic()-started>75:raise TimeoutError('Embedding operation exceeded its processing budget')
@@ -347,8 +348,9 @@ class KnowledgeEngine:
                 headers=trace_headers({'Content-Type':'application/json'}))
             from .resource_guardian import local_inference_permit
             with local_inference_permit(GENERATION_MODEL,endpoint,context_tokens=4096,
-                                        output_tokens=512,timeout_seconds=150) as complete:
+                                        output_tokens=512,timeout_seconds=150) as (dispatch, complete):
                 opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                dispatch()
                 with opener.open(request,timeout=150) as response:
                     raw=response.read(1_000_001)
                     if len(raw)>1_000_000:raise ValueError('Model response exceeds bound')

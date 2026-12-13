@@ -768,7 +768,8 @@ def test_offqueue_and_queue_share_one_guarded_inference_slot(tmp_path, monkeypat
     provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
     job = queue.submit(agent="a17", prompt="fixture", model=provider.model, priority="high", ram_mb=128)
     args = (provider.model, SETTINGS.ollama_base_url)
-    with local_inference_permit(*args, context_tokens=4096) as complete:
+    with local_inference_permit(*args, context_tokens=4096) as (dispatch, complete):
+        dispatch()
         assert queue.claim_direct(job["id"], [provider]) is None
         with pytest.raises(PermissionError):
             with local_inference_permit(*args, context_tokens=4096):
@@ -780,7 +781,8 @@ def test_offqueue_and_queue_share_one_guarded_inference_slot(tmp_path, monkeypat
             pytest.fail("overlapping queue admission")
     queue.finish(job["id"], result="fixture")
     with pytest.raises(RuntimeError, match="fixture disconnect"):
-        with local_inference_permit(*args, context_tokens=4096):
+        with local_inference_permit(*args, context_tokens=4096) as (dispatch, _):
+            dispatch()
             raise RuntimeError("fixture disconnect")
     with queue.connect() as db:
         db.execute("UPDATE compute_resource_permits SET lease_until=0 WHERE lane='inference'")
@@ -871,7 +873,8 @@ def test_simultaneous_offqueue_admission_has_one_winner(tmp_path, monkeypatch):
     def contender():
         start.wait(timeout=10)
         try:
-            with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as complete:
+            with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as (dispatch, complete):
+                dispatch()
                 assert denied.wait(timeout=10), "competing admission did not deny"
                 complete()
                 return "admitted"
@@ -919,7 +922,8 @@ data = copy.deepcopy(fixture["profile"]().data)
 data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
 g = ResourceGuardian(Profile(data), sampler=lambda _: fixture["observation"]())
 ResourceGuardian.from_environment = classmethod(lambda cls: g)
-with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as (dispatch, _):
+    dispatch()
     Path(sys.argv[2]).touch()
     deadline = time.monotonic() + 30
     while not Path(sys.argv[3]).exists() and time.monotonic() < deadline:
@@ -978,7 +982,8 @@ def test_offqueue_settlement_failure_preserves_reservation(tmp_path, monkeypatch
     monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
     monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
     with pytest.raises(sqlite3.IntegrityError, match="fixture settlement failure"):
-        with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as complete:
+        with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as (dispatch, complete):
+            dispatch()
             complete()
     with queue.connect() as db:
         assert len(g.status(db)["active_inference_permits"]) == 1
@@ -1068,14 +1073,16 @@ def test_cpu_embedding_shares_inference_slot_and_denies_unqualified_runtime(tmp_
         with pytest.raises(PermissionError, match="unqualified"):
             with cpu_embedding_permit(digest,threads):
                 pytest.fail("unqualified CPU embedding admitted")
-    with cpu_embedding_permit("a"*64, 2) as complete:
+    with cpu_embedding_permit("a"*64, 2) as (dispatch, complete):
+        dispatch()
         with queue.connect() as db:
             assert tuple(db.execute("SELECT lane,memory_bytes,cpu_threads FROM compute_resource_permits").fetchone()) == ("inference",128*MIB,2)
         with pytest.raises(PermissionError, match="QUALIFIED_LANE_CAPACITY"):
             with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
                 pytest.fail("overlapping Ollama admission")
         complete()
-    with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as complete:
+    with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as (dispatch, complete):
+        dispatch()
         with pytest.raises(PermissionError, match="QUALIFIED_LANE_CAPACITY"):
             with cpu_embedding_permit("a"*64,2):
                 pytest.fail("overlapping CPU admission")
@@ -1181,3 +1188,63 @@ def test_shared_embedding_route_and_ambiguous_settlement(tmp_path, monkeypatch, 
     assert len(calls) == 1
     with queue.connect() as db:
         assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == expected
+
+
+def test_undispatched_expiry_fences_delayed_executor(tmp_path, monkeypatch):
+    from app.resource_guardian import local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    clock = [time.time()]
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation(), clock=lambda: clock[0])
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    args = ("gemma3:12b", SETTINGS.ollama_base_url)
+    with local_inference_permit(*args, context_tokens=4096, timeout_seconds=1) as (old_dispatch, old_complete):
+        clock[0] += 2
+        with local_inference_permit(*args, context_tokens=4096) as (dispatch, complete):
+            with pytest.raises(PermissionError, match="expired or already used"):
+                old_dispatch()
+            with pytest.raises(RuntimeError, match="settlement failed"):
+                old_complete()
+            dispatch()
+            complete()
+    with queue.connect() as db:
+        states = {row[0] for row in db.execute("SELECT state FROM compute_resource_permits")}
+        assert states == {"NOT_DISPATCHED", "COMPLETED"}
+
+
+def test_undispatched_exception_and_new_owner_pause_release_only_reserved(tmp_path, monkeypatch):
+    from app.resource_guardian import local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    args = ("gemma3:12b", SETTINGS.ollama_base_url)
+    with pytest.raises(ValueError, match="preparation failed"):
+        with local_inference_permit(*args, context_tokens=4096):
+            raise ValueError("preparation failed")
+    with local_inference_permit(*args, context_tokens=4096) as (dispatch, _):
+        with queue.connect() as db:
+            db.execute("UPDATE compute_background_admission SET paused=1,generation=2 WHERE id=1")
+        with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
+            dispatch()
+    with queue.connect() as db:
+        assert [row[0] for row in db.execute("SELECT state FROM compute_resource_permits")] == ["NOT_DISPATCHED", "NOT_DISPATCHED"]
+        assert not g.status(db)["active_inference_permits"]

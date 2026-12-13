@@ -582,8 +582,19 @@ def active_queue_memory_bytes(db, model_budgets):
     return sum(row["memory_bytes"] for row in active_queue_reservations(db, model_budgets))
 
 
-def shared_inference_accounting(db, model_budgets):
+def reconcile_undispatched_inference(db, now):
+    """Fence expired reservations that never acquired dispatch authority.
+
+    Caller holds the existing write transaction. RUNNING requests are never
+    reclaimed by time, including those written by earlier versions.
+    """
+    db.execute("""UPDATE compute_resource_permits SET state='NOT_DISPATCHED'
+        WHERE lane='inference' AND state='RESERVED' AND lease_until<=?""", (now,))
+
+
+def shared_inference_accounting(db, model_budgets, *, now=None):
     """One accounting view for queue admission and off-queue inference."""
+    reconcile_undispatched_inference(db, time.time() if now is None else now)
     active = db.execute(
         "SELECT count(*) FROM compute_jobs WHERE status='running' OR local_inflight=1 OR cloud_inflight=1"
     ).fetchone()[0]
@@ -612,7 +623,7 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
     A transport failure retains the reservation until independent reconciliation.
     """
     if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
-        yield lambda: None
+        yield (lambda: None, lambda: None)
         return
     guardian = ResourceGuardian.from_environment()
     if guardian is None:
@@ -629,15 +640,15 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
     if not budget:
         raise PermissionError("Model memory budget unqualified")
     with _shared_inference_permit(guardian, Workload("inference", int(budget), priority=25,
-                                                     inference=True, model=model), timeout_seconds) as complete:
-        yield complete
+                                                     inference=True, model=model), timeout_seconds) as permit:
+        yield permit
 
 
 @contextmanager
 def cpu_embedding_permit(model_sha256, threads, *, timeout_seconds=75):
     """Reserve the existing inference slot for explicitly measured pinned CPU work."""
     if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
-        yield lambda: None
+        yield (lambda: None, lambda: None)
         return
     guardian = ResourceGuardian.from_environment()
     if guardian is None:
@@ -649,8 +660,8 @@ def cpu_embedding_permit(model_sha256, threads, *, timeout_seconds=75):
     # CPU embedding is not an Ollama model; never grant Ollama resident credit.
     with _shared_inference_permit(guardian, Workload("inference", scope["memory_bytes"],
                                                     cpu_threads=threads, priority=25,
-                                                    inference=True), timeout_seconds) as complete:
-        yield complete
+                                                    inference=True), timeout_seconds) as permit:
+        yield permit
 
 
 @contextmanager
@@ -676,7 +687,7 @@ def _shared_inference_permit(guardian, workload, timeout_seconds):
             state = db.execute("SELECT mode,recovering FROM compute_resource_policy WHERE id=1").fetchone()
             if state is None:
                 raise PermissionError("Resource policy unavailable")
-            active, reserved = shared_inference_accounting(db, data.get("model_memory_bytes", {}))
+            active, reserved = shared_inference_accounting(db, data.get("model_memory_bytes", {}), now=guardian.clock())
             decision = guardian.profile.decide(
                 guardian.observe(), workload,
                 mode=state[0], active=active, reserved_bytes=reserved, owner_paused=background_paused(db),
@@ -685,13 +696,26 @@ def _shared_inference_permit(guardian, workload, timeout_seconds):
             db.execute("UPDATE compute_resource_policy SET recovering=? WHERE id=1", (int(decision.recovering),))
             if decision.admitted:
                 now = guardian.clock()
-                # No local PID can establish the remote backend has stopped.
                 db.execute("INSERT INTO compute_resource_permits VALUES(?,?,?,?,NULL,NULL,?,?,?)",
-                           (permit, "inference", workload.peak_memory_bytes, workload.cpu_threads, "RUNNING", now+timeout_seconds, now))
+                           (permit, "inference", workload.peak_memory_bytes, workload.cpu_threads, "RESERVED", now+timeout_seconds, now))
         if not decision.admitted:
             raise PermissionError("Shared inference held: " + decision.reason)
     except sqlite3.Error as exc:
         raise PermissionError("Shared inference ledger unavailable") from exc
+
+    def dispatch():
+        # No external execution is permitted before this durable fence commits.
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if background_paused(db):
+                raise PermissionError("Shared inference held: OWNER_BACKGROUND_PAUSED")
+            changed = db.execute(
+                """UPDATE compute_resource_permits SET state='RUNNING'
+                WHERE id=? AND lane='inference' AND state='RESERVED' AND lease_until>?""",
+                (permit, guardian.clock()),
+            )
+            if changed.rowcount != 1:
+                raise PermissionError("Shared inference dispatch reservation expired or already used")
 
     def complete():
         with connect() as db:
@@ -703,7 +727,15 @@ def _shared_inference_permit(guardian, workload, timeout_seconds):
             if changed.rowcount != 1:
                 raise RuntimeError("Shared inference permit settlement failed")
 
-    yield complete
+    try:
+        yield dispatch, complete
+    finally:
+        # The same durable fence makes an undispatched reservation safe to
+        # release; no client exception, PID or timeout settles RUNNING work.
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""UPDATE compute_resource_permits SET state='NOT_DISPATCHED'
+                WHERE id=? AND lane='inference' AND state='RESERVED'""", (permit,))
 
 
 class ResourceGuardian:
@@ -803,7 +835,7 @@ class ResourceGuardian:
             inference=True,
             model=provider.model if local else None,
         )
-        active, reserved = shared_inference_accounting(db, self.profile.data.get("model_memory_bytes", {}))
+        active, reserved = shared_inference_accounting(db, self.profile.data.get("model_memory_bytes", {}), now=self.clock())
         decision = self.profile.decide(
             observation,
             workload,

@@ -28,7 +28,8 @@ def offqueue_embedding(text, model, endpoint, *, settings, timeout, opener, vali
         headers={"Content-Type": "application/json"}, method="POST",
     )
     with local_inference_permit(model, endpoint, context_tokens=settings.context_tokens,
-                                timeout_seconds=timeout) as complete:
+                                timeout_seconds=timeout) as (dispatch, complete):
+        dispatch()
         with opener(request, timeout=timeout) as response:
             raw = response.read(1_000_001)
         if len(raw) > 1_000_000:
