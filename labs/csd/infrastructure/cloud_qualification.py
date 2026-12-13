@@ -1,6 +1,9 @@
 """Offline cloud target and reboot evidence checks; never authorizes actions."""
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
+import hmac
 import json
 import re
 from pathlib import Path
@@ -136,6 +139,75 @@ def reboot_check(before, after):
     }
 
 
+_REVIEW_DOMAIN = "orqevia.cloud-reboot-review.ed25519.v1"
+
+
+def review_signed_bytes(review):
+    """Domain-separated exact review claim; no key selection from evidence."""
+    payload = {"domain": _REVIEW_DOMAIN,
+               "review": {key: value for key, value in review.items() if key != "signature"}}
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                     ensure_ascii=False, allow_nan=False).encode("utf-8")
+    require(len(raw) <= 65536, "review_too_large")
+    return raw
+
+
+def _utc(value):
+    require(isinstance(value, str), "invalid_review_time")
+    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    require(stamp.utcoffset() is not None, "invalid_review_time")
+    return stamp.astimezone(timezone.utc)
+
+
+def _hex(value, length):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{%d}" % length, value) is not None and value != "0" * length
+
+
+def verify_reboot_review(review, policy, *, now):
+    """Authenticate an independent reviewer claim, not provider or host attestation.
+
+    Policy must come from a separate protected operator channel. A fresh
+    challenge is required for each trial; challenge reuse prevention is the
+    operator's responsibility. This check never grants deployment authority.
+    """
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    require(isinstance(policy, dict) and set(policy) == {
+        "public_key_hex", "public_key_sha256", "challenge", "target_sha256",
+        "revision", "host_id_sha256", "issued_at", "expires_at"
+    }, "invalid_review_policy")
+    require(isinstance(review, dict) and set(review) == {
+        "challenge", "target_sha256", "reviewed_at", "before", "after", "signature"
+    }, "invalid_review")
+    for field, length in (("public_key_hex", 64), ("public_key_sha256", 64),
+                          ("challenge", 64), ("target_sha256", 64),
+                          ("revision", 40), ("host_id_sha256", 64)):
+        require(_hex(policy[field], length), "invalid_review_policy")
+    require(_hex(review["signature"], 128), "invalid_signature")
+    key = bytes.fromhex(policy["public_key_hex"])
+    require(hmac.compare_digest(hashlib.sha256(key).hexdigest(), policy["public_key_sha256"]),
+            "public_key_pin_mismatch")
+    require(review["challenge"] == policy["challenge"]
+            and review["target_sha256"] == policy["target_sha256"], "review_scope_mismatch")
+    require(isinstance(now, datetime) and now.utcoffset() is not None, "invalid_review_clock")
+    issued, reviewed, expires = (_utc(policy["issued_at"]), _utc(review["reviewed_at"]),
+                                 _utc(policy["expires_at"]))
+    require(issued <= reviewed <= now < expires and 0 < (expires - issued).total_seconds() <= 86400,
+            "review_time_unqualified")
+    comparison = reboot_check(review["before"], review["after"])
+    require(review["before"]["revision"] == policy["revision"]
+            and review["before"]["host_id_sha256"] == policy["host_id_sha256"], "review_subject_mismatch")
+    try:
+        Ed25519PublicKey.from_public_bytes(key).verify(
+            bytes.fromhex(review["signature"]), review_signed_bytes(review))
+    except InvalidSignature:
+        raise ValueError("review_signature_invalid") from None
+    return {**comparison, "scope": "authenticated-review-claim-only",
+            "review_signature_verified": True, "independent_attestation": False,
+            "deployment_authorized": False}
+
+
 def load(path):
     def unique(pairs):
         result = {}
@@ -152,13 +224,17 @@ def load(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=("target", "reboot"))
+    parser.add_argument("check", choices=("target", "reboot", "review"))
     parser.add_argument("first")
     parser.add_argument("second")
     args = parser.parse_args()
     try:
-        result = (target_check if args.check == "target" else reboot_check)(load(args.first), load(args.second))
-    except (ValueError, TypeError, OSError, RecursionError):
+        first, second = load(args.first), load(args.second)
+        if args.check == "review":
+            result = verify_reboot_review(first, second, now=datetime.now(timezone.utc))
+        else:
+            result = (target_check if args.check == "target" else reboot_check)(first, second)
+    except (ValueError, TypeError, OSError, RecursionError, OverflowError, ImportError):
         # Never echo supplied account identifiers, paths, credentials or data.
         print(json.dumps({"status": "FAIL", "reason": "metadata_invalid_or_mismatch"}))
         return 1

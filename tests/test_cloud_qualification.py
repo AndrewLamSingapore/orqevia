@@ -1,6 +1,13 @@
+import hashlib
+from datetime import datetime, timezone
 import unittest
 
-from labs.csd.infrastructure.cloud_qualification import reboot_check, target_check
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from labs.csd.infrastructure.cloud_qualification import (
+    reboot_check, target_check, review_signed_bytes, verify_reboot_review,
+)
 
 
 class CloudQualificationTests(unittest.TestCase):
@@ -177,6 +184,61 @@ class CloudQualificationTests(unittest.TestCase):
         ):
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 reboot_check(first, {**second, **mutation})
+
+
+    def test_signed_reboot_review_is_scope_bound_and_not_attestation(self):
+        signer = Ed25519PrivateKey.generate()
+        public = signer.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        policy = {
+            "public_key_hex": public.hex(),
+            "public_key_sha256": hashlib.sha256(public).hexdigest(),
+            "challenge": "c" * 64, "target_sha256": "d" * 64,
+            "revision": "a" * 40, "host_id_sha256": "e" * 64,
+            "issued_at": "2026-12-13T00:00:00Z", "expires_at": "2026-12-13T02:00:00Z",
+        }
+        before = {
+            "host_id_sha256": policy["host_id_sha256"], "invocation_id": "e" * 32,
+            "boot_id": "20000000-0000-4000-8000-000000000001", "revision": policy["revision"],
+            "receipt_sha256": "b" * 64, "uid": 1001, "service_active": True, "replay": False,
+        }
+        after = {**before, "invocation_id": "f" * 32,
+                 "boot_id": "20000000-0000-4000-8000-000000000002", "replay": True}
+        review = {"challenge": policy["challenge"], "target_sha256": policy["target_sha256"],
+                  "reviewed_at": "2026-12-13T00:30:00Z", "before": before, "after": after}
+
+        def signed(value, key=signer):
+            return {**value, "signature": key.sign(review_signed_bytes(value)).hex()}
+
+        now = datetime(2026, 12, 13, 1, tzinfo=timezone.utc)
+        proof = signed(review)
+        result = verify_reboot_review(proof, policy, now=now)
+        self.assertTrue(result["review_signature_verified"])
+        self.assertFalse(result["independent_attestation"])
+        self.assertFalse(result["deployment_authorized"])
+        for change in (
+            {"challenge": "1" * 64}, {"target_sha256": "1" * 64},
+            {"reviewed_at": "2026-12-13T01:01:00Z"},
+            {"reviewed_at": "2026-12-12T23:59:00Z"},
+            {"after": {**after, "boot_id": before["boot_id"]}},
+            {"before": {**before, "revision": "b" * 40}, "after": {**after, "revision": "b" * 40}},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify_reboot_review(signed({**review, **change}), policy, now=now)
+        for bad in (
+            {**proof, "before": {**before, "receipt_sha256": "1" * 64},
+             "after": {**after, "receipt_sha256": "1" * 64}},
+            signed(review, Ed25519PrivateKey.generate()),
+            {**proof, "signature": "0" * 128},
+            {**proof, "public_key_hex": public.hex()},
+        ):
+            with self.subTest(bad="invalid proof"), self.assertRaises(ValueError):
+                verify_reboot_review(bad, policy, now=now)
+        for change in ({"public_key_sha256": "1" * 64}, {"challenge": "1" * 64},
+                       {"host_id_sha256": "1" * 64}, {"expires_at": "2026-12-15T02:00:00Z"}):
+            with self.subTest(policy_change=change), self.assertRaises(ValueError):
+                verify_reboot_review(proof, {**policy, **change}, now=now)
+        with self.assertRaises(ValueError):
+            verify_reboot_review(proof, policy, now=datetime(2026, 12, 13, 2, tzinfo=timezone.utc))
 
 
 if __name__ == "__main__":

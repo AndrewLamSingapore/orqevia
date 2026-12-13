@@ -48,6 +48,36 @@ Use a fresh authorized disposable Linux VM with systemd and Python 3.12, no owne
    The comparator rejects missing or changed reported host digests, reused invocation IDs, same-boot restarts, revision or receipt changes, root execution, service failures and missing replay. Older six-field observations must be recollected; do not invent missing identity evidence. It compares supplied observations, not independently signed host attestation. Preserve sanitized provider reboot/boot logs and journal evidence for independent review; do not publish raw host identifiers. No actual reboot is performed by CI.
 5. Keep the host isolated until separately approved gateway qualification. For a disposable lab, disable the unit and remove only the explicitly created resources after preserving sanitized evidence.
 
+## Independent signed review (offline qualification only)
+
+Use a dedicated Ed25519 reviewer key, never an agent-certification key or a key
+held by the candidate VM. A protected operator separately supplies policy JSON
+with exactly public_key_hex (32 raw public bytes encoded as lowercase hex),
+public_key_sha256 (SHA-256 of those bytes), challenge (fresh 32 random bytes
+encoded as hex), target_sha256 (SHA-256 of the approved target file's exact
+bytes), revision, host_id_sha256, issued_at and expires_at (timezone-aware ISO
+timestamps, maximum 24-hour window). Obtain the policy through an independently
+trusted channel, not from the review or candidate VM. Never publish real keys,
+identifiers, evidence or challenges in Git.
+
+An independent reviewer must collect and verify the actual provider instance,
+boot, invocation, and journal evidence, then sign the exact canonical bytes
+returned by review_signed_bytes for a JSON object containing challenge,
+target_sha256, reviewed_at, before and after. The signed object adds signature
+(lowercase hex of the 64-byte Ed25519 signature). The private key remains solely
+in the external reviewer's custody; no signing or key provisioning is performed
+by this tool. Verify using the existing installed cryptography dependency:
+
+    python -m labs.csd.infrastructure.cloud_qualification review review.json policy.json
+
+The result authenticates a reviewer's bounded claim against the separate policy;
+it does not authenticate a provider, attest a host, establish that the reviewer
+actually observed the event, enforce spending or grant publication/deployment
+authority. Use a fresh challenge for each trial, retain its use in the protected
+operator record and retire it after acceptance. The tool is stateless and cannot
+prevent reuse of an unchanged challenge within its validity window. No real
+reviewer key is provisioned and no live independent claim is established by CI.
+
 ## Advancement gates
 
 | Gate | Required observation |
