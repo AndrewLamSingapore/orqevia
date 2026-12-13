@@ -24,6 +24,7 @@ class TestPortfolioReleaseQualification(unittest.TestCase):
                 "CI": {
                     "source_sha": "a" * 40,
                     "conclusion": "success",
+                    "completed_at": self.stamp,
                     "observed_at": self.stamp,
                 }
             },
@@ -137,6 +138,27 @@ class TestPortfolioReleaseQualification(unittest.TestCase):
                 broken = deepcopy(self.candidate)
                 broken[gate][field] = value
                 self.assertEqual(self.receipt(broken)["decision"], "HOLD")
+
+    def test_evidence_binding_changes_with_underlying_receipt(self):
+        first = self.receipt()
+        self.assertIsNotNone(first["evidence_binding_sha256"])
+        other = deepcopy(self.candidate)
+        other["canary"]["evidence_sha256"] = "e" * 64
+        second = self.receipt(other)
+        self.assertEqual(second["decision"], "REVIEW_READY")
+        self.assertNotEqual(first["evidence_binding_sha256"], second["evidence_binding_sha256"])
+        self.assertNotEqual(first["receipt_sha256"], second["receipt_sha256"])
+        self.assertFalse(second["publication_authorized"])
+
+    def test_original_check_completion_is_required(self):
+        for completed in (None, "2026-12-09T23:00:00Z", "2026-12-10T00:00:01Z",
+                          "2026-12-10T00:00:00"):
+            broken = deepcopy(self.candidate)
+            broken["checks"]["CI"]["completed_at"] = completed
+            self.assertEqual(self.receipt(broken)["decision"], "HOLD")
+        broken = deepcopy(self.candidate)
+        broken["checks"]["CI"]["observed_at"] = "2026-12-09T23:59:00Z"
+        self.assertEqual(self.receipt(broken)["decision"], "HOLD")
 
 
 if __name__ == "__main__":

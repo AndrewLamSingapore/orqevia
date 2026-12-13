@@ -12,7 +12,7 @@ import re
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-POLICY = "pri-002-reference-v2"
+POLICY = "pri-002-reference-v3"
 GATES = ("review", "build", "security", "functional", "public_claims", "assessment", "canary", "recovery")
 
 
@@ -102,7 +102,9 @@ def evaluate(inventory, observed, candidate, *, now, max_age=900, required_check
                 not isinstance(check, dict)
                 or check.get("source_sha") != source
                 or check.get("conclusion") != "success"
+                or not _fresh(check.get("completed_at"), now, max_age)
                 or not _fresh(check.get("observed_at"), now, max_age)
+                or not _fresh(check.get("completed_at"), datetime.fromisoformat(check["observed_at"].replace("Z", "+00:00")), max_age)
             ):
                 reasons.append("required_check_unqualified")
                 break
@@ -147,6 +149,32 @@ def evaluate(inventory, observed, candidate, *, now, max_age=900, required_check
         decision = "NO_DEPLOY_IDENTICAL_ARTIFACT"
     else:
         decision = "REVIEW_READY"
+    # Hash only validated decision inputs, never raw provider logs or secrets.
+    # A digest binds content but does not authenticate its origin.
+    evidence_binding = None
+    if not reasons:
+        binding = {
+            "inventory": inventory,
+            "target": candidate["target"],
+            "candidate_observed_at": candidate["observed_at"],
+            "max_age": max_age,
+            "required_checks": sorted(expected),
+            "checks": {
+                name: {key: checks[name][key] for key in ("source_sha", "conclusion", "completed_at", "observed_at")}
+                for name in sorted(required)
+            },
+            "gates": {
+                gate: {key: candidate[gate][key] for key in ("source_sha", "result", "evidence_sha256", "observed_at")}
+                for gate in GATES
+            },
+            "canary_environment": candidate["canary"]["environment"],
+            "recovery_environment": candidate["recovery"]["environment"],
+            "recovery_artifact_sha256": candidate["recovery"]["recovery_artifact_sha256"],
+            "data_compatible": candidate["recovery"]["data_compatible"],
+            "quota": {key: quota[key] for key in ("target", "remaining", "incremental_cost_minor", "restricted", "observed_at")},
+            "deployed_artifact_sha256": deployed,
+        }
+        evidence_binding = hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     receipt = {
         "policy": POLICY,
         "decision": decision,
@@ -157,6 +185,7 @@ def evaluate(inventory, observed, candidate, *, now, max_age=900, required_check
         "evaluated_at": now.astimezone(timezone.utc).isoformat(),
         "provenance": "UNAUTHENTICATED_NORMALIZED_INPUT",
         "publication_authorized": False,
+        "evidence_binding_sha256": evidence_binding,
     }
     encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
     receipt["receipt_sha256"] = hashlib.sha256(encoded).hexdigest()

@@ -12,3 +12,7 @@ Next: authenticated read-only inventory/check adapters with pagination, protecte
 ## v2 candidate
 
 The existing evaluator now requires a separate reviewed required-check policy (`required_checks_by_repository`) and explicit assessment, isolated artifact-bound canary and compatible recovery evidence. The recovery target must match the observed deployed artifact. Missing policy or evidence yields HOLD, including through planning and reservation. This remains a normalized-input reference: policy and receipt authenticity must be independently established. Non-Vercel targets remain outside this evaluator's release scope. No production mutation or automatic promotion is implemented.
+
+## v3 candidate
+
+Preserves original check completion time separately from collection, rejects inconsistent or expired timing, and binds successful review receipts to validated underlying evidence digests, reviewed check names, inventory, quota and recovery identity. Different successful evidence for the same candidate holds planning rather than silently selecting the first. The content digest is not a signature; independent provenance and publication authority remain outside this reference.
