@@ -12,7 +12,8 @@ import re
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-POLICY = "pri-002-reference-v1"
+POLICY = "pri-002-reference-v2"
+GATES = ("review", "build", "security", "functional", "public_claims", "assessment", "canary", "recovery")
 
 
 def _valid(pattern, value):
@@ -30,13 +31,14 @@ def _fresh(value, now, max_age):
         return False
 
 
-def evaluate(inventory, observed, candidate, *, now, max_age=900):
+def evaluate(inventory, observed, candidate, *, now, max_age=900, required_checks_by_repository=None):
     """Return a deterministic unsigned receipt, fail closed on missing inputs.
 
     inventory: trusted expected repository->target mapping (None: non-Vercel).
     observed: independently discovered repository->target mapping.
     candidate: normalized evidence for one repository and immutable source.
-    Caller must separately authenticate provenance and authorize all mutations.
+    required_checks_by_repository: separate caller-supplied reviewed policy.
+    Caller must separately authenticate policy/provenance and authorize mutations.
     """
     if not isinstance(now, datetime) or now.tzinfo is None or type(max_age) is not int or not 0 < max_age <= 3600:
         raise ValueError("explicit timezone-aware clock and bounded age required")
@@ -74,6 +76,15 @@ def evaluate(inventory, observed, candidate, *, now, max_age=900):
     if not _fresh(candidate.get("observed_at"), now, max_age):
         reasons.append("stale_candidate")
     required = candidate.get("required_checks")
+    expected = (required_checks_by_repository.get(repository)
+                if isinstance(required_checks_by_repository, dict) and isinstance(repository, str) else None)
+    if (not isinstance(expected, (list, tuple)) or not expected
+            or any(not isinstance(name, str) or not name for name in expected)
+            or len(set(expected)) != len(expected)
+            or not isinstance(required, list)
+            or any(not isinstance(name, str) for name in required)
+            or set(required) != set(expected)):
+        reasons.append("required_check_policy_unqualified")
     checks = candidate.get("checks")
     if (
         not isinstance(required, list)
@@ -95,7 +106,7 @@ def evaluate(inventory, observed, candidate, *, now, max_age=900):
             ):
                 reasons.append("required_check_unqualified")
                 break
-    for gate in ("review", "build", "security", "functional", "public_claims"):
+    for gate in GATES:
         evidence = candidate.get(gate)
         if (
             not isinstance(evidence, dict)
@@ -105,6 +116,16 @@ def evaluate(inventory, observed, candidate, *, now, max_age=900):
             or not _fresh(evidence.get("observed_at"), now, max_age)
         ):
             reasons.append(gate + "_unqualified")
+        elif gate in ("canary", "recovery") and (
+            evidence.get("artifact_sha256") != artifact
+            or evidence.get("environment") != "isolated"
+            or (gate == "recovery" and (
+                not _valid(DIGEST, evidence.get("recovery_artifact_sha256"))
+                or evidence.get("recovery_artifact_sha256") != candidate.get("deployed_artifact_sha256")
+                or evidence.get("data_compatible") is not True
+            ))
+        ):
+            reasons.append(gate + "_binding_unqualified")
     quota = candidate.get("quota")
     if (
         not isinstance(quota, dict)
