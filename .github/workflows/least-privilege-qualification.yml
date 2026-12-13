@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/least-privilege-qualification.yml'
+      - 'deploy/compose.isolated-qualification.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,6 +19,11 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    env:
+      ORQEVIA_QUALIFICATION_IMAGE: orqevia:least-privilege
+      ORQEVIA_QUALIFICATION_VOLUME: orqevia-lp-test
+      ORQEVIA_QUALIFICATION_TOKEN: disposable-fixture-only
+      ORQEVIA_QUALIFICATION_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -32,26 +38,54 @@ jobs:
           docker build --build-arg ORQEVIA_RUNTIME_REVISION="$sha" -t orqevia:least-privilege .
           test "$(docker image inspect orqevia:least-privilege --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$sha"
           docker image inspect orqevia:least-privilege --format '{{.Id}} {{.Architecture}}' >> evidence/source.txt
+          docker image inspect orqevia:least-privilege --format '{{.Id}}' > evidence/image-id.txt
           test "$(docker image inspect orqevia:least-privilege --format '{{.Architecture}}')" = "${{ matrix.arch }}"
-          docker volume create orqevia-lp-test
-          docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-lp-test,target=/data --entrypoint chown orqevia:least-privilege 10001:10001 /data
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=orqevia-lp)"
+          if docker volume inspect "$ORQEVIA_QUALIFICATION_VOLUME" >/dev/null 2>&1 ||
+             docker volume inspect orqevia-lp-interface >/dev/null 2>&1 ||
+             docker container inspect orqevia-lp-interface >/dev/null 2>&1; then
+            echo "Preexisting qualification resource; refusing reuse" >&2
+            exit 1
+          fi
+          docker volume create --label "com.orqevia.qualification-run=$ORQEVIA_QUALIFICATION_RUN" "$ORQEVIA_QUALIFICATION_VOLUME"
+          docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount "type=volume,source=$ORQEVIA_QUALIFICATION_VOLUME,target=/data,volume-nocopy" --entrypoint chown "$(cat evidence/image-id.txt)" 10001:10001 /data
       - name: Verify non-root model-free gateway and persistence
         shell: bash
         run: |
           set -euo pipefail
+          compose() {
+            docker compose --env-file /dev/null -p orqevia-lp -f deploy/compose.isolated-qualification.yml "$@"
+          }
+          test "$(compose config --services)" = backend
           launch() {
-            docker run -d --name orqevia-lp --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --mount type=volume,source=orqevia-lp-test,target=/data -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0 -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 orqevia:least-privilege
-            docker inspect orqevia-lp | python3 -c '
-          import json,sys
+            test "$(docker image inspect "$ORQEVIA_QUALIFICATION_IMAGE" --format '{{.Id}}')" = "$(cat evidence/image-id.txt)"
+            docker volume inspect "$ORQEVIA_QUALIFICATION_VOLUME" | python3 -c '
+          import json,os,sys
+          v=json.load(sys.stdin)[0]
+          assert v["Name"]==os.environ["ORQEVIA_QUALIFICATION_VOLUME"]
+          assert v["Driver"]=="local" and not v.get("Options")
+          assert v["Labels"]["com.orqevia.qualification-run"]==os.environ["ORQEVIA_QUALIFICATION_RUN"]
+          '
+            compose up -d --no-build --pull never backend
+            cid="$(compose ps -q backend)"
+            test -n "$cid"
+            test "$(docker inspect "$cid" --format '{{.Image}}')" = "$(cat evidence/image-id.txt)"
+            docker inspect "$cid" | python3 -c '
+          import json,os,sys
           c=json.load(sys.stdin)[0]
           h=c["HostConfig"]
           assert h["NetworkMode"]=="none" and h["ReadonlyRootfs"] and not h["Privileged"]
           assert "ALL" in h["CapDrop"] and not h["CapAdd"]
           assert any(s in ("no-new-privileges","no-new-privileges:true") for s in h["SecurityOpt"])
           assert c["Config"]["User"]=="10001:10001"
-          assert len(c["Mounts"])==1 and c["Mounts"][0]["Destination"]=="/data" and c["Mounts"][0]["Type"]=="volume"
+          assert not h["PortBindings"] and not h["PublishAllPorts"]
+          assert len(c["Mounts"])==1
+          m=c["Mounts"][0]
+          assert (m["Destination"],m["Type"],m["Name"],m["RW"])==("/data","volume",os.environ["ORQEVIA_QUALIFICATION_VOLUME"],True)
+          assert c["Config"]["Labels"]["com.docker.compose.project"]=="orqevia-lp"
+          assert c["Config"]["Labels"]["com.orqevia.qualification-run"]==os.environ["ORQEVIA_QUALIFICATION_RUN"]
           '
-            docker exec -i orqevia-lp python - <<'PY'
+            docker exec -i "$cid" python - <<'PY'
           import errno, os, json, socket, time, urllib.request
           from pathlib import Path
           assert os.getuid()==10001 and os.getgid()==10001
@@ -90,7 +124,7 @@ jobs:
           PY
           }
           launch
-          docker exec -i orqevia-lp python - <<'PY' > evidence/recovery.json
+          docker exec -i "$cid" python - <<'PY' > evidence/recovery.json
           import hashlib,json,urllib.request,urllib.error
           base="http://127.0.0.1:8000"
           body=json.dumps({"objective":"Hash supplied text","context":"least-privilege-fixture","capability":"responsibility.a02","deterministic_operation":"sha256"}).encode()
@@ -121,9 +155,11 @@ jobs:
           assert code==200 and hashlib.sha256(b"least-privilege-fixture").hexdigest().encode() in raw
           print(json.dumps({"task":task,"artifact":artifact,"artifact_sha256":hashlib.sha256(raw).hexdigest(),"model_calls":0,"denied_invalid_requests":3,"local_model":"UNVERIFIED","application_write_denied":True,"data_write_verified":True,"docker_socket_absent":True}))
           PY
-          docker rm -f orqevia-lp
+          old_cid="$cid"
+          compose rm --stop --force backend
           launch
-          docker exec -i orqevia-lp python -c 'import sys,json,hashlib,urllib.request; receipt=json.load(sys.stdin); base="http://127.0.0.1:8000"; task=json.load(urllib.request.urlopen(base+"/control/api/objectives/"+receipt["task"],timeout=10)); assert task["state"]=="COMPLETED"; raw=urllib.request.urlopen(base+"/control/api/artifacts/"+receipt["artifact"],timeout=10).read(); assert hashlib.sha256(raw).hexdigest()==receipt["artifact_sha256"]; print("PASS: persisted deterministic task and artifact under restricted runtime")' < evidence/recovery.json | tee evidence/restart.txt
+          test "$cid" != "$old_cid"
+          docker exec -i "$cid" python -c 'import sys,json,hashlib,urllib.request; receipt=json.load(sys.stdin); base="http://127.0.0.1:8000"; task=json.load(urllib.request.urlopen(base+"/control/api/objectives/"+receipt["task"],timeout=10)); assert task["state"]=="COMPLETED"; raw=urllib.request.urlopen(base+"/control/api/artifacts/"+receipt["artifact"],timeout=10).read(); assert hashlib.sha256(raw).hexdigest()==receipt["artifact_sha256"]; print("PASS: persisted deterministic task and artifact under restricted runtime")' < evidence/recovery.json | tee evidence/restart.txt
       - name: Verify restricted HTTPS interface with disposable credentials
         shell: bash
         run: |
@@ -136,9 +172,9 @@ jobs:
           chmod 644 "$tls/server.crt"
           sudo chown 10001:10001 "$tls/server.key"
           sudo chmod 400 "$tls/server.key"
-          docker volume create orqevia-lp-interface
-          docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-lp-interface,target=/data --entrypoint chown orqevia:least-privilege 10001:10001 /data
-          docker run -d --name orqevia-lp-interface --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
+          docker volume create --label "com.orqevia.qualification-run=$ORQEVIA_QUALIFICATION_RUN" orqevia-lp-interface
+          docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-lp-interface,target=/data,volume-nocopy --entrypoint chown "$(cat evidence/image-id.txt)" 10001:10001 /data
+          docker run -d --name orqevia-lp-interface --label "com.orqevia.qualification-run=$ORQEVIA_QUALIFICATION_RUN" --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 \
             --mount type=volume,source=orqevia-lp-interface,target=/data \
             --mount "type=bind,source=$tls/server.crt,target=/run/orqevia-tls/server.crt,readonly" \
@@ -147,7 +183,7 @@ jobs:
             -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 \
             -e ORQEVIA_PWA_ORIGIN=https://127.0.0.1:8443 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only -e ORQEVIA_OTEL_ENABLED=0 \
             -e ORQEVIA_PWA_MAX_COST_USD=0 -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 \
-            orqevia:least-privilege uvicorn app.interface_server:app --host 0.0.0.0 --port 8443 --no-proxy-headers \
+            "$(cat evidence/image-id.txt)" uvicorn app.interface_server:app --host 0.0.0.0 --port 8443 --no-proxy-headers \
               --ssl-keyfile /run/orqevia-tls/server.key --ssl-certfile /run/orqevia-tls/server.crt
           docker inspect orqevia-lp-interface | python3 -c '
           import json,sys
@@ -211,8 +247,24 @@ jobs:
       - name: Remove disposable resources
         if: always()
         run: |
-          docker rm -f orqevia-lp 2>/dev/null || true
-          docker volume rm orqevia-lp-test 2>/dev/null || true
-          docker rm -f orqevia-lp-interface 2>/dev/null || true
-          docker volume rm orqevia-lp-interface 2>/dev/null || true
+          set -euo pipefail
+          own_volume() {
+            test "$(docker volume inspect "$1" --format '{{index .Labels "com.orqevia.qualification-run"}}' 2>/dev/null)" = "$ORQEVIA_QUALIFICATION_RUN"
+          }
+          if own_volume "$ORQEVIA_QUALIFICATION_VOLUME"; then
+            # Never perform a project-wide cleanup on foreign containers.
+            project_ids="$(docker ps -aq --filter label=com.docker.compose.project=orqevia-lp)"
+            for id in $project_ids; do
+              test "$(docker inspect "$id" --format '{{index .Config.Labels "com.orqevia.qualification-run"}}')" = "$ORQEVIA_QUALIFICATION_RUN"
+            done
+            docker compose --env-file /dev/null -p orqevia-lp -f deploy/compose.isolated-qualification.yml down
+            own_volume "$ORQEVIA_QUALIFICATION_VOLUME"
+            docker volume rm "$ORQEVIA_QUALIFICATION_VOLUME"
+          fi
+          if test "$(docker container inspect orqevia-lp-interface --format '{{index .Config.Labels "com.orqevia.qualification-run"}}' 2>/dev/null)" = "$ORQEVIA_QUALIFICATION_RUN"; then
+            docker rm -f orqevia-lp-interface
+          fi
+          if own_volume orqevia-lp-interface; then
+            docker volume rm orqevia-lp-interface
+          fi
           sudo rm -rf -- "$RUNNER_TEMP/orqevia-lp-tls"
