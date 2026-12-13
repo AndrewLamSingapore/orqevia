@@ -26,17 +26,23 @@ install_direct_dispatch_conditioning()
 @asynccontextmanager
 async def lifespan(app):
     from .portfolio_recovery_worker import start_recovery
+    from .portfolio_relay import start_configured_relay
 
-    recovery = None
+    recovery = relay = None
     try:
         start_compute_queue()
         get_project_workflow_service().recover_pending()
         recovery = start_recovery()
+        relay = start_configured_relay()
         yield
     finally:
         try:
-            if recovery is not None:
-                recovery.stop()
+            try:
+                if relay is not None:
+                    relay.stop()
+            finally:
+                if recovery is not None:
+                    recovery.stop()
         finally:
             try:
                 stop_compute_queue()
