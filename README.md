@@ -20,7 +20,6 @@ ORQEVIA helps people coordinate AI-assisted work while keeping permissions, deci
 
 ### Local intelligence, useful tools and recoverable missions
 
-[Public walkthrough](https://authority-engine-app.vercel.app/orqevia) ·
 [Current architecture and source state](ORQEVIA-CURRENT-STATE.md) ·
 [Issues](https://github.com/AndrewLamSingapore/orqevia/issues) ·
 [Discussions](https://github.com/AndrewLamSingapore/orqevia/discussions) ·
@@ -32,11 +31,6 @@ ORQEVIA helps people coordinate AI-assisted work while keeping permissions, deci
 ![PWA](https://img.shields.io/badge/interface-installable_PWA-0A7E8C?style=flat-square)
 ![Evidence first](https://img.shields.io/badge/design-evidence_first-1F5A73?style=flat-square)
 
-ORQEVIA is an intelligence and execution workspace. It separates what was
-observed, what a model recommends and what the system was authorized to do.
-The result is a working environment for bounded analysis, traceable execution,
-durable memory and operational evidence.
-
 The public walkthrough is open. The owner workspace is protected by Cloudflare
 Access, TLS and server-side session authorization.
 
@@ -45,8 +39,6 @@ Access, TLS and server-side session authorization.
 The following are optional source candidates, not active production dependencies. A merged implementation or a passing synthetic test is not deployment or independent acceptance. See the [lifecycle boundaries](ORQEVIA-CURRENT-STATE.md#source-lifecycle-boundaries).
 
 ### Verifiable agentic intelligence — AI × Web3
-
-**AI that reasons. Agents that act. Evidence that can be independently verified.**
 
 [Trust Fabric proposal, evidence register and release gates](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [Portable action envelope source](app/evidence_product.py) · [Ed25519 verifier source](app/agent_cert_ed25519.py) · [Read-only Ethereum evidence lab](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
 
@@ -84,13 +76,9 @@ Authority Engine's live browser evidence pipeline captures its public production
 
 ## How it works — public engine and evidence
 
-**Governed AI orchestration workspace — bounded execution, durable memory, evidence receipts and authenticated interfaces.**
-
 **Decision/data flow:** Task envelope → authority and scope checks → capability selection → execution → verification and artifact receipt → durable decision history.
 
 **Inspect the implementation:** [Current architecture and source state](ORQEVIA-CURRENT-STATE.md), [status pointer](STATUS.md), [PWA](clients/pwa/README.md).
-
-**Reproduce and understand the limits:** Public walkthrough is illustrative. Follow owning verification procedures; actual execution requires authorized host and runtime receipts. No private tasks, credentials, operational configuration or admission authority are exposed.
 
 [Public CI history](https://github.com/AndrewLamSingapore/orqevia/actions) · [Reviewed source revision](https://github.com/AndrewLamSingapore/orqevia/tree/2bebfe715e89918ea6bc83061fbebb6b695a7998). Source, CI, deployment and independent outcomes are distinct. Public algorithms and tests are inspectable; private records, secrets and protected runtime contents remain protected. AI-assisted development is not a claim of unaided authorship.
 
@@ -108,8 +96,7 @@ boundaries. The source release check verifies component hashes and capability
 identity; historical portfolio manifests and generated checkpoints do not grant
 runtime authority or gate the current release.
 
-The live ABEX handoff is the workspace-root `ORQEVIA-CURRENT-STATE.md`.
-Deployment receipts, not source documentation, establish what is running.
+The live ABEX handoff is the workspace-root `ORQEVIA-CURRENT-STATE.md`; deployment receipts establish what is running.
 Historical records and parked experiments are not active architecture; consult the lifecycle boundaries in the current source state.
 
 ## Start here
@@ -124,16 +111,7 @@ Historical records and parked experiments are not active architecture; consult t
 
 ## What makes it different
 
-- **Evidence is a first-class output.** Task results, runtime identity,
-  artifacts, permissions and deployment state are recorded separately.
-- **Execution is bounded.** Role, security, evidence and task instructions
-  remain above model output; sensitive actions fail closed.
-- **Operations stay explainable.** Deterministic calculations, model
-  contributions and cited reference data are presented distinctly.
-- **The workspace is durable.** Decision memory, notebooks, task history and
-  artifacts survive restarts through persistent storage.
-- **The interface is practical.** Desktop and installable PWA surfaces retain
-  explicit loading, offline, failure, recovery and access states.
+Task results, runtime identity, artifacts, permissions and deployment state are recorded separately. Sensitive actions fail closed; model contributions are distinguished from deterministic calculations and cited sources. Persistent storage retains decision memory, notebooks, task history and artifacts. The desktop and PWA expose loading, offline, failure, recovery and access states.
 
 ## Core capabilities
 
@@ -169,7 +147,6 @@ Owner / trusted device
 **Unified ecosystem register (9 December 2026):** [machine-readable public source baseline](docs/evidence/ecosystem-publication-baseline-20261209.json) records all ten connected public repositories at observed main revisions. ORQEVIA is the control plane; each domain retains its independent source, data, runtime and release authority. The register is a publication/discovery inventory, not a deployment receipt, an active adapter registry, or permission to execute. Public URLs are documented by the owning projects, not independently live-verified in this register.
 
 Additional public pathways: [Founder profile](https://github.com/AndrewLamSingapore) · [Maxwell operations toolkit](https://github.com/AndrewLamSingapore/maxwell-operations-toolkit) · [Flask engineering portfolio](https://github.com/AndrewLamSingapore/lam-flask-portfolio). Coursework remains evidence only; no guestbook data or private records are integrated.
-
 
 - [Authority Engine](https://authority-engine-app.vercel.app/) — public
   operations-intelligence portfolio and evidence hub.
@@ -230,7 +207,6 @@ Sky Tablet's Project Genesis and Authority Engine's updated cinematic journey ha
 ## Independent portable evidence laboratory
 
 [Build and verify the standalone Python evidence laboratory](docs/PORTABLE-EXECUTION-LAB.md). The original SDK and disposable calculation can be packaged together without the private runtime. Qualification and machine installation are separate.
-
 
 ## Technical interview and independent reproduction
 
