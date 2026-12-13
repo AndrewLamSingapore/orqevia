@@ -56,3 +56,19 @@ test('geographic filters validate coordinates and request the real radius API',a
  form.listeners.get('submit')({preventDefault(){}});await settle();await settle();
  assert.ok(f.requests.some(r=>r.path.includes('/geo/radius?lat=1.35&lon=103.8&radius_km=100')));
 });
+
+test('routine same-session refresh keeps the retrieval form and current query',async()=>{
+ const f=await fixture();const identity={clientId:'fixture',interfaceClientId:'interface-fixture',role:'OWNER',generation:1};f.session(identity);await settle();await settle();
+ const root=f.nodes.get('intelligence-content'),rag=root.children.find(p=>p.children[0]?.textContent.startsWith('Knowledge retrieval'));
+ const form=rag.children.find(n=>n.tag==='form');form.children[1].value='My unsent evidence query';
+ const count=f.requests.length;f.session({...identity});await settle();
+ assert.equal(f.requests.length,count);assert.ok(root.children.includes(rag));assert.equal(form.children[1].value,'My unsent evidence query');
+});
+test('late readiness metadata cannot recreate intelligence panels after sign-out',async()=>{
+ const f=await fixture();const fetchOriginal=globalThis.fetch;let release;
+ globalThis.fetch=(path,options)=>path==='/pwa/agent-readiness.json'?new Promise(resolve=>{release=resolve;}):fetchOriginal(path,options);
+ f.session();await settle();await settle();assert.equal(typeof release,'function');
+ f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
+ release(new Response(JSON.stringify({agents:{}}),{status:200}));await settle();await settle();
+ assert.equal(f.nodes.get('intelligence-content').children.length,0);
+});

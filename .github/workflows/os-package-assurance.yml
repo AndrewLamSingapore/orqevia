@@ -568,6 +568,45 @@ jobs:
           if findings or below:
               raise SystemExit("Known Alpine advisory findings require review")
           PY
+      - name: Qualify native production application HTTP boundary (no lifespan or deployment)
+        run: |
+          set -euo pipefail
+          docker run --rm -i --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --env ORQEVIA_DATA_DIR=/tmp --env HOME=/tmp --env ORQEVIA_OPEN_ACCESS=0 --env ORQEVIA_MAX_JOB_COST_USD=0 --env ORQEVIA_DAILY_COST_USD=0 --env ORQEVIA_MEDIA_MAX_COST_USD=0 --entrypoint python orqevia:alpine-compatibility - <<'PY' | tee alpine-evidence/http-boundary.json
+          import asyncio
+          import json
+          import os
+          from pathlib import Path
+
+          import httpx
+
+          os.environ.pop("ORQEVIA_SPINE_TOKEN", None)
+          from app.production_entry import app
+
+          async def main():
+              local = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
+              async with httpx.AsyncClient(transport=local, base_url="http://localhost") as client:
+                  absent = await client.get("/health")
+                  assert absent.status_code == 503 and absent.json() == {"ok": False}
+                  os.environ["ORQEVIA_SPINE_TOKEN"] = "synthetic-local-fixture-not-a-credential"
+                  ready = await client.get("/health")
+                  assert ready.status_code == 200 and ready.json() == {"ok": True}
+                  assert ready.headers["cache-control"] == "no-store"
+                  assert (await client.get("/health", headers={"host": "external.invalid"})).status_code == 403
+                  assert (await client.get("/health", headers={"origin": "http://external.invalid"})).status_code == 403
+                  assert (await client.get("/control/api/agent-capabilities")).status_code == 401
+                  assert (await client.get("/control/app.js")).status_code == 410
+              remote = httpx.ASGITransport(app=app, client=("192.0.2.10", 12345))
+              async with httpx.AsyncClient(transport=remote, base_url="http://localhost") as client:
+                  assert (await client.get("/health")).status_code == 403
+              for asset in ("index.html", "app.mjs", "release.mjs", "sw.js"):
+                  assert Path("/app/app/pwa_static", asset).is_file()
+              print(json.dumps({"scope": "production ASGI HTTP boundary without lifespan or external requests",
+                                "health_fail_closed": True, "local_health": True, "remote_denial": True,
+                                "host_origin_denial": True, "bearer_required": True,
+                                "retired_route": True, "pwa_assets": True}))
+
+          asyncio.run(main())
+          PY
       - name: Preserve alternate runtime compatibility evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

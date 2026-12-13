@@ -17,3 +17,6 @@ __pycache__
 venv
 node_modules
 **/node_modules
+
+# Historical source evidence stays in Git, outside the Docker build context.
+docs/history/
