@@ -81,3 +81,15 @@ test('rejected mission handoff keeps the home draft and the unresolved submissio
   return (await new TaskStore().load('browser-owner')).pending;
  })).toEqual(pending);
 });
+
+test('home mission handoff cannot replace an existing unsent mission draft',async({page})=>{
+ await page.setViewportSize({width:1440,height:1000});await page.goto('/pwa/');await waitForSession(page);
+ await page.locator('.command-grid [data-view="missions"]').click();
+ await page.locator('#objective').fill('Keep the existing unsent mission');
+ await page.locator('.desktop-navigation [data-view="home"]').click();
+ await page.locator('#command-objective').fill('Another research objective');
+ await page.locator('#command-objective-form button').click();
+ await expect(page.locator('#message')).toHaveText('Finish your existing mission draft before reviewing another. Your new draft remains on the Command Center.');
+ await expect(page.locator('#objective')).toHaveValue('Keep the existing unsent mission');
+ await expect(page.locator('#command-objective')).toHaveValue('Another research objective');
+});
