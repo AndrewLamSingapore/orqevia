@@ -3,12 +3,17 @@ name: Release Acceptance
 on:
   workflow_dispatch:
   workflow_call:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-acceptance.yml'
 
 permissions:
   contents: read
 
 jobs:
   source-contract:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -63,26 +68,74 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.huggingface.yml config --quiet
 
   docker-acceptance:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [debian, ubi]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Build production image
-        run: docker build -t orqevia:acceptance --build-arg ORQEVIA_RUNTIME_REVISION="$GITHUB_SHA" .
+      - name: Build exact-source baseline or UBI candidate
+        env:
+          BASE: ${{ matrix.base }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$BASE" = ubi ]; then
+            ref=registry.access.redhat.com/ubi9/python-312-minimal:latest
+          else
+            ref=python:3.12-slim
+          fi
+          docker pull "$ref"
+          digest=$(docker image inspect "$ref" --format '{{index .RepoDigests 0}}')
+          [[ "$digest" =~ @sha256:[0-9a-f]{64}$ ]]
+          printf 'Base: %s\n' "$digest"
+          export BASE_DIGEST="$digest"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          source = Path("Dockerfile").read_text()
+          old = "FROM python:3.12-slim\n"
+          assert source.startswith(old), "Canonical base changed; recheck candidate"
+          base = "FROM " + os.environ["BASE_DIGEST"] + "\n"
+          if os.environ["BASE"] == "ubi":
+              base += "USER 0\n"
+              marker = 'CMD ["python", "-X", "faulthandler"'
+              assert source.count(marker) == 1
+              source = source.replace(marker, "RUN mkdir -p /data && chown 1001:0 /data /run/orqevia-tls\nUSER 1001\n" + marker)
+          Path(os.environ["RUNNER_TEMP"], "orqevia-acceptance.Dockerfile").write_text(base + source[len(old):])
+          PY
+          docker build -f "$RUNNER_TEMP/orqevia-acceptance.Dockerfile" -t orqevia:acceptance --build-arg ORQEVIA_RUNTIME_REVISION="$GITHUB_SHA" .
+          docker image inspect orqevia:acceptance --format 'size={{.Size}} user={{.Config.User}}'
+      - name: Compare installed runtime and native-library compatibility
+        env:
+          BASE: ${{ matrix.base }}
+        run: |
+          docker run --rm --network none --entrypoint python orqevia:acceptance -m pip check
+          docker run --rm --network none --entrypoint python orqevia:acceptance -c "import sys, ssl, sqlite3, platform, pandas, psutil, cryptography, wasmtime; assert sys.version_info[:2] == (3, 12); c=sqlite3.connect(':memory:'); assert c.execute('pragma integrity_check').fetchone() == ('ok',); print(platform.libc_ver(), ssl.OPENSSL_VERSION, sqlite3.sqlite_version)"
+          if [ "$BASE" = ubi ]; then
+            test "$(docker image inspect orqevia:acceptance --format '{{.Config.User}}')" = 1001
+            docker run --rm --network none --entrypoint rpm orqevia:acceptance -qa | sort
+          else
+            docker run --rm --network none --entrypoint dpkg-query orqevia:acceptance -W
+          fi
       - name: Verify exact source and packaged certification reviewer
         run: |
           test "$(docker image inspect orqevia:acceptance --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
           docker run --rm --entrypoint python orqevia:acceptance -c "import os; from app import agent_cert_review_tool, agent_cert_role_review, agent_cert_transport; assert os.environ['ORQEVIA_RUNTIME_REVISION'] == '$GITHUB_SHA'"
       - name: Create isolated acceptance network
-        run: docker network create orqevia-acceptance
+        run: docker network create --internal orqevia-acceptance
       - name: Verify current production entrypoint, artifact, and restart
         run: |
           docker volume create orqevia-current-data
           docker run -d --name orqevia-current --network orqevia-acceptance \
             -v orqevia-current-data:/data -e ORQEVIA_DATA_DIR=/data \
             -e ORQEVIA_SPINE_TOKEN=acceptance-secret orqevia:acceptance
-          receipt=$(docker run --rm -i --network container:orqevia-current python:3.12-slim python - <<'PY'
+          receipt=$(docker run --rm -i --network container:orqevia-current --entrypoint python orqevia:acceptance - <<'PY'
           import hashlib, json, time, urllib.error, urllib.request
           base='http://127.0.0.1:8000'
           for _ in range(30):
@@ -128,7 +181,7 @@ jobs:
             -v orqevia-current-data:/data -e ORQEVIA_DATA_DIR=/data \
             -e ORQEVIA_SPINE_TOKEN=acceptance-secret orqevia:acceptance
           docker run --rm -i --network container:orqevia-current \
-            -e TASK_ID="$task_id" -e ARTIFACT_ID="$artifact_id" python:3.12-slim python - <<'PY'
+            -e TASK_ID="$task_id" -e ARTIFACT_ID="$artifact_id" --entrypoint python orqevia:acceptance - <<'PY'
           import hashlib, json, os, time, urllib.request
           base='http://127.0.0.1:8000'
           for _ in range(30):
@@ -147,7 +200,7 @@ jobs:
         run: |
           docker run --rm --network container:orqevia-current \
             --mount "type=bind,source=$GITHUB_WORKSPACE/benchmarks,target=/benchmarks,readonly" \
-            python:3.12-slim python /benchmarks/run_production_entrypoint.py --cases 50
+            --entrypoint python orqevia:acceptance /benchmarks/run_production_entrypoint.py --cases 50
       - name: Container logs on failure
         if: failure()
         run: |
