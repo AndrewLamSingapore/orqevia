@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-import logging
 import math
 import os
 from pathlib import Path
@@ -754,9 +753,10 @@ class ResourceGuardian:
             return None
         try:
             return cls(Profile.read(path))
-        except (OSError, ValueError, KeyError, TypeError):
-            logging.getLogger(__name__).warning("Invalid optional resource profile; existing baseline policy retained")
-            return None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            # An explicit opt-in is an enforcement boundary, not a hint.
+            # Never expose configuration contents or silently drop admission.
+            raise PermissionError("Configured resource guardian unavailable") from None
 
     def install(self, db):
         db.executescript("""

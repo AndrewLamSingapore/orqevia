@@ -106,12 +106,12 @@ class JobQueue:
         self.db_path = str(db_path)
         self.policy = policy or QueuePolicy.from_env()
         self.backend_endpoint = os.getenv('OLLAMA_BASE_URL', 'http://ollama:11434').rstrip('/')
+        from .resource_guardian import ResourceGuardian
+        self.guardian = guardian if guardian is not None else ResourceGuardian.from_environment()
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self._init()
-        from .resource_guardian import ResourceGuardian
-        self.guardian = guardian if guardian is not None else ResourceGuardian.from_environment()
         if self.guardian is not None:
             with self.connect() as connection:
                 self.guardian.install(connection)

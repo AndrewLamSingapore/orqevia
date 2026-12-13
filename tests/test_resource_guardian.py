@@ -1248,3 +1248,35 @@ def test_undispatched_exception_and_new_owner_pause_release_only_reserved(tmp_pa
     with queue.connect() as db:
         assert [row[0] for row in db.execute("SELECT state FROM compute_resource_permits")] == ["NOT_DISPATCHED", "NOT_DISPATCHED"]
         assert not g.status(db)["active_inference_permits"]
+
+
+@pytest.mark.parametrize("kind", ["missing", "invalid_json", "invalid_profile", "oversized"])
+def test_configured_invalid_guardian_never_creates_unguarded_queue(tmp_path, monkeypatch, kind):
+    from app.resource_guardian import local_inference_permit, cpu_embedding_permit
+    from app.settings import SETTINGS
+
+    configured = tmp_path / "profile.json"
+    if kind == "invalid_json":
+        configured.write_text("{", encoding="utf-8")
+    elif kind == "invalid_profile":
+        configured.write_text('{"schema":"invalid"}', encoding="utf-8")
+    elif kind == "oversized":
+        configured.write_bytes(b" " * 131073)
+    path = tmp_path / "not-created" / "queue.db"
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", str(configured))
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    with pytest.raises(PermissionError, match="Configured resource guardian unavailable"):
+        JobQueue(path, QueuePolicy(coordinated=False))
+    with pytest.raises(PermissionError, match="Configured resource guardian unavailable"):
+        with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+            pytest.fail("invalid configured guardian admitted Ollama")
+    with pytest.raises(PermissionError, match="Configured resource guardian unavailable"):
+        with cpu_embedding_permit("a"*64, 2):
+            pytest.fail("invalid configured guardian admitted CPU embedding")
+    assert not path.parent.exists()
+
+
+def test_unconfigured_guardian_retains_legacy_mode(tmp_path, monkeypatch):
+    monkeypatch.delenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", raising=False)
+    queue = JobQueue(tmp_path / "queue.db", QueuePolicy(coordinated=False))
+    assert queue.guardian is None
