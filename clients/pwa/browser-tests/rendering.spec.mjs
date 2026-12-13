@@ -73,3 +73,27 @@ test('closed policy still rejects author-supplied inline styles',async({page})=>
  await expect.poll(()=>page.evaluate(()=>globalThis.__policyFailures)).toContain('style-src-attr');
  await expect.poll(()=>page.evaluate(()=>globalThis.__policyFailures)).toContain('style-src-elem');
 });
+
+test('removing map contents cancels initialization and releases the map exactly once',async({page})=>{
+ await closedPage(page);
+ await page.route('**/pwa/vendor/maplibre-gl.mjs',route=>route.fulfill({status:200,contentType:'text/javascript',body:`
+ export class Map {
+  constructor(){globalThis.__mapCreated=(globalThis.__mapCreated||0)+1;}
+  addControl(){} on(){} once(){} off(){}
+  remove(){globalThis.__mapRemoved=(globalThis.__mapRemoved||0)+1;}
+ }
+ export class NavigationControl {}
+ `}));
+ const result=await page.evaluate(async()=>{
+  const {mountCommandMap}=await import('/pwa/command-map.mjs');
+  const host=document.createElement('section');document.body.append(host);
+  const mounting=mountCommandMap(host);
+  for(let i=0;i<100&&!globalThis.__mapCreated;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  if(!globalThis.__mapCreated)throw Error('Map fixture never constructed');
+  host.replaceChildren();
+  const mounted=await Promise.race([mounting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Map initialization not cancelled')),2000))]);
+  mounted.destroy();
+  return {hostConnected:host.isConnected,created:globalThis.__mapCreated,removed:globalThis.__mapRemoved,styleLinks:document.querySelectorAll('link[href="/pwa/vendor/maplibre-gl.css"]').length};
+ });
+ expect(result).toEqual({hostConnected:true,created:1,removed:1,styleLinks:1});
+});
