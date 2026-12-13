@@ -10,10 +10,13 @@ from app.settings import PrimeSettings
 
 
 class Response:
+    status = 200
     def __init__(self, payload): self.payload=payload
     def __enter__(self): return self
     def __exit__(self,*_): return False
-    def read(self): return json.dumps(self.payload).encode()
+    def read(self, size):
+        raw = self.payload if isinstance(self.payload, bytes) else json.dumps(self.payload).encode()
+        return raw[:size]
 
 
 def settings(tmp_path=None):
@@ -21,10 +24,27 @@ def settings(tmp_path=None):
 
 
 def test_readiness_requires_every_exact_configured_model():
-    with patch('urllib.request.urlopen',return_value=Response({'models':[{'name':'gemma3:1b'}]})):
+    with patch('urllib.request.build_opener') as opener:
+        opener.return_value.open.return_value = Response({'models':[{'name':'gemma3:1b'}]})
         result=settings().ollama_readiness()
     assert result['ready'] is False
     assert result['missing_models']==['embeddinggemma:300m-qat-q4_0']
+
+
+def test_readiness_rejects_invalid_inventory_and_preserves_exact_roles():
+    required = settings().required_models
+    for payload in (
+        {"models": []}, {"models": [{"name": required[0]}, {"name": required[0]}]},
+        {"models": [{"name": required[0], "model": "wrong"}, {"name": required[1]}]},
+        {"models": [{"name": 123}]}, b'{"models":[],"models":[{"name":"forged"}]}',
+        b" " * 1048577,
+    ):
+        with patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.return_value = Response(payload)
+            assert settings().ollama_readiness()["ready"] is False
+    with patch("urllib.request.build_opener") as opener:
+        opener.return_value.open.return_value = Response({"models": [{"name": name, "model": name} for name in required]})
+        assert settings().ollama_readiness()["ready"] is True
 
 
 class EvalGateway:
