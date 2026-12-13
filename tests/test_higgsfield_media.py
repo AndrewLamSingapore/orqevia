@@ -682,3 +682,41 @@ def test_zero_media_budget_blocks_new_submission_before_estimate(tmp_path):
     with pytest.raises(MediaProviderError, match="COST_LIMIT_EXCEEDED"):
         asyncio.run(service.submit(media_request(), owner_id="owner"))
     assert service.store.get_by_idempotency("fixture-key", owner_id="owner") is None
+
+
+@pytest.mark.parametrize("provenance,expected", [
+    ({}, "execution-time provenance is unavailable"),
+    ({"provider_contract_sha256": "b" * 64, "credential_fingerprint_sha256": "a" * 64},
+     "execution-time provider contract does not match"),
+])
+def test_publisher_cannot_relabel_historical_execution(tmp_path, provenance, expected):
+    from pathlib import Path
+    import runpy
+
+    publisher = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                   "scripts" / "Publish-HiggsfieldGenerationAcceptance.py"))
+    receipt = tmp_path / "historical.json"
+    output = tmp_path / "published.json"
+    original = {
+        "schema_version": "orqevia.higgsfield-generation-acceptance.v1",
+        "terminal_status": "completed",
+        "error_code": None,
+        "request_id": REQUEST_ID,
+        "task_id": "historical-fixture",
+        "model": "official/model/path",
+        "idempotency_key": "historical-fixture",
+        "observed_at_utc": "2026-10-19T00:00:00Z",
+        "polls": 1,
+        "result_urls_exported": False,
+        "estimated_usd": "0.10",
+        "maximum_cost_usd": "0.25",
+        "outputs": [{}],
+        **provenance,
+    }
+    write_signed_json(receipt, original)
+    raw = receipt.read_bytes()
+    with pytest.raises(SystemExit, match=expected):
+        publisher["publish"](receipt, output=output, secret_file=tmp_path / "never-read")
+    assert receipt.read_bytes() == raw
+    assert not output.exists()
+    assert not output.with_name(output.name + ".sha256").exists()
