@@ -78,6 +78,52 @@ operator record and retire it after acceptance. The tool is stateless and cannot
 prevent reuse of an unchanged challenge within its validity window. No real
 reviewer key is provisioned and no live independent claim is established by CI.
 
+
+## Isolated model-free gateway candidate
+
+Use only the dedicated [qualification Compose file](../../../deploy/compose.isolated-qualification.yml),
+not the ABEX production Compose stack and not an overlay. It describes one
+existing runtime image, one separately prepared synthetic-only external volume,
+no published ports, no network, no Ollama, no model initializer, no tunnel,
+no Caddy and no host bind mounts. It cannot serve an external client and
+does not establish production readiness or boot-enabled operation.
+
+On an authorized isolated Linux Docker host, review the exact candidate image
+ID and source revision and prepare a new disposable volume owned by UID/GID
+10001. Never reuse an ABEX, DELL or production volume. Supply
+ORQEVIA_QUALIFICATION_IMAGE (reviewed local image reference),
+ORQEVIA_QUALIFICATION_VOLUME (new synthetic-only volume name) and
+ORQEVIA_QUALIFICATION_TOKEN (dedicated disposable value) and
+ORQEVIA_QUALIFICATION_RUN (unique run identity matching the dedicated volume label) through a private
+operator-controlled environment. Verify the image ID separately; the file
+disables pulling but a local tag is mutable. Record the expected image ID
+before launch and verify both the local reference and the created container
+against that fixed value, not against a second lookup of a mutable tag.
+Create a new local volume (no driver options) with a unique qualification-run
+label, after checking the name does not exist. Independently verify the exact
+volume name, label, driver and mount target before use; labels are operational
+markers, not cryptographic proof of ownership. Use a unique project name and
+reject preexisting project containers. Never relabel or chown an existing
+volume to make the check pass.
+From the repository root, inspect only the service names and launch:
+
+    docker compose --env-file /dev/null -p orqevia-qualification -f deploy/compose.isolated-qualification.yml config --services
+    docker compose --env-file /dev/null -p orqevia-qualification -f deploy/compose.isolated-qualification.yml up -d --no-build --pull never backend
+
+The sole service must be backend. Access synthetic control APIs only inside
+the container with an authorized local Docker administration channel. Reuse
+the existing AMD64/ARM64 least-privilege qualification workflow to verify
+source/image identity, denial of application writes, writable dedicated data,
+zero capabilities, model unavailability, deterministic execution and recovery
+through a new container identity. Stop with the same Compose file/project
+using down without volume deletion. Verify that the exact external volume
+and its run label still exist. Verify every project container carries the
+same run label before any project-wide cleanup; stop if a foreign container
+is present. Delete only a separately authorized disposable
+volume after verifying its run identity, never a persistent owner volume.
+Do not mix this profile with production, expose ports, or infer cloud reboot
+or distributed inference qualification from this test.
+
 ## Advancement gates
 
 | Gate | Required observation |
