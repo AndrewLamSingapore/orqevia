@@ -47,3 +47,18 @@ test('new mission shortcut creates a draft through the existing composer without
  await page.goto('/pwa/');await waitForSession(page);await page.locator('#command-objective').fill('Inspect my local research notes');await page.locator('#command-objective-form button').click();
  await expect(page).toHaveURL(/view=missions/);await expect(page.locator('#objective')).toHaveValue('Inspect my local research notes');expect(posts).toEqual([]);
 });
+
+
+test('objective-first home keeps the draft action visible and keyboard-first on small and large screens',async({page})=>{
+ for(const width of [320,390,768,1440]){
+  await page.setViewportSize({width,height:844});await page.goto('/pwa/');await waitForSession(page);
+  const objective=page.locator('#command-objective'),review=page.locator('#command-objective-form button');
+  await expect(objective).toBeInViewport({ratio:1});await expect(review).toBeInViewport({ratio:1});
+  await expect(review).toHaveText('Review mission');
+  expect(await page.locator('.command-start').evaluate(node=>Boolean(node.compareDocumentPosition(document.querySelector('.command-grid'))&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  await objective.focus();await page.keyboard.press('Tab');await expect(review).toBeFocused();
+  await expectNoHorizontalOverflow(page);
+ }
+ await page.locator('#lang-toggle').click();await expect(page.locator('.command-start label')).toHaveText('你想完成什么？');await expect(page.locator('#command-objective-form button')).toHaveText('审阅任务');
+ await page.locator('#lang-toggle').click();await expect(page.locator('#command-objective-form button')).toHaveText('Review mission');
+});

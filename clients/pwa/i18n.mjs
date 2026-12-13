@@ -148,6 +148,15 @@ function applyLang(lang) {
   const more = document.getElementById('mobile-more-open');
   if (more) { const span = more.querySelector('span'); if (span) span.textContent = mobile[lang].more; }
   applyCards(cards[lang]);
+  const chinese = lang === 'zh';
+  setText('.command-banner h1', chinese ? '指挥中心' : 'Command Center');
+  setText('.command-banner p', chinese ? '你的智能工作空间。' : 'Your intelligence. Ready for useful work.');
+  setText('.command-start label', chinese ? '你想完成什么？' : 'What would you like to accomplish?');
+  setText('#command-objective-form button', chinese ? '审阅任务' : 'Review mission');
+  setText('#command-objective-help', chinese ? '提交执行前，请先审阅你的目标。' : 'Review your objective before submitting it for execution.');
+  setText('.command-directory-heading', chinese ? '探索工作空间' : 'Explore your workspace');
+  const objective = document.getElementById('command-objective');
+  if (objective) objective.placeholder = chinese ? '描述你的任务…' : 'Describe a mission…';
   applyDialogs(dialogs[lang]);
 }
 function syncToggle() {
