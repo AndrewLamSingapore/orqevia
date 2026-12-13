@@ -496,15 +496,27 @@ jobs:
           if release.get("ID") != "alpine" or release.get("VERSION_ID", "").strip('"').split(".")[:2] != ["3", "25"]:
               raise SystemExit("Unexpected Alpine release")
           rows = []
+          virtual = []
           for block in (root / "apk-installed.txt").read_text().split("\n\n"):
               if not block.strip():
                   continue
-              fields = dict(line.split(":", 1) for line in block.splitlines() if ":" in line and line[:2] in ("P:", "V:", "o:"))
-              if not all(fields.get(key) for key in ("P", "V", "o")):
-                  raise SystemExit("Incomplete installed APK origin metadata")
+              fields = dict(line.split(":", 1) for line in block.splitlines() if len(line)>1 and line[1]==":" and line[:2] in ("P:", "V:", "o:", "A:", "S:", "I:", "T:", "D:"))
+              if not all(fields.get(key) for key in ("P", "V")):
+                  raise SystemExit("Incomplete installed APK identity")
+              if not fields.get("o"):
+                  # Both native evidence inventories contain this generated, fileless
+                  # dependency aggregate. Record it, but scan its real installed packages.
+                  if not (fields["P"] == ".python-rundeps" and fields.get("A") == "noarch"
+                          and fields.get("S") == fields.get("I") == "0"
+                          and fields.get("T") == "virtual meta package" and fields.get("D")
+                          and not any(line[:2] in ("F:", "R:") for line in block.splitlines())):
+                      raise SystemExit("Incomplete installed APK origin metadata: " + fields["P"])
+                  virtual.append({"binary": fields["P"], "version": fields["V"],
+                                  "dependencies": fields["D"].split()})
+                  continue
               rows.append({"binary": fields["P"], "origin": fields["o"], "version": fields["V"]})
           names = subprocess.check_output(["docker", "run", "--rm", "--network", "none", "--entrypoint", "apk", "orqevia:alpine-compatibility", "info"], text=True).splitlines()
-          if not rows or set(names) != {row["binary"] for row in rows} or len(rows) != len(set(names)):
+          if not rows or set(names) != {row["binary"] for row in rows + virtual} or len(rows) + len(virtual) != len(set(names)):
               raise SystemExit("Incomplete APK inventory")
           pairs = sorted({(row["origin"], row["version"]) for row in rows})
           findings = []
@@ -521,7 +533,7 @@ jobs:
                       raise SystemExit("Unexpected Alpine OSV response")
                   for item in entry.get("vulns", []):
                       findings.append({"origin": name, "version": version, "advisory": item["id"]})
-          report = {"scope": "Alpine installed APK origins only; not unmanaged binaries, Python packages or complete security clearance", "inventory": rows, "osv_matches": findings}
+          report = {"scope": "Alpine installed APK origins only; not unmanaged binaries, Python packages or complete security clearance", "inventory": rows, "virtual_dependency_packages": virtual, "osv_matches": findings}
           (root / "alpine-advisories.json").write_text(json.dumps(report, indent=2) + "\n")
           comparisons = []
           digests = {}
@@ -552,7 +564,7 @@ jobs:
           below = [row for row, value in zip(comparisons, verdicts, strict=True) if value == "<"]
           report.update(secdb_sha256=digests, secdb_below_fixed=below, scope=report["scope"] + "; SecDB records known fixes, absence is not proof of safety")
           (root / "alpine-advisories.json").write_text(json.dumps(report, indent=2) + "\n")
-          print(json.dumps({"installed_binaries": len(rows), "origin_versions": len(pairs), "osv_matches": len(findings), "secdb_below_fixed_records": len(below)}))
+          print(json.dumps({"installed_binaries": len(rows), "virtual_dependency_packages": len(virtual), "origin_versions": len(pairs), "osv_matches": len(findings), "secdb_below_fixed_records": len(below)}))
           if findings or below:
               raise SystemExit("Known Alpine advisory findings require review")
           PY
