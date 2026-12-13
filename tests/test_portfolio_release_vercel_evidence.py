@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.portfolio_release_github_evidence import EvidenceUnavailable
-from scripts.portfolio_release_vercel_evidence import discover_projects, observe_production
+from scripts.portfolio_release_vercel_evidence import _get, discover_projects, observe_production
 
 _TEAM = "team_fixture"
 _PROJECT = "prj_fixture"
@@ -36,6 +36,15 @@ class TestVercelEvidence(unittest.TestCase):
         after = project if after is None else after
         with patch(_GET, side_effect=[project, deployment, after]):
             return observe_production("fixture", _TEAM, _PROJECT, "owner/repo")
+
+    def test_ambiguous_provider_json_is_rejected(self):
+        for raw in (b'{"target":"preview","target":"production"}',
+                    b'{"meta":{"githubCommitSha":"a","githubCommitSha":"b"}}', b'{"value":Infinity}'):
+            with self.subTest(raw=raw):
+                with patch("scripts.portfolio_release_vercel_evidence.build_opener") as opener:
+                    opener.return_value.open.return_value.__enter__.return_value.read.return_value = raw
+                    with self.assertRaises(EvidenceUnavailable):
+                        _get("fixture", _TEAM, "/v9/projects")
 
     def test_production_observation_is_not_permission(self):
         result = self.observe()

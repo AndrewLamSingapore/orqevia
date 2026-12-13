@@ -110,6 +110,23 @@ Do not copy the key into `.env`, Compose, command-line arguments, prompts,
 logs, receipts, browser code or test output. The adapter resolves the value
 only at the HTTP transport boundary.
 
+The existing ABEX defaults remain unchanged for backward compatibility.
+For an isolated portable deployment with media disabled, set these existing
+environment overrides in its own private configuration:
+
+```dotenv
+ORQEVIA_HIGGSFIELD_ENABLED=0
+ORQEVIA_HIGGSFIELD_API_KEY_FILE=./deploy/unconfigured-higgsfield-key
+ORQEVIA_HIGGSFIELD_CATALOG_DIR=./deploy/unconfigured-media-inputs
+```
+
+These inert repository placeholders contain no credentials or validation evidence.
+No duplicate Compose file or runtime service is needed. Preserve the existing
+ABEX protected host paths and do not copy credentials into Git. This opt-in
+removes the optional media host-path dependency only for the isolated
+configuration; it does not qualify default Compose, Ollama-independent startup,
+or a production migration.
+
 The provider remains disabled until explicitly validated:
 
 ```text

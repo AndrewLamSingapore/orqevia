@@ -6,6 +6,7 @@ inference, select a provider, send source off host, or increase spending.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -15,7 +16,9 @@ import math
 import os
 from pathlib import Path
 import re
+import sqlite3
 import time
+import uuid
 
 MODES = {"Eco", "Balanced", "Performance", "Mission", "Recovery", "HOME_ECO", "ULTRA_ECO"}
 SCHEMA = "abex.resource-profile.v1"
@@ -568,6 +571,102 @@ def active_queue_memory_bytes(db, model_budgets):
     return sum(row["memory_bytes"] for row in active_queue_reservations(db, model_budgets))
 
 
+def shared_inference_accounting(db, model_budgets):
+    """One accounting view for queue admission and off-queue inference."""
+    active = db.execute(
+        "SELECT count(*) FROM compute_jobs WHERE status='running' OR local_inflight=1 OR cloud_inflight=1"
+    ).fetchone()[0]
+    slots, memory = db.execute(
+        """SELECT coalesce(sum(CASE WHEN lane='inference' THEN 1 ELSE 0 END),0),
+           coalesce(sum(memory_bytes),0) FROM compute_resource_permits
+           WHERE state IN ('RESERVED','RUNNING')"""
+    ).fetchone()
+    return active + slots, memory + active_queue_memory_bytes(db, model_budgets)
+
+
+def background_paused(db):
+    has_pause = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_background_admission'"
+    ).fetchone()
+    pause = db.execute("SELECT paused FROM compute_background_admission WHERE id=1").fetchone() if has_pause else None
+    return pause is None or bool(pause[0])
+
+
+@contextmanager
+def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=None, timeout_seconds=120):
+    """Opt-in shared background permit; only a validated closed response settles it.
+
+    No configured guardian preserves the historical path. A configured guardian
+    must use the existing canonical queue database; never create a second one.
+    A transport failure retains the reservation until independent reconciliation.
+    """
+    if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
+        yield lambda: None
+        return
+    guardian = ResourceGuardian.from_environment()
+    if guardian is None:
+        raise PermissionError("Configured resource guardian unavailable")
+    from .settings import SETTINGS
+
+    if endpoint.rstrip("/") != SETTINGS.ollama_base_url.rstrip("/"):
+        raise PermissionError("Inference endpoint outside resource guardian scope")
+    data = guardian.profile.data
+    for value, key in ((context_tokens, "qualified_context_tokens"), (output_tokens, "qualified_output_tokens")):
+        if value is not None and (type(value) is not int or not 0 < value <= data.get(key, 0)):
+            raise PermissionError("Inference token budget outside resource guardian scope")
+    budget = data.get("model_memory_bytes", {}).get(model, 0)
+    if not budget:
+        raise PermissionError("Model memory budget unqualified")
+    number(timeout_seconds, minimum=0.001, maximum=86400)
+    path = Path(os.getenv("ORQEVIA_COMPUTE_QUEUE_DB", str(Path(os.getenv("ORQEVIA_DATA_DIR", "/data")) / "compute-queue.db")))
+    uri = path.resolve().as_uri() + "?mode=rw"
+    permit = uuid.uuid4().hex
+
+    @contextmanager
+    def connect():
+        db = sqlite3.connect(uri, uri=True, timeout=5)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            state = db.execute("SELECT mode,recovering FROM compute_resource_policy WHERE id=1").fetchone()
+            if state is None:
+                raise PermissionError("Resource policy unavailable")
+            active, reserved = shared_inference_accounting(db, data.get("model_memory_bytes", {}))
+            decision = guardian.profile.decide(
+                guardian.observe(), Workload("inference", int(budget), priority=25, inference=True, model=model),
+                mode=state[0], active=active, reserved_bytes=reserved, owner_paused=background_paused(db),
+                recovering=bool(state[1]), now=guardian.clock(),
+            )
+            db.execute("UPDATE compute_resource_policy SET recovering=? WHERE id=1", (int(decision.recovering),))
+            if decision.admitted:
+                now = guardian.clock()
+                # No local PID can establish the remote backend has stopped.
+                db.execute("INSERT INTO compute_resource_permits VALUES(?,?,?,?,NULL,NULL,?,?,?)",
+                           (permit, "inference", int(budget), 1, "RUNNING", now+timeout_seconds, now))
+        if not decision.admitted:
+            raise PermissionError("Shared inference held: " + decision.reason)
+    except sqlite3.Error as exc:
+        raise PermissionError("Shared inference ledger unavailable") from exc
+
+    def complete():
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute(
+                "UPDATE compute_resource_permits SET state='COMPLETED' WHERE id=? AND lane='inference' AND state='RUNNING'",
+                (permit,),
+            )
+            if changed.rowcount != 1:
+                raise RuntimeError("Shared inference permit settlement failed")
+
+    yield complete
+
+
 class ResourceGuardian:
     def __init__(self, profile, *, sampler=capture, clock=time.time):
         self.profile, self.sampler, self.clock = profile, sampler, clock
@@ -636,7 +735,8 @@ class ResourceGuardian:
             "qualification": self.profile.data.get("qualification", "UNVERIFIED"),
             "changes_owner_pause": False,
             "unregistered_process_control": False,
-            "active_tool_permits": permits,
+            "active_tool_permits": [permit for permit in permits if permit["lane"] != "inference"],
+            "active_inference_permits": [permit for permit in permits if permit["lane"] == "inference"],
             "active_queue_reservations": active_queue_reservations(db, self.profile.data.get("model_memory_bytes", {})),
         }
 
@@ -648,13 +748,7 @@ class ResourceGuardian:
 
     def admit(self, db, job, provider):
         row = db.execute("SELECT mode,recovering FROM compute_resource_policy WHERE id=1").fetchone()
-        has_pause = db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_background_admission'"
-        ).fetchone()
-        pause = (
-            db.execute("SELECT paused FROM compute_background_admission WHERE id=1").fetchone() if has_pause else None
-        )
-        owner_paused = pause is None or bool(pause[0])
+        owner_paused = background_paused(db)
         # Cloud decisions keep their existing provider/data/cost authority. A
         # mode change cannot bypass the background pause by routing off host.
         local = provider.kind == "local"
@@ -670,13 +764,7 @@ class ResourceGuardian:
             inference=True,
             model=provider.model if local else None,
         )
-        active = db.execute(
-            "SELECT count(*) FROM compute_jobs WHERE status='running' OR local_inflight=1 OR cloud_inflight=1"
-        ).fetchone()[0]
-        reserved = db.execute(
-            "SELECT coalesce(sum(memory_bytes),0) FROM compute_resource_permits WHERE state IN ('RESERVED','RUNNING')"
-        ).fetchone()[0]
-        reserved += active_queue_memory_bytes(db, self.profile.data.get("model_memory_bytes", {}))
+        active, reserved = shared_inference_accounting(db, self.profile.data.get("model_memory_bytes", {}))
         decision = self.profile.decide(
             observation,
             workload,
