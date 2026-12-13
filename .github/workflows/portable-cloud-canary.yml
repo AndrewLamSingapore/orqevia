@@ -87,9 +87,7 @@ jobs:
           import json, os, sqlite3, urllib.request
           from pathlib import Path
           from contextlib import closing
-          from app.job_queue import JobQueue
           from app.background_admission import BackgroundAdmission
-          from app.compute_queue_api import SubmitJob
 
           source = Path(os.environ["ORQEVIA_COMPUTE_QUEUE_DB"])
           restored = Path("/data/canary-qualification-restored.db")
@@ -115,15 +113,60 @@ jobs:
               assert pause["paused"] and pause["generation"] == fixture["pause_generation"] and pause["database_trigger_installed"]
               with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
                   assert db.execute("SELECT status,attempts FROM compute_jobs WHERE id=?",(job_id,)).fetchone() == ("queued",0)
-          queue = JobQueue(restored)
-          replay = queue.submit(**SubmitJob(**body).model_dump())
-          assert replay["id"] == job_id and replay["status"] == "queued"
-          try:
-              queue.submit(**SubmitJob(**dict(body,prompt="changed fixture")).model_dump())
-          except ValueError as error:
-              assert "conflicts" in str(error)
-          else:
-              raise AssertionError("Conflicting restored replay admitted")
-          print("Canonical queue restart, owner pause, HTTP replay and independent restored DB: PASS")
+          print("Canonical queue restart and independent SQLite backup integrity: PASS")
           PY
-          echo "Non-root, network-disabled canonical API and synthetic queue recovery: PASS (not cross-host or production recovery)"
+
+          # Replace rather than merely restart the service. The original
+          # synthetic database remains untouched by the restored service.
+          original_id="$(compose ps -q backend)"
+          export ORQEVIA_CANARY_QUEUE_DB=/data/canary-qualification-restored.db
+          compose up --no-build --force-recreate --wait --wait-timeout 120
+          restored_id="$(compose ps -q backend)"
+          test -n "$restored_id" && test "$restored_id" != "$original_id"
+          docker inspect "$restored_id" | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; assert d["Config"]["User"]=="10001:10001" and h["NetworkMode"]=="none" and not h["Privileged"] and "ALL" in h["CapDrop"] and not h["PortBindings"]'
+          compose exec -T backend python - <<'PY'
+          import json, os, sqlite3, urllib.request, urllib.error
+          from contextlib import closing
+          from pathlib import Path
+          from app.background_admission import BackgroundAdmission
+
+          original = Path("/data/compute-queue.db")
+          restored = Path(os.environ["ORQEVIA_COMPUTE_QUEUE_DB"])
+          assert restored == Path("/data/canary-qualification-restored.db")
+          assert original.is_file() and restored.is_file()
+          fixture = json.loads(Path("/data/canary-qualification-id").read_text())
+          job_id, body = fixture["id"], fixture["body"]
+          base = "http://127.0.0.1:8000/api/compute-queue/jobs"
+          headers = {"Authorization":"Bearer "+os.environ["ORQEVIA_SPINE_TOKEN"],
+                     "Content-Type":"application/json"}
+          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          def call(url=base, payload=None):
+              request = urllib.request.Request(url, headers=headers,
+                  data=None if payload is None else json.dumps(payload).encode())
+              try:
+                  with opener.open(request, timeout=10) as response:
+                      return response.status, json.load(response)
+              except urllib.error.HTTPError as error:
+                  return error.code, None
+          code, job = call(base+"/"+job_id)
+          assert code == 200 and job["status"] == "queued" and job["attempts"] == 0
+          code, replay = call(payload=body)
+          assert code == 202 and replay["id"] == job_id
+          assert call(payload=dict(body,prompt="changed fixture"))[0] == 422
+          # A fresh synthetic identity proves HTTP writes now reach the
+          # restored database, not a hidden connection to the original.
+          code, fresh = call(payload=dict(body,idempotency_key="restored-canary-only",
+                                         prompt="restored service fixture"))
+          assert code == 202 and fresh["status"] == "queued" and fresh["attempts"] == 0
+          for path in (original, restored):
+              pause = BackgroundAdmission(path).state()
+              assert pause["paused"] and pause["generation"] == fixture["pause_generation"] and pause["database_trigger_installed"]
+              with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+                  assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+                  assert not db.execute("PRAGMA foreign_key_check").fetchall()
+                  assert db.execute("SELECT status,attempts FROM compute_jobs WHERE id=?",(job_id,)).fetchone() == ("queued",0)
+                  count = db.execute("SELECT count(*) FROM compute_jobs WHERE id=?",(fresh["id"],)).fetchone()[0]
+                  assert count == int(path == restored)
+          print("Replacement container serving restored queue, exact replay, conflict denial and isolated fresh write: PASS")
+          PY
+          echo "Non-root, network-disabled canonical API and restored service replacement: PASS (not cross-host or production recovery)"
