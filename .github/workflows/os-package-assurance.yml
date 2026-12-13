@@ -404,7 +404,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p alpine-evidence
-          base=python:3.12.16-alpine3.25
+          # Both native baseline builds resolved this same manifest digest.
+          base=python@sha256:bc21b0346f531d55bcf3759f1f03df668fa0f0ba6bb1f5fa50f395f9dd680ea7
           docker pull "$base"
           pinned="$(docker image inspect "$base" --format '{{index .RepoDigests 0}}')"
           [[ "$pinned" =~ @sha256:[0-9a-f]{64}$ ]]
@@ -418,6 +419,8 @@ jobs:
           {
             printf 'FROM %s%s\n' "$pinned" "$stage_suffix"
             printf '%s\n' 'ENV PIP_ONLY_BINARY=:all:'
+            # Both native Wasmtime imports require libgcc_s.so.1; no compiler toolchain.
+            printf '%s\n' 'RUN apk add --no-cache libgcc'
             tail -n +2 Dockerfile
           } > "$recipe"
           cp "$recipe" alpine-evidence/Dockerfile.candidate
