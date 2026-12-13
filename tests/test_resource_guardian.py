@@ -1428,3 +1428,51 @@ def test_production_compute_lifecycle_has_one_owner_and_cleans_failed_start(monk
     else:
         asyncio.run(exercise())
         assert events == ["start", "recover", "pocket_start", "ready", "pocket_stop", "stop", "close"]
+
+
+@pytest.mark.parametrize("denial", ["expired", "paused", "missing_owner_state"])
+def test_guarded_queue_wire_fence_rechecks_current_authority(tmp_path, denial):
+    queue = JobQueue(tmp_path / "wire.db", QueuePolicy(coordinated=False), guardian=guardian())
+    admission = BackgroundAdmission(queue.db_path)
+    state = admission.install_paused(actor="TEST", reason="Synthetic dispatch fixture")
+    admission.set_paused(False, expected_generation=state["generation"], actor="TEST", reason="Synthetic admission")
+    provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
+    job = queue.submit(agent="a17", prompt="fixture", model_role="deep", priority="background", ram_mb=128)
+    claimed = queue.claim_direct(job["id"], [provider])
+    assert claimed and claimed["attempts"] == 1
+    assert queue.enter_local_dispatch_protocol(job["id"], provider.name, expected_attempt=1)
+    if denial == "paused":
+        state = admission.state()
+        admission.set_paused(True, expected_generation=state["generation"], actor="TEST", reason="Synthetic pause")
+    else:
+        with queue.connect() as db:
+            if denial == "expired":
+                db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, job["id"]))
+            else:
+                db.execute("DELETE FROM compute_background_admission WHERE id=1")
+    receipt = {"route":"/api/chat","request_payload_sha256":"a"*64}
+    assert not queue.record_local_request_dispatch(job["id"], provider.name, receipt, expected_attempt=1)
+    with queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_events WHERE job_id=? AND event_type='local_request_dispatched'", (job["id"],)).fetchone()[0] == 0
+    queue.abort(job["id"], "fixture denied dispatch", expected_attempt=1)
+    queue.settle_local(job["id"], expected_attempt=1)
+    assert queue.get(job["id"])["local_inflight"] == 0
+
+
+def test_guarded_owner_pause_does_not_revoke_interactive_or_dispatched_authority(tmp_path):
+    queue = JobQueue(tmp_path / "wire.db", QueuePolicy(coordinated=False), guardian=guardian())
+    admission = BackgroundAdmission(queue.db_path)
+    admission.install_paused(actor="TEST", reason="Synthetic pause")
+    provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
+    job = queue.submit(agent="a17", prompt="fixture", model_role="deep", priority="high", ram_mb=128)
+    assert queue.claim_direct(job["id"], [provider])
+    assert queue.enter_local_dispatch_protocol(job["id"], provider.name, expected_attempt=1)
+    receipt = {"route":"/api/chat","request_payload_sha256":"a"*64}
+    assert queue.record_local_request_dispatch(job["id"], provider.name, receipt, expected_attempt=1)
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, job["id"]))
+    assert queue.recover_expired() == 1
+    assert queue.get(job["id"])["local_inflight"] == 1
+    assert queue.record_local_request_completion(job["id"], provider.name, receipt, expected_attempt=1)
+    assert queue.recover_expired() == 1
+    assert queue.get(job["id"])["local_inflight"] == 0

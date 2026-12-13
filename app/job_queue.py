@@ -283,10 +283,15 @@ class JobQueue:
         self._validate_local_request_binding(receipt, expected_attempt)
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            row = c.execute("SELECT attempts,status,provider,cloud_inflight FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
+            row = c.execute("SELECT attempts,status,provider,cloud_inflight,lease_until,priority,local_inflight FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
             if (row is None or row['attempts'] != expected_attempt or row['provider'] != provider
-                    or row['cloud_inflight'] or row['status'] != 'running'):
+                    or row['cloud_inflight'] or row['status'] != 'running'
+                    or row['lease_until'] is None or row['lease_until'] <= time.time()):
                 return False
+            if self.guardian is not None:
+                from .resource_guardian import background_paused
+                if not row['local_inflight'] or (row['priority'] < PRIORITIES['normal'] and background_paused(c)):
+                    return False
             if self._local_request_evidence(c, job_id, expected_attempt, 'local_request_dispatched') is not None:
                 return False
             self._event(c, job_id, 'local_request_dispatched', {**receipt, 'attempt': expected_attempt, 'provider': provider})
