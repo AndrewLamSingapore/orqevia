@@ -115,7 +115,13 @@ the container with an authorized local Docker administration channel. Reuse
 the existing AMD64/ARM64 least-privilege qualification workflow to verify
 source/image identity, denial of application writes, writable dedicated data,
 zero capabilities, model unavailability, deterministic execution and recovery
-through a new container identity. Stop with the same Compose file/project
+through a new container identity. The current-candidate workflow also
+exercises a quiesced synthetic volume backup, independent SHA-256 verification
+and corruption rejection, restoration into a separately created run-owned
+volume as UID 10001, then the same Compose launch and exact task/artifact
+recovery checks. The source volume remains intact. This is a local disposable
+backup exercise, not off-host disaster recovery or protection against a
+malicious backup producer. Stop with the same Compose file/project
 using down without volume deletion. Verify that the exact external volume
 and its run label still exist. Verify every project container carries the
 same run label before any project-wide cleanup; stop if a foreign container

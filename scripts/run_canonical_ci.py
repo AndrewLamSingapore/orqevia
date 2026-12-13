@@ -24,7 +24,7 @@ def main():
     names.extend(['agent_coaching','coaching_observation','autonomy_sync_receipts','reconciliation_register_archive'])
     names.extend(['academy', 'academy_api', 'probability_curriculum'])
     names.extend(['activity_pockets', 'pif_acceleration', 'docker_storage'])
-    names.append('docker_model_init')
+    names.extend(['docker_model_init', 'retired_http_bootstrap'])
     names.extend(['pif', 'pif_validation_performance', 'mel', 'intelligence_capabilities_api'])
     names.append('workspace_observation')
     names.append('supreme_intelligence_benchmark')
