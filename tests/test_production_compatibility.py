@@ -172,12 +172,66 @@ def test_real_objective_artifact_roundtrip_and_protected_apis(shell, monkeypatch
 def test_same_candidate_lifespan(shell, monkeypatch):
     entry, _ = shell
     calls = []
-    monkeypatch.setattr(entry.direct_entry, 'start_compute_queue', lambda: calls.append('start'))
+    def start():
+        calls.append('start')
+    monkeypatch.setattr(entry.direct_entry, 'start_compute_queue', start)
+    monkeypatch.setattr(entry.compute_queue_api, 'start_compute_queue', start)
     monkeypatch.setattr(entry.direct_entry, 'stop_compute_queue', lambda: calls.append('stop'))
     monkeypatch.setattr(entry.direct_entry, 'close_ledgers', lambda: calls.append('close'))
     with TestClient(entry.app, base_url='http://127.0.0.1:8000', client=('127.0.0.1', 40000)) as client:
         assert client.get('/health').status_code == 200
     assert calls == ['start', 'stop', 'close']
+
+
+@pytest.mark.parametrize('failure', ['start', 'recover'])
+def test_failed_direct_startup_cleans_up(shell, monkeypatch, failure):
+    import asyncio
+    from types import SimpleNamespace
+    entry, _ = shell
+    calls = []
+
+    def step(name):
+        calls.append(name)
+        if name == failure:
+            raise RuntimeError('fixture failure')
+
+    monkeypatch.setattr(entry.direct_entry, 'start_compute_queue', lambda: step('start'))
+    monkeypatch.setattr(entry.direct_entry, 'get_project_workflow_service',
+                        lambda: SimpleNamespace(recover_pending=lambda: step('recover')))
+    monkeypatch.setattr(entry.direct_entry, 'stop_compute_queue', lambda: step('stop'))
+    monkeypatch.setattr(entry.direct_entry, 'close_ledgers', lambda: step('close'))
+
+    async def exercise():
+        async with entry.direct_entry.lifespan(entry.app):
+            pytest.fail('failed startup must not enter service')
+
+    with pytest.raises(RuntimeError, match='fixture failure'):
+        asyncio.run(exercise())
+    assert calls == (['start', 'stop', 'close'] if failure == 'start'
+                     else ['start', 'recover', 'stop', 'close'])
+
+
+def test_direct_shutdown_closes_ledgers_even_if_queue_stop_fails(shell, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    entry, _ = shell
+    calls = []
+    def stop():
+        calls.append('stop')
+        raise RuntimeError('fixture stop failure')
+    monkeypatch.setattr(entry.direct_entry, 'start_compute_queue', lambda: calls.append('start'))
+    monkeypatch.setattr(entry.direct_entry, 'get_project_workflow_service',
+                        lambda: SimpleNamespace(recover_pending=lambda: calls.append('recover')))
+    monkeypatch.setattr(entry.direct_entry, 'stop_compute_queue', stop)
+    monkeypatch.setattr(entry.direct_entry, 'close_ledgers', lambda: calls.append('close'))
+
+    async def exercise():
+        async with entry.direct_entry.lifespan(entry.app):
+            calls.append('serve')
+
+    with pytest.raises(RuntimeError, match='fixture stop failure'):
+        asyncio.run(exercise())
+    assert calls == ['start', 'recover', 'serve', 'stop', 'close']
 
 
 def test_survival_queue_is_real_durable_and_fail_closed(shell):
