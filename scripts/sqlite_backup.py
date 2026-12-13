@@ -126,8 +126,39 @@ def restore_test(
         return restore_into(Path(tmp) / "restored.db")
 
 
-def run_backup(data_dir: str | Path, backup_dir: str | Path) -> dict:
-    databases = [backup_one(path, backup_dir) for path in discover_databases(data_dir)]
+def run_backup(
+    data_dir: str | Path, backup_dir: str | Path, *,
+    inventory: list[str] | None = None, verify_restores: bool = False,
+) -> dict:
+    root = Path(data_dir).resolve()
+    output = Path(backup_dir).resolve()
+    if output == root or root in output.parents:
+        raise ValueError("Backup destination must be outside the source data tree")
+    if inventory is None:
+        sources = [(p, Path(p.name)) for p in discover_databases(root)]
+    else:
+        sources = []
+        seen = set()
+        for item in inventory:
+            rel = Path(item)
+            if rel.is_absolute() or ".." in rel.parts or rel.suffix != ".db":
+                raise ValueError("Inventory must contain relative SQLite .db paths")
+            source = (root / rel).resolve(strict=True)
+            if root not in source.parents or not source.is_file() or source in seen:
+                raise ValueError("Invalid or duplicate SQLite inventory entry")
+            seen.add(source)
+            sources.append((source, rel))
+    databases = []
+    for source, rel in sources:
+        result = backup_one(source, output / rel.parent)
+        result["relative_source"] = rel.as_posix()
+        if verify_restores and result["status"] == "PASS":
+            restored = restore_test(result["backup"], result["row_counts"],
+                                    expected_sha256=result["sha256"])
+            result["restore_status"] = restored["status"]
+            if restored["status"] != "PASS":
+                result["status"] = "FAIL"
+        databases.append(result)
     manifest = {
         "at_utc": datetime.now(timezone.utc).isoformat(),
         "source_data_dir": str(Path(data_dir).resolve()),
@@ -147,6 +178,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     backup = sub.add_parser("backup", help="back up every *.db under a data directory")
     backup.add_argument("data_dir")
     backup.add_argument("--backup-dir", required=True)
+    backup.add_argument("--database", action="append", help="explicit relative .db path; repeat for nested stores")
+    backup.add_argument("--verify-restores", action="store_true", help="verify every successful backup in a scratch restore")
 
     verify = sub.add_parser("verify", help="read-only integrity/foreign-key check")
     verify.add_argument("db_path")
@@ -162,7 +195,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     if args.command == "backup":
-        report = run_backup(args.data_dir, args.backup_dir)
+        report = run_backup(args.data_dir, args.backup_dir, inventory=args.database,
+                            verify_restores=args.verify_restores)
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report["status"] == "PASS" else 1
     elif args.command == "verify":
