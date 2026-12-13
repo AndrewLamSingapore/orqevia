@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import hashlib
-import math
 import os
 import sqlite3
 import urllib.request
@@ -15,7 +14,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any
 
-from .memory import MemoryStore
+from .memory import MemoryStore, embedding_cosine, validate_embedding_vector
 from .settings import SETTINGS, PrimeSettings
 
 
@@ -43,24 +42,8 @@ class HybridMemory:
                                   opener=urllib.request.urlopen, validate=self._validate_vector,
                                   allow_empty=True)
 
-    @staticmethod
-    def _validate_vector(value: Any) -> list[float]:
-        if type(value) is not list or not value or any(type(x) not in (int, float) for x in value):
-            raise ValueError("invalid embedding vector")
-        vector = [float(x) for x in value]
-        norm = math.hypot(*vector)
-        if not math.isfinite(norm) or norm <= 0:
-            raise ValueError("nonfinite or zero embedding vector")
-        return vector
-
-    @staticmethod
-    def _cosine(a: list[float], b: list[float]) -> float:
-        if not a or not b or len(a) != len(b):
-            return 0.0
-        na, nb = math.hypot(*a), math.hypot(*b)
-        if not (math.isfinite(na) and math.isfinite(nb) and na > 0 and nb > 0):
-            return 0.0
-        return max(-1.0, min(1.0, math.fsum((x / na) * (y / nb) for x, y in zip(a, b))))
+    _validate_vector = staticmethod(validate_embedding_vector)
+    _cosine = staticmethod(embedding_cosine)
 
     @staticmethod
     def _text(item: dict[str, Any]) -> str:
