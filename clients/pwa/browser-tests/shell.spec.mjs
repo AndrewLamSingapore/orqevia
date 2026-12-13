@@ -93,3 +93,16 @@ test('home mission handoff cannot replace an existing unsent mission draft',asyn
  await expect(page.locator('#objective')).toHaveValue('Keep the existing unsent mission');
  await expect(page.locator('#command-objective')).toHaveValue('Another research objective');
 });
+
+test('keyboard navigation transfers focus to the destination heading and the skip link reaches main',async({page})=>{
+ await page.setViewportSize({width:1440,height:900});await page.goto('/pwa/');await waitForSession(page);
+ await page.keyboard.press('Tab');await expect(page.locator('.skip')).toBeFocused();
+ await page.keyboard.press('Enter');await expect(page.locator('#workspace')).toBeFocused();
+ const missions=page.locator('.command-grid [data-view="missions"]');await missions.focus();await page.keyboard.press('Enter');
+ await expect(page.locator('#workspace-title')).toBeFocused();await expect(page.locator('#workspace-title')).toHaveText('Missions');
+ await page.locator('.desktop-navigation [data-view="home"]').click();await expect(page.locator('#command-home-title')).toBeFocused();
+ await page.setViewportSize({width:390,height:844});
+ await page.locator('.mobile-navigation [data-view="missions"]').click();await expect(page.locator('#workspace-title')).toBeFocused();
+ const height=await page.locator('#live-system-health .card-heading button').first().evaluate(node=>getComputedStyle(node).minHeight);
+ expect(parseFloat(height)).toBeGreaterThanOrEqual(44);
+});
