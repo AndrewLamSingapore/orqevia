@@ -68,7 +68,7 @@ Open `http://127.0.0.1:8765/` for the optional local browser interface. It runs 
 
 [Portfolio public Trust Centre](https://authority-engine-app.vercel.app/about#trust) · [Dated public browser audit history](https://github.com/AndrewLamSingapore/authority-engine/actions/workflows/live-public-browser-evidence.yml) · [Ecosystem evidence profile](https://github.com/AndrewLamSingapore).
 
-Authority Engine's live browser evidence pipeline captures its public production surface using Chromium and WebKit. Its permanent navigation and recurring checks are tracked in [PR #181](https://github.com/AndrewLamSingapore/authority-engine/pull/181). These links are a shared discovery pathway, not a claim that this repository's latest deployed revision was tested by that pipeline. Inspect the owning project's source, current CI and deployment separately. No private data, runtime authority or product ownership is transferred.
+Authority Engine's [browser audit pipeline (PR #181)](https://github.com/AndrewLamSingapore/authority-engine/pull/181) tests its own public surface, not ORQEVIA's authenticated runtime. ORQEVIA source, CI and deployment need separate verification.
 
 ## How it works — public engine and evidence
 
@@ -192,11 +192,11 @@ Use the [public walkthrough](https://authority-engine-app.vercel.app/orqevia) fo
 <!-- portfolio-cinematic-alignment-20261202 -->
 ## The wider journey — from experience to possibility
 
-Active orchestration and accountable intelligence; retired JARVIS PRIME is historical only. This is one chapter in Andrew Lam's wider work connecting operations experience, applied AI, scientific curiosity and ongoing cloud engineering learning.
+ORQEVIA is the active orchestration project. JARVIS PRIME is retired and historical only.
 
 [Follow the cinematic journey](https://authority-engine-app.vercel.app/cinematic) · [Inspect operating evidence](https://authority-engine-app.vercel.app/evidence) · [Explore the complete GitHub portfolio](https://github.com/AndrewLamSingapore) · [Connect on LinkedIn](https://www.linkedin.com/in/lam-teck-sing-andrew-79886719/)
 
-Sky Tablet's Project Genesis and Authority Engine's updated cinematic journey have been merged in source; deployment and independent acceptance remain separate. Each product retains ownership of its source, data, runtime and release gates. No new private integration, commercial availability or verified outcome is implied by this narrative alignment.
+These portfolio links do not establish private integration, commercial availability or deployment acceptance.
 <!-- /portfolio-cinematic-alignment-20261202 -->
 
 ## Independent portable evidence laboratory
