@@ -111,6 +111,29 @@ def test_deterministic_adapter_dispatch_and_receipt_parity(tmp_path, identifier,
     assert assert_receipt(tmp_path / "runtime", identifier, operation, value) == expected
 
 
+def test_financial_fabric_delivers_without_full_team_or_queue(tmp_path, monkeypatch):
+    from app import project_workflows
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Deterministic financial computation must not start the full-team workflow or queue")
+
+    monkeypatch.setattr(project_workflows, "_live_queue", forbidden)
+    monkeypatch.setattr(project_workflows.ProjectWorkflowService, "create", forbidden)
+    value = {
+        "inputs": {"revenue": 10, "rent": 0, "salaries": 0, "inventory": 1,
+                   "utilities": 0, "marketing": 0.1, "other_expenses": 0},
+        "parameters": {"inventory_reduction_percent": 10,
+                       "marketing_increase_percent": 0, "revenue_lift_percent": 0.01},
+        "currency": "USD",
+    }
+    result = assert_receipt(tmp_path, "f34", "financial_scenarios", value)
+    # S3 is slightly better than S1 before rounding, even though both show 9.00.
+    assert result["ranking"][:2] == ["S3", "S1"]
+    assert result["best_modelled_scenario"] == "S3"
+    assert result["currency"] == "USD"
+    assert result["baseline"]["monthly_profit"] == 8.9
+
+
 def test_graph_runtime_persistence_and_owner_tenant_isolation(tmp_path):
     first = entity("fixture:first", "First")
     second = entity("fixture:second", "Second")

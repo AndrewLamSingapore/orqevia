@@ -674,7 +674,10 @@ def _financial(payload):
         ("BASELINE", data["baseline"]["monthly_profit"]),
         *((row["scenario_id"], row["monthly_profit"]) for row in data["scenarios"]),
     ]
-    ranked.sort(key=lambda row: (-row[1], row[0]))
+    # Reuse the exact scenario ordering from the financial calculator when
+    # displayed profits tie. Keep the unchanged baseline first on a displayed tie.
+    scenario_order = {name: index for index, name in enumerate(data["ranking"])}
+    ranked.sort(key=lambda row: (-row[1], -1 if row[0] == "BASELINE" else scenario_order[row[0]]))
     return {
         "currency": data["currency"],
         "period": data["period"],
