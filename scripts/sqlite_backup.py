@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import tempfile
@@ -69,16 +70,30 @@ def integrity_report(db_path: str | Path) -> dict:
     }
 
 
+def _copy_database(source: Path, destination: Path) -> None:
+    """Publish a completed SQLite copy without replacing an existing path."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(str(destination))
+    # Stage on the same filesystem; SQLite must never open the final pathname
+    # for writing. A failed copy leaves no final recovery artifact.
+    with tempfile.TemporaryDirectory(prefix=".sqlite-copy-", dir=destination.parent) as tmp:
+        staged = Path(tmp) / "copy.db"
+        fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        with closing(sqlite3.connect(_read_only_uri(source), uri=True, timeout=20)) as live:
+            with closing(sqlite3.connect(staged)) as target:
+                live.backup(target)
+        # Publish exclusively. Unsupported filesystems fail closed.
+        os.link(staged, destination)
+
+
 def backup_one(src: str | Path, backup_dir: str | Path) -> dict:
     source = Path(src)
     dest_dir = Path(backup_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / f"{source.name}.{_utc_stamp()}.bak"
-    with dest.open("xb"):
-        pass
-    with closing(sqlite3.connect(_read_only_uri(source), uri=True, timeout=20)) as live:
-        with closing(sqlite3.connect(dest)) as target:
-            live.backup(target)
+    _copy_database(source, dest)
     report = integrity_report(dest)
     return {
         "source": str(source),
@@ -107,12 +122,7 @@ def restore_test(
         if _sha256(backup) != expected_sha256:
             return {"backup": str(backup), "status": "FAIL", "reason": "CHECKSUM_MISMATCH"}
     def restore_into(restored: Path) -> dict:
-        restored.parent.mkdir(parents=True, exist_ok=True)
-        with restored.open("xb"):
-            pass
-        with closing(sqlite3.connect(_read_only_uri(backup), uri=True, timeout=20)) as source:
-            with closing(sqlite3.connect(restored)) as target:
-                source.backup(target)
+        _copy_database(backup, restored)
         report = integrity_report(restored)
         if expected_row_counts is not None:
             report["row_counts_match"] = report["row_counts"] == expected_row_counts
