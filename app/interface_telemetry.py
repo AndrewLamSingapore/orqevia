@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-import urllib.request
 import uuid
 
 from .agent_registry import load_agent_registry
@@ -61,43 +60,33 @@ def queue_freshness_seconds():
 
 
 def model_runtime_readiness(timeout=2.0):
-    """Probe the local model runtime and require every configured model."""
-    required = []
-    for name in ('ORQEVIA_FAST_MODEL', 'ORQEVIA_DEEP_MODEL',
-                 'ORQEVIA_EVALUATOR_MODEL', 'ORQEVIA_EMBED_MODEL'):
-        value = os.getenv(name, '').strip()
-        if value and value not in required:
-            required.append(value)
-    endpoint = os.getenv('OLLAMA_BASE_URL', 'http://ollama:11434').rstrip('/')
+    """Present the same configured roles and bounded inventory probe as the gateway."""
     observed_at = datetime.now(timezone.utc).isoformat()
     try:
-        with urllib.request.urlopen(endpoint + '/api/tags', timeout=timeout) as response:
-            payload = json.loads(response.read(2_000_000).decode('utf-8'))
-        available = {
-            str(item.get('name'))
-            for item in payload.get('models', [])
-            if isinstance(item, dict) and item.get('name')
-        }
-        missing = [name for name in required if name not in available]
-        return {
-            'status': 'OBSERVED',
-            'ready': response.status == 200 and not missing and bool(required),
-            'endpoint': endpoint,
-            'required_models': required,
-            'missing_models': missing,
-            'observed_at': observed_at,
-            'network_probe_performed': True,
-        }
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        from .settings import PrimeSettings
+
+        settings = PrimeSettings.from_env()
+    except ValueError:
+        # Invalid configuration is not an attempted network observation.
         return {
             'status': 'UNAVAILABLE',
             'ready': False,
-            'endpoint': endpoint,
-            'required_models': required,
-            'missing_models': required,
+            'endpoint': None,
+            'required_models': [],
+            'missing_models': [],
             'observed_at': observed_at,
-            'network_probe_performed': True,
+            'network_probe_performed': False,
         }
+    result = settings.ollama_readiness(timeout=timeout)
+    return {
+        'status': 'UNAVAILABLE' if result['error'] else 'OBSERVED',
+        'ready': result['ready'],
+        'endpoint': settings.ollama_base_url,
+        'required_models': result['required_models'],
+        'missing_models': result['missing_models'],
+        'observed_at': observed_at,
+        'network_probe_performed': True,
+    }
 
 
 def telemetry_store_counts():

@@ -1414,13 +1414,13 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
                     payload = _bounded_service_object(response)
         except (httpx.HTTPError, OSError, ValueError):
             raise FabricUnavailable("Configured fabric service unavailable") from None
-        models = payload.get("models")
-        if not isinstance(models, list) or any(not isinstance(model, dict) for model in models):
-            raise FabricUnavailable("Service output contract failed")
-        return {
-            "models": [{key: model.get(key) for key in ("name", "digest", "size")} for model in models[:50]],
-            "inference_executed": False,
-        }
+        from .settings import validated_model_inventory
+
+        try:
+            models = validated_model_inventory(payload)
+        except ValueError:
+            raise FabricUnavailable("Service output contract failed") from None
+        return {"models": models[:50], "inference_executed": False}
     if identifier == "f02":
         return _service("/retrieve", {**value, "top_k": value.get("top_k", 3)}, principal)
     if identifier == "f03":
