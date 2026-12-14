@@ -359,14 +359,21 @@ class KnowledgeEngine:
             request=urllib.request.Request(endpoint+'/api/generate',data=body,
                 headers=trace_headers({'Content-Type':'application/json'}))
             from .resource_guardian import local_inference_permit
+            from .settings import _NoRedirect
+            from .provider_runtime import _decode_wire_json
             with local_inference_permit(GENERATION_MODEL,endpoint,context_tokens=4096,
                                         output_tokens=512,timeout_seconds=150) as (dispatch, complete):
-                opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                opener=urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
                 dispatch()
                 with opener.open(request,timeout=150) as response:
+                    if response.status != 200:
+                        raise RuntimeError('Document model returned an invalid or incomplete response')
                     raw=response.read(1_000_001)
                     if len(raw)>1_000_000:raise ValueError('Model response exceeds bound')
-                    payload=json.loads(raw)
+                    try:
+                        payload=_decode_wire_json(raw)
+                    except (ValueError, OverflowError, RecursionError):
+                        raise RuntimeError('Document model returned an invalid or incomplete response') from None
                     answer=payload.get('response') if isinstance(payload,dict) else None
                     if not isinstance(answer,str) or not answer.strip() or payload.get('done') is not True:
                         raise RuntimeError('Document model returned an invalid or incomplete response')

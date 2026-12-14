@@ -1041,13 +1041,16 @@ def test_offqueue_settlement_failure_preserves_reservation(tmp_path, monkeypatch
 
 
 
-@pytest.mark.parametrize("payload,paused,expected", [
-    ({"response": "Fixture [1]", "done": True}, False, "COMPLETED"),
-    ({"response": "Fixture [1]", "done": False}, False, "RUNNING"),
-    ({"response": 123, "done": True}, False, "RUNNING"),
-    ({"response": "Fixture [1]", "done": True}, True, None),
+@pytest.mark.parametrize("payload,status,paused,expected", [
+    ({"response": "Fixture [1]", "done": True}, 200, False, "COMPLETED"),
+    ({"response": "Fixture [1]", "done": False}, 200, False, "RUNNING"),
+    ({"response": 123, "done": True}, 200, False, "RUNNING"),
+    ({"response": "Fixture [1]", "done": True}, 200, True, None),
+    (b'{"response":"Fixture [1]","done":false,"done":true}', 200, False, "RUNNING"),
+    (b'{"response":"Fixture [1]","done":true,"extra":NaN}', 200, False, "RUNNING"),
+    ({"response": "Fixture [1]", "done": True}, 302, False, "RUNNING"),
 ])
-def test_document_generation_uses_shared_inference_ledger(tmp_path, monkeypatch, payload, paused, expected):
+def test_document_generation_uses_shared_inference_ledger(tmp_path, monkeypatch, payload, status, paused, expected):
     import io
     from app import local_knowledge, compute_profile
     from app.settings import SETTINGS
@@ -1078,9 +1081,19 @@ def test_document_generation_uses_shared_inference_ledger(tmp_path, monkeypatch,
             calls.append(request.full_url)
             with queue.connect() as db:
                 assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == "RUNNING"
-            return io.BytesIO(json.dumps(payload).encode())
+            response = io.BytesIO(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
+            response.status = status
+            return response
 
-    monkeypatch.setattr(local_knowledge.urllib.request, "build_opener", lambda *args: Opener())
+    def opener(*handlers):
+        from app.settings import _NoRedirect
+
+        assert handlers[0].proxies == {}
+        assert isinstance(handlers[1], _NoRedirect)
+        assert handlers[1].redirect_request(None, None, 302, "", {}, "https://example.invalid") is None
+        return Opener()
+
+    monkeypatch.setattr(local_knowledge.urllib.request, "build_opener", opener)
     if paused:
         with pytest.raises(PermissionError):
             engine.answer("fixture")
