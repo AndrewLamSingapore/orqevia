@@ -45,6 +45,13 @@ def test_readiness_rejects_invalid_inventory_and_preserves_exact_roles():
     with patch("urllib.request.build_opener") as opener:
         opener.return_value.open.return_value = Response({"models": [{"name": name, "model": name} for name in required]})
         assert settings().ollama_readiness()["ready"] is True
+    with patch("urllib.request.build_opener") as opener:
+        opener.return_value.open.return_value = Response({"models": [{"model": name} for name in required]})
+        assert settings().ollama_readiness()["ready"] is True
+    for invalid in (b'{"models":[],"unused":NaN}', b'{"models":[],"unused":1e999}'):
+        with patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.return_value = Response(invalid)
+            assert settings().ollama_readiness()["error"] == "ValueError"
 
 
 class EvalGateway:

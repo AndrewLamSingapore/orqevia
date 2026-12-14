@@ -79,9 +79,16 @@ def test_runtime_drift_cannot_borrow_previously_qualified_memory(monkeypatch):
 
     @contextmanager
     def response(url, **kwargs):
-        yield io.BytesIO(json.dumps(runtime).encode())
+        result = io.BytesIO(json.dumps(runtime).encode())
+        result.status = 200
+        yield result
 
-    monkeypatch.setattr("urllib.request.urlopen", response)
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "urllib.request.build_opener",
+        lambda *handlers: SimpleNamespace(open=lambda request, **kwargs: response(request.full_url, **kwargs)),
+    )
     assert capture_runtime_identity(policy) is True
     runtime["models"][0]["digest"] = "b" * 64
     assert capture_runtime_identity(policy) is False
@@ -661,9 +668,16 @@ def test_runtime_identity_rejects_ambiguous_inventory(monkeypatch, invalid):
 
     @contextmanager
     def response(url, **kwargs):
-        yield io.BytesIO(json.dumps(runtime).encode())
+        result = io.BytesIO(json.dumps(runtime).encode())
+        result.status = 200
+        yield result
 
-    monkeypatch.setattr("urllib.request.urlopen", response)
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "urllib.request.build_opener",
+        lambda *handlers: SimpleNamespace(open=lambda request, **kwargs: response(request.full_url, **kwargs)),
+    )
     assert capture_runtime_identity(policy) is False
 
 

@@ -1,8 +1,8 @@
 """ORQEVIA runtime configuration loader."""
 from __future__ import annotations
 
-import json
 import os
+import re
 import urllib.request
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -33,6 +33,61 @@ def _keep_alive_env(name: str, default: str) -> str | int:
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def validated_model_inventory(payload: Any) -> list[dict[str, Any]]:
+    """Normalize exact model identities; never interpret a malformed inventory as empty."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
+        raise ValueError("invalid model inventory")
+    rows = []
+    names = set()
+    for model in payload["models"]:
+        if not isinstance(model, dict):
+            raise ValueError("invalid model row")
+        name = model.get("name") or model.get("model")
+        if not isinstance(name, str) or not name or name != name.strip() or name in names:
+            raise ValueError("invalid or duplicate model name")
+        if "name" in model and "model" in model and model["name"] != model["model"]:
+            raise ValueError("ambiguous model identity")
+        names.add(name)
+        rows.append({"name": name, "digest": model.get("digest"), "size": model.get("size")})
+    return rows
+
+
+def read_ollama_object(endpoint: str, path: str, *, timeout: float, limit: int = 1048576) -> dict:
+    """Bounded, credential-free local runtime observation; never follow redirects."""
+    from .provider_runtime import _decode_wire_json
+
+    if path not in {"/api/version", "/api/tags"}:
+        raise ValueError("Unsupported model observation path")
+    request = urllib.request.Request(endpoint.rstrip("/") + path, headers={"Accept": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    with opener.open(request, timeout=timeout) as response:
+        if response.status != 200:
+            raise ValueError("Model observation unavailable")
+        raw = response.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("Model observation exceeds limit")
+    payload = _decode_wire_json(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid model observation")
+    return payload
+
+
+def read_runtime_identity(endpoint: str, *, timeout: float, limit: int, lowercase_digest: bool = False):
+    """Read and validate runtime version and exact installed model identities."""
+    version = read_ollama_object(endpoint, "/api/version", timeout=timeout, limit=limit).get("version")
+    if not isinstance(version, str) or not version or version != version.strip():
+        raise ValueError("Invalid runtime version")
+    models = validated_model_inventory(read_ollama_object(endpoint, "/api/tags", timeout=timeout, limit=limit))
+    pattern = r"[0-9a-f]{64}" if lowercase_digest else r"[0-9a-fA-F]{64}"
+    installed = {}
+    for model in models:
+        digest = model["digest"]
+        if not isinstance(digest, str) or re.fullmatch(pattern, digest) is None:
+            raise ValueError("Invalid installed model digest")
+        installed[model["name"]] = digest
+    return version, installed
 
 
 @dataclass(frozen=True)
@@ -87,34 +142,8 @@ class PrimeSettings:
 
     def ollama_readiness(self, timeout: float = 5.0) -> dict[str, Any]:
         try:
-            request = urllib.request.Request(f"{self.ollama_base_url}/api/tags", headers={"Accept": "application/json"})
-            with urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
-                if not 200 <= response.status < 300:
-                    raise ValueError("model inventory unavailable")
-                raw = response.read(1048577)
-            if len(raw) > 1048576:
-                raise ValueError("model inventory exceeds limit")
-            def unique(pairs):
-                result = {}
-                for key, value in pairs:
-                    if key in result:
-                        raise ValueError("duplicate inventory field")
-                    result[key] = value
-                return result
-            payload = json.loads(raw, object_pairs_hook=unique)
-            if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
-                raise ValueError("invalid model inventory")
-            names = set()
-            for model in payload["models"]:
-                if not isinstance(model, dict):
-                    raise ValueError("invalid model row")
-                name = model.get("name") or model.get("model")
-                if not isinstance(name, str) or not name or name in names:
-                    raise ValueError("invalid or duplicate model name")
-                if "name" in model and "model" in model and model["name"] != model["model"]:
-                    raise ValueError("ambiguous model identity")
-                names.add(name)
-            installed = sorted(names)
+            payload = read_ollama_object(self.ollama_base_url, "/api/tags", timeout=timeout)
+            installed = sorted(model["name"] for model in validated_model_inventory(payload))
             missing = [model for model in self.required_models if model not in installed]
             return {"ready": not missing, "installed_models": installed, "required_models": list(self.required_models), "missing_models": missing, "error": None}
         except Exception as exc:

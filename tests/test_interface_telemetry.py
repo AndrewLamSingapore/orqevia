@@ -345,3 +345,40 @@ def test_endpoint_preserves_auth_expiry_scope_and_no_store(monkeypatch, tmp_path
         assert client.get('/interface/v1/telemetry', headers={'X-Client-ID': 'owner', 'Authorization': 'Bearer owner'}).status_code == 403
     with TestClient(app, base_url='http://testserver') as client:
         assert client.get('/interface/v1/telemetry', headers={'X-Client-ID': 'owner', 'Authorization': 'Bearer owner'}).status_code == 426
+
+
+def test_model_readiness_shares_gateway_roles_and_rejects_malformed_inventory(monkeypatch):
+    from unittest.mock import patch
+    from app import interface_telemetry
+    from app.settings import PrimeSettings
+
+    for key in ("ORQEVIA_FAST_MODEL", "ORQEVIA_DEEP_MODEL", "ORQEVIA_EVALUATOR_MODEL",
+                "ORQEVIA_EMBED_MODEL", "ORQEVIA_LOCAL_ONLY", "ORQEVIA_INDEPENDENT_AI",
+                "ORQEVIA_CHINA_CLOUD"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://ollama:11434")
+    required = list(PrimeSettings.from_env().required_models)
+    with patch("urllib.request.build_opener") as opener:
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({"models": [{"model": name} for name in required]}).encode()
+        result = interface_telemetry.model_runtime_readiness()
+        assert result["ready"] is True and result["required_models"] == required
+        assert result["status"] == "OBSERVED" and result["network_probe_performed"] is True
+        assert opener.call_args.args[0].proxies == {}
+        response.read.return_value = b'{"models":[],"models":[]}'
+        result = interface_telemetry.model_runtime_readiness()
+        assert result["status"] == "UNAVAILABLE" and not result["ready"]
+        assert result["missing_models"] == required
+        response.read.return_value = json.dumps({"models": [{"name": required[0]}]}).encode()
+        result = interface_telemetry.model_runtime_readiness()
+        assert result["status"] == "OBSERVED" and not result["ready"]
+        assert result["missing_models"] == required[1:]
+
+    monkeypatch.setenv("ORQEVIA_LOCAL_ONLY", "1")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "https://example.invalid")
+    with patch("urllib.request.build_opener") as opener:
+        result = interface_telemetry.model_runtime_readiness()
+        assert not result["ready"] and not result["network_probe_performed"]
+        assert result["status"] == "UNAVAILABLE"
+        opener.assert_not_called()

@@ -52,22 +52,10 @@ def runtime_compute_profile():
 
 def verify_runtime_identity(profile, endpoint, *, timeout=10):
     """Bind a measured admission to the live Ollama version and model bytes."""
-    import urllib.request
+    from .settings import read_runtime_identity
     try:
-        with urllib.request.urlopen(endpoint.rstrip('/')+'/api/version',timeout=timeout) as r:
-            version=json.load(r)['version']
-        with urllib.request.urlopen(endpoint.rstrip('/')+'/api/tags',timeout=timeout) as r:
-            models=json.load(r)['models']
-        if not isinstance(models,list):
-            raise ValueError('Invalid installed model inventory')
-        installed={}
-        for model in models:
-            name,digest=model['name'],model['digest']
-            if (not isinstance(name,str) or not name or name in installed or
-                    not isinstance(digest,str) or re.fullmatch(r'[0-9a-fA-F]{64}',digest) is None):
-                raise ValueError('Invalid or ambiguous installed model identity')
-            installed[name]=digest
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        version, installed = read_runtime_identity(endpoint, timeout=timeout, limit=1048576)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as exc:
         raise RuntimeError('Model runtime identity unavailable') from exc
     if version!=profile['runtime_version']:
         raise RuntimeError('Model runtime differs from measured envelope')

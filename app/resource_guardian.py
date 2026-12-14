@@ -440,36 +440,20 @@ def capture_runtime_identity(profile):
     if not data.get("require_runtime_identity"):
         return None
     try:
-        import urllib.request
-        from .settings import SETTINGS
+        from .settings import SETTINGS, read_runtime_identity
 
         if (
             SETTINGS.context_tokens > data["qualified_context_tokens"]
             or SETTINGS.max_output_tokens > data["qualified_output_tokens"]
         ):
             return False
-
-        def read(path):
-            with urllib.request.urlopen(SETTINGS.ollama_base_url.rstrip("/") + path, timeout=0.5) as response:
-                return json.loads(response.read(131072))
-
-        if read("/api/version").get("version") != data["qualified_runtime_version"]:
-            return False
-        models = read("/api/tags")["models"]
-        if not isinstance(models, list):
-            return False
-        installed = {}
-        for model in models:
-            if not isinstance(model, dict):
-                return False
-            name, digest = model.get("name"), model.get("digest")
-            if not isinstance(name, str) or not name or name in installed:
-                return False
-            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-                return False
-            installed[name] = digest
-        return all(installed.get(name) == digest for name, digest in data["model_digests"].items())
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        version, installed = read_runtime_identity(
+            SETTINGS.ollama_base_url, timeout=0.5, limit=131072, lowercase_digest=True
+        )
+        return version == data["qualified_runtime_version"] and all(
+            installed.get(name) == digest for name, digest in data["model_digests"].items()
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         return False
 
 
