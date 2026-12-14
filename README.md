@@ -10,7 +10,7 @@
 
 ## First-time visitor
 
-ORQEVIA helps people coordinate AI-assisted work while keeping permissions, decisions and evidence separate. For example, a reviewer can inspect a bounded calculation and check whether its receipt has been altered.
+ORQEVIA is designed to turn an authorized objective into completed, independently verifiable work. Its intended commercial model is payment for accepted outcomes, not model activity or data storage. The [strategic mission](docs/STRATEGIC-MISSION.md) defines this direction; commercial operation is not established.
 
 [See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
 
