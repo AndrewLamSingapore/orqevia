@@ -33,6 +33,7 @@ def test_project_generation_and_materialization(tmp_path):
     assert result.kind == "project"
     assert "backend/app.py" in result.files
     assert "frontend/index.html" in result.files
+    assert "frontend/app.js" not in result.files  # Unreferenced logging-only placeholder.
     assert "backend/db/migrations/0001_init.sql" in result.files
     assert "deploy/Dockerfile" in result.files
 
@@ -88,6 +89,9 @@ def test_knowledge_geospatial_and_gods_eye_factories(tmp_path):
     geo = generate_geospatial_app({"app_name": "Map Service"})
     assert "map-service/spatial_schema.sql" in geo.files
     assert "map-service/crs.py" in geo.files
+    assert "map-service/api.py" not in geo.files
+    assert "map-service/map.html" not in geo.files
+    assert any("proximity search and map rendering are not implemented" in warning for warning in geo.warnings)
 
     eye = generate_gods_eye_adapter({"app_name": "Situational"})
     adapter = json.loads(eye.files["situational/adapter.json"])
@@ -622,3 +626,53 @@ print('PASS: offline inventory CRUD, metrics, persistence, invalid-input rejecti
             ["docker", "rm", "-f", name],
             capture_output=True, text=True, timeout=15, check=False,
         )
+
+
+def test_project_and_agent_fingerprints_are_independent_of_generation_time(monkeypatch):
+    import app.scaffolding as scaffolding
+
+    agent_spec = {"agent_id": "a99", "name": "Builder", "role": "implementation",
+                  "capabilities": ["implement"]}
+    factories = [(generate_project, {"name": "Demo"}), (generate_agent, agent_spec)]
+    for factory, spec in factories:
+        monkeypatch.setattr(scaffolding, "_utcnow_iso", lambda: "2026-01-01T00:00:00+00:00")
+        first = factory(spec)
+        monkeypatch.setattr(scaffolding, "_utcnow_iso", lambda: "2026-01-02T00:00:00+00:00")
+        second = factory(spec)
+        assert first.files == second.files
+        assert first.fingerprint() == second.fingerprint()
+        assert "generated_at" in json.loads(first.to_json())
+
+
+def test_generated_healthcheck_works_without_curl(tmp_path):
+    import runpy
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    shell = shutil.which("sh")
+    if shell is None:
+        pytest.skip("POSIX shell unavailable")
+    server = HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    root = tmp_path / "health-project"
+    worker = None
+    try:
+        result = generate_project({"name": "Health", "port": server.server_port})
+        materialize(result, str(root))
+        server.RequestHandlerClass = runpy.run_path(str(root / "backend/app.py"))["Handler"]
+        worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        worker.start()
+        script = root / "deploy/healthcheck.sh"
+        assert "curl" not in script.read_text()
+        env = {**os.environ, "PATH": str(tmp_path)}
+        # Only the running Python interpreter is exposed to the generated script.
+        try:
+            (tmp_path / "python").symlink_to(sys.executable)
+        except (OSError, NotImplementedError):
+            pytest.skip("Interpreter symlink unavailable")
+        assert subprocess.run([shell, str(script)], env=env, timeout=10).returncode == 0
+    finally:
+        if worker is not None:
+            server.shutdown()
+            worker.join(timeout=3)
+        server.server_close()
+    assert subprocess.run([shell, str(script)], env=env, timeout=10).returncode != 0

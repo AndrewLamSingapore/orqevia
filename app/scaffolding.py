@@ -301,7 +301,7 @@ def generate_project(spec: Mapping[str, Any]) -> ScaffoldResult:
             "description": description,
             "port": port,
             "include_db": include_db,
-            "scaffold": {"engine": ENGINE_NAME, "version": SCAFFOLD_VERSION, "generated_at": _utcnow_iso()},
+            "scaffold": {"engine": ENGINE_NAME, "version": SCAFFOLD_VERSION},
         }
     )
     files["backend/app.py"] = (
@@ -334,12 +334,6 @@ def generate_project(spec: Mapping[str, Any]) -> ScaffoldResult:
         f"  <main><h1>{safe_name}</h1><p>{safe_description}</p></main>\n"
         "</body>\n"
         "</html>\n"
-    )
-    files["frontend/app.js"] = (
-        "// Frontend entry point (candidate artifact).\n"
-        "document.addEventListener('DOMContentLoaded', () => {\n"
-        "  console.info('ORQEVIA scaffolded frontend ready');\n"
-        "});\n"
     )
     if include_db:
         files["backend/db/models.py"] = (
@@ -403,8 +397,18 @@ def generate_project(spec: Mapping[str, Any]) -> ScaffoldResult:
     )
     files["deploy/healthcheck.sh"] = (
         "#!/bin/sh\n"
-        "# Candidate health check; review for your environment.\n"
-        f"curl -fsS http://127.0.0.1:{port}/health || exit 1\n"
+        "exec python - <<'PY'\n"
+        "import http.client\n"
+        "import json\n"
+        f"connection = http.client.HTTPConnection('127.0.0.1', {port}, timeout=3)\n"
+        "try:\n"
+        "    connection.request('GET', '/health')\n"
+        "    response = connection.getresponse()\n"
+        "    if response.status != 200 or json.load(response) != {'status': 'ok'}:\n"
+        "        raise SystemExit(1)\n"
+        "finally:\n"
+        "    connection.close()\n"
+        "PY\n"
     )
     files[".env.example"] = (
         "# No real credentials belong in generated templates.\n"
@@ -670,7 +674,7 @@ def generate_agent(spec: Mapping[str, Any]) -> ScaffoldResult:
         "success_criteria": [],
         "failure_behavior": "fail_closed",
         "status": "DRAFT_CANDIDATE",
-        "scaffold": {"engine": ENGINE_NAME, "version": SCAFFOLD_VERSION, "generated_at": _utcnow_iso()},
+        "scaffold": {"engine": ENGINE_NAME, "version": SCAFFOLD_VERSION},
     }
     files = _files(
         (f"agents/{agent_id}/agent.json", _json_pretty(agent_spec)),
@@ -825,8 +829,6 @@ def generate_geospatial_app(spec: Mapping[str, Any]) -> ScaffoldResult:
             "    geom TEXT NOT NULL\n"
             ");\n",
         ),
-        (f"{name}/api.py", "def near(point, radius_km):\n    return []\n"),
-        (f"{name}/map.html", "<!doctype html><title>map</title><div id=\"map\"></div>\n"),
         (
             f"{name}/tests/test_spatial.py",
             "import pytest\nfrom crs import validate_wgs84\n\ndef test_wgs84_validation():\n"
@@ -836,7 +838,8 @@ def generate_geospatial_app(spec: Mapping[str, Any]) -> ScaffoldResult:
         (f"{name}/fixtures/points.json", _json_pretty([{"name": "Singapore", "lat": 1.3521, "lon": 103.8198}])),
     )
     _assert_no_secrets(files)
-    return ScaffoldResult(kind="geospatial", artifact_id=name, files=files)
+    return ScaffoldResult(kind="geospatial", artifact_id=name, files=files,
+                          warnings=("Coordinate validation and schema only; proximity search and map rendering are not implemented.",))
 
 
 # ---------------------------------------------------------------------------
