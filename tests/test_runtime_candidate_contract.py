@@ -27,3 +27,13 @@ def test_explicit_admission_guards_reach_prime_container():
         "ORQEVIA_SSD_THERMAL_RECEIPT",
     ):
         assert f"      {name}: ${{{name}:-}}" in prime_service
+
+
+def test_canonical_backend_and_interface_explicitly_disable_unrestricted_access():
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    # Match each service block independently; a closed backend is not enough.
+    import re
+    for name in ("backend", "interface"):
+        block = re.search(rf"^  {name}:\\s*\\n(.*?)(?=^  \\S|\\Z)", compose, re.M | re.S)
+        assert block is not None
+        assert re.findall(r"^      ORQEVIA_OPEN_ACCESS: (.*)$", block.group(1), re.M) == ['"0"']
