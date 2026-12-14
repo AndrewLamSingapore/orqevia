@@ -245,7 +245,14 @@ def test_ollama_inventory_uses_bounded_wire_contract(tmp_path, monkeypatch):
         "models": [{"name": "fixture", "digest": "abc", "size": 42}],
         "inference_executed": False,
     }
-    for malformed in (b'{}', b'{"models":null}', b'{"models":[42]}'):
+    configure(b'{"models":[{"model":"fixture","digest":"abc","size":42}]}')
+    assert run(tmp_path, "f01", "list_models", {})["result"] == receipt["result"]
+    for malformed in (
+        b'{}', b'{"models":null}', b'{"models":[42]}', b'{"models":[{}]}',
+        b'{"models":[{"name":"fixture"},{"name":"fixture"}]}',
+        b'{"models":[{"name":"fixture","model":"other"}]}',
+        b'{"models":[{"name":" fixture"}]}',
+    ):
         configure(malformed)
         with pytest.raises(runtime.FabricUnavailable):
             run(tmp_path, "f01", "list_models", {})
