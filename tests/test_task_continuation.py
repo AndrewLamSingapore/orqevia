@@ -125,7 +125,7 @@ class ContinuationTests(WorkflowObjectiveIntegrationTests):
                     response = self.submit(body={**self.body, 'idempotency_key': 'exact-' + operation})
                     assert response.status_code == 202, response.text
                     task = response.json()['task_id']
-                    with patch.object(objective_api, 'select_capabilities', return_value=['responsibility.a04','responsibility.a17']), \\
+                    with patch.object(objective_api, 'select_capabilities', return_value=['responsibility.a04', 'responsibility.a17']), \
                          patch('app.operational_workflows.from_objective',
                                side_effect=AssertionError('Explicit exact operation must bypass workflow selection')), \
                          patch.object(compute_queue_api.queue, 'submit',
