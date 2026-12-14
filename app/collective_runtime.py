@@ -569,6 +569,42 @@ def _publish_investigation(store: CollectiveStore, agent: CollectivePrincipal, j
     }
 
 
+def _probe_receipt(contract, content):
+    """Only a strictly decoded response satisfying its readiness contract is evidence."""
+    from .provider_runtime import _decode_wire_json
+    from .settings import validated_model_inventory
+
+    parsed = _decode_wire_json(bytes(content))
+    if not isinstance(parsed, dict):
+        return None
+    models = None
+    if contract == "tags":
+        models = validated_model_inventory(parsed)
+    elif contract == "knowledge":
+        index = parsed.get("index")
+        if not isinstance(index, dict) or index.get("status") != "READY" or not (
+            parsed.get("embedding_state") == "LOADED" or parsed.get("backend") == "pgvector"
+        ):
+            return None
+    elif contract == "nli":
+        if parsed.get("status") != "LOADED":
+            return None
+    elif contract == "geo":
+        if parsed.get("ok") is not True:
+            return None
+    else:
+        return None
+    body = {
+        "response_sha256": hashlib.sha256(content).hexdigest(),
+        "http_status": 200,
+        "contract": contract,
+        "source_revision": parsed.get("source_revision", "NOT_REPORTED"),
+    }
+    if models is not None:
+        body["models"] = [{"name": item["name"], "digest": item["digest"]} for item in models[:30]]
+    return body
+
+
 def _probe_fabrics(store: CollectiveStore) -> dict:
     """Fixed configured targets only. No discovered URL becomes an instruction."""
     from .settings import SETTINGS
@@ -633,37 +669,15 @@ def _probe_fabrics(store: CollectiveStore) -> dict:
                     "GET", url, headers=headers if contract != "tags" else {"Accept": "application/json"}
                 ) as response:
                     content = bytearray()
-                    for chunk in response.iter_bytes():
-                        content.extend(chunk)
-                        if len(content) > 256000:
+                    for chunk in response.iter_bytes(chunk_size=65536):
+                        if len(content) + len(chunk) > 256000:
                             raise ValueError("bounded probe response exceeded")
+                        content.extend(chunk)
                     if response.status_code == 200:
-                        parsed = json.loads(content)
-                        valid = isinstance(parsed, dict) and (
-                            (contract == "tags" and isinstance(parsed.get("models"), list))
-                            or (
-                                contract == "knowledge"
-                                and parsed.get("index", {}).get("status") == "READY"
-                                and (parsed.get("embedding_state") == "LOADED" or parsed.get("backend") == "pgvector")
-                            )
-                            or (contract == "nli" and parsed.get("status") == "LOADED")
-                            or (contract == "geo" and parsed.get("ok") is True)
-                        )
-                        if valid:
-                            state = "OBSERVED"
-                            body = {
-                                "response_sha256": hashlib.sha256(content).hexdigest(),
-                                "http_status": 200,
-                                "contract": contract,
-                                "source_revision": parsed.get("source_revision", "NOT_REPORTED"),
-                            }
-                            if contract == "tags":
-                                body["models"] = [
-                                    {"name": item.get("name"), "digest": item.get("digest")}
-                                    for item in parsed["models"][:30]
-                                    if isinstance(item, dict)
-                                ]
-            except (httpx.HTTPError, ValueError, UnicodeError):
+                        receipt = _probe_receipt(contract, content)
+                        if receipt is not None:
+                            state, body = "OBSERVED", receipt
+            except (httpx.HTTPError, ValueError, OverflowError, RecursionError):
                 pass
             source_sha = hashlib.sha256((ROOT / relative_source).read_bytes()).hexdigest()
             if state == "OBSERVED":
