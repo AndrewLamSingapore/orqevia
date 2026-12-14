@@ -430,6 +430,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 import uuid
 
@@ -479,6 +480,10 @@ def load(path):
     if path.is_symlink():
         raise ValueError("symbolic data path refused")
     try:
+        # The portable format is a regular local file, not a device, pipe or socket.
+        # Reject accidental special files before a potentially blocking open.
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise ValueError("regular inventory file required")
         with path.open("rb") as stream:
             raw = stream.read(LIMIT + 1)
     except FileNotFoundError:

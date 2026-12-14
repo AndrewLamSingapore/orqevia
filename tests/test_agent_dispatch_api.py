@@ -44,7 +44,9 @@ class AgentDispatchTests(HarnessApiTests):
         from pathlib import Path
         from app.artifact_factory import ArtifactFactory
         from app.response_schema import validate_response_value
-        from app.scaffolding import ScaffoldingEngine
+        from app.scaffolding import ScaffoldingEngine, ScaffoldResult, materialize
+        import subprocess
+        import sys
         from app.structured_output import parse_json, StructuredOutputError
         from app.workspace_capabilities import scaffold
 
@@ -123,6 +125,35 @@ class AgentDispatchTests(HarnessApiTests):
         self.assertEqual(stored['task_id'], dispatch['correlation_id'])
         self.assertEqual(json.loads(raw)['fingerprint'], result['fingerprint'])
         self.assertEqual(stored['validation_state'], 'STRUCTURE_VALIDATED')
+        self.assertEqual(compute_queue_api.queue.get(job['id'])['status'], 'queued')
+
+        # Execute the actual adapter-returned source, not a separately regenerated
+        # application. This test owns the synthetic fixture and temporary paths.
+        candidate = ScaffoldResult(kind=result['kind'], artifact_id=result['artifact_id'],
+            files=result['files'], warnings=tuple(result['warnings']))
+        self.assertEqual(candidate.fingerprint(), result['fingerprint'])
+        root = Path(self.case.name) / 'handoff-standalone'
+        materialize(candidate, str(root))
+        data = Path(self.case.name) / 'handoff-inventory.json'
+        def run(*args, status=0):
+            completed = subprocess.run(
+                [sys.executable, '-I', '-S', '-B', str(root / 'inventory.py'),
+                 '--data', str(data), *args], cwd=self.case.name,
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(completed.returncode, status, completed.stderr)
+            return json.loads(completed.stdout) if status == 0 else None
+
+        item = run('add', 'Synthetic item', '4', '5')
+        self.assertEqual(run('metrics'), {'items': 1, 'units_on_hand': 4, 'low_stock': 1})
+        snapshot = data.read_bytes()
+        run('update', item['id'], 'Invalid', '-1', '5', status=2)
+        self.assertEqual(data.read_bytes(), snapshot)
+        run('update', item['id'], 'Synthetic item', '6', '5')
+        self.assertEqual(run('metrics'), {'items': 1, 'units_on_hand': 6, 'low_stock': 0})
+        self.assertEqual(run('export'), json.loads(data.read_bytes()))
+        for name, content in candidate.files.items():
+            self.assertEqual((root / name).read_bytes(), content.encode('utf-8'))
         self.assertEqual(compute_queue_api.queue.get(job['id'])['status'], 'queued')
 
     def setUp(self):
