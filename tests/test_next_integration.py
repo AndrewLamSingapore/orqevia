@@ -138,7 +138,7 @@ def test_future_build_observations_preserve_unknown_measurements(tmp_path,monkey
             'checks':[{'name':'fixture-content','status':'PASS' if passed else 'FAIL',
                 'evidence_ref':'fixture:test_next_integration'}]}
     result=build_verify(root=tmp_path/'fixture-trial',objective='fixture only',builder=builder,
-        verifier=verifier,model='fixture-model',backend='fixture-backend')
+        verifier=verifier,required_checks=('fixture-content',),model='fixture-model',backend='fixture-backend')
     assert result['state']=='VERIFIED_CANDIDATE' and len(result['attempts'])==2
     obs=result['attempts'][1]['observation']
     assert obs['repair_cycles']==1 and obs['artifact_sha256_verified'] and obs['final_artifact_validation']
