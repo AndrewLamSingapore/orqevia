@@ -89,6 +89,9 @@ def test_knowledge_geospatial_and_gods_eye_factories(tmp_path):
     geo = generate_geospatial_app({"app_name": "Map Service"})
     assert "map-service/spatial_schema.sql" in geo.files
     assert "map-service/crs.py" in geo.files
+    assert "map-service/api.py" not in geo.files
+    assert "map-service/map.html" not in geo.files
+    assert any("proximity search and map rendering are not implemented" in warning for warning in geo.warnings)
 
     eye = generate_gods_eye_adapter({"app_name": "Situational"})
     adapter = json.loads(eye.files["situational/adapter.json"])

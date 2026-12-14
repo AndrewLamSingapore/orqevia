@@ -819,8 +819,6 @@ def generate_geospatial_app(spec: Mapping[str, Any]) -> ScaffoldResult:
             "    geom TEXT NOT NULL\n"
             ");\n",
         ),
-        (f"{name}/api.py", "def near(point, radius_km):\n    return []\n"),
-        (f"{name}/map.html", "<!doctype html><title>map</title><div id=\"map\"></div>\n"),
         (
             f"{name}/tests/test_spatial.py",
             "import pytest\nfrom crs import validate_wgs84\n\ndef test_wgs84_validation():\n"
@@ -830,7 +828,8 @@ def generate_geospatial_app(spec: Mapping[str, Any]) -> ScaffoldResult:
         (f"{name}/fixtures/points.json", _json_pretty([{"name": "Singapore", "lat": 1.3521, "lon": 103.8198}])),
     )
     _assert_no_secrets(files)
-    return ScaffoldResult(kind="geospatial", artifact_id=name, files=files)
+    return ScaffoldResult(kind="geospatial", artifact_id=name, files=files,
+                          warnings=("Coordinate validation and schema only; proximity search and map rendering are not implemented.",))
 
 
 # ---------------------------------------------------------------------------
