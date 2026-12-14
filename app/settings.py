@@ -106,7 +106,7 @@ class PrimeSettings:
     def ollama_readiness(self, timeout: float = 5.0) -> dict[str, Any]:
         try:
             request = urllib.request.Request(f"{self.ollama_base_url}/api/tags", headers={"Accept": "application/json"})
-            with urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open(request, timeout=timeout) as response:
                 if not 200 <= response.status < 300:
                     raise ValueError("model inventory unavailable")
                 raw = response.read(1048577)
