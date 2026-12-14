@@ -10,13 +10,11 @@
 
 ## First-time visitor
 
-ORQEVIA is designed to turn an authorized objective into completed, independently verifiable work. Its intended commercial model is Results as a Service (RaaS): payment for accepted outcomes, not model activity or data storage. The [strategic mission](docs/STRATEGIC-MISSION.md) defines this direction; commercial operation is not established.
+ORQEVIA is a Python framework and authenticated workspace for coordinating authorized tasks across AI models and tools, recording decisions and producing verifiable execution receipts. Its proposed business model, Results as a Service (RaaS), is payment for accepted outcomes. See the [strategic mission](docs/STRATEGIC-MISSION.md); commercial operation is not established.
 
 [See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
 
 **What is established:** The public walkthrough is illustrative; the local synthetic lab is independently runnable. Private execution requires authorization; independent cloud acceptance is not established.
-
-[Browse the complete portfolio](https://github.com/AndrewLamSingapore#selected-projects).
 
 ### Local intelligence, useful tools and recoverable missions
 
@@ -29,7 +27,6 @@ ORQEVIA is designed to turn an authorized objective into completed, independentl
 ![MIT license](https://img.shields.io/badge/license-MIT-2E8B57?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square)
 ![PWA](https://img.shields.io/badge/interface-installable_PWA-0A7E8C?style=flat-square)
-![Evidence first](https://img.shields.io/badge/design-evidence_first-1F5A73?style=flat-square)
 
 The public walkthrough is open. The owner workspace is protected by Cloudflare
 Access, TLS and server-side session authorization.
@@ -76,7 +73,7 @@ Authority Engine's [browser audit pipeline (PR #181)](https://github.com/AndrewL
 
 **Inspect the implementation:** [System architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md), [current source state](ORQEVIA-CURRENT-STATE.md), [status pointer](STATUS.md), [PWA](clients/pwa/README.md).
 
-[Public CI history](https://github.com/AndrewLamSingapore/orqevia/actions) · [Reviewed source revision](https://github.com/AndrewLamSingapore/orqevia/tree/2bebfe715e89918ea6bc83061fbebb6b695a7998). Source, CI, deployment and independent outcomes are distinct. Public algorithms and tests are inspectable; private records, secrets and protected runtime contents remain protected. AI-assisted development is not a claim of unaided authorship.
+[Public CI history](https://github.com/AndrewLamSingapore/orqevia/actions) · [Historical reviewed source revision](https://github.com/AndrewLamSingapore/orqevia/tree/2bebfe715e89918ea6bc83061fbebb6b695a7998). Source, CI, deployment and independent outcomes are distinct. Public algorithms and tests are inspectable; private records, secrets and protected runtime contents remain protected. AI-assisted development is not a claim of unaided authorship.
 
 ## Current execution model - 6 November 2026
 
@@ -185,9 +182,7 @@ MIT. See [LICENSE](LICENSE).
 
 ## Cinematic experience standard
 
-[Shared Authority cinematic design standard](https://github.com/AndrewLamSingapore/authority-engine/blob/main/docs/CINEMATIC-STANDARD.md) · [Cinematic showcase source](https://github.com/AndrewLamSingapore/authority-engine/blob/main/src/pages/CinematicShowcase.jsx).
-
-Use the [public walkthrough](https://authority-engine-app.vercel.app/orqevia) for visual explanation, the official brand symbol for identity, and observable decision evidence for trust. Richer public illustrations are an opportunity, not an implemented capability. The protected workspace, auth, runtime authority and operational evidence are unchanged; avoid decorative motion in execution controls.
+[Shared design standard](https://github.com/AndrewLamSingapore/authority-engine/blob/main/docs/CINEMATIC-STANDARD.md) · [Showcase source](https://github.com/AndrewLamSingapore/authority-engine/blob/main/src/pages/CinematicShowcase.jsx).
 
 <!-- portfolio-cinematic-alignment-20261202 -->
 ## The wider journey — from experience to possibility
