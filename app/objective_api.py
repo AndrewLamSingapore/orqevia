@@ -278,7 +278,7 @@ def weighted_context_shape(context: str) -> bool:
 def weighted_intent(objective: str) -> bool:
     """Clear weighted-calculation wording; weights never come from prose."""
     text = objective.lower()
-    return any(phrase in text for phrase in _WEIGHTED_INTENT_PHRASES)
+    return any(re.search(r'\b'+re.escape(phrase)+r'\b',text) for phrase in _WEIGHTED_INTENT_PHRASES)
 
 
 def automatic_weighted_operation(body):
@@ -288,6 +288,8 @@ def automatic_weighted_operation(body):
     if body.deterministic_operation is not None or not weighted_context_shape(body.context):
         return False
     if body.capability == 'responsibility.a04':
+        return True
+    if body.capability == 'auto' and body.capabilities == ['responsibility.a04']:
         return True
     return body.capability == 'auto' and not body.capabilities and weighted_intent(body.objective)
 
@@ -803,7 +805,9 @@ def continue_objective(task_id, body, expected_revision, idempotency_key, author
                         before_admission=lambda agent,key,digest: record_inference_intent(task_id,revision,capability,agent,key,digest))}
                 except HTTPException:return {'capability':capability,'state':'blocked','reason':'STEP_DISPATCH_FAILED'}
                 except Exception:return {'capability':capability,'state':'indeterminate','reason':'STEP_DISPATCH_FAILED'}
-            capabilities=weighted_capabilities(body) if weighted else select_capabilities(body.objective)
+            capabilities=weighted_capabilities(body) if weighted else list(dict.fromkeys(body.capabilities or ([body.capability] if body.capability!='auto' else select_capabilities(body.objective))))
+            if body.deterministic_operation:
+                capabilities=capabilities[:1]
             store_inference_plan(db, task_id, revision, capabilities)
             db.commit()
             steps=dispatch_ready_capabilities(capabilities,run,priority=body.priority)
