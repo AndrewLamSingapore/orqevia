@@ -237,6 +237,37 @@ def resident_fixture():
     return p, model, resident_credit
 
 
+@pytest.mark.parametrize("malformed", [False, True])
+def test_resident_capture_uses_bounded_strict_wire_and_preserves_full_budget(tmp_path, monkeypatch, malformed):
+    import io
+    from types import SimpleNamespace
+    from app import settings
+    from app.resource_guardian import capture_resident_credit
+
+    p, model, _ = resident_fixture()
+    data = copy.deepcopy(p.data)
+    data["resident_memory_path"] = str(tmp_path)
+    p = Profile(data)
+    (tmp_path / "memory.current").write_text(str(5 * GIB + 384 * MIB), encoding="ascii")
+    (tmp_path / "memory.stat").write_text(f"inactive_file {256 * MIB}\n", encoding="ascii")
+    monkeypatch.setattr(settings, "SETTINGS", SimpleNamespace(context_tokens=8192, ollama_base_url="http://ollama:11434"))
+    raw = json.dumps({"models": model}).encode()
+    payloads = [raw, b'{"models":[],' + raw[1:] if malformed else raw]
+    calls = []
+
+    def open_response(request, timeout):
+        assert request.full_url == "http://ollama:11434/api/ps" and timeout == 0.5
+        response = io.BytesIO(payloads[len(calls)])
+        response.status = 200
+        calls.append(request.full_url)
+        return response
+
+    monkeypatch.setattr("urllib.request.build_opener", lambda *handlers: SimpleNamespace(open=open_response))
+    expected = (None, 0) if malformed else ("gemma3:12b", 5 * GIB)
+    assert capture_resident_credit(p) == expected
+    assert len(calls) == 2
+
+
 def test_verified_warm_model_is_not_counted_twice_or_credited_to_other_work():
     p, model, validate = resident_fixture()
     name, credit = validate(p, model, model, 5 * GIB + 384 * MIB, {"inactive_file": 256 * MIB})

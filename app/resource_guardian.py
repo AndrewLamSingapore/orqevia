@@ -508,19 +508,18 @@ def capture_resident_credit(profile):
     if not directory:
         return None, 0
     try:
-        import urllib.request
-        from .settings import SETTINGS
+        from .settings import SETTINGS, read_ollama_object
 
         if SETTINGS.context_tokens > profile.data["qualified_context_tokens"]:
             return None, 0
 
-        # Reuse the established private inference transport unchanged. No new
-        # endpoint, credentials, model request or additional monitor is installed.
         def models():
-            with urllib.request.urlopen(SETTINGS.ollama_base_url.rstrip("/") + "/api/ps", timeout=0.5) as response:
-                value = json.loads(response.read(131072))
+            value = read_ollama_object(SETTINGS.ollama_base_url, "/api/ps", timeout=0.5, limit=131072)
+            rows = value.get("models")
+            if not isinstance(rows, list) or any(not isinstance(model, dict) for model in rows):
+                raise ValueError("Invalid resident model observation")
             fields = ("name", "digest", "context_length", "expires_at")
-            return [{key: model.get(key) for key in fields} for model in value.get("models", [])]
+            return [{key: model.get(key) for key in fields} for model in rows]
 
         before = models()
         root = Path(directory)
@@ -530,7 +529,7 @@ def capture_resident_credit(profile):
             for key, value in (line.split() for line in (root / "memory.stat").read_text(encoding="ascii").splitlines())
         }
         return resident_credit(profile, before, models(), current, stat)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         return None, 0  # Unknown residency retains the conservative full budget.
 
 

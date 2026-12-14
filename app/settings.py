@@ -58,7 +58,7 @@ def read_ollama_object(endpoint: str, path: str, *, timeout: float, limit: int =
     """Bounded, credential-free local runtime observation; never follow redirects."""
     from .provider_runtime import _decode_wire_json
 
-    if path not in {"/api/version", "/api/tags"}:
+    if path not in {"/api/version", "/api/tags", "/api/ps"}:
         raise ValueError("Unsupported model observation path")
     request = urllib.request.Request(endpoint.rstrip("/") + path, headers={"Accept": "application/json"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
