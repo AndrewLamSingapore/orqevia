@@ -80,7 +80,7 @@ behavior where the Playwright engines support it, and a complete mocked
 objective submission. Traces, videos, screenshots and JSON/HTML reports are
 written under `browser-results/`, which is intentionally excluded from Git.
 
-The current install icon paths are defined by [manifest.webmanifest](manifest.webmanifest); favicon and in-app logo paths are defined by [index.html](index.html). The v1 icon generator and its assets are historical and are not the current v2 install icon source.
+The current install icon paths are defined by [manifest.webmanifest](manifest.webmanifest); favicon and in-app logo paths are defined by [index.html](index.html). The retired V1 family and generator are no longer distributed. Their original files remain in [the historical source snapshot](https://github.com/AndrewLamSingapore/orqevia/tree/805c51ebf30199ff2a75afab45b8d105b38d2c89/clients/pwa/icons). The current V2 install icon contract and official hero are unchanged.
 
 The Command Center uses that official 192px fallback and a responsive 1254px master for high-density displays. `icons/orqevia-official-v1-master.png` preserves the exact bytes of `app/orqevia/static/assets/orqevia/generated-original.png` from GitHub main `5814d3c18aba5143c7aed2260f34ab1838cde121` (blob `accb39978851a9c882fa31558412a15bffcfbfd2`, SHA-256 `b3bdd53cc38b24c8be2896f1174b4d5f083be20f94f2042770224c72e2501844`). No resizing or redrawing is involved. Both logo variants are included in the shell allowlist for offline consistency; the master adds 1,531,581 bytes to an installation/update. The geometric navigation and installed-app icons retain their separate roles.
 

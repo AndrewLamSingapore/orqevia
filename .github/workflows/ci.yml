@@ -97,6 +97,8 @@ jobs:
           test -f "$pwa/sw.js"
           test -f "$pwa/vendor/MAPLIBRE-ASSET-PROVENANCE.json"
           test -f "$pwa/icons/orqevia-official-v1-master.png"
+          test -z "$(find "$pwa/icons" -type f -name 'orqevia-command-v1*' -print -quit)"
+          test ! -e "$pwa/icons/favicon.ico"
           for name in browser-tests browser-test-server.mjs playwright.config.mjs package.json pnpm-lock.yaml build-map-assets.mjs make-icons.mjs tests.mjs README.md; do
             test ! -e "$pwa/$name"
           done
