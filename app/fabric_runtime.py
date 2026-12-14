@@ -1341,7 +1341,14 @@ def read_execution(data_root, execution_id, principal):
         from .provider_runtime import _decode_wire_json
 
         result["result"] = _decode_wire_json(raw) if raw is not None else None
+        if result["status"] not in ("RUNNING", "COMPLETED", "FAILED", "INTERRUPTED"):
+            raise ValueError("Invalid execution status")
+        duration = result["duration_ms"]
+        if duration is not None and (type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0):
+            raise ValueError("Invalid execution duration")
         if result["status"] == "COMPLETED":
+            if duration is None or result["error_code"] is not None:
+                raise ValueError("Invalid completed execution metadata")
             if not isinstance(result["result"], dict) or _hash(result["result"]) != result["result_sha256"]:
                 raise ValueError("Result mismatch")
         elif raw is not None or result["result_sha256"] is not None:
