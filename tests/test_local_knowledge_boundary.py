@@ -106,3 +106,47 @@ def test_private_bridge_rejects_caller_fabricated_geospatial_evidence(monkeypatc
     client=TestClient(app,base_url='https://abex.test')
     response=client.post('/api/orqevia/knowledge/answer',json={'question':'x','observations':[{'source':'USGS','magnitude':99}]})
     assert response.status_code==422
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (b'{"models":[{"model":"fixture","digest":"abc"}]}', "MODEL_INSTALLED"),
+    (b'{"models":[]}', "MODEL_UNAVAILABLE"),
+    (b'{"models":[42]}', "UNAVAILABLE"),
+    (b'{"models":[{"name":"fixture"},{"name":"fixture"}]}', "UNAVAILABLE"),
+    (b'{"models":[],"models":[]}', "UNAVAILABLE"),
+    (b' ' * 1048577, "UNAVAILABLE"),
+])
+def test_knowledge_health_uses_bounded_canonical_model_observation(monkeypatch, raw, expected):
+    import io
+    from types import SimpleNamespace
+    from app import local_knowledge_service as service
+
+    monkeypatch.setattr(service, "ENGINE", SimpleNamespace(health=lambda: {"index": {"status": "READY"}}, last_error=None))
+    monkeypatch.setattr(service, "GENERATION_MODEL", "fixture")
+    monkeypatch.setenv("ORQEVIA_LOCAL_GENERATION_URL", "http://127.0.0.1:11434")
+
+    def opener(*handlers):
+        assert handlers[0].proxies == {}
+        def open_response(request, timeout):
+            assert request.full_url == "http://127.0.0.1:11434/api/tags" and timeout == 3
+            response = io.BytesIO(raw)
+            response.status = 200
+            return response
+        return SimpleNamespace(open=open_response)
+
+    monkeypatch.setattr("urllib.request.build_opener", opener)
+    state = service.health()
+    assert state["generation"]["status"] == expected
+    assert state["index"] == {"status": "READY"}
+
+
+def test_knowledge_health_invalid_generation_target_preserves_index(monkeypatch):
+    from types import SimpleNamespace
+    from app import local_knowledge_service as service
+
+    monkeypatch.setattr(service, "ENGINE", SimpleNamespace(health=lambda: {"index": {"status": "READY"}}, last_error=None))
+    monkeypatch.setenv("ORQEVIA_LOCAL_GENERATION_URL", "https://example.invalid")
+    monkeypatch.setattr("urllib.request.build_opener", lambda *args: pytest.fail("must not connect"))
+    state = service.health()
+    assert state["generation"] == {"status": "UNAVAILABLE"}
+    assert state["index"] == {"status": "READY"}
