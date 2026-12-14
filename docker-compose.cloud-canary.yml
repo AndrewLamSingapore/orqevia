@@ -5,15 +5,18 @@ services:
   backend:
     build:
       context: .
-      target: cloud-runtime
       args:
+        ORQEVIA_POSTGRES_ENABLED: "1"
         ORQEVIA_RUNTIME_REVISION: ${ORQEVIA_RUNTIME_REVISION:-UNKNOWN}
-    user: "10001:10001"
+    user: "1001"
     environment:
       ORQEVIA_SPINE_TOKEN: ${ORQEVIA_SPINE_TOKEN:?Set a disposable canary token}
       ORQEVIA_DATA_DIR: /data
       ORQEVIA_COMPUTE_QUEUE_DB: /data/compute-queue.db
       ORQEVIA_LOCAL_ONLY: "1"
+      ORQEVIA_MAX_JOB_COST_USD: "0"
+      ORQEVIA_DAILY_COST_USD: "0"
+      ORQEVIA_MEDIA_MAX_COST_USD: "0"
       OLLAMA_BASE_URL: http://127.0.0.1:11434
       ORQEVIA_HIGGSFIELD_ENABLED: "0"
       ORQEVIA_PUBLIC_AGENT_TRACE: "0"

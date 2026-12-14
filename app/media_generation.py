@@ -16,6 +16,7 @@ import json
 import math
 import re
 import sqlite3
+import time
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -252,42 +253,66 @@ class MediaJobStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=5)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA busy_timeout=5000")
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS media_jobs (
-                idempotency_key TEXT PRIMARY KEY,
-                request_sha256 TEXT NOT NULL,
-                request_id TEXT UNIQUE,
-                task_id TEXT NOT NULL,
-                owner_id TEXT NOT NULL,
-                provider_id TEXT NOT NULL,
-                operation TEXT NOT NULL,
-                model_path TEXT NOT NULL,
-                status TEXT NOT NULL,
-                estimated_usd TEXT,
-                correlation_id TEXT,
-                error_code TEXT,
-                outputs_json TEXT NOT NULL DEFAULT '[]',
-                status_url TEXT,
-                cancel_url TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                submission_provenance_json TEXT
+        try:
+            # A concurrent first-open WAL transition can return SQLITE_BUSY
+            # immediately, even when a normal busy handler is configured.
+            connection.execute("PRAGMA busy_timeout=100")
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    if connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+                        mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+                        if mode.lower() != "wal":
+                            raise RuntimeError("Media database WAL mode unavailable")
+                    break
+                except sqlite3.OperationalError as exc:
+                    if (getattr(exc, "sqlite_errorcode", 0) & 0xff) not in (
+                        sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED
+                    ) or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(min(0.025, max(0, deadline - time.monotonic())))
+            connection.execute("PRAGMA busy_timeout=5000")
+        except BaseException:
+            connection.close()
+            raise
+        try:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS media_jobs (
+                    idempotency_key TEXT PRIMARY KEY,
+                    request_sha256 TEXT NOT NULL,
+                    request_id TEXT UNIQUE,
+                    task_id TEXT NOT NULL,
+                    owner_id TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    model_path TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    estimated_usd TEXT,
+                    correlation_id TEXT,
+                    error_code TEXT,
+                    outputs_json TEXT NOT NULL DEFAULT '[]',
+                    status_url TEXT,
+                    cancel_url TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    submission_provenance_json TEXT
+                )
+                """
             )
-            """
-        )
-        connection.execute(
-            "CREATE INDEX IF NOT EXISTS media_jobs_owner_status ON media_jobs(owner_id, provider_id, status)"
-        )
-        connection.execute("CREATE INDEX IF NOT EXISTS media_jobs_created ON media_jobs(created_at)")
-        # Legacy rows have no execution-time binding. Never backfill them.
-        if "submission_provenance_json" not in {row[1] for row in connection.execute("PRAGMA table_info(media_jobs)")}:
-            with connection:
-                connection.execute("BEGIN IMMEDIATE")
-                if "submission_provenance_json" not in {row[1] for row in connection.execute("PRAGMA table_info(media_jobs)")}:
-                    connection.execute("ALTER TABLE media_jobs ADD COLUMN submission_provenance_json TEXT")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS media_jobs_owner_status ON media_jobs(owner_id, provider_id, status)"
+            )
+            connection.execute("CREATE INDEX IF NOT EXISTS media_jobs_created ON media_jobs(created_at)")
+            # Legacy rows have no execution-time binding. Never backfill them.
+            if "submission_provenance_json" not in {row[1] for row in connection.execute("PRAGMA table_info(media_jobs)")}:
+                with connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    if "submission_provenance_json" not in {row[1] for row in connection.execute("PRAGMA table_info(media_jobs)")}:
+                        connection.execute("ALTER TABLE media_jobs ADD COLUMN submission_provenance_json TEXT")
+        except BaseException:
+            connection.close()
+            raise
         return connection
 
     @traced("media.db.begin", {"component": "media", "operation": "db_begin"})

@@ -17,14 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runtime: debian
-            runner: ubuntu-24.04
+          - runner: ubuntu-24.04
             arch: amd64
-          - runtime: alpine
-            runner: ubuntu-24.04
-            arch: amd64
-          - runtime: alpine
-            runner: ubuntu-24.04-arm
+          - runner: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -35,7 +30,6 @@ jobs:
       - name: Build and qualify the isolated production entrypoint
         shell: bash
         env:
-          CANARY_RUNTIME: ${{ matrix.runtime }}
           CANARY_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
@@ -43,63 +37,18 @@ jobs:
           export ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)"
           project="oq-canary-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           export ORQEVIA_CANARY_DATA_VOLUME=canary-data
-          files=(-f docker-compose.cloud-canary.yml)
-          if [[ "$CANARY_RUNTIME" == alpine ]]; then
-            # Diagnostic recipe only. Never edit or promote the installed Dockerfile.
-            python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          root = Path(os.environ["RUNNER_TEMP"])
-          source = Path("Dockerfile").read_text()
-          lines = source.splitlines()
-          assert lines[0] == "FROM python:3.12-slim AS runtime"
-          lines[0:1] = [
-              "FROM python@sha256:bc21b0346f531d55bcf3759f1f03df668fa0f0ba6bb1f5fa50f395f9dd680ea7 AS runtime",
-              "ENV PIP_ONLY_BINARY=:all:",
-              "RUN apk add --no-cache libgcc",
-          ]
-          start = lines.index("FROM runtime AS cloud-runtime") + 1
-          assert lines[start:start+3] == [
-              "RUN groupadd --gid 10001 orqevia " + chr(92),
-              "    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin orqevia " + chr(92),
-              "    && install -d -o 10001 -g 10001 -m 0700 /data",
-          ]
-          lines[start:start+3] = [
-              "RUN addgroup -g 10001 orqevia " + chr(92),
-              "    && adduser -D -u 10001 -G orqevia -h /home/orqevia -s /bin/false orqevia " + chr(92),
-              "    && python -c 'import os; os.mkdir(\"/data\", 0o700); os.chown(\"/data\", 10001, 10001)'",
-          ]
-          # Buildx Bake restricts Dockerfile reads to the build context.
-          # .github is excluded from the copied runtime context.
-          recipe = Path(".github/Dockerfile.alpine-canary")
-          recipe.write_text("\n".join(lines) + "\n")
-          override = {"services": {"backend": {
-              "build": {"dockerfile": str(recipe), "args": {"ORQEVIA_POSTGRES_ENABLED": "1"}},
-              "environment": {"ORQEVIA_MAX_JOB_COST_USD": "0", "ORQEVIA_DAILY_COST_USD": "0",
-                              "ORQEVIA_MEDIA_MAX_COST_USD": "0"},
-          }}}
-          (root / "alpine-canary.override.json").write_text(json.dumps(override))
-          PY
-            files+=(-f "$RUNNER_TEMP/alpine-canary.override.json")
-            sha256sum Dockerfile .github/Dockerfile.alpine-canary
-          else
-            test "$CANARY_RUNTIME" = debian
-          fi
-          compose() { docker compose -p "$project" "${files[@]}" "$@"; }
+          compose() { docker compose -p "$project" -f docker-compose.cloud-canary.yml "$@"; }
           trap 'compose down --volumes' EXIT
           compose config --quiet
           compose up --build --wait --wait-timeout 120
           id="$(compose ps -q backend)"
           image="$(docker inspect --format '{{.Image}}' "$id")"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$CANARY_ARCH"
-          if [[ "$CANARY_RUNTIME" == alpine ]]; then
-            compose exec -T backend python -m pip check
-            compose exec -T backend python -c 'import os,pwd,grp,psycopg; assert os.getuid()==10001 and pwd.getpwuid(10001).pw_name=="orqevia" and grp.getgrgid(10001).gr_name=="orqevia"; assert pwd.getpwuid(10001).pw_shell=="/bin/false"; assert psycopg.__version__=="3.3.8" and psycopg.pq.__impl__=="binary" and psycopg.pq.version()>0; print("Native account and PostgreSQL binary adapter import: PASS (no database connection)")'
-          fi
-          docker inspect "$id" | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; assert d["Config"]["User"]=="10001:10001" and h["NetworkMode"]=="none" and not h["Privileged"] and "ALL" in h["CapDrop"] and not h["PortBindings"]; print("Isolated image:",d["Image"])'
-          compose exec -T backend python -c 'import os,urllib.request; assert os.getuid()==10001; assert urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=5).status==200'
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$ORQEVIA_RUNTIME_REVISION"
+          compose exec -T backend python -m pip check
+          compose exec -T backend python -c 'import os,psycopg; assert os.getuid()==1001 and os.environ["HOME"]=="/home/orqevia"; assert psycopg.__version__=="3.3.8" and psycopg.pq.__impl__=="binary" and psycopg.pq.version()>0; print("Canonical non-root runtime and PostgreSQL binary adapter import: PASS (no database connection)")'
+          docker inspect "$id" | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; assert d["Config"]["User"]=="1001" and h["NetworkMode"]=="none" and not h["Privileged"] and "ALL" in h["CapDrop"] and "no-new-privileges" in " ".join(h["SecurityOpt"]) and not h["PortBindings"]; print("Isolated image:",d["Image"])'
+          compose exec -T backend python -c 'import os,urllib.request; assert os.getuid()==1001; assert urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=5).status==200'
           compose exec -T backend python - <<'PY'
           import json, os, urllib.request, urllib.error
           from concurrent.futures import ThreadPoolExecutor
@@ -194,7 +143,7 @@ jobs:
           compose up --no-build --force-recreate --wait --wait-timeout 120
           restored_id="$(compose ps -q backend)"
           test -n "$restored_id" && test "$restored_id" != "$original_id"
-          docker inspect "$restored_id" | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; assert d["Config"]["User"]=="10001:10001" and h["NetworkMode"]=="none" and not h["Privileged"] and "ALL" in h["CapDrop"] and not h["PortBindings"]'
+          docker inspect "$restored_id" | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; assert d["Config"]["User"]=="1001" and h["NetworkMode"]=="none" and not h["Privileged"] and "ALL" in h["CapDrop"] and "no-new-privileges" in " ".join(h["SecurityOpt"]) and not h["PortBindings"]'
           compose exec -T backend python - <<'PY'
           import json, os, sqlite3, urllib.request, urllib.error
           from contextlib import closing
