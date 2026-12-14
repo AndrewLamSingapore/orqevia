@@ -12,7 +12,7 @@ accepted outcome, not generated text, tokens, agent activity or stored data.
 Memory, retrieval, databases and evidence are supporting infrastructure, not
 the product.
 
-## Outcome-first operating and commercial model — 14 December 2026
+## Results as a Service (RaaS) — 14 December 2026
 
 Agree on the outcome, objective acceptance criteria, authorized scope and cost
 ceiling before execution. Use the simplest qualified combination of reasoning,
@@ -26,6 +26,14 @@ activity. Set the price before work; account for actual execution costs, includi
 failed attempts, separately. Provider charges can arise even when a customer
 outcome is not accepted. Do not infer commercial acceptance from an execution
 receipt, a successful inference or a passing CI run alone.
+
+RaaS sells the agreed result, not access to ORQEVIA or its internal machinery.
+Unaccepted, incomplete or failed work is not billable as an accepted outcome.
+Any partial delivery is billable only against a separately agreed and accepted
+milestone. Establish acceptance authority, rejection and dispute handling in
+advance; prevent duplicate settlement. Never charge for retries or provider
+consumption as separate outcome fees. Keep price, actual cost and payment
+settlement distinct; no invented revenue or margin.
 
 Prioritize actual useful work over additional registries, retrieval systems,
 agent roles, fabrics, reports or architecture. Reuse existing objective dispatch,
