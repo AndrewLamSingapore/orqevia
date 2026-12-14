@@ -1228,40 +1228,32 @@ def execution_response_schema(fabric_id, contract):
 
 
 def executable_contracts():
-    """Imports are fixed source, never selected by user input."""
+    """Assemble the fixed adapter contracts without silent shadowing or omission."""
     from copy import deepcopy
 
-    result = deepcopy(BUILTINS)
-    for name in ("fabric_analytics", "fabric_foundations", "fabric_multimodal"):
-        try:
-            if name == "fabric_analytics":
-                from .fabric_analytics import CONTRACTS
-            elif name == "fabric_foundations":
-                from .fabric_foundations import CONTRACTS
-            else:
-                from .fabric_multimodal import CONTRACTS
-        except ImportError:
-            continue
-        # Optional empty descriptors do not override a real reviewed operation.
-        for identifier, value in CONTRACTS.items():
-            if value.get("operations"):
-                result[identifier] = deepcopy(value)
-    channel_output = result.get("f32", {}).get("operations", [])
-    if channel_output:
-        channel_output[0]["output_schema"]["properties"]["channel_statistics"]["items"] = _result_object(
-            {
-                "channel": {"enum": ["red", "green", "blue", "alpha"]},
-                "minimum": {"type": "integer", "minimum": 0, "maximum": 255},
-                "maximum": {"type": "integer", "minimum": 0, "maximum": 255},
-                "mean": {"type": "number", "minimum": 0, "maximum": 255},
-            }
-        )
+    from .fabric_analytics import CONTRACTS as analytics
+    from .fabric_foundations import CONTRACTS as foundations
+    from .fabric_multimodal import CONTRACTS as multimodal
     from .fabric_research import CONTRACTS as research_contracts
 
+    result = deepcopy(BUILTINS)
+    for contracts in (analytics, foundations, multimodal):
+        for identifier, value in contracts.items():
+            if identifier in result or not value.get("operations"):
+                raise RuntimeError(f"Duplicate or empty fabric contract: {identifier}")
+            result[identifier] = deepcopy(value)
+
+    # F19 deliberately extends its built-in observations with primary-source retrieval.
     research = research_contracts["f19"]
     result["f19"]["version"] = research["version"]
     result["f19"]["operations"].extend(deepcopy(research["operations"]))
     result["f19"]["limitations"].extend(research["limitations"])
+    if set(result) != {f"f{number:02d}" for number in range(1, 37)}:
+        raise RuntimeError("Incomplete or unexpected fabric contract inventory")
+    for identifier, contract in result.items():
+        names = [operation["operation"] for operation in contract["operations"]]
+        if not names or len(names) != len(set(names)):
+            raise RuntimeError(f"Duplicate or empty fabric operations: {identifier}")
     return result
 
 
