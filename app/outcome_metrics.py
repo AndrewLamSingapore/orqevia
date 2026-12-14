@@ -1,7 +1,6 @@
 """Outcome and process metrics in the existing application data domain."""
 import json
 import sqlite3
-import time
 import math
 from pathlib import Path
 
@@ -25,6 +24,7 @@ class OutcomeMetrics:
         if 'cost_basis' in metrics:metrics.update(input_tokens=input_tokens,output_tokens=output_tokens)
         with self.connect() as c:c.execute('INSERT INTO reasoning_attempts VALUES(?,?,?,?,?,?,?,?,?)',(attempt_id,task_id,task_class,tier,seconds,tokens,None if cost is None else float(cost),int(verified),json.dumps(metrics,sort_keys=True)))
     def summary(self,task_class):
+        """Technical attempt economics only; no customer acceptance or full cost observation."""
         with self.connect() as c:rows=c.execute('SELECT task_id,seconds,tokens,cost,verified FROM reasoning_attempts WHERE task_class=?',(task_class,)).fetchall()
         verified=len({r[0] for r in rows if r[4]})
-        return {'attempts':len(rows),'verified_outcomes':verified,'tokens_per_verified_outcome':sum(r[2] for r in rows)/verified if verified and all(r[2] is not None for r in rows) else None,'cost_per_verified_outcome':sum(r[3] for r in rows)/verified if verified and all(r[3] is not None for r in rows) else None,'seconds_per_verified_outcome':sum(r[1] for r in rows)/verified if verified else None,'missing_usage_attempts':sum(r[2] is None for r in rows),'missing_cost_attempts':sum(r[3] is None for r in rows)}
+        return {'attempts':len(rows),'verified_outcomes':verified,'verification_scope':'TECHNICAL_ARTIFACT_ONLY','customer_accepted_outcomes':None,'cost_per_customer_accepted_outcome':None,'cost_scope':'RECORDED_ATTEMPT_COST_ONLY','tokens_per_verified_outcome':sum(r[2] for r in rows)/verified if verified and all(r[2] is not None for r in rows) else None,'cost_per_verified_outcome':sum(r[3] for r in rows)/verified if verified and all(r[3] is not None for r in rows) else None,'seconds_per_verified_outcome':sum(r[1] for r in rows)/verified if verified else None,'missing_usage_attempts':sum(r[2] is None for r in rows),'missing_cost_attempts':sum(r[3] is None for r in rows)}
