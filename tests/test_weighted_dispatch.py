@@ -186,3 +186,35 @@ def test_a04_or_weighted_wording_without_structured_context_keeps_model_routing(
         steps = task["steps"]
         assert steps and "job" in steps[0]
         assert task["state"] not in ("COMPLETED",)
+
+
+@pytest.mark.parametrize("objective,expected", [
+    ("Compute the weighted decision.", True),
+    ("Compare WEIGHTED OPTIONS.", True),
+    ("Compute the unweighted decision.", False),
+    ("Discuss counterweighted options.", False),
+    ("Compare weighted scoringcards.", False),
+])
+def test_weighted_auto_intent_is_a_complete_phrase(objective, expected):
+    from app.objective_api import ObjectiveRequest, automatic_weighted_operation
+
+    body = ObjectiveRequest(objective=objective, context=json.dumps(request()))
+    assert automatic_weighted_operation(body) is expected
+
+
+def test_explicit_single_capability_list_uses_the_existing_calculator(api, monkeypatch):
+    client, compute = api
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Calculator must not submit inference")
+    monkeypatch.setattr(compute.queue, "submit", forbidden)
+    headers = {"Authorization": "Bearer isolated-test-owner"}
+    response = client.post("/api/agents/objectives", headers=headers, json={
+        "objective": "Compare these inputs.", "context": json.dumps(request()),
+        "capabilities": ["responsibility.a04"],
+    })
+    assert response.status_code == 202, response.text
+    task = client.get("/api/agents/objectives/" + response.json()["id"], headers=headers).json()
+    assert task["state"] == "COMPLETED"
+    assert len(task["steps"]) == 1
+    assert task["steps"][0]["dispatch"]["model_calls"] == 0
+    assert task["result"]["type"] == "DETERMINISTIC_CALCULATION"

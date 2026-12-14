@@ -707,3 +707,33 @@ def test_failed_journal_initialization_closes_connection(tmp_path, failure):
         with pytest.raises(sqlite3.OperationalError):
             runtime._connect(tmp_path)
     db.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("status, duration, error", [
+    ("COMPLETED", -1, None),
+    ("COMPLETED", "invalid", None),
+    ("COMPLETED", None, None),
+    ("COMPLETED", 1, "UNEXPECTED_FAILURE"),
+])
+def test_invalid_execution_metadata_fails_closed(tmp_path, status, duration, error):
+    receipt = run(tmp_path)
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        db.execute(
+            "UPDATE executions SET status=?,duration_ms=?,error_code=? WHERE execution_id=?",
+            (status, duration, error, receipt["execution_id"]),
+        )
+    with pytest.raises(runtime.FabricUnavailable, match="integrity"):
+        runtime.read_execution(tmp_path, receipt["execution_id"], principal())
+    with pytest.raises(runtime.FabricUnavailable, match="integrity"):
+        run(tmp_path, execution_id=receipt["execution_id"])
+
+
+def test_unknown_empty_receipt_status_fails_closed(tmp_path):
+    receipt = run(tmp_path)
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        db.execute(
+            "UPDATE executions SET status=?,result_json=NULL,result_sha256=NULL WHERE execution_id=?",
+            ("UNRECOGNIZED", receipt["execution_id"]),
+        )
+    with pytest.raises(runtime.FabricUnavailable, match="integrity"):
+        runtime.read_execution(tmp_path, receipt["execution_id"], principal())

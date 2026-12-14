@@ -115,6 +115,33 @@ def test_financial_calculation_is_reproducible():
     assert scenarios["S3"]["monthly_profit"] == 8736
 
 
+@pytest.mark.parametrize("parameters,expected", [
+    (ScenarioParameters(), "S3"),
+    (ScenarioParameters(inventory_reduction_percent=10, marketing_increase_percent=100, revenue_lift_percent=0), "S1"),
+    (ScenarioParameters(inventory_reduction_percent=0, marketing_increase_percent=20, revenue_lift_percent=8), "S2"),
+    (ScenarioParameters(inventory_reduction_percent=0, marketing_increase_percent=100, revenue_lift_percent=0), "BASELINE"),
+    (ScenarioParameters(inventory_reduction_percent=0, marketing_increase_percent=0, revenue_lift_percent=0), "BASELINE"),
+])
+def test_recommendation_follows_calculated_outcome_and_report_currency(parameters, expected):
+    result = calculate_financials(INPUTS, parameters, currency="USD")
+    recommendation = result["recommendation"]
+    assert recommendation["priority"] == expected
+    if expected == "BASELINE":
+        assert recommendation["monthly_profit"] == result["baseline"]["monthly_profit"]
+    else:
+        assert result["ranking"][0] == expected
+        assert recommendation["monthly_profit"] == max(item["monthly_profit"] for item in result["scenarios"])
+    request = ProjectWorkflowRequest(project_key="USD-TEST", title="Financial scenario",
+        idempotency_key="currency-test", inputs=INPUTS, scenarios=parameters, currency="USD")
+    report = ProjectWorkflowService._report(None, {"project_key": request.project_key,
+        "title": request.title, "template_id": request.template_id, "run_id": "fixture"},
+        request, result, [], [])
+    assert "SGD" not in report
+    assert recommendation["label"] in report and recommendation["rationale"] in report
+    assert f"option is **{expected}**" in report
+    assert "Prioritize **S3**" not in report
+
+
 def test_review_context_is_compressed_and_release_gate_is_fast():
     template = load_template()
     roles = {item["agent_id"]: item["model_role"] for item in template["tasks"]}

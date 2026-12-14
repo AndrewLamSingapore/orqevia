@@ -7,8 +7,44 @@ for future engineering development, not a declaration of current readiness.
 > production ecosystem capable of creating, verifying, deploying and
 > maintaining independent digital systems.
 
-ORQEVIA should not simply be a system that uses AI. It should be an
-intelligent system capable of engineering other systems.
+ORQEVIA is a system of intelligence that does things. Its unit of value is an
+accepted outcome, not generated text, tokens, agent activity or stored data.
+Memory, retrieval, databases and evidence are supporting infrastructure, not
+the product.
+
+## Results as a Service (RaaS) — 14 December 2026
+
+Agree on the outcome, objective acceptance criteria, authorized scope and cost
+ceiling before execution. Use the simplest qualified combination of reasoning,
+software and tools to perform the work. Independently verify the resulting
+artifact or changed external state against the original criteria, then deliver
+it. Distinguish completion, acceptance, failure and incomplete work.
+
+The intended commercial model is payment for accepted outcomes (or explicitly
+agreed accepted milestones), not payment for model calls, retries or internal
+activity. Set the price before work; account for actual execution costs, including
+failed attempts, separately. Provider charges can arise even when a customer
+outcome is not accepted. Do not infer commercial acceptance from an execution
+receipt, a successful inference or a passing CI run alone.
+
+RaaS sells the agreed result, not access to ORQEVIA or its internal machinery.
+Unaccepted, incomplete or failed work is not billable as an accepted outcome.
+Any partial delivery is billable only against a separately agreed and accepted
+milestone. Establish acceptance authority, rejection and dispute handling in
+advance; prevent duplicate settlement. Never charge for retries or provider
+consumption as separate outcome fees. Keep price, actual cost and payment
+settlement distinct; no invented revenue or margin.
+
+Prioritize actual useful work over additional registries, retrieval systems,
+agent roles, fabrics, reports or architecture. Reuse existing objective dispatch,
+capability selection, verification and outcome metrics. Measure acceptance rate,
+cost and elapsed time per accepted outcome, human interventions and recovery.
+Unobserved costs or acceptance remain unknown, not zero or successful. Remove
+components only where redundancy and safe removal are demonstrated.
+
+This direction authorizes no payment collection, provider spending, live host
+mutation or relaxation of existing authority boundaries. Commercial terms and
+billing require separate implementation and authorization.
 
 ## One unified ecosystem
 

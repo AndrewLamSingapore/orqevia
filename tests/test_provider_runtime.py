@@ -69,4 +69,7 @@ def test_verified_outcome_economics(tmp_path):
     metrics.record(attempt_id='1',task_id='t',task_class='coding',tier='NANO',seconds=3,input_tokens=10,output_tokens=2,cost=.1,success=False)
     metrics.record(attempt_id='2',task_id='t',task_class='coding',tier='FLAGSHIP',seconds=5,input_tokens=20,output_tokens=4,cost=.2,verified=True,success=True,artifact_id='a',artifact_validation='PASS')
     r=metrics.summary('coding');assert r['verified_outcomes']==1 and r['tokens_per_verified_outcome']==36 and r['seconds_per_verified_outcome']==8
+    assert r['verification_scope']=='TECHNICAL_ARTIFACT_ONLY'
+    assert r['customer_accepted_outcomes'] is None and r['cost_per_customer_accepted_outcome'] is None
+    assert r['cost_scope']=='RECORDED_ATTEMPT_COST_ONLY'
     with pytest.raises(ValueError):metrics.record(attempt_id='3',task_id='t',task_class='coding',tier='NANO',seconds=1,verified=True)
