@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/least-privilege-qualification.yml'
       - 'deploy/compose.isolated-qualification.yml'
+      - 'deploy/compose.cloud-candidate.yml'
+      - 'docker-compose.yml'
+      - 'scripts/qualify_cloud_candidate.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +53,9 @@ jobs:
           fi
           docker volume create --label "com.orqevia.qualification-run=$ORQEVIA_QUALIFICATION_RUN" "$ORQEVIA_QUALIFICATION_VOLUME"
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount "type=volume,source=$ORQEVIA_QUALIFICATION_VOLUME,target=/data,volume-nocopy" --entrypoint chown "$(cat evidence/image-id.txt)" 10001:10001 /data
+      - name: Exercise cloud candidate model-free startup and restart on Linux
+        if: matrix.arch == 'amd64'
+        run: bash scripts/qualify_cloud_candidate.sh
       - name: Verify non-root model-free gateway and persistence
         shell: bash
         run: |

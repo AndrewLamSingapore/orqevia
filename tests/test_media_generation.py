@@ -101,9 +101,11 @@ def test_uncertain_submission_cannot_acquire_new_execution_provenance(tmp_path):
         "submission_provenance_json"] is None
 
 
-def test_legacy_media_database_migrates_without_relabeling_or_losing_jobs(tmp_path):
+@pytest.mark.parametrize("iteration", range(5))
+def test_legacy_media_database_migrates_without_relabeling_or_losing_jobs(tmp_path, iteration):
     import sqlite3
     from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
 
     path = tmp_path / "legacy-media.db"
     value = request()
@@ -144,7 +146,10 @@ def test_legacy_media_database_migrates_without_relabeling_or_losing_jobs(tmp_pa
         db.row_factory = sqlite3.Row
         original = dict(db.execute("SELECT * FROM media_jobs").fetchone())
 
+    barrier = Barrier(4, timeout=10)
+
     def reopen(_):
+        barrier.wait()
         return MediaJobStore(path).get_by_idempotency(value.idempotency_key, owner_id="owner")
 
     with ThreadPoolExecutor(max_workers=4) as pool:

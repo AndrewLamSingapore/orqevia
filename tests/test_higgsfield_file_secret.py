@@ -66,8 +66,8 @@ def test_portable_unconfigured_mounts_fail_closed(monkeypatch):
     assert provider().health()["readiness"] == "CREDENTIAL_UNAVAILABLE"
     assert not (root / "deploy" / "unconfigured-media-inputs" / "higgsfield-catalog.json").exists()
     compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
-    assert "${ORQEVIA_HIGGSFIELD_API_KEY_FILE:-C:/Users/Admin/Documents/ABEX/secrets/higgsfield_api_key.txt}" in compose
-    assert "${ORQEVIA_HIGGSFIELD_CATALOG_DIR:-C:/ProgramData/ORQEVIA/inputs}" in compose
+    assert "${ORQEVIA_HIGGSFIELD_API_KEY_FILE:-./deploy/unconfigured-higgsfield-key}" in compose
+    assert "${ORQEVIA_HIGGSFIELD_CATALOG_DIR:-./deploy/unconfigured-media-inputs}" in compose
     docs = (root / "docs" / "HIGGSFIELD-MEDIA-PROVIDER.md").read_text(encoding="utf-8")
     assert "ORQEVIA_HIGGSFIELD_API_KEY_FILE=./deploy/unconfigured-higgsfield-key" in docs
     assert "ORQEVIA_HIGGSFIELD_CATALOG_DIR=./deploy/unconfigured-media-inputs" in docs
