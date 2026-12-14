@@ -181,6 +181,76 @@ def test_all_thirty_six_have_executable_scoped_contracts():
     assert all(contract["operations"] and contract["limitations"] for contract in contracts.values())
 
 
+def test_multimodal_contract_has_single_authoritative_schema():
+    from app.fabric_multimodal import CONTRACTS
+
+    assembled = runtime.executable_contracts()
+    assert assembled["f32"] == CONTRACTS["f32"]
+    assembled["f32"]["operations"].clear()
+    assert runtime.executable_contracts()["f32"] == CONTRACTS["f32"]
+
+
+def test_duplicate_fabric_contract_fails_closed(monkeypatch):
+    from app.fabric_analytics import CONTRACTS
+
+    monkeypatch.setitem(CONTRACTS, "f04", runtime.BUILTINS["f04"])
+    with pytest.raises(RuntimeError, match="Duplicate or empty fabric contract: f04"):
+        runtime.executable_contracts()
+
+
+def test_missing_fabric_contract_fails_closed(monkeypatch):
+    from app.fabric_multimodal import CONTRACTS
+
+    monkeypatch.delitem(CONTRACTS, "f32")
+    with pytest.raises(RuntimeError, match="Incomplete or unexpected fabric contract inventory"):
+        runtime.executable_contracts()
+
+
+def test_duplicate_research_operation_fails_closed(monkeypatch):
+    from app.fabric_research import CONTRACTS
+
+    research = CONTRACTS["f19"]
+    monkeypatch.setitem(research, "operations", [
+        *research["operations"], runtime.BUILTINS["f19"]["operations"][0],
+    ])
+    with pytest.raises(RuntimeError, match="Duplicate or empty fabric operations: f19"):
+        runtime.executable_contracts()
+
+
+@pytest.mark.parametrize("body", [
+    b'{"models":[],"models":[]}',
+    b'{"models":[{"size":NaN}]}',
+    b'{"models":[{"size":1e999}]}',
+    b'[]',
+    b'{"models":[' + b' ' * 2_000_000 + b']}',
+])
+def test_fabric_wire_boundary_rejects_ambiguous_or_oversize_objects(body):
+    import httpx
+
+    with pytest.raises(runtime.FabricUnavailable):
+        runtime._bounded_service_object(httpx.Response(200, content=body))
+
+
+def test_ollama_inventory_uses_bounded_wire_contract(tmp_path, monkeypatch):
+    import httpx
+
+    client = httpx.Client
+    def configure(body):
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body))
+        monkeypatch.setattr(httpx, "Client", lambda **kwargs: client(transport=transport, **kwargs))
+
+    configure(b'{"models":[{"name":"fixture","digest":"abc","size":42,"private":"ignored"}]}')
+    receipt = run(tmp_path, "f01", "list_models", {})
+    assert receipt["result"] == {
+        "models": [{"name": "fixture", "digest": "abc", "size": 42}],
+        "inference_executed": False,
+    }
+    for malformed in (b'{}', b'{"models":null}', b'{"models":[42]}'):
+        configure(malformed)
+        with pytest.raises(runtime.FabricUnavailable):
+            run(tmp_path, "f01", "list_models", {})
+
+
 @pytest.fixture
 def api(tmp_path, monkeypatch):
     for name, value in {

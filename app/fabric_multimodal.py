@@ -102,7 +102,20 @@ CONTRACTS = {
                     "required": [*_IMAGE_OUTPUT["required"], "channel_statistics", "opaque_fraction"],
                     "properties": {
                         **_IMAGE_OUTPUT["properties"],
-                        "channel_statistics": {"type": "array", "minItems": 3, "maxItems": 4},
+                        "channel_statistics": {
+                            "type": "array", "minItems": 3, "maxItems": 4,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "channel": {"enum": ["red", "green", "blue", "alpha"]},
+                                    "minimum": {"type": "integer", "minimum": 0, "maximum": 255},
+                                    "maximum": {"type": "integer", "minimum": 0, "maximum": 255},
+                                    "mean": {"type": "number", "minimum": 0, "maximum": 255},
+                                },
+                                "required": ["channel", "minimum", "maximum", "mean"],
+                                "additionalProperties": False,
+                            },
+                        },
                         "opaque_fraction": {"type": "number", "minimum": 0, "maximum": 1},
                     },
                 },
