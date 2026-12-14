@@ -7,14 +7,25 @@ import uuid
 from .action_records import ActionRecord,DirectExecutor,action_ledger
 
 
-def _govern_verification(result, candidate_sha256: str) -> dict:
+def _required_checks(value) -> tuple[str, ...]:
+    if not isinstance(value, (tuple, list)) or not 1 <= len(value) <= 64:
+        raise ValueError('Declare 1–64 acceptance checks before execution')
+    if any(not isinstance(name, str) or not name or name != name.strip() or len(name) > 128
+           for name in value) or len(set(value)) != len(value):
+        raise ValueError('Acceptance check names must be unique, nonempty and bounded')
+    return tuple(value)
+
+
+def _govern_verification(result, candidate_sha256: str, required_checks) -> dict:
     """Normalize verifier output and reject assertion-only success.
 
     A boolean supplied by a verifier is a claim, not independent evidence.  An
     accepted receipt binds the preserved candidate digest to named executed
     checks and identifies the verifier role independently from the Builder.
     """
+    required_checks = _required_checks(required_checks)
     violations=[]
+    observed_checks = set()
     if not isinstance(result,dict):
         result={};violations.append('malformed_verifier_result')
     if result.get('verifier')!='a18':violations.append('independent_verifier_identity_missing')
@@ -29,9 +40,15 @@ def _govern_verification(result, candidate_sha256: str) -> dict:
                 violations.append(f'check_{index}_malformed');continue
             if not isinstance(check.get('name'),str) or not check['name'].strip():
                 violations.append(f'check_{index}_name_missing')
+            else:
+                name = check['name']
+                if name in observed_checks:violations.append(f'check_{index}_duplicate')
+                observed_checks.add(name)
             if check.get('status')!='PASS':violations.append(f'check_{index}_not_passed')
             if not isinstance(check.get('evidence_ref'),str) or not check['evidence_ref'].strip():
                 violations.append(f'check_{index}_evidence_missing')
+    for name in required_checks:
+        if name not in observed_checks:violations.append('required_check_missing:'+name)
     claimed_accept=result.get('passed') is True or result.get('verdict')=='ACCEPT'
     accepted=claimed_accept and not violations and result.get('passed') is True and result.get('verdict')=='ACCEPT'
     if not claimed_accept and not violations:violations.append('verifier_rejected_candidate')
@@ -41,13 +58,15 @@ def _govern_verification(result, candidate_sha256: str) -> dict:
         'verifier':'a18',
         'independent':bool(result.get('independent') is True),
         'candidate_sha256':candidate_sha256,
+        'required_checks':list(required_checks),
         'checks':checks,
         'violations':violations,
     }
 
 
-def build_verify(*, root: Path, objective: str, builder, verifier, max_attempts: int=3,
+def build_verify(*, root: Path, objective: str, builder, verifier, required_checks, max_attempts: int=3,
                  model: str | None=None, backend: str | None=None) -> dict:
+    required_checks = _required_checks(required_checks)
     started=time.perf_counter()
     task_id=uuid.uuid4().hex
     directory=Path(root)/task_id
@@ -69,7 +88,7 @@ def build_verify(*, root: Path, objective: str, builder, verifier, max_attempts:
         verify_seconds=time.perf_counter()-verify_started
         if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
             raise RuntimeError('Candidate changed during independent verification')
-        result=_govern_verification(raw_result,digest)
+        result=_govern_verification(raw_result,digest,required_checks)
         record={'attempt':attempt,'builder':'a17','verifier':'a18','candidate':path.name,
                 'sha256':digest,'verification':result,
                 'observation':{'model':model,'backend':backend,'builder_seconds':build_seconds,
@@ -89,5 +108,8 @@ def build_verify(*, root: Path, objective: str, builder, verifier, max_attempts:
     else:
         outcome={'task_id':task_id,'state':'VALIDATION_FAILED','attempts':attempts,
                  'seconds':time.perf_counter()-started,'routine_human_interventions':0}
+    # Technical acceptance is not customer acceptance or payment authority.
+    outcome.update(required_checks=list(required_checks),
+                   customer_acceptance='NOT_OBSERVED', billable=False)
     with (directory/'result.json').open('x') as stream:json.dump(outcome,stream,indent=2)
     return outcome
