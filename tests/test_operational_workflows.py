@@ -67,6 +67,39 @@ class OperationalWorkflowTests(unittest.TestCase):
         quality=json.loads(raw)['quality']
         assert len(quality['invalid_rows'])==2 and quality['duplicate_item_rows']==[1]
 
+    def test_no_expected_total_does_not_claim_a_match_or_full_cost(self):
+        body={key:value for key,value in self.body.items() if key!='expected_total'}
+        result=self.submit(body).json()
+        assert result['status']=='COMPLETED' and result['validation']=='PASS'
+        _,raw=ArtifactFactory(self.root/'artifacts').retrieve(result['artifacts'][0]['artifact_id'])
+        report=json.loads(raw)
+        assert report['expected_total'] is None and report['expected_total_matches'] is None
+        assert report['arithmetic_verification']=='PASS' and report['quality_verification']=='PASS'
+        assert result['metrics']['cost_scope']=='EXTERNAL_MODEL_CALLS_ONLY'
+        assert result['metrics']['total_execution_cost_usd'] is None
+
+    def test_incorrect_expected_total_is_not_accepted_as_matching(self):
+        result=self.submit({**self.body,'expected_total':'0.31'}).json()
+        assert result['status']=='COMPLETED' and result['validation']=='FAIL'
+        _,raw=ArtifactFactory(self.root/'artifacts').retrieve(result['artifacts'][0]['artifact_id'])
+        assert json.loads(raw)['expected_total_matches'] is False
+
+    def test_tampered_quality_result_is_rejected_before_delivery(self):
+        original=workflows.execute
+        def inject(tasks,handlers,*args,**kwargs):
+            changed=dict(handlers)
+            def false_quality(task,inputs,deps):
+                result=handlers['quality'](task,inputs,deps)
+                return {**result,'duplicate_item_rows':[]}
+            changed['quality']=false_quality
+            return original(tasks,changed,*args,**kwargs)
+        with patch.object(workflows,'execute',side_effect=inject):
+            result=self.submit({**self.body,'rows':[{'item':'same','amount':'0.10'},
+                {'item':'same','amount':'0.20'}]}).json()
+        assert result['status']=='COMPLETED_WITH_FAILURES'
+        assert result['validation']=='UNAVAILABLE' and result['artifacts']==[]
+        assert result['metrics']['artifact_creations']==0
+
     def test_transient_read_failure_recovers_without_recreating_artifact(self):
         original=ArtifactFactory.retrieve;calls=[]
         def transient(factory,artifact_id):
