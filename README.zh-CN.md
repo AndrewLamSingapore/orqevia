@@ -1,9 +1,5 @@
 [![ORQEVIA — 协调工作。保留证据。](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
 
-<p align="center">
-  <img src="clients/pwa/icons/orqevia-official-v1-192.png" width="112" alt="ORQEVIA 标志" />
-</p>
-
 # ORQEVIA · 奥启维亚
 
 **智能付诸行动，成果经得起验证。**
