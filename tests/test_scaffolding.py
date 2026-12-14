@@ -549,6 +549,35 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
         } == source_hashes
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO is POSIX-specific")
+def test_inventory_rejects_fifo_without_blocking_or_replacing_it(tmp_path):
+    import stat
+    from app.scaffolding import generate_inventory_project
+
+    candidate = tmp_path / "candidate"
+    materialize(generate_inventory_project(_inventory_spec()), str(candidate))
+    data = tmp_path / "inventory.json"
+    os.mkfifo(data)
+    for args in (("list",), ("export",), ("add", "Item", "1", "0")):
+        run = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(candidate / "inventory.py"),
+             "--data", str(data), *args],
+            cwd=tmp_path, capture_output=True, text=True, timeout=5,
+        )
+        assert run.returncode == 2, run.stderr
+        assert stat.S_ISFIFO(data.stat().st_mode)
+        assert not data.with_name(data.name + ".lock").exists()
+    # Recover with a regular file in the same operator-owned directory.
+    data.unlink()
+    run = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", str(candidate / "inventory.py"),
+         "--data", str(data), "add", "Item", "1", "0"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=5,
+    )
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout)["quantity"] == 1
+
+
 @pytest.mark.skipif(
     os.environ.get("ORQEVIA_SCAFFOLD_CONTAINER_TEST") != "1",
     reason="Explicit disposable-container qualification only",
