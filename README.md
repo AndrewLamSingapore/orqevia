@@ -1,9 +1,5 @@
 [![ORQEVIA — Coordinate work. Preserve the evidence.](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
 
-<p align="center">
-  <img src="clients/pwa/icons/orqevia-official-v1-192.png" width="112" alt="ORQEVIA logo" />
-</p>
-
 # ORQEVIA · 奥启维亚
 
 **Intelligence that acts. Results you can verify.**
