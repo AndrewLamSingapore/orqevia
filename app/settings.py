@@ -53,6 +53,26 @@ def validated_model_inventory(payload: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def read_ollama_object(endpoint: str, path: str, *, timeout: float, limit: int = 1048576) -> dict:
+    """Bounded, credential-free local runtime observation; never follow redirects."""
+    from .provider_runtime import _decode_wire_json
+
+    if path not in {"/api/version", "/api/tags", "/api/ps"}:
+        raise ValueError("Unsupported model observation path")
+    request = urllib.request.Request(endpoint.rstrip("/") + path, headers={"Accept": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    with opener.open(request, timeout=timeout) as response:
+        if response.status != 200:
+            raise ValueError("Model observation unavailable")
+        raw = response.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("Model observation exceeds limit")
+    payload = _decode_wire_json(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid model observation")
+    return payload
+
+
 @dataclass(frozen=True)
 class PrimeSettings:
     ollama_base_url: str
@@ -105,16 +125,8 @@ class PrimeSettings:
 
     def ollama_readiness(self, timeout: float = 5.0) -> dict[str, Any]:
         try:
-            request = urllib.request.Request(f"{self.ollama_base_url}/api/tags", headers={"Accept": "application/json"})
-            with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open(request, timeout=timeout) as response:
-                if not 200 <= response.status < 300:
-                    raise ValueError("model inventory unavailable")
-                raw = response.read(1048577)
-            if len(raw) > 1048576:
-                raise ValueError("model inventory exceeds limit")
-            from .provider_runtime import _decode_wire_json
-
-            installed = sorted(model["name"] for model in validated_model_inventory(_decode_wire_json(raw)))
+            payload = read_ollama_object(self.ollama_base_url, "/api/tags", timeout=timeout)
+            installed = sorted(model["name"] for model in validated_model_inventory(payload))
             missing = [model for model in self.required_models if model not in installed]
             return {"ready": not missing, "installed_models": installed, "required_models": list(self.required_models), "missing_models": missing, "error": None}
         except Exception as exc:
