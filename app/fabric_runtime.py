@@ -1307,15 +1307,19 @@ def _connect(data_root):
     root = Path(data_root) / "fabric-runtime"
     root.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(root / "executions.db", timeout=5)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA busy_timeout=5000")
-    db.execute("""CREATE TABLE IF NOT EXISTS executions (
-        execution_id TEXT PRIMARY KEY, owner TEXT NOT NULL, tenant TEXT NOT NULL,
-        fabric_id TEXT NOT NULL, operation TEXT NOT NULL, version TEXT NOT NULL,
-        runtime_revision TEXT NOT NULL, input_sha256 TEXT NOT NULL,
-        status TEXT NOT NULL, result_json TEXT, result_sha256 TEXT,
-        started_at TEXT NOT NULL, duration_ms REAL, error_code TEXT)""")
-    db.commit()
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=5000")
+        db.execute("""CREATE TABLE IF NOT EXISTS executions (
+            execution_id TEXT PRIMARY KEY, owner TEXT NOT NULL, tenant TEXT NOT NULL,
+            fabric_id TEXT NOT NULL, operation TEXT NOT NULL, version TEXT NOT NULL,
+            runtime_revision TEXT NOT NULL, input_sha256 TEXT NOT NULL,
+            status TEXT NOT NULL, result_json TEXT, result_sha256 TEXT,
+            started_at TEXT NOT NULL, duration_ms REAL, error_code TEXT)""")
+        db.commit()
+    except BaseException:
+        db.close()
+        raise
     return db
 
 
@@ -1334,7 +1338,9 @@ def read_execution(data_root, execution_id, principal):
     try:
         if raw is not None and (not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_RESULT):
             raise ValueError("Invalid result size")
-        result["result"] = json.loads(raw) if raw is not None else None
+        from .provider_runtime import _decode_wire_json
+
+        result["result"] = _decode_wire_json(raw) if raw is not None else None
         if result["status"] == "COMPLETED":
             if not isinstance(result["result"], dict) or _hash(result["result"]) != result["result_sha256"]:
                 raise ValueError("Result mismatch")
