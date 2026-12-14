@@ -220,9 +220,22 @@ def calculate_financials(
             "risks": ["Concurrent execution risk", "Marketing lift arrives late", "Additional stock absorbs cash"],
         },
     ]
-    scenarios.sort(key=lambda item: item["monthly_profit"], reverse=True)
+    # Rank on unrounded calculations; prefer the simpler option on ties.
+    profits = {"S1": s1_profit, "S2": s2_profit, "S3": s3_profit}
+    scenarios.sort(key=lambda item: (-profits[item["scenario_id"]], item["scenario_id"]))
     ranking = [item["scenario_id"] for item in scenarios]
-    recommended = next(item for item in scenarios if item["scenario_id"] == "S3")
+    recommended = scenarios[0]
+    priority = recommended["scenario_id"]
+    if recommended["monthly_profit"] <= _money(profit):
+        priority = "BASELINE"
+        recommended = {"monthly_profit": _money(profit), "net_margin_percent": _percent(net_margin)}
+    actions = {
+        "S1": ("Prioritize inventory savings", "Test inventory savings first; stop if service quality or stock availability deteriorates."),
+        "S2": ("Test the marketing scenario", "Measure incremental contribution after marketing spend; stop if the assumed revenue response fails."),
+        "S3": ("Pursue the combined programme with staged gates", "Secure inventory savings first, then test marketing lift; stop if stock availability or realized contribution deteriorates."),
+        "BASELINE": ("Retain the baseline", "None of the supplied scenarios improves displayed monthly profit. Reassess assumptions before changing operations."),
+    }
+    label, rationale = actions[priority]
     return {
         "schema_version": "orqevia.project-financial-results.v1",
         "currency": currency,
@@ -250,14 +263,11 @@ def calculate_financials(
         "scenarios": sorted(scenarios, key=lambda item: item["scenario_id"]),
         "ranking": ranking,
         "recommendation": {
-            "priority": "S3",
-            "label": "Pursue the combined programme with staged gates",
+            "priority": priority,
+            "label": label,
             "monthly_profit": recommended["monthly_profit"],
             "net_margin_percent": recommended["net_margin_percent"],
-            "rationale": (
-                "The combined scenario has the strongest modelled profit impact. Secure the inventory "
-                "saving first, then run the marketing increase as a measured test with explicit stop gates."
-            ),
+            "rationale": rationale,
         },
         "assumptions": [
             "The business and figures are supplied assumptions, not external evidence.",
@@ -1287,7 +1297,10 @@ class ProjectWorkflowService:
             "project_id": run["project_key"],
             "run_id": run_id,
             "decision": results_payload["recommendation"]["priority"],
-            "monthly_profit_sgd": results_payload["recommendation"]["monthly_profit"],
+            "currency": request.currency,
+            "monthly_profit": results_payload["recommendation"]["monthly_profit"],
+            **({"monthly_profit_sgd": results_payload["recommendation"]["monthly_profit"]}
+               if request.currency == "SGD" else {}),
             "net_margin_percent": results_payload["recommendation"]["net_margin_percent"],
             "results_sha256": results_sha,
             "hypothetical": True,
@@ -1385,8 +1398,8 @@ class ProjectWorkflowService:
     ) -> str:
         baseline = financials["baseline"]
         scenario_rows = "\n".join(
-            f"| {item['scenario_id']} | {item['name']} | SGD {item['monthly_profit']:,.2f} | "
-            f"SGD {item['profit_change']:,.2f} | {item['net_margin_percent']:.2f}% |"
+            f"| {item['scenario_id']} | {item['name']} | {request.currency} {item['monthly_profit']:,.2f} | "
+            f"{request.currency} {item['profit_change']:,.2f} | {item['net_margin_percent']:.2f}% |"
             for item in financials["scenarios"]
         )
         agent_rows = "\n".join(
@@ -1408,7 +1421,7 @@ and a net margin of **{baseline["net_margin_percent"]:.2f}%**.
 
 The strongest modelled option is **{financials["recommendation"]["priority"]}**, with monthly profit of
 **{request.currency} {financials["recommendation"]["monthly_profit"]:,.2f}** and a net margin of
-**{financials["recommendation"]["net_margin_percent"]:.2f}%**. It should be executed through staged gates.
+**{financials["recommendation"]["net_margin_percent"]:.2f}%**. This is a hypothetical calculation, not an observed outcome.
 
 ## Baseline
 
@@ -1433,9 +1446,7 @@ The strongest modelled option is **{financials["recommendation"]["priority"]}**,
 
 ## Recommendation
 
-Prioritize **S3** as a staged programme: secure the inventory saving first, run the marketing increase as a
-measured test, and continue only if the realized contribution margin clears the agreed gate. Stop or escalate if
-stock availability, inventory cash use or revenue response falls below the approved thresholds.
+**{financials["recommendation"]["label"]}**. {financials["recommendation"]["rationale"]}
 
 ## Assumptions and limits
 

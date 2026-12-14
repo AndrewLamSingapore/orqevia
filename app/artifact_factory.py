@@ -50,11 +50,20 @@ class ArtifactFactory:
         folder=self.root/artifact_id
         if folder.is_symlink() or folder.resolve().parent!=self.root:
             raise ValueError('Artifact path escapes store')
-        metadata=json.loads((folder/'metadata.json').read_text(encoding='utf-8'))
+        metadata_path=folder/'metadata.json'
+        if metadata_path.is_symlink() or metadata_path.resolve().parent!=folder.resolve():
+            raise ValueError('Artifact metadata path escapes store')
+        metadata=json.loads(metadata_path.read_text(encoding='utf-8'))
+        if not isinstance(metadata,dict) or metadata.get('artifact_id')!=artifact_id:
+            raise ValueError('Artifact identity mismatch')
+        if type(metadata.get('bytes')) is not int or not 0<metadata['bytes']<=2_000_000:
+            raise ValueError('Artifact size metadata invalid')
         expected='artifact'+self.EXTENSIONS[metadata['type']]
         if metadata['location']!=expected:raise ValueError('Artifact location mismatch')
         path=folder/expected
         if path.is_symlink() or path.resolve().parent!=folder.resolve():raise ValueError('Artifact path escapes store')
-        raw=path.read_bytes()
-        if hashlib.sha256(raw).hexdigest()!=metadata['sha256']:raise ValueError('Artifact integrity mismatch')
+        with path.open('rb') as stream:
+            raw=stream.read(2_000_001)
+        if len(raw)!=metadata['bytes'] or hashlib.sha256(raw).hexdigest()!=metadata['sha256']:
+            raise ValueError('Artifact integrity mismatch')
         return metadata,raw
