@@ -673,3 +673,37 @@ def test_malformed_stored_result_fails_as_integrity_error(tmp_path):
         db.execute("UPDATE executions SET result_json=? WHERE execution_id=?", ("{", receipt["execution_id"]))
     with pytest.raises(runtime.FabricUnavailable, match="integrity"):
         runtime.read_execution(tmp_path, receipt["execution_id"], principal())
+
+
+def test_ambiguous_stored_result_cannot_pass_existing_digest(tmp_path):
+    receipt = run(tmp_path)
+    raw = json.dumps(receipt["result"], sort_keys=True, separators=(",", ":"))
+    ambiguous = '{"distance_km":0,' + raw[1:]
+    # The prior permissive decoder would collapse the duplicate to the
+    # original value and accept the unchanged digest.
+    assert json.loads(ambiguous) == receipt["result"]
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        db.execute("UPDATE executions SET result_json=? WHERE execution_id=?", (ambiguous, receipt["execution_id"]))
+    with pytest.raises(runtime.FabricUnavailable, match="integrity"):
+        runtime.read_execution(tmp_path, receipt["execution_id"], principal())
+    with pytest.raises(runtime.FabricUnavailable, match="integrity"):
+        run(tmp_path, execution_id=receipt["execution_id"])
+
+
+@pytest.mark.parametrize("failure", ["pragma", "schema", "commit"])
+def test_failed_journal_initialization_closes_connection(tmp_path, failure):
+    from unittest.mock import Mock
+
+    db = Mock()
+    if failure == "commit":
+        db.commit.side_effect = sqlite3.OperationalError("fixture initialization failure")
+    else:
+        db.execute.side_effect = (
+            sqlite3.OperationalError("fixture initialization failure")
+            if failure == "pragma"
+            else [None, sqlite3.OperationalError("fixture initialization failure")]
+        )
+    with patch.object(runtime.sqlite3, "connect", return_value=db):
+        with pytest.raises(sqlite3.OperationalError):
+            runtime._connect(tmp_path)
+    db.close.assert_called_once_with()
