@@ -33,6 +33,7 @@ def test_project_generation_and_materialization(tmp_path):
     assert result.kind == "project"
     assert "backend/app.py" in result.files
     assert "frontend/index.html" in result.files
+    assert "frontend/app.js" not in result.files  # Unreferenced logging-only placeholder.
     assert "backend/db/migrations/0001_init.sql" in result.files
     assert "deploy/Dockerfile" in result.files
 

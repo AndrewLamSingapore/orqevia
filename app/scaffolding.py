@@ -335,12 +335,6 @@ def generate_project(spec: Mapping[str, Any]) -> ScaffoldResult:
         "</body>\n"
         "</html>\n"
     )
-    files["frontend/app.js"] = (
-        "// Frontend entry point (candidate artifact).\n"
-        "document.addEventListener('DOMContentLoaded', () => {\n"
-        "  console.info('ORQEVIA scaffolded frontend ready');\n"
-        "});\n"
-    )
     if include_db:
         files["backend/db/models.py"] = (
             '"Minimal, provider-neutral data model. Swap in your ORM of choice."\n\n'
