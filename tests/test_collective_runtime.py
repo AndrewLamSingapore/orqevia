@@ -233,3 +233,30 @@ def test_reconciliation_checkpoint_compare_and_swap_does_not_regress(runtime):
     assert rt._advance_reconciliation_page(store, scope, previous, ids) == (False, False)
     _, checkpoint, next_ids = rt._completed_reconciliation_page(store, queue, owner)
     assert checkpoint == ids[-1] and len(next_ids) == 1
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"models":[],"models":[]}',
+    b'{"models":[42]}',
+    b'{"models":[{"name":"a","model":"b"}]}',
+    b'{"models":[{"name":"a"},{"name":"a"}]}',
+    b'{"models":[{"name":"a","digest":NaN}]}',
+])
+def test_collective_probe_rejects_ambiguous_model_observation(runtime, raw):
+    rt, _, _, _ = runtime
+    with pytest.raises(ValueError):
+        rt._probe_receipt("tags", raw)
+
+
+def test_collective_probe_uses_exact_wire_evidence_and_does_not_claim_inference(runtime):
+    import hashlib
+
+    rt, _, _, _ = runtime
+    raw = b'{"models":[{"model":"fixture","digest":"abc"}]}'
+    receipt = rt._probe_receipt("tags", raw)
+    assert receipt["models"] == [{"name": "fixture", "digest": "abc"}]
+    assert receipt["response_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert rt._probe_receipt("knowledge", b'{"index":null,"embedding_state":"LOADED"}') is None
+    assert rt._probe_receipt("knowledge", b'{"index":{"status":"READY"},"embedding_state":"LOADED"}')
+    assert rt._probe_receipt("geo", b'{"ok":1}') is None
+    assert rt._probe_receipt("unknown", b'{"ok":true}') is None
