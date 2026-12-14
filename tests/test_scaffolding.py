@@ -505,6 +505,22 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
     assert data.read_bytes() == original
     assert not lock.exists()
 
+    # Ambiguous portable JSON must not be silently reinterpreted and overwritten.
+    wrong_spec = {**exported, "spec": {**spec, "version": True}}
+    wrong_number = {**exported, "spec": {**spec, "version": 1.0}}
+    duplicate_record = json.dumps(exported).replace('"quantity": 12', '"quantity": 0, "quantity": 12', 1)
+    duplicate_schema = json.dumps(exported).replace('"schema":', '"schema": "wrong", "schema":', 1)
+    nonfinite_record = json.dumps(exported).replace('"quantity": 12', '"quantity": NaN', 1)
+    for invalid in (json.dumps(wrong_spec), json.dumps(wrong_number),
+                    duplicate_record, duplicate_schema, nonfinite_record):
+        data.write_text(invalid, encoding="utf-8")
+        original = data.read_bytes()
+        invoke("list", ok=False)
+        invoke("export", ok=False)
+        invoke("add", "Do not rewrite ambiguous state", "1", "1", ok=False)
+        assert data.read_bytes() == original
+        assert not lock.exists()
+
     # Operator-controlled recovery from an exact known-good synthetic snapshot.
     data.write_bytes(snapshot)
     expected = {"items": 1, "units_on_hand": 12, "low_stock": 0}

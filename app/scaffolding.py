@@ -458,6 +458,19 @@ def envelope(rows):
     return {"schema": "orqevia.application.v1", "spec": SPEC, "records": rows}
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def reject_constant(value):
+    raise ValueError("non-finite JSON number")
+
+
 def load(path):
     if path.is_symlink():
         raise ValueError("symbolic data path refused")
@@ -468,8 +481,11 @@ def load(path):
         return []
     if len(raw) > LIMIT:
         raise ValueError("data file too large")
-    value = json.loads(raw.decode("utf-8"))
-    if not isinstance(value, dict) or set(value) != {"schema", "spec", "records"} or value["schema"] != "orqevia.application.v1" or value["spec"] != SPEC:
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
+                       parse_constant=reject_constant)
+    if (not isinstance(value, dict) or set(value) != {"schema", "spec", "records"}
+            or value["schema"] != "orqevia.application.v1"
+            or json.dumps(value["spec"], sort_keys=True) != json.dumps(SPEC, sort_keys=True)):
         raise ValueError("data file belongs to another application or format")
     rows = value["records"]
     if not isinstance(rows, list) or len(rows) > 100:
