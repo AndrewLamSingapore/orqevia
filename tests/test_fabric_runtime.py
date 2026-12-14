@@ -217,6 +217,40 @@ def test_duplicate_research_operation_fails_closed(monkeypatch):
         runtime.executable_contracts()
 
 
+@pytest.mark.parametrize("body", [
+    b'{"models":[],"models":[]}',
+    b'{"models":[{"size":NaN}]}',
+    b'{"models":[{"size":1e999}]}',
+    b'[]',
+    b'{"models":[' + b' ' * 2_000_000 + b']}',
+])
+def test_fabric_wire_boundary_rejects_ambiguous_or_oversize_objects(body):
+    import httpx
+
+    with pytest.raises(runtime.FabricUnavailable):
+        runtime._bounded_service_object(httpx.Response(200, content=body))
+
+
+def test_ollama_inventory_uses_bounded_wire_contract(tmp_path, monkeypatch):
+    import httpx
+
+    client = httpx.Client
+    def configure(body):
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body))
+        monkeypatch.setattr(httpx, "Client", lambda **kwargs: client(transport=transport, **kwargs))
+
+    configure(b'{"models":[{"name":"fixture","digest":"abc","size":42,"private":"ignored"}]}')
+    receipt = run(tmp_path, "f01", "list_models", {})
+    assert receipt["result"] == {
+        "models": [{"name": "fixture", "digest": "abc", "size": 42}],
+        "inference_executed": False,
+    }
+    for malformed in (b'{}', b'{"models":null}', b'{"models":[42]}'):
+        configure(malformed)
+        with pytest.raises(runtime.FabricUnavailable):
+            run(tmp_path, "f01", "list_models", {})
+
+
 @pytest.fixture
 def api(tmp_path, monkeypatch):
     for name, value in {
