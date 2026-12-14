@@ -9,7 +9,6 @@ import os
 import subprocess
 from pathlib import Path
 import threading
-import urllib.request
 from urllib.parse import unquote
 from fastapi import FastAPI,HTTPException,Request
 from fastapi.responses import JSONResponse
@@ -85,11 +84,17 @@ def operation(action,call):
 def health():
     state=ENGINE.health()
     try:
-        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(generation_base_url()+'/api/tags',timeout=3) as r:models=json.load(r).get('models',[])
-        model=next((m for m in models if m.get('name')==GENERATION_MODEL),None)
-        state['generation']={'status':'MODEL_INSTALLED' if model else 'MODEL_UNAVAILABLE','model':GENERATION_MODEL,'digest':model.get('digest') if model else None}
-    except (OSError,ValueError):state['generation']={'status':'UNAVAILABLE'}
+        from .settings import read_ollama_object, validated_model_inventory
+        payload = read_ollama_object(generation_base_url(), "/api/tags", timeout=3)
+        models = validated_model_inventory(payload)
+        model = next((m for m in models if m["name"] == GENERATION_MODEL), None)
+        state["generation"] = {
+            "status": "MODEL_INSTALLED" if model else "MODEL_UNAVAILABLE",
+            "model": GENERATION_MODEL,
+            "digest": model["digest"] if model else None,
+        }
+    except (OSError, ValueError, RuntimeError, OverflowError, RecursionError):
+        state["generation"] = {"status": "UNAVAILABLE"}
     state['initialization_error']=ENGINE.last_error
     state['source_revision']=os.getenv('ORQEVIA_LOCAL_RELEASE','UNVERIFIED')
     return state
