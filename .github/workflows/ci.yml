@@ -158,8 +158,8 @@ jobs:
         run: uv run python -m compileall -q app scripts tests
 
   browser-assurance:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: clients/pwa
@@ -176,8 +176,12 @@ jobs:
           corepack prepare pnpm@12.18.0 --activate
       - name: Install locked browser test dependencies
         run: pnpm install --frozen-lockfile
-      - name: Install Chromium Firefox and WebKit
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Install browser system dependencies
+        timeout-minutes: 15
+        run: pnpm exec playwright install-deps chromium firefox webkit
+      - name: Download locked Chromium Firefox and WebKit
+        timeout-minutes: 10
+        run: pnpm exec playwright install chromium firefox webkit
       - name: Run browser PWA and workflow assurance
         run: pnpm test:browser
       - name: Upload browser evidence
