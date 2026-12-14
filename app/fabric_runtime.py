@@ -1228,40 +1228,32 @@ def execution_response_schema(fabric_id, contract):
 
 
 def executable_contracts():
-    """Imports are fixed source, never selected by user input."""
+    """Assemble the fixed adapter contracts without silent shadowing or omission."""
     from copy import deepcopy
 
-    result = deepcopy(BUILTINS)
-    for name in ("fabric_analytics", "fabric_foundations", "fabric_multimodal"):
-        try:
-            if name == "fabric_analytics":
-                from .fabric_analytics import CONTRACTS
-            elif name == "fabric_foundations":
-                from .fabric_foundations import CONTRACTS
-            else:
-                from .fabric_multimodal import CONTRACTS
-        except ImportError:
-            continue
-        # Optional empty descriptors do not override a real reviewed operation.
-        for identifier, value in CONTRACTS.items():
-            if value.get("operations"):
-                result[identifier] = deepcopy(value)
-    channel_output = result.get("f32", {}).get("operations", [])
-    if channel_output:
-        channel_output[0]["output_schema"]["properties"]["channel_statistics"]["items"] = _result_object(
-            {
-                "channel": {"enum": ["red", "green", "blue", "alpha"]},
-                "minimum": {"type": "integer", "minimum": 0, "maximum": 255},
-                "maximum": {"type": "integer", "minimum": 0, "maximum": 255},
-                "mean": {"type": "number", "minimum": 0, "maximum": 255},
-            }
-        )
+    from .fabric_analytics import CONTRACTS as analytics
+    from .fabric_foundations import CONTRACTS as foundations
+    from .fabric_multimodal import CONTRACTS as multimodal
     from .fabric_research import CONTRACTS as research_contracts
 
+    result = deepcopy(BUILTINS)
+    for contracts in (analytics, foundations, multimodal):
+        for identifier, value in contracts.items():
+            if identifier in result or not value.get("operations"):
+                raise RuntimeError(f"Duplicate or empty fabric contract: {identifier}")
+            result[identifier] = deepcopy(value)
+
+    # F19 deliberately extends its built-in observations with primary-source retrieval.
     research = research_contracts["f19"]
     result["f19"]["version"] = research["version"]
     result["f19"]["operations"].extend(deepcopy(research["operations"]))
     result["f19"]["limitations"].extend(research["limitations"])
+    if set(result) != {f"f{number:02d}" for number in range(1, 37)}:
+        raise RuntimeError("Incomplete or unexpected fabric contract inventory")
+    for identifier, contract in result.items():
+        names = [operation["operation"] for operation in contract["operations"]]
+        if not names or len(names) != len(set(names)):
+            raise RuntimeError(f"Duplicate or empty fabric operations: {identifier}")
     return result
 
 
@@ -1365,6 +1357,26 @@ def recover_interrupted(data_root):
     return count
 
 
+def _bounded_service_object(response):
+    """One fail-closed wire boundary for the fixed fabric service reads."""
+    from .provider_runtime import _decode_wire_json
+
+    if response.status_code != 200:
+        raise FabricUnavailable("Configured service rejected the operation")
+    body = bytearray()
+    for chunk in response.iter_bytes(chunk_size=65_536):
+        if len(body) + len(chunk) > 2_000_000:
+            raise FabricUnavailable("Service response exceeds bound")
+        body.extend(chunk)
+    try:
+        result = _decode_wire_json(bytes(body))
+    except (ValueError, OverflowError, RecursionError):
+        raise FabricUnavailable("Service output contract failed") from None
+    if not isinstance(result, dict):
+        raise FabricUnavailable("Service output contract failed")
+    return result
+
+
 def _service(path, payload, principal, *, knowledge=True):
     import httpx
 
@@ -1386,18 +1398,7 @@ def _service(path, payload, principal, *, knowledge=True):
             with client.stream(
                 "GET" if payload is None else "POST", base + path, headers=headers, json=payload
             ) as response:
-                if response.status_code != 200:
-                    raise FabricUnavailable("Configured service rejected the operation")
-                chunks, size = [], 0
-                for chunk in response.iter_bytes():
-                    size += len(chunk)
-                    if size > 2_000_000:
-                        raise FabricUnavailable("Service response exceeds bound")
-                    chunks.append(chunk)
-                result = json.loads(b"".join(chunks))
-                if not isinstance(result, dict):
-                    raise FabricUnavailable("Service output contract failed")
-                return result
+                return _bounded_service_object(response)
     except (httpx.HTTPError, OSError, ValueError):
         raise FabricUnavailable("Configured fabric service unavailable") from None
 
@@ -1407,14 +1408,17 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         from .settings import SETTINGS
         import httpx
 
-        with httpx.Client(timeout=8, trust_env=False, follow_redirects=False) as client:
-            response = client.get(SETTINGS.ollama_base_url.rstrip("/") + "/api/tags")
-            response.raise_for_status()
+        try:
+            with httpx.Client(timeout=8, trust_env=False, follow_redirects=False) as client:
+                with client.stream("GET", SETTINGS.ollama_base_url.rstrip("/") + "/api/tags") as response:
+                    payload = _bounded_service_object(response)
+        except (httpx.HTTPError, OSError, ValueError):
+            raise FabricUnavailable("Configured fabric service unavailable") from None
+        models = payload.get("models")
+        if not isinstance(models, list) or any(not isinstance(model, dict) for model in models):
+            raise FabricUnavailable("Service output contract failed")
         return {
-            "models": [
-                {key: model.get(key) for key in ("name", "digest", "size")}
-                for model in response.json().get("models", [])
-            ][:50],
+            "models": [{key: model.get(key) for key in ("name", "digest", "size")} for model in models[:50]],
             "inference_executed": False,
         }
     if identifier == "f02":
