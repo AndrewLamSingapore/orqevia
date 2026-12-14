@@ -16,11 +16,11 @@ from app.engineering_loop import _govern_verification
 
 def main() -> int:
     digest=hashlib.sha256(b'candidate').hexdigest();checks={}
-    checks['assertion_only_rejected']=not _govern_verification({'passed':True},digest)['passed']
+    checks['assertion_only_rejected']=not _govern_verification({'passed':True},digest,('fixture',))['passed']
     good={'passed':True,'verdict':'ACCEPT','verifier':'a18','independent':True,
           'candidate_sha256':digest,'checks':[{'name':'fixture','status':'PASS','evidence_ref':'fixture:executed'}]}
-    checks['bound_receipt_accepted']=_govern_verification(good,digest)['passed']
-    checks['wrong_digest_rejected']=not _govern_verification({**good,'candidate_sha256':'0'*64},digest)['passed']
+    checks['bound_receipt_accepted']=_govern_verification(good,digest,('fixture',))['passed']
+    checks['wrong_digest_rejected']=not _govern_verification({**good,'candidate_sha256':'0'*64},digest,('fixture',))['passed']
     base={'application':'VELYQUA','evidence_class':'PHYSICAL_VERIFIED','claim':'physical reading',
           'provenance':['fixture:bounded']}
     checks['model_physical_claim_rejected']=not evaluate_application_evidence({**base,'verification_ref':'model:self-attested'}).may_claim_physical

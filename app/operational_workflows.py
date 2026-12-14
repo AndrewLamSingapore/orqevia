@@ -91,7 +91,8 @@ def execute_workflow(body: WorkflowRequest, *, parent_task_id=None):
     run_id=parent_task_id or uuid.uuid4().hex
     started=time.perf_counter()
     metrics={'model_calls':0,'input_tokens':0,'output_tokens':0,'cost_usd':0,
-             'human_interventions':0,'readback_retries':0,'artifact_creations':0}
+             'human_interventions':0,'readback_retries':0,'artifact_creations':0,
+             'cost_scope':'EXTERNAL_MODEL_CALLS_ONLY','total_execution_cost_usd':None}
     actors={role:canonical_agent_id(role) for role in ('data','metrics','data-quality','verification')}
     def normalize(task,inputs,deps):
         valid=[];errors=[]
@@ -114,20 +115,31 @@ def execute_workflow(body: WorkflowRequest, *, parent_task_id=None):
                 'valid_count':len(data['valid']),'input_count':len(body.rows)}
     def verify_deliver(task,inputs,deps):
         quality_result=deps['quality']['result'];actual=Decimal(deps['total']['result'])
-        # Independent second calculation from original rows, not claimed totals.
+        # Independently reconcile both arithmetic and data-quality findings
+        # against the original inputs before creating a deliverable.
         check=Decimal(0)
-        for row in body.rows:
-            if set(row)!={'item','amount'} or not isinstance(row.get('item'),str) or not 1<=len(row['item'])<=128:continue
+        invalid=[];duplicates=[];seen=set();valid_count=0
+        for index,row in enumerate(body.rows):
+            if set(row)!={'item','amount'} or not isinstance(row.get('item'),str) or not 1<=len(row['item'])<=128:
+                invalid.append({'row':index,'code':'ROW_SCHEMA_MISMATCH'});continue
             try:check+=amount(row['amount'])
-            except ValueError:continue
+            except ValueError:
+                invalid.append({'row':index,'code':'INVALID_AMOUNT'});continue
+            valid_count+=1
+            if row['item'] in seen:duplicates.append(index)
+            seen.add(row['item'])
+        independent_quality={'invalid_rows':invalid,'duplicate_item_rows':duplicates,
+                             'valid_count':valid_count,'input_count':len(body.rows)}
         if actual!=check:raise ValueError('Independent arithmetic mismatch')
-        matched=expected is None or actual==expected
-        passed=not quality_result['invalid_rows'] and not quality_result['duplicate_item_rows'] and matched
+        if quality_result!=independent_quality:raise ValueError('Independent quality mismatch')
+        matched=None if expected is None else actual==expected
+        passed=not invalid and not duplicates and matched is not False
         report={'schema':'jarvis.operational-tabular.v1','run_id':run_id,'template':template,
                 'input_sha256':hashlib.sha256(raw).hexdigest(),'quality':quality_result,
                 'valid_rows_total':str(actual),'expected_total':str(expected) if expected is not None else None,
                 'expected_total_matches':matched,'validation':'PASS' if passed else 'FAIL',
-                'arithmetic_verification':'PASS','scope':'Supplied rows only; invalid rows explicitly excluded from valid_rows_total',
+                'arithmetic_verification':'PASS','quality_verification':'PASS',
+                'scope':'Supplied rows only; invalid rows explicitly excluded from valid_rows_total',
                 'agents':actors,'model_calls':0}
         factory=ArtifactFactory(Path(os.getenv('ORQEVIA_DATA_DIR','/data'))/'artifacts')
         connector=ConnectorRegistry()

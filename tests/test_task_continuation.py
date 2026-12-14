@@ -125,7 +125,8 @@ class ContinuationTests(WorkflowObjectiveIntegrationTests):
                     response = self.submit(body={**self.body, 'idempotency_key': 'exact-' + operation})
                     assert response.status_code == 202, response.text
                     task = response.json()['task_id']
-                    with patch('app.operational_workflows.from_objective',
+                    with patch.object(objective_api, 'select_capabilities', return_value=['responsibility.a04', 'responsibility.a17']), \
+                         patch('app.operational_workflows.from_objective',
                                side_effect=AssertionError('Explicit exact operation must bypass workflow selection')), \
                          patch.object(compute_queue_api.queue, 'submit',
                                       side_effect=AssertionError('Exact operation must not submit inference')):
@@ -136,7 +137,9 @@ class ContinuationTests(WorkflowObjectiveIntegrationTests):
                                              deterministic_operation=operation)
                         assert replay.status_code == 202 and replay.json()['idempotent_replay']
                     value = self.client.get('/interface/v1/tasks/' + task, headers=self.headers()).json()
-                    step = [step for step in value['steps'] if step['revision'] == 1][0]
+                    current_steps = [step for step in value['steps'] if step['revision'] == 1]
+                    assert len(current_steps) == 1
+                    step = current_steps[0]
                     assert step['dispatch']['state'] == 'COMPLETED'
                     assert step['dispatch']['model_calls'] == 0
                     factory = ArtifactFactory(Path(os.environ['ORQEVIA_DATA_DIR']) / 'artifacts')

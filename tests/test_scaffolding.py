@@ -33,6 +33,7 @@ def test_project_generation_and_materialization(tmp_path):
     assert result.kind == "project"
     assert "backend/app.py" in result.files
     assert "frontend/index.html" in result.files
+    assert "frontend/app.js" not in result.files  # Unreferenced logging-only placeholder.
     assert "backend/db/migrations/0001_init.sql" in result.files
     assert "deploy/Dockerfile" in result.files
 
@@ -88,6 +89,9 @@ def test_knowledge_geospatial_and_gods_eye_factories(tmp_path):
     geo = generate_geospatial_app({"app_name": "Map Service"})
     assert "map-service/spatial_schema.sql" in geo.files
     assert "map-service/crs.py" in geo.files
+    assert "map-service/api.py" not in geo.files
+    assert "map-service/map.html" not in geo.files
+    assert any("proximity search and map rendering are not implemented" in warning for warning in geo.warnings)
 
     eye = generate_gods_eye_adapter({"app_name": "Situational"})
     adapter = json.loads(eye.files["situational/adapter.json"])
@@ -505,6 +509,22 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
     assert data.read_bytes() == original
     assert not lock.exists()
 
+    # Ambiguous portable JSON must not be silently reinterpreted and overwritten.
+    wrong_spec = {**exported, "spec": {**spec, "version": True}}
+    wrong_number = {**exported, "spec": {**spec, "version": 1.0}}
+    duplicate_record = json.dumps(exported).replace('"quantity": 12', '"quantity": 0, "quantity": 12', 1)
+    duplicate_schema = json.dumps(exported).replace('"schema":', '"schema": "wrong", "schema":', 1)
+    nonfinite_record = json.dumps(exported).replace('"quantity": 12', '"quantity": NaN', 1)
+    for invalid in (json.dumps(wrong_spec), json.dumps(wrong_number),
+                    duplicate_record, duplicate_schema, nonfinite_record):
+        data.write_text(invalid, encoding="utf-8")
+        original = data.read_bytes()
+        invoke("list", ok=False)
+        invoke("export", ok=False)
+        invoke("add", "Do not rewrite ambiguous state", "1", "1", ok=False)
+        assert data.read_bytes() == original
+        assert not lock.exists()
+
     # Operator-controlled recovery from an exact known-good synthetic snapshot.
     data.write_bytes(snapshot)
     expected = {"items": 1, "units_on_hand": 12, "low_stock": 0}
@@ -527,6 +547,35 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
             for file in root.rglob("*")
             if file.is_file()
         } == source_hashes
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO is POSIX-specific")
+def test_inventory_rejects_fifo_without_blocking_or_replacing_it(tmp_path):
+    import stat
+    from app.scaffolding import generate_inventory_project
+
+    candidate = tmp_path / "candidate"
+    materialize(generate_inventory_project(_inventory_spec()), str(candidate))
+    data = tmp_path / "inventory.json"
+    os.mkfifo(data)
+    for args in (("list",), ("export",), ("add", "Item", "1", "0")):
+        run = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(candidate / "inventory.py"),
+             "--data", str(data), *args],
+            cwd=tmp_path, capture_output=True, text=True, timeout=5,
+        )
+        assert run.returncode == 2, run.stderr
+        assert stat.S_ISFIFO(data.stat().st_mode)
+        assert not data.with_name(data.name + ".lock").exists()
+    # Recover with a regular file in the same operator-owned directory.
+    data.unlink()
+    run = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", str(candidate / "inventory.py"),
+         "--data", str(data), "add", "Item", "1", "0"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=5,
+    )
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout)["quantity"] == 1
 
 
 @pytest.mark.skipif(
@@ -606,3 +655,53 @@ print('PASS: offline inventory CRUD, metrics, persistence, invalid-input rejecti
             ["docker", "rm", "-f", name],
             capture_output=True, text=True, timeout=15, check=False,
         )
+
+
+def test_project_and_agent_fingerprints_are_independent_of_generation_time(monkeypatch):
+    import app.scaffolding as scaffolding
+
+    agent_spec = {"agent_id": "a99", "name": "Builder", "role": "implementation",
+                  "capabilities": ["implement"]}
+    factories = [(generate_project, {"name": "Demo"}), (generate_agent, agent_spec)]
+    for factory, spec in factories:
+        monkeypatch.setattr(scaffolding, "_utcnow_iso", lambda: "2026-01-01T00:00:00+00:00")
+        first = factory(spec)
+        monkeypatch.setattr(scaffolding, "_utcnow_iso", lambda: "2026-01-02T00:00:00+00:00")
+        second = factory(spec)
+        assert first.files == second.files
+        assert first.fingerprint() == second.fingerprint()
+        assert "generated_at" in json.loads(first.to_json())
+
+
+def test_generated_healthcheck_works_without_curl(tmp_path):
+    import runpy
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    shell = shutil.which("sh")
+    if shell is None:
+        pytest.skip("POSIX shell unavailable")
+    server = HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    root = tmp_path / "health-project"
+    worker = None
+    try:
+        result = generate_project({"name": "Health", "port": server.server_port})
+        materialize(result, str(root))
+        server.RequestHandlerClass = runpy.run_path(str(root / "backend/app.py"))["Handler"]
+        worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        worker.start()
+        script = root / "deploy/healthcheck.sh"
+        assert "curl" not in script.read_text()
+        env = {**os.environ, "PATH": str(tmp_path)}
+        # Only the running Python interpreter is exposed to the generated script.
+        try:
+            (tmp_path / "python").symlink_to(sys.executable)
+        except (OSError, NotImplementedError):
+            pytest.skip("Interpreter symlink unavailable")
+        assert subprocess.run([shell, str(script)], env=env, timeout=10).returncode == 0
+    finally:
+        if worker is not None:
+            server.shutdown()
+            worker.join(timeout=3)
+        server.server_close()
+    assert subprocess.run([shell, str(script)], env=env, timeout=10).returncode != 0
