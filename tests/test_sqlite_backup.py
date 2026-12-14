@@ -209,3 +209,61 @@ def test_nested_backup_rejects_destination_symlink_before_any_copy(tmp_path):
         run_backup(data, output, inventory=["state.db", "nested/state.db"])
     assert not list(data.glob("*.bak"))
     assert not list(output.glob("*.bak"))
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_failed_copy_never_publishes_partial_recovery_file(tmp_path, monkeypatch, restore):
+    source = _make_db(tmp_path / "source.db")
+    output = tmp_path / "recovery"
+    monkeypatch.setattr("scripts.sqlite_backup._utc_stamp", lambda: "fixed")
+    original = sqlite3.connect
+    before = source.read_bytes()
+
+    class Interrupted:
+        def backup(self, target):
+            target.execute("CREATE TABLE partial_copy (id INTEGER)")
+            target.commit()
+            raise sqlite3.OperationalError("interrupted backup")
+
+        def close(self):
+            pass
+
+    def connect(path, *args, **kwargs):
+        if kwargs.get("uri"):
+            return Interrupted()
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr("scripts.sqlite_backup.sqlite3.connect", connect)
+    with pytest.raises(sqlite3.OperationalError, match="interrupted backup"):
+        if restore:
+            restore_test(source, destination=output / "restored.db")
+        else:
+            backup_one(source, output)
+    assert not list(output.iterdir())
+    assert source.read_bytes() == before
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_recovery_publication_never_replaces_concurrent_destination(tmp_path, monkeypatch, restore):
+    import os
+
+    source = _make_db(tmp_path / "source.db")
+    output = tmp_path / "recovery"
+    destination = output / ("restored.db" if restore else "source.db.fixed.bak")
+    monkeypatch.setattr("scripts.sqlite_backup._utc_stamp", lambda: "fixed")
+    original_link = os.link
+    before = source.read_bytes()
+
+    def concurrent_link(staged, target):
+        Path(target).write_bytes(b"existing recovery")
+        original_link(staged, target)
+
+    monkeypatch.setattr("scripts.sqlite_backup.os.link", concurrent_link)
+    with pytest.raises(FileExistsError):
+        if restore:
+            restore_test(source, destination=destination)
+        else:
+            backup_one(source, output)
+    assert destination.read_bytes() == b"existing recovery"
+    assert list(output.iterdir()) == [destination]
+    assert source.read_bytes() == before
