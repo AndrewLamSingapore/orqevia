@@ -6,6 +6,10 @@
 
 # ORQEVIA · 奥启维亚
 
+**Intelligence that acts. Results you can verify.**
+
+**Pay for outcomes, not effort.** — Proposed Results as a Service (RaaS) model.
+
 > 简体中文：[README.zh-CN.md](README.zh-CN.md)
 
 ## First-time visitor
