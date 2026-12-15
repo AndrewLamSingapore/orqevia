@@ -99,6 +99,9 @@ def test_legacy_jarvis_glyph_and_file_names_are_absent():
     icons = PWA / "icons"
     names = {path.name for path in icons.iterdir()}
     assert not any(name.startswith("jarvis") for name in names)
+    assert not any(name.startswith("orqevia-command-v1") for name in names)
+    assert "favicon.ico" not in names
+    assert not (PWA / "make-icons.mjs").exists()
     for legacy in (
         "orqevia-official-v1-512.png",
         "orqevia-official-v1-apple-touch.png",
