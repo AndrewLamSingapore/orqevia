@@ -59,3 +59,30 @@ The published peak USD rates per million tokens at this observation are 0.30 unc
 An operator-supplied desktop direct-API test report records successful authentication, bounded English and Chinese responses, streaming, usage accounting and rejection of invalid credentials/model. This is reported preliminary evidence, not independently retrieved provider logs, governed queue acceptance, a reconciled invoice, or permission to send further requests. No account identifier, credential, private prompt or billing balance belongs in public evidence.
 
 For a separately authorized disposable governed evaluation, use the existing queue and cloud execution path, not a direct-adapter bypass. Reuse an existing provider credential locally without exporting it to a public repository or log. Review official data-handling and regional terms first; use synthetic prompts only. Establish a temporary isolated catalog binding only after reviewing the qualification prerequisites; never mark the production catalog qualified merely to make a test pass. Set explicit provider/model, CLOUD_PERMITTED, R0, a small output cap, a finite positive reservation and ceiling within the remaining owner-approved total, and zero retries in both the catalog and submitted job. Do not configure fallback providers. Check offline denial and insufficient-budget denial without transport or secret resolution. Record selected provider/model, usage, actual retries, request identity, computed cost and sanitized outcome receipt; reconcile account billing privately. Stop on ambiguity, a failed check, exhausted budget or unexpected routing; do not automatically repeat a chargeable call. Leave all production activation templates unchanged until the governed evidence and owner acceptance are complete.
+
+
+## Fleet continuity and peer evidence — qualification candidate
+
+All 21 registered identities belong to the local registry, not to a model
+provider account. Their persistence and task authority remain separate from
+the model used for an inference. The existing notebook prompt helper can
+retrieve its own private records and owner-promoted organization knowledge;
+it does not automatically read other private notebooks or unrelated project
+records. Lexical retrieval is the fallback when embeddings are unavailable.
+This is a bounded source candidate, not evidence that all agents can perform
+all duties without a provider.
+
+For the optional collective reasoning path, set
+`ORQEVIA_COGNITIVE_BOARD_ENABLED=1` only on an isolated local-only candidate
+with a separately generated notebook administrator credential and the bound
+collective service. Verify owner access, private isolation, disputed findings,
+retrieval omissions and local inference before rollout.
+
+Acceptance requires all 21 identities to perform representative duties with
+host/container network egress denied, pinned and licensed installed weights,
+provider accounts unavailable, persistent state restored after restart, and
+owner stop/revocation controls still functioning. Separate synthetic tests of
+identity, peer retrieval and deterministic execution are not this operational
+acceptance. Preserve backups and do not delete historical evidence. No provider
+account, deployment configuration or hardware has been changed by this source
+candidate.
