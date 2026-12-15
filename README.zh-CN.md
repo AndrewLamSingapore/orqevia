@@ -4,13 +4,11 @@
 
 **智能付诸行动，成果经得起验证。**
 
-**为成果付费，而非为过程付费。** —— 拟议的成果即服务（RaaS）模式。
-
 > English: [README.md](README.md)
 
 ## 初次访问
 
-ORQEVIA（奥启维亚）帮助用户协调 AI 辅助工作，同时明确区分权限、决策与证据。例如，审查者可以检查一个有界计算及其回执是否遭到篡改。
+ORQEVIA（奥启维亚）是一个 Python 框架及需身份认证的工作区，用于协调获授权的 AI 与工具辅助任务，并记录可验证的执行回执。运行本地执行实验室即可计算示例结果、检查证据，无需 API 密钥或模型权重。拟议的[成果即服务（RaaS）模式](docs/STRATEGIC-MISSION.md)按验收成果付费，尚未确立商业运营。
 
 [公开演示](https://authority-engine-app.vercel.app/orqevia) · [本地执行实验室](README.md#independent-local-execution-laboratory) · [系统架构](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
 

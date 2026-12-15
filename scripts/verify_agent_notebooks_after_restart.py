@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import os
 import sqlite3
@@ -14,10 +13,7 @@ from app.agent_notebooks import AgentNotebookStore
 
 BASE = os.getenv("ORQEVIA_LOCAL_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 TOKEN = (os.getenv("ORQEVIA_SPINE_TOKEN") or "").strip()
-ADMIN = (
-    os.getenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", "").strip()
-    or hmac.new(TOKEN.encode(), b"orqevia-notebook-admin-v1", hashlib.sha256).hexdigest()
-)
+ADMIN = os.environ["ORQEVIA_NOTEBOOK_ADMIN_TOKEN"].strip()
 OUT = Path(os.getenv("ORQEVIA_NOTEBOOK_CERT_OUT", "/data/notebook-certification"))
 
 

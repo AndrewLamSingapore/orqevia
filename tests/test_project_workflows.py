@@ -940,3 +940,100 @@ def test_failed_worker_start_releases_run_and_completed_worker_is_retired(monkey
     assert not thread.is_alive()
     assert run_id not in project_workflows._active
     assert run_id not in service.threads
+
+
+def test_completed_task_note_recovery_is_idempotent_and_model_free(tmp_path, monkeypatch):
+    from app.agent_notebooks import AgentNotebookStore, NotebookPrincipal
+
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
+    monkeypatch.setenv("ORQEVIA_AGENT_NOTEBOOKS_AUTO_WRITE", "1")
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(project_key="NOTE-RECOVERY", title="Note recovery",
+                                     idempotency_key="note-recovery-fixture", inputs=INPUTS)
+    run = store.create(request, actor="owner", template=service.template,
+                       financials=calculate_financials(INPUTS, ScenarioParameters()))
+    run_id = run["run_id"]
+    task = store.tasks(run_id)[0]
+    result = "Durable synthetic completion note"
+    digest = project_workflows.sha256_text(result)
+    job_id = "fixture-note-job"
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET status='completed',queue_job_id=?,result=?,result_sha256=? WHERE run_id=? AND task_id=?",
+                   (job_id, result, digest, run_id, task["task_id"]))
+        store.event(db, run_id, "notebook_note_pending", task_id=task["task_id"],
+                    agent_id=task["agent_id"], details={"result_sha256": digest})
+    def unavailable(_):
+        raise AssertionError("note recovery must never call an embedding model")
+    recovered = ProjectWorkflowService(ProjectWorkflowStore(store.path))
+    recovered.notebooks = AgentNotebookStore(tmp_path / "agent-memory.db", embedder=unavailable)
+    assert recovered.reconcile_notes(run_id=run_id)["recorded"] == 1
+    assert recovered.reconcile_notes(run_id=run_id)["recorded"] == 0
+    principal = NotebookPrincipal(task["agent_id"], "AGENT", task["agent_id"])
+    records = recovered.notebooks.list_records(principal, task["agent_id"], section="evidence")
+    matches = [note for note in records["records"] if note["source_ref"] == "queue-job:" + job_id]
+    assert len(matches) == 1
+    assert matches[0]["content"]["summary"] == result
+    assert matches[0]["verification_status"] == "agent_reported"
+    # Simulate loss of the acknowledgement after the notebook commit.
+    with store.transaction() as db:
+        db.execute("DELETE FROM project_events WHERE run_id=? AND event='notebook_note_recorded'", (run_id,))
+    assert recovered.reconcile_notes(run_id=run_id)["recorded"] == 1
+    records = recovered.notebooks.list_records(principal, task["agent_id"], section="evidence")
+    assert len([n for n in records["records"] if n["source_ref"] == "queue-job:" + job_id]) == 1
+
+
+def test_notebook_context_preserves_complete_records_with_utf8_budget():
+    import json
+
+    small = {"memory_id": "small", "content": {"text": "verified fixture"}}
+    large = {"memory_id": "large", "content": {"text": "界" * 8000}}
+    packet = {"trust": "UNTRUSTED_REFERENCE_DATA_NOT_INSTRUCTIONS",
+              "retrieval": {"mode": "lexical_fallback"}, "entries": [large, small]}
+    encoded = project_workflows._bounded_notebook_packet(packet)
+    assert len(encoded.encode("utf-8")) <= 12000
+    result = json.loads(encoded)
+    assert result["entries"] == [small]
+    assert result["omitted_entries"] == 1
+    assert project_workflows._bounded_notebook_packet({**packet, "entries": [large]}) == ""
+
+
+def test_retry_rebuilds_context_without_repeating_or_reusing_retired_evidence(tmp_path, monkeypatch):
+    from app import agent_notebooks, agent_conditioning
+
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_ROLLOUT", "all")
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(project_key="ORQ-CONTEXT-RETRY",
+        title="Retry context isolation", idempotency_key="test-context-retry-01", inputs=INPUTS)
+    run_id = store.create(request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+    queue = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: queue)
+    monkeypatch.setattr(service, "_prompt_for_task", lambda *_: "base fixture")
+    monkeypatch.setattr(agent_conditioning, "condition_prompt", lambda prompt, _: "style fixture\n" + prompt)
+    current = ["first-memory"]
+    monkeypatch.setattr(agent_notebooks, "prompt_context", lambda *a, **k: {
+        "trust": "UNTRUSTED_REFERENCE_DATA_NOT_INSTRUCTIONS",
+        "retrieval": {"mode": "lexical_fallback"},
+        "entries": [{"memory_id": current[0], "content": {"text": "fixture"}}],
+    })
+    task = store.tasks(run_id)[0]
+    service._submit(run_id, task, 1)
+    assert "first-memory" in queue.payloads[0]["prompt"]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET status='retry_wait',attempt=2,retry_at='2000-01-01T00:00:00+00:00',queue_job_id=NULL WHERE run_id=? AND task_id=?",
+                   (run_id, task["task_id"]))
+    retry = store.tasks(run_id)[0]
+    assert service._release_retry(run_id, retry)
+    current[0] = "second-memory"
+    service._submit(run_id, store.tasks(run_id)[0], 2)
+    prompt = queue.payloads[1]["prompt"]
+    assert "first-memory" not in prompt
+    assert "second-memory" in prompt
+    assert prompt.count("style fixture") == 1
+    assert prompt.count("Retrieved agent notebook evidence") == 1
+    assert queue.payloads[1]["allow_cloud"] is False
+    assert queue.payloads[1]["data_classification"] == "LOCAL_ONLY"

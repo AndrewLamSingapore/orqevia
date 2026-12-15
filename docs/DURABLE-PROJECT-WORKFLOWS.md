@@ -163,3 +163,37 @@ file and container inspection output. To roll back:
 5. Preserve the new workflow and notebook databases for forensic recovery;
    rollback does not require deleting them.
 
+
+
+### Notebook credential migration (candidate)
+
+Notebook endpoints require explicit authentication even in legacy open-access
+mode. The owner uses the existing spine credential plus a separately generated
+notebook administrator credential. Each agent uses its own independently
+generated bearer credential, mapped to its canonical ID by a SHA-256 digest in
+`ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON`. A missing entry revokes only that
+agent's notebook API access. Raw credentials must never be committed or logged.
+The separate privileged certification process receives its temporary raw
+credential map through `ORQEVIA_NOTEBOOK_CERT_AGENT_TOKENS_JSON`; the backend
+does not require that map. The browser bridge uses an authenticated owner
+session and the independent administrator credential.
+
+Before changing the runtime, provision and verify the owner and all 21 agent
+credentials in isolated staging, then verify owner recovery and revocation.
+Missing credentials fail closed; this migration is intentionally not an
+automatic rollout. Internal notebook writes retain existing scoped principals.
+Do not use unrestricted access to recover from a failed migration.
+
+### Reasoning prompt cleanup
+
+Personality labels are retained only as historical profile metadata. The active
+conditioning path uses explicit, bounded style settings; it no longer injects
+upstream personality prose or treats personality as competence evidence. The
+obsolete live MiT pilot is retired. Its source remains available in Git history
+at the pre-retirement revision, with historical evidence unchanged.
+
+Organization-wide retrieval admits only records marked `verified_source` or
+`verified_execution` through the existing owner-controlled workflow. Reports,
+disputes and corrections awaiting verification are retained for owner review,
+not automatically shared with peers. The retired pilot and its dependent
+resume script remain available in repository history, not the active runtime.
