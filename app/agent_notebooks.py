@@ -936,7 +936,9 @@ class AgentNotebookStore:
         )
         if not allowed:
             raise NotebookPermissionDenied(reason)
-        if row["deleted_at"] and principal.role != "OWNER":
+        if principal.role != "OWNER" and (
+            row["deleted_at"] or (row["expires_at"] and row["expires_at"] <= utcnow())
+        ):
             raise NotebookNotFound("notebook record not found")
         return row
 
@@ -971,8 +973,12 @@ class AgentNotebookStore:
                     request_id=request_id,
                 )
                 raise NotebookPermissionDenied("private notebook isolation")
-            sql = "SELECT * FROM agent_memory_records WHERE agent_id=?"
+            sql = "SELECT m.* FROM agent_memory_records m WHERE m.agent_id=?"
             args: list[Any] = [canonical]
+            if principal.role != "OWNER":
+                acl, acl_args = self._acl_sql(principal)
+                sql += f" AND ({acl}) AND (m.expires_at IS NULL OR m.expires_at>?)"
+                args.extend([*acl_args, utcnow()])
             if section:
                 sql += " AND section=?"
                 args.append(section)
@@ -1017,13 +1023,16 @@ class AgentNotebookStore:
             agents = []
             for agent_id in ids:
                 record = next(a for a in load_agent_registry()["agents"] if a["agent_id"] == agent_id)
+                acl, acl_args = self._acl_sql(principal)
+                sql = f"""SELECT m.section,COUNT(*) count FROM agent_memory_records m
+                        WHERE m.agent_id=? AND m.deleted_at IS NULL AND ({acl})"""
+                args = [agent_id, *acl_args]
+                if principal.role != "OWNER":
+                    sql += " AND (m.expires_at IS NULL OR m.expires_at>?)"
+                    args.append(utcnow())
                 counts = {
                     row["section"]: row["count"]
-                    for row in db.execute(
-                        """SELECT section,COUNT(*) count FROM agent_memory_records
-                        WHERE agent_id=? AND deleted_at IS NULL GROUP BY section""",
-                        (agent_id,),
-                    ).fetchall()
+                    for row in db.execute(sql + " GROUP BY m.section", args).fetchall()
                 }
                 agents.append(
                     {

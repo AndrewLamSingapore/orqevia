@@ -205,6 +205,8 @@ def health(
     admin: str | None = Header(default=None, alias="X-ORQEVIA-Notebook-Admin"),
 ):
     principal = _principal(authorization, actor, role, admin)
+    if principal.role != "OWNER":
+        raise HTTPException(403, "owner authority required")
     return _store().health(principal)
 
 
