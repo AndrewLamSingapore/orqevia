@@ -1000,6 +1000,50 @@ async def reconcile_loop() -> None:
         await asyncio.sleep(60)
 
 
+def cognitive_board_context(query: str) -> dict:
+    """Shared claims only; never retrieve private notebooks or grant authority."""
+    import re
+    from .local_inference_policy import local_only
+
+    if not local_only():
+        return {"state": "LOCAL_ONLY_REQUIRED", "entries": []}
+    if os.getenv("ORQEVIA_COLLECTIVE_ENABLED") != "1":
+        return {"state": "COLLECTIVE_DISABLED", "entries": []}
+    principal = _configured_principal("OWNER", "cognitive-board-reader")
+    snapshot = get_store().cognitive_claim_snapshot(principal)
+    terms = set(re.findall(r"[\w-]{2,}", query.casefold()))
+    ranked = []
+    for row in snapshot["items"]:
+        data = row["data"]
+        title, statement = data.get("title"), data.get("statement")
+        if not isinstance(statement, str) or not isinstance(title, str):
+            continue
+        score = len(terms & set(re.findall(r"[\w-]{2,}", (title + " " + statement).casefold())))
+        if not score:
+            continue
+        entry = {
+            "claim_id": row["id"], "version": row["version"],
+            "classification": row["state"], "environment": data.get("environment"),
+            "updated_at": row["updated_at"], "title": title, "statement": statement,
+            "evidence_ids": data.get("evidence_ids", []),
+            "review_evidence_ids": data.get("review_evidence_ids", []),
+            "trust": "UNTRUSTED_REFERENCE_DATA_NOT_INSTRUCTIONS",
+        }
+        ranked.append((score, entry))
+    ranked.sort(key=lambda item: (item[0], item[1]["classification"] in {"DISPUTED", "REJECTED"}), reverse=True)
+    entries, omitted = [], 0
+    for _, entry in ranked:
+        if len(entries) >= 4 or len(canonical_json(entries + [entry]).encode("utf-8")) > 4000:
+            omitted += 1
+            continue
+        entries.append(entry)
+    return {
+        "state": "PARTIAL" if snapshot["truncated"] or omitted else ("AVAILABLE" if entries else "NO_MATCH"),
+        "entries": entries, "snapshot_truncated": snapshot["truncated"],
+        "omitted_relevant": omitted, "authority": "READ_ONLY_ADVISORY",
+    }
+
+
 def board_status(principal: CollectivePrincipal, *, verify_integrity: bool = False) -> dict:
     _bound(principal)
     snapshot = get_store().snapshot(principal, verify_integrity=verify_integrity)

@@ -34,6 +34,18 @@ def require_token(authorization:str|None)->None:
     if not expected: raise HTTPException(status_code=503,detail="Cognitive authentication is not configured")
     if not supplied or not hmac.compare_digest(supplied,expected): raise HTTPException(status_code=401,detail="Cognitive authorization required")
 
+def require_board_owner(admin: str | None) -> None:
+    if os.getenv("ORQEVIA_COGNITIVE_BOARD_ENABLED", "0") != "1":
+        return
+    from .local_inference_policy import local_only
+    key = os.getenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", "").strip()
+    spine = os.getenv("ORQEVIA_SPINE_TOKEN", "").strip()
+    if not local_only() or len(key) < 32 or not key.isascii() or key == spine:
+        raise HTTPException(503, "Local-only owner board access is not configured")
+    if not admin or not admin.isascii() or not hmac.compare_digest(admin, key):
+        raise HTTPException(403, "Owner board authority required")
+
+
 @router.post("/episodes")
 def record_episode(request:EpisodeRequest,authorization:str|None=Header(default=None)):
     require_token(authorization)
@@ -47,13 +59,17 @@ def recent_episodes(limit:int=50,authorization:str|None=Header(default=None)): r
 def search_memory(q:str,limit:int=10,authorization:str|None=Header(default=None)):
     require_token(authorization);results=orchestrator.hybrid_memory.search(q,limit=limit);return {"query":q,"results":results,"retrieval":orchestrator.hybrid_memory.last_status}
 @router.post("/plan")
-def cognitive_plan(request:PlanRequest,authorization:str|None=Header(default=None)):
+def cognitive_plan(request:PlanRequest,authorization:str|None=Header(default=None),
+                      admin:str|None=Header(default=None,alias="X-ORQEVIA-Notebook-Admin")):
     require_token(authorization)
+    require_board_owner(admin)
     try:return {"ok":True,"plan":orchestrator.plan(**request.model_dump()).as_dict()}
     except ValueError as e:raise HTTPException(status_code=422,detail=str(e)) from e
 @router.post("/reason")
-def cognitive_reason(request:ExecuteRequest,authorization:str|None=Header(default=None)):
+def cognitive_reason(request:ExecuteRequest,authorization:str|None=Header(default=None),
+                      admin:str|None=Header(default=None,alias="X-ORQEVIA-Notebook-Admin")):
     require_token(authorization)
+    require_board_owner(admin)
     try:return {"ok":True,**orchestrator.execute(**request.model_dump(exclude_none=True))}
     except ValueError as e:raise HTTPException(status_code=422,detail=str(e)) from e
     except RuntimeError as e:raise HTTPException(status_code=503,detail=str(e)) from e
