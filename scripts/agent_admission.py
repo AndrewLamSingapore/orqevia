@@ -3,6 +3,7 @@
 Run only in the authorized backend environment. Does not terminate processes,
 revoke credentials or cancel in-flight requests. No automatic release.
 """
+
 import argparse
 import json
 import os
@@ -23,9 +24,13 @@ def main():
     if args.action == "status":
         report = control.agent_state(args.agent)
     else:
-        report = control.set_agent_held(args.agent, args.action == "hold",
-                                       expected_generation=args.expected_generation,
-                                       actor="OWNER_LOCAL_CLI", reason=args.reason)
+        report = control.set_agent_held(
+            args.agent,
+            args.action == "hold",
+            expected_generation=args.expected_generation,
+            actor="OWNER_LOCAL_CLI",
+            reason=args.reason,
+        )
     print(json.dumps(report, sort_keys=True))
 
 

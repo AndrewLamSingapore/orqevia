@@ -117,9 +117,12 @@ def test_agent_admission_is_targeted_durable_and_generation_fenced(tmp_path):
     with sqlite3.connect(path) as db:
         assert db.execute("UPDATE compute_jobs SET status='running' WHERE id=?",
                           (successor["id"],)).rowcount == 0
-    assert queue.claim("fixture-worker", [MODEL])["id"] == peer["id"]
+    # The single-slot provider remains occupied by pre-hold work.
+    assert queue.claim("fixture-worker", [MODEL]) is None
     queue.finish(active["id"], result="Already running work settled normally")
     assert queue.get(active["id"])["status"] == "completed"
+    assert queue.claim("fixture-worker", [MODEL])["id"] == peer["id"]
+    queue.finish(peer["id"], result="Eligible peer completed")
     reopened = JobQueue(path, policy)
     assert reopened.claim_direct(successor["id"], [MODEL]) is None
     assert reopened.get(successor["id"])["attempts"] == 0
