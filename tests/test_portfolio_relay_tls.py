@@ -62,7 +62,7 @@ def test_relay_https_trust_authentication_and_recovery(tmp_path, monkeypatch):
 
         def do_GET(self):
             if self.permitted():
-                self.reply(200, {"events": [fixture, fixture]})
+                self.reply(200, {"ok": True, "events": [fixture, fixture]})
 
         def do_POST(self):
             if self.permitted():
