@@ -76,10 +76,10 @@ def test_conditioning_is_optional_and_cannot_override_task(tmp_path):
     prompt = condition_prompt(base, "a02", profiles)
     assert prompt.startswith("OPTIONAL BEHAVIORAL CONDITIONING")
     assert "SUBORDINATE TO SYSTEM, SECURITY, PERMISSIONS, EVIDENCE AND TASK" in prompt
-    assert "Upstream MBTI-in-Thoughts priming" in prompt
-    assert "strategic mindset and high intellectual capacity" in prompt
-    assert "Upstream profile excerpt bounded for context budget." in prompt
-    assert "End upstream priming" in prompt
+    assert "Upstream MBTI-in-Thoughts priming" not in prompt
+    assert "strategic mindset and high intellectual capacity" not in prompt
+    assert "INTJ" not in prompt
+    assert "Decision style: analytical" in prompt
     assert prompt.endswith(base)
     profiles.set(
         "a02",
@@ -451,3 +451,38 @@ def test_notebook_credential_registry_rejects_duplicate_or_malformed_entries(mon
         with pytest.raises(HTTPException) as denied:
             _agent_digests()
         assert denied.value.status_code == 503
+
+
+def test_notebook_routes_bind_record_before_mutation_and_prevent_self_verification(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import agent_notebook_api as api
+
+    store = AgentNotebookStore(tmp_path / "route-boundary.db", embedder=embedder)
+    owner = NotebookPrincipal("owner", "OWNER")
+    agent = NotebookPrincipal("a01", "AGENT", "a01")
+    current = store.add_record(owner, agent_id="a01", section="evidence",
+                               content={"text": "original fixture"}, source="fixture",
+                               verification_status="verified_source", embed=False)
+    monkeypatch.setattr(api, "_store", lambda: store)
+    monkeypatch.setattr(api, "_principal", lambda *args: agent)
+    app = FastAPI()
+    app.include_router(api.router)
+    client = TestClient(app)
+    mid = current["memory_id"]
+    wrong = f"/api/agent-notebooks/a02/records/{mid}"
+    right = f"/api/agent-notebooks/a01/records/{mid}"
+    patch = {"content": {"text": "changed"}, "source": "fixture",
+             "expected_version": current["version"], "change_reason": "fixture"}
+    correction = {k: v for k, v in patch.items() if k != "expected_version"}
+    assert client.patch(wrong, json=patch).status_code == 404
+    assert client.post(wrong + "/correct", json=correction).status_code == 404
+    assert client.request("DELETE", wrong, json={"reason": "fixture"}).status_code == 404
+    assert store.get_record(agent, mid)["version"] == current["version"]
+    assert client.patch(right, json={**patch, "verification_status": "verified_execution"}).status_code == 403
+    assert client.post("/api/agent-notebooks/a01/records", json={
+        "section": "evidence", "content": {"text": "self-certified"}, "source": "fixture",
+        "verification_status": "verified_execution"}).status_code == 403
+    updated = client.patch(right, json=patch)
+    assert updated.status_code == 200
+    assert updated.json()["verification_status"] == "agent_reported"

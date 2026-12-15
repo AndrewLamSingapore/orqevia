@@ -67,7 +67,7 @@ def main() -> None:
                 "source": "live-notebook-certification",
                 "evidence_refs": ["ORQ-002 notebook certification"],
                 "confidence": 0.95,
-                "verification_status": "verified_execution",
+                "verification_status": "agent_reported",
                 "idempotency_key": f"cert-{agent_id}-{uuid.uuid4().hex}",
             },
         )
@@ -123,7 +123,7 @@ def main() -> None:
                     "expected_version": created["version"],
                     "change_reason": "certification version check",
                     "confidence": 0.96,
-                    "verification_status": "verified_execution",
+                    "verification_status": "agent_reported",
                 },
             )
             checks["update"] = status_update == 200 and updated.get("version") == created["version"] + 1

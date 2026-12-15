@@ -22,7 +22,7 @@ from .agent_notebooks import (
     NotebookPrincipal,
     get_notebook_store,
 )
-from .agent_registry import canonical_agent_id, registered_agent_ids
+from .agent_registry import RegistryError, canonical_agent_id, registered_agent_ids
 
 
 class RecordWrite(BaseModel):
@@ -180,6 +180,23 @@ def _store() -> AgentNotebookStore:
     return get_notebook_store()
 
 
+def _require_record_route(store: AgentNotebookStore, principal: NotebookPrincipal,
+                          agent_id: str, memory_id: str) -> None:
+    # The record's owning agent is immutable. Bind the route before mutation;
+    # the storage transaction still rechecks access and version.
+    try:
+        expected = canonical_agent_id(agent_id)
+    except RegistryError:
+        raise HTTPException(404, "notebook record not found") from None
+    if store.get_record(principal, memory_id)["agent_id"] != expected:
+        raise HTTPException(404, "notebook record not found")
+
+
+def _assert_agent_verification(principal: NotebookPrincipal, status: str | None) -> None:
+    if principal.role == "AGENT" and status not in {None, "unverified", "agent_reported", "disputed"}:
+        raise HTTPException(403, "Agent reports cannot self-certify verification")
+
+
 @router.get("/health")
 def health(
     authorization: str | None = Header(default=None),
@@ -332,6 +349,7 @@ def add_record(
     admin: str | None = Header(default=None, alias="X-ORQEVIA-Notebook-Admin"),
 ):
     principal = _principal(authorization, actor, role, admin)
+    _assert_agent_verification(principal, body.verification_status)
     try:
         return _store().add_record(principal, agent_id=agent_id, **body.model_dump())
     except (NotebookPermissionDenied, NotebookNotFound) as exc:
@@ -370,8 +388,15 @@ def update_record(
     admin: str | None = Header(default=None, alias="X-ORQEVIA-Notebook-Admin"),
 ):
     principal = _principal(authorization, actor, role, admin)
+    _assert_agent_verification(principal, body.verification_status)
+    changes = body.model_dump()
+    # A new content version must not silently inherit a verified label.
+    if changes["verification_status"] is None:
+        changes["verification_status"] = "agent_reported" if principal.role == "AGENT" else "unverified"
     try:
-        value = _store().update_record(principal, memory_id, **body.model_dump())
+        store = _store()
+        _require_record_route(store, principal, agent_id, memory_id)
+        value = store.update_record(principal, memory_id, **changes)
     except NotebookConflict as exc:
         raise HTTPException(409, str(exc)) from None
     except (NotebookPermissionDenied, NotebookNotFound) as exc:
@@ -395,7 +420,9 @@ def correct_record(
 ):
     principal = _principal(authorization, actor, role, admin)
     try:
-        value = _store().correct_record(principal, memory_id, **body.model_dump())
+        store = _store()
+        _require_record_route(store, principal, agent_id, memory_id)
+        value = store.correct_record(principal, memory_id, **body.model_dump())
     except (NotebookPermissionDenied, NotebookNotFound) as exc:
         raise HTTPException(403 if isinstance(exc, NotebookPermissionDenied) else 404, str(exc)) from None
     if value["agent_id"] != canonical_agent_id(agent_id):
@@ -415,7 +442,9 @@ def delete_record(
 ):
     principal = _principal(authorization, actor, role, admin)
     try:
-        value = _store().delete_record(principal, memory_id, reason=body.reason)
+        store = _store()
+        _require_record_route(store, principal, agent_id, memory_id)
+        value = store.delete_record(principal, memory_id, reason=body.reason)
     except (NotebookPermissionDenied, NotebookNotFound) as exc:
         raise HTTPException(403 if isinstance(exc, NotebookPermissionDenied) else 404, str(exc)) from None
     if value["memory_id"] != memory_id:
