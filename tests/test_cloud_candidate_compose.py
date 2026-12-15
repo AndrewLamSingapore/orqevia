@@ -36,6 +36,7 @@ def test_cloud_candidate_resolved_configuration():
             "PORTFOLIO_RELAY_CONSUMER_TOKEN": "synthetic-fixture-only",
             "ORQEVIA_OPEN_ACCESS": "1",
             "ORQEVIA_LOCAL_ONLY": "0",
+            "ORQEVIA_LOCAL_INTELLIGENCE_URL": "http://host.docker.internal:8150",
         }
     )
     command = [
@@ -73,6 +74,7 @@ def test_cloud_candidate_resolved_configuration():
         assert all(p["host_ip"] == "127.0.0.1" for p in service["ports"])
         assert service["environment"]["ORQEVIA_OPEN_ACCESS"] == "0"
         assert service["environment"]["ORQEVIA_LOCAL_ONLY"] == "1"
+        assert service["environment"]["ORQEVIA_LOCAL_INTELLIGENCE_URL"] == ""
     assert backend["environment"]["PORTFOLIO_RELAY_URL"] == ""
     assert backend["environment"]["PORTFOLIO_RELAY_CONSUMER_TOKEN"] == ""
     assert backend["environment"]["ORQEVIA_FRONTIER_API_KEY"] == ""
