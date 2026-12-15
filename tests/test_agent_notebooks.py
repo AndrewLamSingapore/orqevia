@@ -383,3 +383,71 @@ def test_notebook_admission_denial_preserves_committed_content(tmp_path, monkeyp
     )
     assert record["embedding_status"] == "pending:PermissionError"
     assert store.get_record(a01, record["memory_id"])["content"] == record["content"]
+
+
+def test_notebook_credentials_bind_every_agent_and_preserve_owner_authority(monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from fastapi import HTTPException
+    from app.agent_registry import registered_agent_ids
+    from app.agent_notebook_api import _principal
+
+    agents = sorted(registered_agent_ids(include_orchestrator=False))
+    assert len(agents) == 21
+    spine = "synthetic-spine-owner-credential"
+    admin = "synthetic-separate-notebook-administrator"
+    credentials = {a: "synthetic-unique-notebook-credential-" + a for a in agents}
+    digests = {a: hashlib.sha256(t.encode()).hexdigest() for a, t in credentials.items()}
+    monkeypatch.setenv("ORQEVIA_SPINE_TOKEN", spine)
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", admin)
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON", json.dumps(digests))
+    # Even a legacy unrestricted runtime cannot waive notebook authentication.
+    monkeypatch.setenv("ORQEVIA_OPEN_ACCESS", "1")
+    with pytest.raises(HTTPException) as denied:
+        _principal(None, "owner", "OWNER", None)
+    assert denied.value.status_code == 401
+    assert _principal("Bearer " + spine, "arbitrary", "OWNER", admin).actor_id == "owner"
+    legacy = hmac.new(spine.encode(), b"orqevia-notebook-admin-v1", hashlib.sha256).hexdigest()
+    with pytest.raises(HTTPException):
+        _principal("Bearer " + spine, "owner", "OWNER", legacy)
+    for agent in agents:
+        token = "Bearer " + credentials[agent]
+        assert _principal(token, agent, "AGENT", None).agent_id == agent
+        with pytest.raises(HTTPException):
+            _principal(token, "owner", "OWNER", admin)
+        for peer in agents:
+            if peer != agent:
+                with pytest.raises(HTTPException):
+                    _principal(token, peer, "AGENT", None)
+        with pytest.raises(HTTPException):
+            _principal("Bearer " + spine, agent, "AGENT", None)
+    # Owner-managed revocation cannot spill over to the other identities.
+    revoked = agents[0]
+    digests.pop(revoked)
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON", json.dumps(digests))
+    with pytest.raises(HTTPException):
+        _principal("Bearer " + credentials[revoked], revoked, "AGENT", None)
+    for agent in agents[1:]:
+        assert _principal("Bearer " + credentials[agent], agent, "AGENT", None).agent_id == agent
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", legacy)
+    with pytest.raises(HTTPException) as unconfigured:
+        _principal("Bearer " + spine, "owner", "OWNER", legacy)
+    assert unconfigured.value.status_code == 503
+
+
+def test_notebook_credential_registry_rejects_duplicate_or_malformed_entries(monkeypatch):
+    import json
+    from fastapi import HTTPException
+    from app.agent_registry import registered_agent_ids
+    from app.agent_notebook_api import _agent_digests
+
+    a, b, *_ = sorted(registered_agent_ids(include_orchestrator=False))
+    digest = "a" * 64
+    for raw in (json.dumps({a: digest, b: digest}), json.dumps({a: "invalid"}),
+                '{"' + a + '":"' + digest + '","' + a + '":"' + digest + '"}',
+                json.dumps({"unknown": digest}), "[]"):
+        monkeypatch.setenv("ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON", raw)
+        with pytest.raises(HTTPException) as denied:
+            _agent_digests()
+        assert denied.value.status_code == 503

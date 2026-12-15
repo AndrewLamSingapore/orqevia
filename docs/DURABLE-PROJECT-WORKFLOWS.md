@@ -163,3 +163,23 @@ file and container inspection output. To roll back:
 5. Preserve the new workflow and notebook databases for forensic recovery;
    rollback does not require deleting them.
 
+
+
+### Notebook credential migration (candidate)
+
+Notebook endpoints require explicit authentication even in legacy open-access
+mode. The owner uses the existing spine credential plus a separately generated
+notebook administrator credential. Each agent uses its own independently
+generated bearer credential, mapped to its canonical ID by a SHA-256 digest in
+`ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON`. A missing entry revokes only that
+agent's notebook API access. Raw credentials must never be committed or logged.
+The separate privileged certification process receives its temporary raw
+credential map through `ORQEVIA_NOTEBOOK_CERT_AGENT_TOKENS_JSON`; the backend
+does not require that map. The browser bridge uses an authenticated owner
+session and the independent administrator credential.
+
+Before changing the runtime, provision and verify the owner and all 21 agent
+credentials in isolated staging, then verify owner recovery and revocation.
+Missing credentials fail closed; this migration is intentionally not an
+automatic rollout. Internal notebook writes retain existing scoped principals.
+Do not use unrestricted access to recover from a failed migration.

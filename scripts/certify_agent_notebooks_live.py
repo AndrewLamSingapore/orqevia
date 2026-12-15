@@ -17,20 +17,15 @@ BASE = os.getenv("ORQEVIA_LOCAL_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 TOKEN = (os.getenv("ORQEVIA_SPINE_TOKEN") or "").strip()
 
 
-def hashlib_hmac() -> str:
-    import hmac
-
-    return hmac.new(TOKEN.encode(), b"orqevia-notebook-admin-v1", hashlib.sha256).hexdigest()
-
-
-ADMIN = os.getenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", "").strip() or hashlib_hmac()
+ADMIN = os.environ["ORQEVIA_NOTEBOOK_ADMIN_TOKEN"].strip()
+AGENT_TOKENS = json.loads(os.environ["ORQEVIA_NOTEBOOK_CERT_AGENT_TOKENS_JSON"])
 OUT = Path(os.getenv("ORQEVIA_NOTEBOOK_CERT_OUT", "/data/notebook-certification"))
 
 
 def request(path: str, *, method: str = "GET", body: dict | None = None, actor: str = "owner", role: str = "OWNER"):
     data = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
     headers = {
-        "Authorization": "Bearer " + TOKEN,
+        "Authorization": "Bearer " + (AGENT_TOKENS[actor] if role == "AGENT" else TOKEN),
         "Accept": "application/json",
         "X-ORQEVIA-Actor": actor,
         "X-ORQEVIA-Role": role,
