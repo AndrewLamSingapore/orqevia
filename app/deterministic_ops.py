@@ -6,12 +6,15 @@ source bytes before reuse; this is not a second Registry/artifact store.
 from collections import OrderedDict
 import hashlib
 import json
+import math
+import sys
 from threading import RLock
 from .sink_guard import safe_local_path
 
 
 class DeterministicOps:
     VERSION = '1.0'
+    MAX_CACHED_RESULT_BYTES = 4096
 
     def __init__(self, *, source_version, max_entries=128):
         if not isinstance(source_version, str) or not source_version or not 1 <= max_entries <= 1024:
@@ -39,7 +42,7 @@ class DeterministicOps:
             return self._cache[key]
         self.metrics['misses'] += 1
         if operation == 'sha256':
-            result = hashlib.sha256(content).hexdigest()
+            result = key[-1]
         else:
             def invalid_constant(value):
                 raise ValueError('Non-finite JSON constant')
@@ -50,11 +53,19 @@ class DeterministicOps:
                         raise ValueError('Duplicate JSON key')
                     value[key] = item
                 return value
-            value = json.loads(content, parse_constant=invalid_constant, object_pairs_hook=unique_object)
+            def finite_float(token):
+                value = float(token)
+                if not math.isfinite(value):
+                    raise ValueError('Non-finite JSON number')
+                return value
+            value = json.loads(content, parse_constant=invalid_constant, parse_float=finite_float, object_pairs_hook=unique_object)
             result = True if operation == 'json_validate' else json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
-        self._cache[key] = result
-        while len(self._cache) > self.max_entries:
-            self._cache.popitem(last=False)
+        # Large results remain valid outputs, but do not occupy the shared cache.
+        # getsizeof bounds retained result objects, not total process RSS.
+        if sys.getsizeof(result) <= self.MAX_CACHED_RESULT_BYTES:
+            self._cache[key] = result
+            while len(self._cache) > self.max_entries:
+                self._cache.popitem(last=False)
         return result
 
     def retrieve_file(self, root, relative, *, expected_sha256=None):
