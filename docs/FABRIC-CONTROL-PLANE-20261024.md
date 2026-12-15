@@ -87,6 +87,15 @@ executed checks with individual PASS/FAIL statuses. Model assertions alone must
 never be issued as functional execution receipts. Indexes are installed through
 the existing administrator release process, not by a public reporting route.
 
+The summary distinguishes fabric lifecycle counts from receipt-covered operation
+counts. A passing receipt with an exact unique declared operation scope covers
+that operation only. Operators can record additional operation coverage using
+`operation` and exact declared `scope` on individual executed checks. Ambiguous
+legacy scope descriptions remain scoped evidence without operation coverage.
+A failed or expired receipt cannot contribute passing operation coverage.
+The count is an administrator-controlled evidence declaration, not an independent
+oracle, continuous service availability or qualification of broader fabric names.
+
 Run a selected repository's existing checks:
 
 ```powershell
