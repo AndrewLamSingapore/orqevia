@@ -1,6 +1,6 @@
 """Outbound publisher for sanitized JARVIS authority telemetry.
 
-The publisher is disabled unless ORQEVIA_PUBLIC_TRACE_SECRET is configured. It
+The publisher requires an explicit relay URL, secret and publisher identity. It
 sends only public-safe authority and aggregate release-gate metadata to the
 trusted relay and authenticates each request with HMAC-SHA256. Prompts, model
 outputs, rationale, claim text, credentials and private endpoints never cross
@@ -21,7 +21,7 @@ from typing import Any, Callable
 from .release_gate import release_gates
 
 LOGGER = logging.getLogger("prime.public_trace_publisher")
-DEFAULT_RELAY_URL = "https://bksyjvppcwfgwoelnyvp.supabase.co/functions/v1/orqevia-trace-relay"
+DEFAULT_RELAY_URL = ""
 DEFAULT_PUBLISHER_ID = ""
 
 

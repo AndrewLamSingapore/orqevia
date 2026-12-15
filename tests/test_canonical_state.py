@@ -119,3 +119,12 @@ def test_gateway_evolution_preserves_exact_capability_ownership():
         for agent in agents
     }
     assert actual == expected
+
+
+def test_retired_personality_research_is_not_packaged_into_new_runtime_builds():
+    for name in ("Dockerfile", "deploy/Dockerfile.modernization", "scripts/build_source_release.py"):
+        source = (ROOT / name).read_text(encoding="utf-8").lower()
+        assert "mbti_in_thoughts" not in source
+        assert "mbti-in-thoughts" not in source
+    # Preserve upstream research provenance outside the active runtime package.
+    assert (ROOT / "mbti_in_thoughts/licenses/MBTI-in-Thoughts-LICENSE.txt").is_file()
