@@ -9,6 +9,8 @@ import re
 import urllib.request
 from pathlib import Path
 
+from app.notebook_certification_transport import local_open
+
 
 BASE = "http://127.0.0.1:8000"
 TOKEN = os.environ["ORQEVIA_SPINE_TOKEN"].strip()
@@ -46,7 +48,7 @@ def request(method: str, path: str, body: dict | None = None, *, role: str = "OW
         headers=headers,
         method=method,
     )
-    with urllib.request.urlopen(req, timeout=30) as response:
+    with local_open(req, timeout=30) as response:
         raw = response.read()
         return response.status, json.loads(raw)
 

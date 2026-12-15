@@ -197,3 +197,20 @@ Organization-wide retrieval admits only records marked `verified_source` or
 disputes and corrections awaiting verification are retained for owner review,
 not automatically shared with peers. The retired pilot and its dependent
 resume script remain available in repository history, not the active runtime.
+
+Before running live notebook certification on the intended host, load the
+independent credentials and their matching digest registry into the privileged
+certification process and run:
+
+```text
+python -m scripts.certify_agent_notebooks_live --preflight
+```
+
+This checks all registered credential bindings without networking, disk writes
+or printing secret values. Certification transport is restricted to an explicit
+loopback origin and refuses redirects and environmental proxies. A preflight
+pass is not a live authorization or recovery receipt. To isolate notebook API
+access for a single agent, remove only its digest entry in the owner-managed
+runtime configuration and recreate the affected service through the normal
+controlled deployment; test the revoked identity and the remaining peers.
+This does not suspend its internal scheduler or in-flight work.

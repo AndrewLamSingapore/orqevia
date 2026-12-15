@@ -10,8 +10,9 @@ import urllib.request
 from pathlib import Path
 
 from app.agent_notebooks import AgentNotebookStore
+from app.notebook_certification_transport import local_base, local_open
 
-BASE = os.getenv("ORQEVIA_LOCAL_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+BASE = local_base(os.getenv("ORQEVIA_LOCAL_BASE_URL", "http://127.0.0.1:8000"))
 TOKEN = (os.getenv("ORQEVIA_SPINE_TOKEN") or "").strip()
 ADMIN = os.environ["ORQEVIA_NOTEBOOK_ADMIN_TOKEN"].strip()
 OUT = Path(os.getenv("ORQEVIA_NOTEBOOK_CERT_OUT", "/data/notebook-certification"))
@@ -28,7 +29,7 @@ def request(path: str):
             "Accept": "application/json",
         },
     )
-    with urllib.request.urlopen(req, timeout=30) as response:
+    with local_open(req, timeout=30) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
