@@ -112,8 +112,15 @@ class KnowledgeEngine:
         # A genuinely new private store has no observations yet. Represent that
         # state in memory; never seed synthetic documents or replace a partial
         # or damaged preserved index. The first authorized ingest commits it.
+        # Failed first-ingest parser inputs are not committed index evidence.
+        # Never infer emptiness if a legacy document or index generation exists.
+        uploads_only = (not self.documents.exists() or (
+            self.documents.is_dir() and not self.documents.is_symlink()
+            and all(p.name == 'uploads' and p.is_dir() and not p.is_symlink()
+                    for p in self.documents.iterdir())))
         if (not (self.store/'CURRENT.json').exists() and not index_path.exists()
-                and not records_path.exists() and not self.documents.exists()):
+                and not records_path.exists() and uploads_only
+                and not (self.store/'generations').exists()):
             # No model load or synthetic embedding is needed to observe an empty store.
             return None,[],[]
         index=faiss.read_index(str(index_path))
@@ -262,11 +269,22 @@ class KnowledgeEngine:
             if len(documents)>=2000 or sum(d['bytes'] for d in documents)+len(raw)>512*1024*1024:
                 raise ValueError('Document storage budget exceeded; existing documents preserved')
             uploads=self.documents/'uploads'
-            if uploads.exists() and sum(p.stat().st_size for p in uploads.iterdir() if p.is_file())+len(raw)>512*1024*1024:
-                raise ValueError('Upload storage budget exceeded; preserved parser inputs require review')
-            target=self.documents/'uploads'/(digest+suffix);target.parent.mkdir(parents=True,exist_ok=True)
-            if not target.exists():
-                with target.open('xb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
+            target=uploads/(digest+suffix)
+            if target.is_symlink() or uploads.is_symlink() or self.documents.is_symlink():
+                raise ValueError('Upload storage path is not a regular private path')
+            if target.exists():
+                if not target.is_file() or target.stat().st_size != len(raw) or sha(target.read_bytes()) != digest:
+                    raise ValueError('Preserved upload integrity mismatch; owner review required')
+            else:
+                if uploads.exists() and sum(p.stat().st_size for p in uploads.iterdir() if p.is_file())+len(raw)>512*1024*1024:
+                    raise ValueError('Upload storage budget exceeded; preserved parser inputs require review')
+                target.parent.mkdir(parents=True,exist_ok=True)
+                temporary=target.with_name('.'+target.name+'.'+uuid.uuid4().hex+'.pending')
+                try:
+                    with temporary.open('xb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
+                    os.replace(temporary,target)
+                finally:
+                    if temporary.exists():temporary.unlink()
             if self.extractor:pages=self.extractor(target)
             else:
                 parsed=subprocess.run([worker_python(),'-B','-m','app.local_document_extract',str(target)],

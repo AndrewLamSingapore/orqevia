@@ -164,3 +164,39 @@ def test_document_generation_respects_measured_admission(engine, monkeypatch):
         engine.answer("alpha access")
     assert calls == [(local_knowledge.GENERATION_MODEL, local_knowledge.generation_base_url(),
                       {"context_tokens": 4096, "output_tokens": 512})]
+
+
+def test_failed_first_ingest_does_not_poison_fresh_store(tmp_path):
+    def reject(_):
+        raise ValueError("synthetic parser failure")
+
+    fresh = KnowledgeEngine(tmp_path, encoder=Encoder(), extractor=reject)
+    with pytest.raises(ValueError, match="synthetic parser failure"):
+        fresh.ingest("alpha.txt", b"Alpha fixture.")
+    assert not (fresh.store / "CURRENT.json").exists()
+    reopened = KnowledgeEngine(tmp_path, encoder=Encoder())
+    assert reopened.list_documents() == {"documents": []}
+    result = reopened.ingest("alpha.txt", b"Alpha fixture.")
+    assert result["status"] == "INDEXED"
+    assert reopened.retrieve("alpha")["results"][0]["document_id"] == result["document_id"]
+
+
+def test_uncommitted_upload_mismatch_refuses_reuse_without_deleting(tmp_path):
+    raw = b"Alpha fixture."
+    uploads = tmp_path / "documents" / "uploads"
+    uploads.mkdir(parents=True)
+    target = uploads / (sha(raw) + ".txt")
+    target.write_bytes(b"wrong content")
+    fresh = KnowledgeEngine(tmp_path, encoder=Encoder())
+    with pytest.raises(ValueError, match="Preserved upload integrity mismatch"):
+        fresh.ingest("alpha.txt", raw)
+    assert target.read_bytes() == b"wrong content"
+    assert not (fresh.store / "CURRENT.json").exists()
+
+
+def test_missing_pointer_with_generation_is_not_empty(tmp_path):
+    fresh = KnowledgeEngine(tmp_path, encoder=Encoder())
+    (fresh.store / "generations" / ("a" * 32)).mkdir(parents=True)
+    with pytest.raises((RuntimeError, OSError)):
+        fresh.list_documents()
+    assert not (fresh.store / "CURRENT.json").exists()
