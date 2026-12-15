@@ -597,3 +597,17 @@ def test_actual_early_interface_error_shapes_are_declared(status):
     incomplete["error"].pop("retryable")
     with pytest.raises(AssertionError):
         _assert_declared_shape(incomplete, schema)
+
+
+def test_static_pwa_catalog_does_not_claim_live_verification():
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "clients" / "pwa" / "registry.json"
+    public = json.loads(path.read_text(encoding="utf-8"))
+    source = load_fabric_registry()["fabrics"]
+    assert public["registry"]["total"] == len(source) == 36
+    assert [(item["id"], item["status"]) for item in public["registry"]["fabrics"]] == [
+        (item["id"], item["state"]) for item in source
+    ]
+    assert all(item["status"] == "IMPLEMENTED" for item in public["registry"]["fabrics"])
+    assert "no live verification is asserted" in public["note"]
