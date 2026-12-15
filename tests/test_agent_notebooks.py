@@ -522,3 +522,34 @@ def test_all_21_agents_can_retrieve_shared_peer_evidence_offline(monkeypatch, tm
         assert packet["retrieval"]["mode"] == "lexical_fallback"
         assert packet["trust"] == "UNTRUSTED_REFERENCE_DATA_NOT_INSTRUCTIONS"
         assert all(may_consult(agent, peer) == (agent != peer) for peer in ids)
+
+
+def test_shared_notebook_requires_explicit_verification_and_revokes_stale_evidence(tmp_path):
+    store = AgentNotebookStore(tmp_path / "shared-trust.db", embedder=embedder)
+    owner = NotebookPrincipal("owner", "OWNER")
+    peer = NotebookPrincipal("a02", "AGENT", "a02")
+    base = dict(agent_id="a01", section="lessons_learned", scope="organization",
+                content={"lesson": "cobaltsharedfixture"}, source="fixture", embed=False)
+    for status in ("agent_reported", "unverified", "disputed", "corrected"):
+        with pytest.raises(ValueError):
+            store.add_record(owner, verification_status=status, **base)
+    record = store.add_record(owner, verification_status="verified_source", **base)
+    mid = record["memory_id"]
+    assert store.get_record(peer, mid)["memory_id"] == mid
+    assert mid in {r["memory_id"] for r in store.search(peer, "cobaltsharedfixture")["results"]}
+    store.update_record(owner, mid, content={"lesson": "cobaltsharedfixture changed"},
+                        source="fixture", expected_version=record["version"],
+                        change_reason="verification withdrawn", verification_status="unverified")
+    with pytest.raises(NotebookPermissionDenied):
+        store.get_record(peer, mid)
+    assert mid not in {r["memory_id"] for r in store.search(peer, "cobaltsharedfixture")["results"]}
+    assert store.get_record(owner, mid)["verification_status"] == "unverified"
+    corrected = store.correct_record(owner, mid, content={"lesson": "cobaltsharedfixture corrected"},
+                                     source="fixture", change_reason="requires re-verification")
+    with pytest.raises(NotebookPermissionDenied):
+        store.get_record(peer, corrected["memory_id"])
+    restored = store.update_record(owner, corrected["memory_id"], content=corrected["content"],
+                                   source="fixture", expected_version=corrected["version"],
+                                   change_reason="independently checked fixture",
+                                   verification_status="verified_execution")
+    assert store.get_record(peer, restored["memory_id"])["verification_status"] == "verified_execution"

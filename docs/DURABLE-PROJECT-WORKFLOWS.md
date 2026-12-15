@@ -191,3 +191,9 @@ conditioning path uses explicit, bounded style settings; it no longer injects
 upstream personality prose or treats personality as competence evidence. The
 obsolete live MiT pilot is retired. Its source remains available in Git history
 at the pre-retirement revision, with historical evidence unchanged.
+
+Organization-wide retrieval admits only records marked `verified_source` or
+`verified_execution` through the existing owner-controlled workflow. Reports,
+disputes and corrections awaiting verification are retained for owner review,
+not automatically shared with peers. The retired pilot and its dependent
+resume script remain available in repository history, not the active runtime.
