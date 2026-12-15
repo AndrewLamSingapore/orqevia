@@ -595,3 +595,26 @@ def test_notebook_health_requires_owner(monkeypatch):
     with pytest.raises(HTTPException) as denied:
         api.health(None, None, None, None)
     assert denied.value.status_code == 403
+
+
+def test_deduplication_and_replay_do_not_cross_notebook_scopes(tmp_path):
+    from app.agent_notebooks import NotebookConflict
+
+    store = AgentNotebookStore(tmp_path / "dedup-scope.db", embedder=embedder)
+    owner = NotebookPrincipal("owner", "OWNER")
+    agent = NotebookPrincipal("a01", "AGENT", "a01")
+    store.project_create(owner, "SCOPE-PROJECT", "Fixture")
+    store.project_grant(owner, "SCOPE-PROJECT", "a01", "write")
+    args = dict(agent_id="a01", section="lessons_learned",
+                content={"text": "identical fixture"}, source="fixture",
+                verification_status="verified_source", embed=False)
+    private = store.add_record(owner, **args)
+    project = store.add_record(owner, scope="project", project_id="SCOPE-PROJECT", **args)
+    shared = store.add_record(owner, scope="organization", **args)
+    assert len({private["memory_id"], project["memory_id"], shared["memory_id"]}) == 3
+    assert store.add_record(owner, **args)["memory_id"] == private["memory_id"]
+    keyed = store.add_record(owner, scope="organization", idempotency_key="scope-fixture", **args)
+    with pytest.raises(NotebookConflict):
+        store.add_record(agent, idempotency_key="scope-fixture", **args)
+    assert store.add_record(owner, scope="organization", idempotency_key="scope-fixture",
+                            **args)["memory_id"] == keyed["memory_id"]
