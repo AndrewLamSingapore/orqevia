@@ -619,7 +619,6 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
     except RegistryError as exc:
         raise HTTPException(422,str(exc)) from exc
     if body.deterministic_operation or runtime_status:
-        from .deterministic_ops import DeterministicOps
         from .artifact_factory import ArtifactFactory
         from pathlib import Path
         import json
