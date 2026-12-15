@@ -17,16 +17,8 @@ COPY requirements-postgres.txt ./
 ARG ORQEVIA_POSTGRES_ENABLED=0
 RUN if [ "$ORQEVIA_POSTGRES_ENABLED" = "1" ]; then pip install --no-cache-dir -r requirements-postgres.txt; fi
 
-# Install the reviewed upstream MBTI-in-Thoughts runtime wheel. Its research
-# dependency declarations are removed because that pinned Torch/LangChain
-# environment conflicts with ORQEVIA's production dependency closure.
-# Mount the wheel only during installation; do not retain its archive in an image layer.
-RUN --network=none --mount=type=bind,source=vendor/MBTI-in-Thoughts-1.0.0/mbti_in_thoughts-1.0.0-1orqevia-py3-none-any.whl,target=/tmp/mbti_in_thoughts-1.0.0-1orqevia-py3-none-any.whl \
-    python -m pip --disable-pip-version-check install --no-cache-dir --no-deps /tmp/mbti_in_thoughts-1.0.0-1orqevia-py3-none-any.whl
-
 COPY app ./app
 COPY scripts/intelligence_healthcheck.py ./scripts/intelligence_healthcheck.py
-COPY mbti_in_thoughts ./mbti_in_thoughts
 COPY config ./config
 COPY skills ./skills
 # Current architecture facts are in config; historical Golden records are not runtime authority.
