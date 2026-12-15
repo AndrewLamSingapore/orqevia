@@ -669,7 +669,75 @@ class ProjectWorkflowService:
                 self.threads.pop(run_id, None)
                 _active.discard(run_id)
 
+    def reconcile_notes(self, *, run_id: str | None = None, limit: int = 32) -> dict:
+        """Replay durable note intents only; no model, queue submission or side effect.
+
+        The existing task result is authoritative. Notebook writes are idempotent,
+        so interruption between the two database commits is recoverable.
+        """
+        if os.getenv("ORQEVIA_AGENT_NOTEBOOKS_AUTO_WRITE", "0") != "1":
+            return {"state": "DISABLED", "recorded": 0, "failed": 0}
+        from .agent_notebooks import NotebookPrincipal
+
+        with self.store.transaction() as db:
+            where = " AND t.run_id=?" if run_id is not None else ""
+            args = [run_id] if run_id is not None else []
+            rows = db.execute(
+                """SELECT t.*,r.project_key,r.template_id,p.details_json AS note_intent
+                   FROM project_tasks t JOIN project_runs r ON r.run_id=t.run_id
+                   JOIN project_events p ON p.run_id=t.run_id AND p.task_id=t.task_id
+                     AND p.event='notebook_note_pending'
+                   WHERE t.status='completed'
+                     AND NOT EXISTS (SELECT 1 FROM project_events a
+                       WHERE a.run_id=t.run_id AND a.task_id=t.task_id
+                         AND a.event='notebook_note_recorded')"""
+                + where + " ORDER BY p.timestamp,p.event_id LIMIT ?",
+                (*args, max(1, min(100, int(limit)))),
+            ).fetchall()
+        recorded = failed = 0
+        for row in rows:
+            task = dict(row)
+            run = task["run_id"]
+            try:
+                result, job_id = task["result"], task["queue_job_id"]
+                if (not isinstance(result, str) or not result.strip() or not job_id
+                        or sha256_text(result) != task["result_sha256"]
+                        or json.loads(task["note_intent"]) != {"result_sha256": task["result_sha256"]}):
+                    raise ValueError("completed task note binding mismatch")
+                source_ref = f"queue-job:{job_id}"
+                note = self.notebooks.add_record(
+                    NotebookPrincipal(task["agent_id"], "AGENT", task["agent_id"]),
+                    agent_id=task["agent_id"], section="evidence", record_type="evidence",
+                    content={"project_id": task["project_key"], "task_id": task["task_id"],
+                             "queue_job_id": job_id, "summary": result[:4000]},
+                    source=f"project-workflow:{task['template_id']}", source_ref=source_ref,
+                    evidence_refs=[source_ref], confidence=0.7,
+                    verification_status="agent_reported", task_id=job_id,
+                    idempotency_key=f"project:{run}:{task['task_id']}:result", embed=False,
+                )
+                if (note.get("source_ref") != source_ref or note.get("scope") != "private"
+                        or note.get("agent_id") != task["agent_id"] or note.get("task_id") != job_id):
+                    raise ValueError("notebook receipt binding mismatch")
+                with self.store.transaction() as db:
+                    if not db.execute(
+                        "SELECT 1 FROM project_events WHERE run_id=? AND task_id=? AND event='notebook_note_recorded'",
+                        (run, task["task_id"]),
+                    ).fetchone():
+                        self.store.event(db, run, "notebook_note_recorded",
+                                         task_id=task["task_id"], agent_id=task["agent_id"],
+                                         details={"memory_id": note["memory_id"],
+                                                  "deleted": bool(note.get("deleted_at"))})
+                        recorded += 1
+            except Exception as exc:
+                failed += 1
+                with self.store.transaction() as db:
+                    self.store.event(db, run, "notebook_write_failed",
+                                     task_id=task["task_id"], agent_id=task["agent_id"],
+                                     details={"error": type(exc).__name__})
+        return {"state": "PARTIAL" if failed else "RECONCILED", "recorded": recorded, "failed": failed}
+
     def recover_pending(self) -> list[str]:
+        self.reconcile_notes()
         with self.store.connect() as db:
             ids = [
                 row["run_id"]
@@ -946,39 +1014,12 @@ class ProjectWorkflowService:
                         "output_tokens": job.get("output_tokens"),
                     },
                 )
-            if os.getenv("ORQEVIA_AGENT_NOTEBOOKS_AUTO_WRITE", "0") == "1" and result.strip():
-                try:
-                    from .agent_notebooks import NotebookPrincipal
-
-                    self.notebooks.add_record(
-                        NotebookPrincipal(task["agent_id"], "AGENT", task["agent_id"]),
-                        agent_id=task["agent_id"],
-                        section="evidence",
-                        record_type="evidence",
-                        content={
-                            "project_id": self.store.run(run_id)["project_key"],
-                            "task_id": task["task_id"],
-                            "queue_job_id": job["id"],
-                            "summary": result[:4000],
-                        },
-                        source=f"project-workflow:{self.template['template_id']}",
-                        source_ref=f"queue-job:{job['id']}",
-                        evidence_refs=[f"queue-job:{job['id']}"],
-                        confidence=0.7,
-                        verification_status="agent_reported",
-                        task_id=job["id"],
-                        idempotency_key=f"project:{run_id}:{task['task_id']}:result",
-                    )
-                except Exception as exc:
-                    with self.store.transaction() as db:
-                        self.store.event(
-                            db,
-                            run_id,
-                            "notebook_write_failed",
-                            task_id=task["task_id"],
-                            agent_id=task["agent_id"],
-                            details={"error": type(exc).__name__},
-                        )
+                if os.getenv("ORQEVIA_AGENT_NOTEBOOKS_AUTO_WRITE", "0") == "1" and result.strip():
+                    # Commit the note intent with task completion, not after it.
+                    self.store.event(db, run_id, "notebook_note_pending",
+                                     task_id=task["task_id"], agent_id=task["agent_id"],
+                                     details={"result_sha256": sha256_text(result)})
+            self.reconcile_notes(run_id=run_id)
         elif status in {"failed", "cancelled", "budget_blocked"}:
             # Logical failure can precede executor settlement. Do not release
             # the task receipt or create a replacement attempt while occupied.
@@ -1216,6 +1257,7 @@ class ProjectWorkflowService:
         handoffs = self.store.handoffs(run_id)
         request = ProjectWorkflowRequest.model_validate(json.loads(run["inputs_json"]))
         financials = json.loads(run["financials_json"])
+        self.reconcile_notes(run_id=run_id)
         completed = [item for item in tasks if item["status"] == "completed" and item["result"]]
         failed = [item for item in tasks if item["status"] != "completed"]
         independent = calculate_financials(request.inputs, request.scenarios, currency=request.currency)
