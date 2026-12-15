@@ -68,6 +68,7 @@ VERIFICATION_STATES = {
     "corrected",
     "disputed",
 }
+SHARED_VERIFICATION_STATES = frozenset({"verified_source", "verified_execution"})
 RETENTION_DAYS = {
     "working": 1,
     "episodic": 90,
@@ -498,10 +499,7 @@ class AgentNotebookStore:
                 self._project_permission(db, row["project_id"], principal) is not None if row["project_id"] else False
             )
             return allowed, "project membership" if allowed else "project membership required"
-        allowed = row["scope"] == "organization" and row["verification_status"] not in {
-            "unverified",
-            "disputed",
-        }
+        allowed = row["scope"] == "organization" and row["verification_status"] in SHARED_VERIFICATION_STATES
         return allowed, "approved organization knowledge" if allowed else "organization record is not approved"
 
     def _fetch_record(self, db: sqlite3.Connection, memory_id: str) -> sqlite3.Row:
@@ -891,7 +889,7 @@ class AgentNotebookStore:
                     details={"scope": scope, "section": section},
                 )
                 raise NotebookPermissionDenied(reason)
-            if scope == "organization" and verification_status in {"unverified", "disputed"}:
+            if scope == "organization" and verification_status not in SHARED_VERIFICATION_STATES:
                 raise ValueError("organization records require approved verification")
             created = self._insert_record(
                 db,
@@ -1191,7 +1189,7 @@ class AgentNotebookStore:
                 source_ref=old["source_ref"],
                 evidence_refs=evidence_refs,
                 principal=principal,
-                verification_status="corrected",
+                verification_status="corrected" if principal.role == "OWNER" else "agent_reported",
                 confidence=confidence,
                 retention_class=old["retention_class"],
                 task_id=old["task_id"],
@@ -1289,9 +1287,9 @@ class AgentNotebookStore:
                     WHERE pm.project_id=m.project_id AND pm.agent_id=?
                       AND (pm.expires_at IS NULL OR pm.expires_at>?)
                   ))
-              OR (m.scope='organization' AND m.verification_status NOT IN ('unverified','disputed'))
+              OR (m.scope='organization' AND m.verification_status IN (?,?))
             )""",
-            [principal.agent_id, principal.agent_id, utcnow()],
+            [principal.agent_id, principal.agent_id, utcnow(), *sorted(SHARED_VERIFICATION_STATES)],
         )
 
     def search(
