@@ -518,6 +518,20 @@ def test_authority_denies_invalid_clock(clock):
         auth().validate("objective.read", now=clock)
 
 
+@pytest.mark.parametrize("invalid_now", [True, str(NOW), 10**400, float("nan"), float("inf")])
+def test_explicit_invalid_clock_denied_before_read_or_write(tmp_path, invalid_now):
+    store = kernel(tmp_path)
+    oid = objective(store)["objective_id"]
+    with pytest.raises(PermissionError, match="authority denied"):
+        store.get_objective(oid, authority=auth(), now=invalid_now)
+    with pytest.raises(PermissionError, match="authority denied"):
+        store.record_attempt(oid, authority=auth(), strategy={"try": "a"},
+                             evidence={"v": 1}, outcome="failed", now=invalid_now)
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("select count(*) from phase2_attempts where objective_id=?",
+                          (oid,)).fetchone()[0] == 0
+
+
 def test_retry_accounting_is_atomic_across_workers(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
 
