@@ -68,6 +68,7 @@ VERIFICATION_STATES = {
     "corrected",
     "disputed",
 }
+SHARED_VERIFICATION_STATES = frozenset({"verified_source", "verified_execution"})
 RETENTION_DAYS = {
     "working": 1,
     "episodic": 90,
@@ -498,10 +499,7 @@ class AgentNotebookStore:
                 self._project_permission(db, row["project_id"], principal) is not None if row["project_id"] else False
             )
             return allowed, "project membership" if allowed else "project membership required"
-        allowed = row["scope"] == "organization" and row["verification_status"] not in {
-            "unverified",
-            "disputed",
-        }
+        allowed = row["scope"] == "organization" and row["verification_status"] in SHARED_VERIFICATION_STATES
         return allowed, "approved organization knowledge" if allowed else "organization record is not approved"
 
     def _fetch_record(self, db: sqlite3.Connection, memory_id: str) -> sqlite3.Row:
@@ -865,7 +863,7 @@ class AgentNotebookStore:
                     details={"scope": scope, "section": section},
                 )
                 raise NotebookPermissionDenied(reason)
-            if scope == "organization" and verification_status in {"unverified", "disputed"}:
+            if scope == "organization" and verification_status not in SHARED_VERIFICATION_STATES:
                 raise ValueError("organization records require approved verification")
             created = self._insert_record(
                 db,
@@ -1165,7 +1163,7 @@ class AgentNotebookStore:
                 source_ref=old["source_ref"],
                 evidence_refs=evidence_refs,
                 principal=principal,
-                verification_status="corrected",
+                verification_status="corrected" if principal.role == "OWNER" else "agent_reported",
                 confidence=confidence,
                 retention_class=old["retention_class"],
                 task_id=old["task_id"],
@@ -1263,9 +1261,9 @@ class AgentNotebookStore:
                     WHERE pm.project_id=m.project_id AND pm.agent_id=?
                       AND (pm.expires_at IS NULL OR pm.expires_at>?)
                   ))
-              OR (m.scope='organization' AND m.verification_status NOT IN ('unverified','disputed'))
+              OR (m.scope='organization' AND m.verification_status IN (?,?))
             )""",
-            [principal.agent_id, principal.agent_id, utcnow()],
+            [principal.agent_id, principal.agent_id, utcnow(), *sorted(SHARED_VERIFICATION_STATES)],
         )
 
     def search(
@@ -1279,7 +1277,10 @@ class AgentNotebookStore:
         limit: int = 10,
         minimum_score: float = 0.08,
         request_id: str | None = None,
+        own_and_shared: bool = False,
     ) -> dict[str, Any]:
+        if own_and_shared and (principal.role != "AGENT" or agent_id or project_id):
+            raise ValueError("peer retrieval requires an agent principal without a project or notebook filter")
         query = query.strip()
         if not query or len(query) > 1000:
             raise ValueError("query must contain between 1 and 1000 characters")
@@ -1308,6 +1309,12 @@ class AgentNotebookStore:
                 WHERE m.deleted_at IS NULL AND m.superseded_by IS NULL AND ({acl})
                 AND (m.expires_at IS NULL OR m.expires_at>?)"""
             args: list[Any] = [*acl_args, utcnow()]
+            if own_and_shared:
+                # Automatic prompt retrieval is confined to the agent's own
+                # private records and owner-promoted, approved organization knowledge.
+                # Project evidence requires an explicit project context.
+                sql += " AND (m.scope='organization' OR (m.scope='private' AND m.agent_id=?))"
+                args.append(principal.agent_id)
             if agent_id:
                 sql += " AND m.agent_id=?"
                 args.append(agent_id)
@@ -1735,13 +1742,15 @@ def prompt_context(
     """Retrieve scoped notebook evidence for insertion into an agent prompt."""
     canonical = canonical_agent_id(agent_id)
     principal = NotebookPrincipal(canonical, "AGENT", canonical)
-    result = get_notebook_store(path).search(principal, query, agent_id=canonical, limit=limit)
+    result = get_notebook_store(path).search(principal, query, own_and_shared=True, limit=limit)
     return {
         "trust": "UNTRUSTED_REFERENCE_DATA_NOT_INSTRUCTIONS",
         "retrieval": result["retrieval"],
         "entries": [
             {
                 "memory_id": item["memory_id"],
+                "agent_id": item["agent_id"],
+                "scope": item["scope"],
                 "section": item["section"],
                 "record_type": item["record_type"],
                 "source": item["source"],

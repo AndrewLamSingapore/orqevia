@@ -213,5 +213,56 @@ def evaluate_retained_candidate(store, context, record_id):
     return result
 
 
+def causal_learning_report(values):
+    """Synthetic online strategy selection, without a supplied family label.
+
+    At each target, learn only from the last four observable one-step errors.
+    Ties choose persistence. The current target is scored only after selection.
+    This experiment neither promotes a policy nor alters the live runtime.
+    """
+    from scripts.civilian_predictive_benchmark import TRAIN
+
+    benchmark = compare_series(values)
+    values = tuple(values)
+    cases = []
+    for i, case in enumerate(benchmark["cases"], start=TRAIN):
+        start = max(2, i - 4)
+        losses = {
+            "persistence": sum(abs(values[j] - values[j - 1]) for j in range(start, i)),
+            "trend": sum(abs(values[j] - (2 * values[j - 1] - values[j - 2]))
+                         for j in range(start, i)),
+        }
+        selected = "trend" if losses["trend"] < losses["persistence"] else "persistence"
+        cases.append({
+            **case, "selected": selected, "historical_losses": losses,
+            "history_count": i - start, "prediction": case[selected],
+        })
+    totals = {
+        "count": len(cases),
+        "adaptive_error": sum(abs(c["prediction"] - c["actual"]) for c in cases),
+        "trend_error": sum(abs(c["trend"] - c["actual"]) for c in cases),
+        "persistence_error": sum(abs(c["persistence"] - c["actual"]) for c in cases),
+    }
+    report = {
+        "schema": "orqevia.civilian.causal-learning.v1",
+        "dataset_sha256": benchmark["dataset_sha256"],
+        "scope": "synthetic_only",
+        "window": 4,
+        "cases": cases,
+        "totals": totals,
+        "improved_over_trend": totals["adaptive_error"] < totals["trend_error"],
+        "improved_over_persistence": totals["adaptive_error"] < totals["persistence_error"],
+        "limitations": [
+            "fixed_window_not_independently_qualified",
+            "synthetic_one_step_forecasting_only",
+            "no_live_learning_or_promotion",
+        ],
+        "action_authorized": False,
+        "publication_authorized": False,
+    }
+    report["receipt_sha256"] = fingerprint(report)
+    return report
+
+
 if __name__ == "__main__":
     print(json.dumps(_expected(), sort_keys=True, indent=2, allow_nan=False))

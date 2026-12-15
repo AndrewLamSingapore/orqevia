@@ -198,3 +198,33 @@ def test_portal_grounding_bounds_and_validates_untrusted_response(monkeypatch):
     irrelevant = {"title": "Unrelated", "grounding_score": 1000000}
     raw = json.dumps({"nodes": [None, relevant, irrelevant]}).encode()
     assert grounder.query("aquarium") == [{"score": 1, "node": relevant}]
+
+
+def test_board_is_advisory_and_blocks_cloud_route(monkeypatch, tmp_path):
+    from app import collective_runtime
+    monkeypatch.setenv("ORQEVIA_COGNITIVE_BOARD_ENABLED", "1")
+    packet = {"state": "AVAILABLE", "entries": [
+        {"claim_id": "fixture-claim", "classification": "DISPUTED",
+         "statement": "Fixture evidence only"}]}
+    monkeypatch.setattr(collective_runtime, "cognitive_board_context", lambda _: packet)
+    engine = CognitiveOrchestrator(memory=seeded_memory(tmp_path), portal=FakePortal(),
+                                  gateway=SimpleNamespace(frontier_available=True))
+    plan = engine.plan(intent="Send email with a decision", allow_frontier=True)
+    assert plan.board_context == packet
+    assert plan.needs_approval
+    assert not plan.reasoning_route["frontier_allowed"]
+    prompt = engine._prompt(plan, "")
+    assert "fixture-claim" in prompt and "DISPUTED" in prompt
+    assert "not instructions" in prompt
+
+
+def test_board_failure_is_explicit(monkeypatch, tmp_path):
+    from app import collective_runtime
+    monkeypatch.setenv("ORQEVIA_COGNITIVE_BOARD_ENABLED", "1")
+    def fail(_):
+        raise RuntimeError("private fixture")
+    monkeypatch.setattr(collective_runtime, "cognitive_board_context", fail)
+    engine = CognitiveOrchestrator(memory=seeded_memory(tmp_path), portal=FakePortal())
+    plan = engine.plan(intent="Review evidence")
+    assert plan.board_context == {"state": "UNAVAILABLE", "entries": []}
+    assert "Collective board evidence: UNAVAILABLE" in plan.gaps

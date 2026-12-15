@@ -136,3 +136,50 @@ def test_reloaded_policy_improves_on_third_fixture_set(tmp_path):
             saved["value"]["lessons"][name]["training_family_sha256"],
             saved["value"]["evaluation"][name]["dataset_sha256"],
         )
+
+
+@pytest.mark.parametrize("values,expected", [
+    ([2500 + 10 * i for i in range(10)], "trend"),
+    ([2500 + 20 * (i % 2) for i in range(10)], "persistence"),
+    ([2500] * 10, "persistence"),
+])
+def test_causal_learning_requires_no_family_label(values, expected):
+    from scripts.civilian_institutional_learning import causal_learning_report
+    result = causal_learning_report(values)
+    assert result == causal_learning_report(values)
+    assert all(c["selected"] == expected for c in result["cases"])
+    assert result["totals"]["adaptive_error"] == min(
+        result["totals"]["trend_error"], result["totals"]["persistence_error"])
+    assert result["action_authorized"] is False
+    assert result["publication_authorized"] is False
+    digest = result.pop("receipt_sha256")
+    assert fingerprint(result) == digest
+
+
+def test_causal_learning_target_and_future_mutations_do_not_change_current_choice():
+    from scripts.civilian_institutional_learning import causal_learning_report
+    values = [2500, 2510, 2520, 2530, 2540, 2550, 2540, 2530, 2520, 2510]
+    base = causal_learning_report(values)
+    for index, case in enumerate(base["cases"], start=6):
+        altered = values[:index] + [9000] * (len(values) - index)
+        comparison = causal_learning_report(altered)["cases"][index - 6]
+        for key in ("selected", "prediction", "historical_losses", "input_prefix_sha256"):
+            assert case[key] == comparison[key]
+        assert case["actual"] != comparison["actual"]
+
+
+def test_causal_learning_preserves_regime_change_failure():
+    from scripts.civilian_institutional_learning import causal_learning_report
+    result = causal_learning_report([2500, 2510, 2520, 2530, 2540, 2550, 2540, 2530, 2520, 2510])
+    first = result["cases"][0]
+    assert first["selected"] == "trend"
+    assert abs(first["prediction"] - first["actual"]) > abs(first["persistence"] - first["actual"])
+    assert result["totals"]["adaptive_error"] == sum(
+        abs(c["prediction"] - c["actual"]) for c in result["cases"])
+
+
+@pytest.mark.parametrize("values", [[2500] * 9, [True] * 10, [10001] * 10])
+def test_causal_learning_rejects_invalid_fixtures(values):
+    from scripts.civilian_institutional_learning import causal_learning_report
+    with pytest.raises(ValueError):
+        causal_learning_report(values)

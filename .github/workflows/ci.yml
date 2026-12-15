@@ -96,7 +96,11 @@ jobs:
           pwa="$RUNNER_TEMP/prime-build-a/app/pwa_static"
           test -f "$pwa/sw.js"
           test -f "$pwa/vendor/MAPLIBRE-ASSET-PROVENANCE.json"
-          test -f "$pwa/icons/orqevia-official-v1-master.png"
+          test -f "$pwa/icons/orqevia-mark.svg"
+          test -f "$pwa/icons/orqevia-command-v3-512.png"
+          test -z "$(find "$pwa/icons" -type f \( -name 'orqevia-command-v2*' -o -name 'orqevia-official-v1*' \) -print -quit)"
+          test -z "$(find "$pwa/icons" -type f -name 'orqevia-command-v1*' -print -quit)"
+          test ! -e "$pwa/icons/favicon.ico"
           for name in browser-tests browser-test-server.mjs playwright.config.mjs package.json pnpm-lock.yaml build-map-assets.mjs make-icons.mjs tests.mjs README.md; do
             test ! -e "$pwa/$name"
           done
@@ -154,8 +158,8 @@ jobs:
         run: uv run python -m compileall -q app scripts tests
 
   browser-assurance:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: clients/pwa
@@ -172,8 +176,12 @@ jobs:
           corepack prepare pnpm@12.18.0 --activate
       - name: Install locked browser test dependencies
         run: pnpm install --frozen-lockfile
-      - name: Install Chromium Firefox and WebKit
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Install browser system dependencies
+        timeout-minutes: 15
+        run: pnpm exec playwright install-deps chromium firefox webkit
+      - name: Download locked Chromium Firefox and WebKit
+        timeout-minutes: 10
+        run: pnpm exec playwright install chromium firefox webkit
       - name: Run browser PWA and workflow assurance
         run: pnpm test:browser
       - name: Upload browser evidence

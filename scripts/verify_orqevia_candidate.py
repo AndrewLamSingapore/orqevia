@@ -16,11 +16,21 @@ from app.orqevia_response_contract import validate_user_facing_answer
 
 
 def canonical_branding(pwa: Path) -> bool:
-    """Require distinct install/navigation marks and the byte-verified official hero."""
+    """Require a single byte-verified vector and its exact install derivatives."""
     expected = {
-        "/pwa/icons/orqevia-command-v2-192.png": ("192x192", "any"),
-        "/pwa/icons/orqevia-command-v2-512.png": ("512x512", "any"),
-        "/pwa/icons/orqevia-command-v2-maskable-512.png": ("512x512", "maskable"),
+        "/pwa/icons/orqevia-command-v3-192.png": ("192x192", "any"),
+        "/pwa/icons/orqevia-command-v3-512.png": ("512x512", "any"),
+        "/pwa/icons/orqevia-command-v3-maskable-512.png": ("512x512", "maskable"),
+    }
+    hashes = {
+        "orqevia-mark.svg": "751f0edc0513c596f860301f710a2383e62847b260d7f35d238c33f8b0efef8e",
+        "orqevia-command-v3-192.png": "14455111c109483d3b35ed921a1e2a5f71dea409bf24f5a1818c9b97eba5a259",
+        "orqevia-command-v3-512.png": "19468b85f020410d52c2b36e0f56f8d32158f66bf839dc15d0751804bec518ac",
+        "orqevia-command-v3-maskable-512.png": "ce261b7ae414e86700c5c6ef8e2a4c7d59089c6223436167db959c6a1abba7dd",
+        "orqevia-command-v3-apple-touch.png": "0793a39c6ac842f70d3eacd352203d5b83cebf786430edc6b69ea4b41837884f",
+        "orqevia-command-v3-favicon-16.png": "de747a4e40db5062124df41d8da2b38543e96b177cba1970a75dcb53ed6fea6a",
+        "orqevia-command-v3-favicon-32.png": "6f72d1cbe3c61f961d0980f2e9e47afc148f22231ba417a2c2041ce2697baac4",
+        "orqevia-command-v3-favicon-48.png": "47ba0f2cca53e0f299ba6d1aca6ab0dd131c2fbfcef399f53c2ff92c23f3da44",
     }
     try:
         manifest = json.loads((pwa / "manifest.webmanifest").read_text(encoding="utf-8"))
@@ -28,24 +38,20 @@ def canonical_branding(pwa: Path) -> bool:
         identity = {icon["src"]: (icon["sizes"], icon["purpose"]) for icon in icons}
         html = (pwa / "index.html").read_text(encoding="utf-8")
         hero = re.search(r'<div class="command-banner">(.*?)</div>', html, re.S)
-        official = {
-            "orqevia-official-v1-192.png": "d7cc5c2c6c63bf87a4afdad5b3cf0fa058444bb16d498ecaaa81e789d0fdeea2",
-            "orqevia-official-v1-master.png": "b3bdd53cc38b24c8be2896f1174b4d5f083be20f94f2042770224c72e2501844",
-        }
         return (
             manifest["name"] == manifest["short_name"] == "ORQEVIA"
             and len(icons) == len(expected)
             and identity == expected
-            and all((pwa / name.removeprefix("/pwa/")).is_file() for name in expected)
-            and (pwa / "icons" / "orqevia-mark.svg").is_file()
-            and 'src="/pwa/icons/orqevia-mark.svg"' in html
-            and 'href="/pwa/icons/orqevia-command-v2-apple-touch.png"' in html
-            and "orqevia-command-v1-" not in html
+            and {path.name for path in (pwa / "icons").iterdir()} == set(hashes)
+            and all(hashlib.sha256((pwa / "icons" / name).read_bytes()).hexdigest() == digest for name, digest in hashes.items())
+            and '<img src="/pwa/icons/orqevia-mark.svg" width="36" height="36" alt="">' in html
+            and 'href="/pwa/icons/orqevia-mark.svg" type="image/svg+xml"' in html
+            and 'href="/pwa/icons/orqevia-command-v3-apple-touch.png"' in html
+            and all(f'href="/pwa/icons/orqevia-command-v3-favicon-{size}.png"' in html for size in (16, 32, 48))
+            and not any(old in html for old in ("orqevia-command-v1-", "orqevia-command-v2-", "orqevia-official-v1-"))
             and hero is not None
-            and 'src="/pwa/icons/orqevia-official-v1-192.png"' in hero.group(1)
-            and 'alt="ORQEVIA official logo"' in hero.group(1)
-            and 'srcset="/pwa/icons/orqevia-official-v1-192.png 192w, /pwa/icons/orqevia-official-v1-master.png 1254w"' in hero.group(1)
-            and all(hashlib.sha256((pwa / "icons" / name).read_bytes()).hexdigest() == digest for name, digest in official.items())
+            and 'src="/pwa/icons/orqevia-mark.svg" width="132" height="132" alt="ORQEVIA logo"' in hero.group(1)
+            and "srcset=" not in hero.group(1)
         )
     except (OSError, ValueError, KeyError, TypeError):
         return False

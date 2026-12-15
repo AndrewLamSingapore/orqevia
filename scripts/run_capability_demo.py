@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -13,7 +12,8 @@ from pathlib import Path
 
 BASE = "http://127.0.0.1:8000"
 TOKEN = os.environ["ORQEVIA_SPINE_TOKEN"].strip()
-ADMIN = hmac.new(TOKEN.encode(), b"orqevia-notebook-admin-v1", hashlib.sha256).hexdigest()
+ADMIN = os.environ["ORQEVIA_NOTEBOOK_ADMIN_TOKEN"].strip()
+AGENT_TOKENS = json.loads(os.environ["ORQEVIA_NOTEBOOK_CERT_AGENT_TOKENS_JSON"])
 REVISION = os.environ.get("ORQEVIA_RUNTIME_REVISION", "local").strip().lower()
 SOURCE_TAG = re.sub(r"[^a-z0-9]", "", REVISION)[:12] or "local"
 MODEL_ID = f"pilot.deep.{SOURCE_TAG}"
@@ -23,7 +23,7 @@ OUTPUT = Path(f"/data/capability-demo-{SOURCE_TAG}.json")
 
 def request(method: str, path: str, body: dict | None = None, *, role: str = "OWNER", actor: str = "owner"):
     headers = {
-        "Authorization": "Bearer " + TOKEN,
+        "Authorization": "Bearer " + (AGENT_TOKENS[actor] if role == "AGENT" else TOKEN),
         "Accept": "application/json",
         "Origin": BASE,
     }

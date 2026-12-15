@@ -4,13 +4,11 @@
 
 **Intelligence that acts. Results you can verify.**
 
-**Pay for outcomes, not effort.** — Proposed Results as a Service (RaaS) model.
-
 > 简体中文：[README.zh-CN.md](README.zh-CN.md)
 
 ## First-time visitor
 
-ORQEVIA is a Python framework and authenticated workspace for coordinating authorized tasks across AI models and tools, recording decisions and producing verifiable execution receipts. Its proposed business model, Results as a Service (RaaS), is payment for accepted outcomes. See the [strategic mission](docs/STRATEGIC-MISSION.md); commercial operation is not established.
+ORQEVIA is a Python framework and authenticated workspace for coordinating authorized AI and tool-assisted tasks and recording verifiable execution receipts. Run the local execution lab to calculate a sample result and inspect its evidence without API keys or model weights. Its proposed [Results as a Service (RaaS) business model](docs/STRATEGIC-MISSION.md) is payment for accepted outcomes; commercial operation is not established.
 
 [See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](ORQEVIA-CURRENT-STATE.md)
 

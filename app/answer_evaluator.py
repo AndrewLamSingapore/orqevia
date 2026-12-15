@@ -38,7 +38,8 @@ def _json_object(text: str) -> dict[str, Any]:
 
 def evaluate_generated_answer(*, gateway: ModelGateway, task_id: str, intent: str, answer: str,
                               memory_context: list[dict[str, Any]], portal_context: list[dict[str, Any]],
-                              required_terms: list[str] | None = None, consequential: bool = False) -> dict[str, Any]:
+                              required_terms: list[str] | None = None, consequential: bool = False,
+                              board_context: dict[str, Any] | None = None) -> dict[str, Any]:
     compute = {}
     evaluation_error = "invalid_evaluation_input"
     scope_complete = False
@@ -65,6 +66,8 @@ def evaluate_generated_answer(*, gateway: ModelGateway, task_id: str, intent: st
         if any(not isinstance(term, str) for term in (required_terms or [])):
             raise ValueError("invalid required concept")
         evidence = {"memory": memory_context, "portal": portal_context}
+        if board_context is not None and board_context.get("state") != "DISABLED":
+            evidence["collective_board"] = board_context
         evidence_serialized = json.dumps(evidence, ensure_ascii=False, allow_nan=False)
         if len(evidence_serialized) > 18000:
             evaluation_error = "evaluation_input_budget_exceeded"

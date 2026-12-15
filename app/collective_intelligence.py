@@ -661,6 +661,21 @@ class CollectiveStore:
                 "api_version": "1.0",
             }
 
+    def cognitive_claim_snapshot(self, p: CollectivePrincipal) -> dict:
+        """Bounded owner-scoped snapshot of current claim states."""
+        self._role(p, "OWNER")
+        with self.connect() as db:
+            db.execute("BEGIN")
+            rows = db.execute(
+                """SELECT id FROM registry_records
+                   WHERE tenant_id=? AND owner_id=? AND kind='knowledge_claims'
+                   AND state IN ('HYPOTHESIS','OBSERVATION','EVIDENCE_BACKED_CLAIM',
+                                 'VERIFIED_FACT','DISPUTED','REJECTED')
+                   ORDER BY updated_at DESC,id LIMIT 201""", self._scope(p)
+            ).fetchall()
+            return {"items": [self._get(db, p, row[0], "knowledge_claims") for row in rows[:200]],
+                    "truncated": len(rows) > 200}
+
     def command(self, p: CollectivePrincipal, operation: str, payload: Mapping[str, Any], idempotency_key: str) -> dict:
         self._scope(p)
         if not isinstance(payload, Mapping) or not isinstance(operation, str):

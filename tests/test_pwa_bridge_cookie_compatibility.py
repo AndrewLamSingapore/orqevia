@@ -1,7 +1,6 @@
 """Freshly enrolled browser cookies traverse the real interface middleware/bridges."""
 
 import hashlib
-import hmac
 import time
 
 import httpx
@@ -14,6 +13,7 @@ from app import interface_server, pwa_sessions
 
 ORIGIN = "https://localhost:8443"
 TOKEN = "synthetic-bridge-existing-owner-credential"
+NOTEBOOK_ADMIN = "synthetic-separate-notebook-owner-credential"
 ACCOUNT = "cookie-compatibility-owner"
 WRITE_HEADERS = {"Origin": ORIGIN, "X-ORQEVIA-PWA": "1"}
 READ_PATHS = (
@@ -49,7 +49,7 @@ def browser(request, monkeypatch, tmp_path):
     monkeypatch.setenv("ORQEVIA_PWA_MAX_COST_USD", "0")
     monkeypatch.setenv("ORQEVIA_INTERFACE_CLIENTS_JSON", "{}")
     monkeypatch.delenv("ORQEVIA_PWA_ADDITIONAL_ORIGINS", raising=False)
-    monkeypatch.delenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", raising=False)
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", NOTEBOOK_ADMIN)
 
     owner_app = FastAPI()
     owner_app.include_router(pwa_sessions.owner_router)
@@ -113,8 +113,7 @@ def test_fresh_owner_browser_can_read_every_affected_bridge(browser):
         if outgoing.url.path.startswith("/api/agent-notebooks"):
             assert outgoing.headers["x-orqevia-actor"] == "owner"
             assert outgoing.headers["x-orqevia-role"] == "OWNER"
-            expected = hmac.new(TOKEN.encode(), b"orqevia-notebook-admin-v1", hashlib.sha256).hexdigest()
-            assert outgoing.headers["x-orqevia-notebook-admin"] == expected
+            assert outgoing.headers["x-orqevia-notebook-admin"] == NOTEBOOK_ADMIN
         elif "x-orqevia-actor" in outgoing.headers:
             assert outgoing.headers["x-orqevia-actor"] == client_id
 
