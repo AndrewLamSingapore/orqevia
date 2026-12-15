@@ -38,25 +38,25 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/velyqua
-          ref: aa337b644878d489cca5a1fea99a403a1c8088b3
+          ref: 53470eea7b7f88f57cf1132d3881e35f831c575c
           path: mve_sources/velyqua
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/the-portal
-          ref: 6b79ad91d72e4b7d7f0413a647497bc4f6b43569
+          ref: 880a8f7498011da60de5ee60bfba70f6537671ad
           path: mve_sources/portal
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/authority-engine
-          ref: bd7ad5d6797b483d29853591d5f3f0f1cfadbb0a
+          ref: 393d6661b84657bf5f251993e234f1346b0549be
           path: mve_sources/authority
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/living-worlds
-          ref: 1f88ee0d69829c99c5fbcb72fb9a9f7f753eb3f2
+          ref: ab65ad364c2fdcc57e5645a208f3cd9f850b8738
           path: mve_sources/living-worlds
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
