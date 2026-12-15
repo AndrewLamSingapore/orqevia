@@ -183,3 +183,11 @@ credentials in isolated staging, then verify owner recovery and revocation.
 Missing credentials fail closed; this migration is intentionally not an
 automatic rollout. Internal notebook writes retain existing scoped principals.
 Do not use unrestricted access to recover from a failed migration.
+
+### Reasoning prompt cleanup
+
+Personality labels are retained only as historical profile metadata. The active
+conditioning path uses explicit, bounded style settings; it no longer injects
+upstream personality prose or treats personality as competence evidence. The
+obsolete live MiT pilot is retired. Its source remains available in Git history
+at the pre-retirement revision, with historical evidence unchanged.
