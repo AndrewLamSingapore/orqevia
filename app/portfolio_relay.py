@@ -53,9 +53,13 @@ class PortfolioRelayPoller:
     def pull_once(self, limit: int = 20) -> dict[str, int]:
         if not self.enabled:
             return {"claimed": 0, "ingested": 0, "acknowledged": 0}
-        payload = self._request("GET", query={"limit": max(1, min(limit, 100)), "visibility_seconds": max(60, self.interval_seconds * 4)})
-        events = payload.get("events") if isinstance(payload, dict) else []
-        events = events if isinstance(events, list) else []
+        capped = max(1, min(limit, 100))
+        payload = self._request("GET", query={"limit": capped, "visibility_seconds": max(60, self.interval_seconds * 4)})
+        if (not isinstance(payload, dict) or payload.get("ok") is not True
+                or payload.get("reason") or not isinstance(payload.get("events"), list)
+                or len(payload["events"]) > capped):
+            raise ValueError("Invalid portfolio claim receipt")
+        events = payload["events"]
         acknowledged = []
         for event in events:
             if self._stop.is_set():
