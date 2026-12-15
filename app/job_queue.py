@@ -593,7 +593,8 @@ class JobQueue:
         cursor = None
         while True:
             query = """SELECT id,priority,created_at,rowid FROM compute_jobs
-                WHERE status='queued' AND local_inflight=0 AND cloud_inflight=0 AND rowid<=?"""
+                WHERE status='queued' AND local_inflight=0 AND cloud_inflight=0 AND rowid<=?
+                AND NOT EXISTS (SELECT 1 FROM compute_agent_admission a WHERE a.held=1 AND a.agent=compute_jobs.agent)"""
             params = [high]
             if cursor is not None:
                 priority, created, rowid = cursor
