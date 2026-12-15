@@ -155,6 +155,22 @@ def apply_evidence(registry, index, evidence_root: Path, *, runtime_revision: st
                 item.update(state="DEGRADED", verification={"status": "EXPIRED", "reason": "EVIDENCE_EXPIRED"})
                 continue
             passed = receipt["status"] == "PASS" and all(check["status"] == "PASS" for check in checks)
+            # A scoped PASS does not imply every registered operation was exercised.
+            # Legacy receipts can cover one exact declared scope; ambiguous descriptions
+            # remain scoped evidence without operation coverage. Explicit check bindings
+            # are optional and must match the registered operation AND its exact scope.
+            operations = item.get("runtime_contract", {}).get("operations", [])
+            covered = []
+            if passed:
+                matches = [op["operation"] for op in operations if op["scope"] == observation["scope"]]
+                if len(matches) == 1:
+                    covered.extend(matches)
+                for op in operations:
+                    if any(
+                        check.get("operation") == op["operation"] and check.get("scope") == op["scope"]
+                        for check in checks
+                    ) and op["operation"] not in covered:
+                        covered.append(op["operation"])
             item["state"] = "VERIFIED" if passed else "FAILED"
             item["verification"] = {
                 "status": "PASS" if passed else "FAIL",
@@ -163,6 +179,7 @@ def apply_evidence(registry, index, evidence_root: Path, *, runtime_revision: st
                 "expires_at": observation["expires_at"],
                 "runtime_revision": runtime_revision,
                 "evidence_sha256": observation["sha256"],
+                "covered_operations": sorted(covered),
             }
         except (KeyError, TypeError, ValueError, OSError, OverflowError, RecursionError) as error:
             reason = (

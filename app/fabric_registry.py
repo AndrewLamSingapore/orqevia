@@ -1004,12 +1004,31 @@ def registry_report(registry=None):
     """Compact summary suitable for dashboards and receipt hashing."""
     registry = registry or load_fabric_registry()
     counts = {state: 0 for state in STATES}
+    total_operations = 0
+    covered_operations = 0
+    fully_covered_fabrics = 0
     for item in registry["fabrics"]:
         counts[item["state"]] += 1
+        operations = item.get("runtime_contract", {}).get("operations", item.get("operations", []))
+        names = {op["operation"] if isinstance(op, dict) else op for op in operations}
+        verification = item.get("verification", {})
+        covered = set()
+        if item["state"] == "VERIFIED" and verification.get("status") == "PASS":
+            covered = names.intersection(verification.get("covered_operations", []))
+        total_operations += len(names)
+        covered_operations += len(covered)
+        fully_covered_fabrics += bool(names and names == covered)
     return {
         "registry_version": registry["registry_version"],
         "fabric_count": registry["fabric_count"],
         "state_counts": counts,
+        "operation_coverage": {
+            "selected_fabrics": len(registry["fabrics"]),
+            "declared_operations": total_operations,
+            "receipt_covered_operations": covered_operations,
+            "fully_receipt_covered_fabrics": fully_covered_fabrics,
+            "scope": "Current local functional receipt coverage; not independent correctness or live availability",
+        },
         "fabrics": [
             {
                 "id": item["id"],
