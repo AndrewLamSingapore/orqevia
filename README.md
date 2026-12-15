@@ -8,7 +8,7 @@
 
 ## First-time visitor
 
-ORQEVIA is a Python framework and authenticated workspace for coordinating authorized AI and tool-assisted tasks and recording verifiable execution receipts. Run the local execution lab to calculate a sample result and inspect its evidence without API keys or model weights. Its proposed [Results as a Service (RaaS) business model](docs/STRATEGIC-MISSION.md) is payment for accepted outcomes; commercial operation is not established.
+ORQEVIA helps coordinate authorised work and inspect the evidence behind a result. Start with the public walkthrough to plan a task, review a decision or create a local sample application; developers can run the Python execution lab without API keys. Private execution requires authorised access.
 
 [See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](ORQEVIA-CURRENT-STATE.md)
 
