@@ -106,3 +106,17 @@ energy and physical acceptance are NOT MEASURED in this register.
 - Existing calibration: `python -B -m scripts.benchmark_tiny_calibration`.
 - Preserve actual CI run IDs and exact heads in PR history. Never report pending
   results as passes. Historical evidence is linked in the research archive.
+
+
+## Exact atom footprint candidate — 16 December 2026
+
+The existing deterministic operations cache retains only results whose Python
+object size is at most 4096 bytes. Larger results are returned unchanged and
+not retained. At the default 128 entries, retained result objects are bounded
+by 512 KiB, excluding keys, dictionary overhead, transient allocations and
+process RSS. SHA-256 cache misses reuse the digest already calculated for the
+key; JSON validation and formatting both reject overflow to non-finite floats.
+The dispatch path no longer imports the unused local class binding. Regression
+tests cover these changes. No runtime memory, latency, energy or independent
+benchmark improvement is claimed before measurement. No model or research
+artifact is promoted; historical negative results remain evidence.
