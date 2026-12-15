@@ -174,6 +174,8 @@ class JobQueue:
               last_tick_epoch REAL NOT NULL, tick_sequence INTEGER NOT NULL,
               state TEXT NOT NULL);
             """)
+            from .background_admission import AGENT_ADMISSION_SCHEMA
+            c.executescript(AGENT_ADMISSION_SCHEMA)
             # executescript commits implicitly; keep the column upgrades in one
             # SQLite write transaction.
             c.execute("BEGIN IMMEDIATE")
@@ -569,6 +571,7 @@ class JobQueue:
             rows = c.execute(
                 """SELECT id FROM compute_jobs
                 WHERE status='queued' AND local_inflight=0 AND cloud_inflight=0
+                AND NOT EXISTS (SELECT 1 FROM compute_agent_admission a WHERE a.held=1 AND a.agent=compute_jobs.agent)
                 ORDER BY priority DESC,created_at,rowid LIMIT ?""",
                 (max(0, min(limit, 500)),),
             ).fetchall()
@@ -799,6 +802,9 @@ class JobQueue:
                     self._event(c, row["id"], "registry_migrated", {"from": row["agent"], "to": canonical})
                     c.execute("UPDATE compute_jobs SET agent=? WHERE id=?", (canonical, row["id"]))
                     row = c.execute("SELECT * FROM compute_jobs WHERE id=?", (row["id"],)).fetchone()
+                from .background_admission import agent_admission_held
+                if agent_admission_held(c, canonical):
+                    continue
                 provider,reason,estimate=self._route(c,row,providers)
                 if not provider:
                     if "cost ceiling" in reason or "job ceiling" in reason:
@@ -862,6 +868,9 @@ class JobQueue:
                 self._event(c, row["id"], "registry_migrated", {"from": row["agent"], "to": canonical})
                 c.execute("UPDATE compute_jobs SET agent=? WHERE id=?", (canonical, row["id"]))
                 row = c.execute("SELECT * FROM compute_jobs WHERE id=?", (row["id"],)).fetchone()
+            from .background_admission import agent_admission_held
+            if agent_admission_held(c, canonical):
+                return None
             provider, reason, estimate = self._route(c, row, providers, direct_local=True)
             if not provider:
                 if "cost ceiling" in reason or "job ceiling" in reason:

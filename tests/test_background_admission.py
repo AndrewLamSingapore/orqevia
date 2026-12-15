@@ -97,3 +97,50 @@ def test_verification_probe_preserves_every_existing_row(tmp_path):
     assert queue.get(job["id"]) == before
     assert len(queue.list()) == 1
     assert control.state()["holds"] == []
+
+
+def test_agent_admission_is_targeted_durable_and_generation_fenced(tmp_path):
+    from app.background_admission import AgentAdmission
+
+    path, queue, _, policy = setup(tmp_path)
+    control = AgentAdmission(path)
+    active = submit(queue, "a17", priority="normal")
+    assert queue.claim_direct(active["id"], [MODEL])["status"] == "running"
+    held = control.set_agent_held("a17", True, expected_generation=0,
+                                 actor="owner", reason="Synthetic incident hold")
+    assert held["held"] and held["database_trigger_installed"]
+    successor = submit(queue, "a17", priority="high")
+    peer = submit(queue, "a18", priority="normal")
+    assert successor["id"] not in queue.dispatchable_ids()
+    assert peer["id"] in queue.dispatchable_ids()
+    assert queue.claim_direct(successor["id"], [MODEL]) is None
+    with sqlite3.connect(path) as db:
+        assert db.execute("UPDATE compute_jobs SET status='running' WHERE id=?",
+                          (successor["id"],)).rowcount == 0
+    # The single-slot provider remains occupied by pre-hold work.
+    assert queue.claim("fixture-worker", [MODEL]) is None
+    queue.finish(active["id"], result="Already running work settled normally")
+    assert queue.get(active["id"])["status"] == "completed"
+    assert queue.claim("fixture-worker", [MODEL])["id"] == peer["id"]
+    queue.finish(peer["id"], result="Eligible peer completed")
+    reopened = JobQueue(path, policy)
+    assert reopened.claim_direct(successor["id"], [MODEL]) is None
+    assert reopened.get(successor["id"])["attempts"] == 0
+    with pytest.raises(ValueError, match="generation changed"):
+        control.set_agent_held("a17", False, expected_generation=0,
+                              actor="owner", reason="Stale release")
+    released = control.set_agent_held("a17", False, expected_generation=held["generation"],
+                                     actor="owner", reason="Explicit fixture release")
+    assert not released["held"]
+    assert reopened.claim_direct(successor["id"], [MODEL])["status"] == "running"
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT COUNT(*) FROM compute_agent_admission_events").fetchone()[0] == 2
+
+
+def test_agent_admission_missing_database_cannot_create_one(tmp_path):
+    from app.background_admission import AgentAdmission
+
+    path = tmp_path / "absent.db"
+    with pytest.raises(sqlite3.OperationalError):
+        AgentAdmission(path).agent_state("a17")
+    assert not path.exists()
