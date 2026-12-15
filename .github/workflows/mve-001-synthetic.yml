@@ -153,7 +153,7 @@ jobs:
           def opener(request, timeout):
               assert request.get_header("Authorization") == "Bearer synthetic-test-only"
               if request.method == "GET":
-                  return Response({"events": queue})
+                  return Response({"ok": True, "events": queue})
               body = json.loads(request.data)
               assert body["action"] == "ack"
               acks.append(body["event_ids"])
