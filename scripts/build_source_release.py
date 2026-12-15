@@ -21,7 +21,7 @@ def build(output):
         if not source.is_file():
             continue
         if name.startswith(
-            ("app/", "config/", "contracts/", "docs/", "deploy/", "mbti_in_thoughts/", "vendor/MBTI-in-Thoughts-1.0.0/")
+            ("app/", "config/", "contracts/", "docs/", "deploy/")
         ) or name in {"requirements.txt", "requirements-postgres.txt", "system.manifest.json"}:
             target = output / name
             target.parent.mkdir(parents=True, exist_ok=True)
