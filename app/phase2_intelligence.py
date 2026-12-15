@@ -99,7 +99,11 @@ class AuthorityEnvelope:
     expires_at: float
 
     def validate(self, permission: str, *, now: float) -> None:
-        if self.role not in ROLES or self.expires_at <= now or permission not in self.permissions:
+        if (self.role not in ROLES or permission not in self.permissions
+                or type(self.expires_at) not in (int, float)
+                or type(now) not in (int, float)
+                or not math.isfinite(self.expires_at) or not math.isfinite(now)
+                or self.expires_at <= now):
             raise PermissionError("authority denied")
 
 
@@ -470,6 +474,12 @@ class Phase2Kernel:
             raise ValueError("attempt denied for non-active objective")
         fingerprint, evidence_digest = digest(strategy), digest(evidence)
         with closing(self.connect()) as db, db:
+            # Serialize the state check, retry count, receipt and event.
+            db.execute("begin immediate")
+            state = db.execute("select state from phase2_objectives where objective_id=?",
+                               (objective_id,)).fetchone()
+            if state is None or state["state"] != ObjectiveState.ACTIVE.value:
+                raise ValueError("attempt denied for non-active objective")
             repeats = db.execute("select count(*) from phase2_attempts where objective_id=? and fingerprint=? and evidence_digest=?",
                                  (objective_id, fingerprint, evidence_digest)).fetchone()[0]
             db.execute("insert into phase2_attempts values(?,?,?,?,?,?)", (str(uuid.uuid4()), objective_id,
