@@ -46,3 +46,25 @@ def test_simulated_cloud_eligibility_is_not_authority_and_failure_is_local():
     assert route(text='api_key=do-not-disclose',**args).state == 'QUEUED'
     assert select_route((BACKENDS[0],),minimum_tier=Tier.NANO,classification='CLOUD_PERMITTED',text='public',**args).state == 'QUEUED'
     assert route(minimum_tier=Tier.FLAGSHIP,**args).state == 'UNAVAILABLE'
+
+
+@pytest.mark.parametrize('saturated', [False, True])
+@pytest.mark.parametrize('classification', ['LOCAL_ONLY', 'CLOUD_PERMITTED', 'SENSITIVE', 'RESTRICTED'])
+@pytest.mark.parametrize('secret', [False, True])
+def test_minimum_selection_preserves_ties_and_data_residency(saturated, classification, secret):
+    from app.tier_router import select_direct_route
+    local = Backend('same', 'first', Tier.MINI, 'local')
+    tied = Backend('same', 'second', Tier.MINI, 'local')
+    remote = Backend('remote', 'cloud', Tier.NANO, 'cloud')
+    candidates = (Backend('a', 'off', Tier.NANO, 'local', False),
+                  Backend('a', 'deep', Tier.FLAGSHIP, 'local'), local, remote, tied)
+    text = 'password=private' if secret else 'public'
+    options = dict(minimum_tier=Tier.NANO, classification=classification,
+                   text=text, local_saturated=saturated)
+    for selected in (select_direct_route(candidates, **options),
+                     select_route(candidates, **options, provider_authorized=True,
+                                  disclosure_authorized=True, cost_authorized=True)):
+        external = saturated and classification == 'CLOUD_PERMITTED' and not secret
+        assert selected.backend is (remote if external else local)
+        assert selected.state == ('QUEUED' if saturated and not external else 'READY')
+        assert not selected.grants_execution_authority

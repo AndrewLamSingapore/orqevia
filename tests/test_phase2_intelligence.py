@@ -503,3 +503,71 @@ def test_prediction_tamper_or_deletion_blocks_snapshot_and_completion(tmp_path):
     with pytest.raises(ValueError,match="prediction event reconciliation"): store.snapshot(oid,authority=auth())
     reopened=Phase2Kernel(store.path,clock=lambda:NOW,evidence_verifier=store._evidence_verifier)
     with pytest.raises(ValueError,match="prediction event reconciliation"): reopened.control(oid,"complete",authority=auth(),verification_refs=refs)
+
+
+@pytest.mark.parametrize("expiry", [float("nan"), float("inf"), -float("inf"), True, "future"])
+def test_authority_denies_invalid_expiry(expiry):
+    authority = AuthorityEnvelope("owner-1", "OWNER", auth().permissions, expiry)
+    with pytest.raises(PermissionError):
+        authority.validate("objective.read", now=NOW)
+
+
+@pytest.mark.parametrize("clock", [float("nan"), float("inf"), -float("inf"), True])
+def test_authority_denies_invalid_clock(clock):
+    with pytest.raises(PermissionError):
+        auth().validate("objective.read", now=clock)
+
+
+@pytest.mark.parametrize("invalid_now", [True, str(NOW), 10**400, float("nan"), float("inf")])
+def test_explicit_invalid_clock_denied_before_read_or_write(tmp_path, invalid_now):
+    store = kernel(tmp_path)
+    oid = objective(store)["objective_id"]
+    with pytest.raises(PermissionError, match="authority denied"):
+        store.get_objective(oid, authority=auth(), now=invalid_now)
+    with pytest.raises(PermissionError, match="authority denied"):
+        store.record_attempt(oid, authority=auth(), strategy={"try": "a"},
+                             evidence={"v": 1}, outcome="failed", now=invalid_now)
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("select count(*) from phase2_attempts where objective_id=?",
+                          (oid,)).fetchone()[0] == 0
+
+
+def test_retry_accounting_is_atomic_across_workers(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = kernel(tmp_path)
+    oid = objective(store)["objective_id"]
+    workers = 8
+    barrier = threading.Barrier(workers)
+
+    def attempt():
+        barrier.wait(timeout=10)
+        return store.record_attempt(oid, authority=auth(),
+                                    strategy={"try": "a"}, evidence={"v": 1},
+                                    outcome="failed")
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(lambda _: attempt(), range(workers)))
+    assert sorted(item["repeat_count"] for item in results) == list(range(1, workers + 1))
+    assert sum(item["disposition"] == "CONTINUE" for item in results) == 1
+    assert sum(item["disposition"] == "REPLAN" for item in results) == workers - 1
+
+
+def test_retry_rechecks_objective_after_concurrent_pause(tmp_path, monkeypatch):
+    store = kernel(tmp_path)
+    oid = objective(store)["objective_id"]
+    original = store.get_objective
+
+    def read_then_pause(*args, **kwargs):
+        snapshot = original(*args, **kwargs)
+        monkeypatch.setattr(store, "get_objective", original)
+        store.control(oid, "pause", authority=auth())
+        return snapshot
+
+    monkeypatch.setattr(store, "get_objective", read_then_pause)
+    with pytest.raises(ValueError, match="non-active objective"):
+        store.record_attempt(oid, authority=auth(), strategy={"try": "a"},
+                             evidence={"v": 1}, outcome="failed")
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("select count(*) from phase2_attempts where objective_id=?",
+                          (oid,)).fetchone()[0] == 0

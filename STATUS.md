@@ -46,3 +46,19 @@ ABEX/DELL deployed revision, runtime acceptance, historical data reconciliation 
 ## Portable cloud runtime remediation candidate · 13 December 2026
 
 The candidate branch changes optional media defaults to portable inert inputs, adds a cloud-only startup overlay and extends the existing SQLite backup inventory and scratch restore checks. See [candidate contract](docs/CLOUD-RUNTIME-CANDIDATE.md). Shared-state ownership, live inference, TLS, off-host recovery and independent production acceptance remain unverified. No live host, production admission, provider account or credential was changed.
+
+
+## Authority and retry integrity candidate · 16 December 2026
+
+The existing isolated Phase 2 kernel candidate tightens authority clock/expiry
+validation and serializes retry accounting with the active-objective check.
+Regression cases cover malformed expiry/clock values, concurrent equivalent
+attempts and a pause before retry recording. Candidate source only; fresh CI,
+independent review and production integration remain unverified.
+
+The canonical runtime qualification remains tracked by PR #851. Do not infer
+production autonomy, isolation or independent task success from candidate tests.
+Measure task outcomes against external acceptance criteria, denial of unauthorized
+actions, restart/replay recovery, handoff overhead, latency and cost per accepted
+outcome. Preserve the existing release and host boundaries; no additional
+coordinator, provider activation or live deployment is implied.

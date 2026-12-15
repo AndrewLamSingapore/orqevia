@@ -42,3 +42,15 @@ but complete HOME_ECO/ULTRA_ECO profiles are not yet production-verified.
 Use HTTPS with certificate validation. Port8081 stays retired. Preserve existing
 private transports until a coordinated TLS migration. REA and MiroFish remain
 excluded, and parked Dell/external migration work remains parked.
+
+
+## Source-default alignment candidate (16 December 2026)
+
+The default Python settings, Compose fallbacks and example environment now
+propose two-minute retention; the Ollama Compose fallback and example specify
+one loaded model and one parallel request. Explicit operator overrides remain
+supported. This changes neither an existing host environment nor current
+production admission, model weights, service state or active missions.
+The separate document-generation path retains its own existing policy.
+Measure cold-load latency, model switches, peak memory, useful throughput and
+quality before production promotion; no actual savings or compliance claimed.
