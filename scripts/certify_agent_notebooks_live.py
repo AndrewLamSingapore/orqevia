@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -12,13 +13,14 @@ import uuid
 from pathlib import Path
 
 from app.agent_registry import load_agent_registry
+from app.notebook_certification_transport import credential_preflight, local_base, local_open
 
 BASE = os.getenv("ORQEVIA_LOCAL_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 TOKEN = (os.getenv("ORQEVIA_SPINE_TOKEN") or "").strip()
 
 
-ADMIN = os.environ["ORQEVIA_NOTEBOOK_ADMIN_TOKEN"].strip()
-AGENT_TOKENS = json.loads(os.environ["ORQEVIA_NOTEBOOK_CERT_AGENT_TOKENS_JSON"])
+ADMIN = ""
+AGENT_TOKENS = {}
 OUT = Path(os.getenv("ORQEVIA_NOTEBOOK_CERT_OUT", "/data/notebook-certification"))
 
 
@@ -37,13 +39,24 @@ def request(path: str, *, method: str = "GET", body: dict | None = None, actor: 
         headers["Origin"] = BASE
     req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=45) as response:
+        with local_open(req, timeout=45) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read().decode("utf-8"))
 
 
 def main() -> None:
+    global BASE, ADMIN, AGENT_TOKENS
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--preflight", action="store_true", help="validate configuration only; no network or writes")
+    args = parser.parse_args()
+    preflight = credential_preflight(os.environ)
+    if args.preflight or preflight["status"] != "PASS":
+        print(json.dumps(preflight, sort_keys=True))
+        raise SystemExit(0 if preflight["status"] == "PASS" else 2)
+    BASE = local_base(BASE)
+    ADMIN = os.environ["ORQEVIA_NOTEBOOK_ADMIN_TOKEN"].strip()
+    AGENT_TOKENS = json.loads(os.environ["ORQEVIA_NOTEBOOK_CERT_AGENT_TOKENS_JSON"])
     OUT.mkdir(parents=True, exist_ok=True)
     registry = load_agent_registry()
     agents = [item["agent_id"] for item in registry["agents"]]
