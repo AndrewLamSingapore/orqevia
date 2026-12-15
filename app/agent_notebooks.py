@@ -704,21 +704,39 @@ class AgentNotebookStore:
         content_text = canonical_json(content)
         if len(content_text.encode("utf-8")) > 50_000:
             raise ValueError("notebook record exceeds 50 KiB")
+        digest = hashlib.sha256(content_text.encode("utf-8")).hexdigest()
+        evidence = sorted({str(item)[:500] for item in evidence_refs if str(item).strip()})[:100]
+        normalized_ref = source_ref.strip()[:1000] if source_ref else None
         if idempotency_key:
             existing = db.execute(
                 "SELECT * FROM agent_memory_records WHERE agent_id=? AND idempotency_key=?",
                 (agent_id, idempotency_key),
             ).fetchone()
             if existing:
+                # Replays may not disclose another scope or resurrect withdrawn
+                # records, even when a caller knows an old idempotency key.
+                if (existing["scope"] != scope or existing["project_id"] != project_id
+                        or existing["section"] != section or existing["record_type"] != record_type
+                        or existing["content_hash"] != digest
+                        or existing["source"] != source.strip()[:500]
+                        or existing["source_ref"] != normalized_ref
+                        or existing["evidence_refs_json"] != canonical_json(evidence)
+                        or existing["deleted_at"] or existing["superseded_by"]
+                        or (existing["expires_at"] and existing["expires_at"] <= utcnow())
+                        or not self._can_read(db, existing, principal)[0]):
+                    raise NotebookConflict("notebook idempotency binding conflict")
                 return {**self._public_record(existing), "idempotent_replay": True}
-        digest = hashlib.sha256(content_text.encode("utf-8")).hexdigest()
-        evidence = sorted({str(item)[:500] for item in evidence_refs if str(item).strip()})[:100]
-        duplicate = db.execute(
+        duplicate = None if supersedes_id or idempotency_key else db.execute(
             """SELECT * FROM agent_memory_records
-            WHERE agent_id=? AND section=? AND record_type=? AND content_hash=?
-              AND source=? AND evidence_refs_json=? AND deleted_at IS NULL
+            WHERE agent_id=? AND scope=? AND project_id IS ? AND section=? AND record_type=?
+              AND content_hash=? AND source=? AND source_ref IS ? AND evidence_refs_json=?
+              AND verification_status=? AND retention_class=? AND logical_key IS ?
+              AND deleted_at IS NULL AND superseded_by IS NULL
+              AND (expires_at IS NULL OR expires_at>?)
             ORDER BY updated_at DESC LIMIT 1""",
-            (agent_id, section, record_type, digest, source, canonical_json(evidence)),
+            (agent_id, scope, project_id, section, record_type, digest, source.strip()[:500],
+             normalized_ref, canonical_json(evidence), verification_status, retention_class,
+             logical_key, utcnow()),
         ).fetchone()
         if duplicate:
             self._audit(
@@ -736,9 +754,11 @@ class AgentNotebookStore:
         if logical_key:
             prior = db.execute(
                 """SELECT * FROM agent_memory_records
-                WHERE agent_id=? AND logical_key=? AND deleted_at IS NULL
+                WHERE agent_id=? AND scope=? AND project_id IS ? AND logical_key=?
+                  AND deleted_at IS NULL AND superseded_by IS NULL
+                  AND (expires_at IS NULL OR expires_at>?)
                 ORDER BY updated_at DESC LIMIT 1""",
-                (agent_id, logical_key),
+                (agent_id, scope, project_id, logical_key, utcnow()),
             ).fetchone()
         conflict_status = "none"
         if prior and prior["content_hash"] != digest and not supersedes_id:
@@ -936,7 +956,9 @@ class AgentNotebookStore:
         )
         if not allowed:
             raise NotebookPermissionDenied(reason)
-        if row["deleted_at"] and principal.role != "OWNER":
+        if principal.role != "OWNER" and (
+            row["deleted_at"] or (row["expires_at"] and row["expires_at"] <= utcnow())
+        ):
             raise NotebookNotFound("notebook record not found")
         return row
 
@@ -971,8 +993,12 @@ class AgentNotebookStore:
                     request_id=request_id,
                 )
                 raise NotebookPermissionDenied("private notebook isolation")
-            sql = "SELECT * FROM agent_memory_records WHERE agent_id=?"
+            sql = "SELECT m.* FROM agent_memory_records m WHERE m.agent_id=?"
             args: list[Any] = [canonical]
+            if principal.role != "OWNER":
+                acl, acl_args = self._acl_sql(principal)
+                sql += f" AND ({acl}) AND (m.expires_at IS NULL OR m.expires_at>?)"
+                args.extend([*acl_args, utcnow()])
             if section:
                 sql += " AND section=?"
                 args.append(section)
@@ -1017,13 +1043,16 @@ class AgentNotebookStore:
             agents = []
             for agent_id in ids:
                 record = next(a for a in load_agent_registry()["agents"] if a["agent_id"] == agent_id)
+                acl, acl_args = self._acl_sql(principal)
+                sql = f"""SELECT m.section,COUNT(*) count FROM agent_memory_records m
+                        WHERE m.agent_id=? AND m.deleted_at IS NULL AND ({acl})"""
+                args = [agent_id, *acl_args]
+                if principal.role != "OWNER":
+                    sql += " AND (m.expires_at IS NULL OR m.expires_at>?)"
+                    args.append(utcnow())
                 counts = {
                     row["section"]: row["count"]
-                    for row in db.execute(
-                        """SELECT section,COUNT(*) count FROM agent_memory_records
-                        WHERE agent_id=? AND deleted_at IS NULL GROUP BY section""",
-                        (agent_id,),
-                    ).fetchall()
+                    for row in db.execute(sql + " GROUP BY m.section", args).fetchall()
                 }
                 agents.append(
                     {

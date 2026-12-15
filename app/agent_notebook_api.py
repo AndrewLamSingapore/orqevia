@@ -205,6 +205,8 @@ def health(
     admin: str | None = Header(default=None, alias="X-ORQEVIA-Notebook-Admin"),
 ):
     principal = _principal(authorization, actor, role, admin)
+    if principal.role != "OWNER":
+        raise HTTPException(403, "owner authority required")
     return _store().health(principal)
 
 
@@ -352,6 +354,8 @@ def add_record(
     _assert_agent_verification(principal, body.verification_status)
     try:
         return _store().add_record(principal, agent_id=agent_id, **body.model_dump())
+    except NotebookConflict as exc:
+        raise HTTPException(409, str(exc)) from None
     except (NotebookPermissionDenied, NotebookNotFound) as exc:
         raise HTTPException(403 if isinstance(exc, NotebookPermissionDenied) else 404, str(exc)) from None
     except ValueError as exc:
