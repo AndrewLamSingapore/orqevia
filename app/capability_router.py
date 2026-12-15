@@ -77,21 +77,22 @@ def select_capability_route(
         return CapabilityRoute("DENIED", wanted, "Capability is required")
     if classification not in {"LOCAL_ONLY", "CLOUD_PERMITTED", "SENSITIVE", "RESTRICTED"}:
         return CapabilityRoute("DENIED", wanted, "Unknown data classification")
-    eligible = sorted(
+    local = min(
         (
             backend
             for backend in backends
-            if backend.available
+            if backend.location == "local"
+            and backend.available
             and wanted in backend.verified_capabilities
             and _valid_latency(backend.median_latency_seconds)
         ),
         key=lambda backend: (backend.median_latency_seconds, backend.name),
+        default=None,
     )
-    local = [backend for backend in eligible if backend.location == "local"]
-    if local and not local_saturated:
-        return CapabilityRoute("READY", wanted, "Fastest locally measured backend that passed this capability", local[0])
-    if local:
-        return CapabilityRoute("QUEUED", wanted, "Verified local capability exists but governed local capacity is occupied", local[0])
+    if local is not None and not local_saturated:
+        return CapabilityRoute("READY", wanted, "Fastest locally measured backend that passed this capability", local)
+    if local is not None:
+        return CapabilityRoute("QUEUED", wanted, "Verified local capability exists but governed local capacity is occupied", local)
     if wanted == "structured_output":
         return CapabilityRoute("VERIFY_REQUIRED", wanted, "No model passed strict JSON; use deterministic schema enforcement and verify before acceptance")
     privacy = " for private data" if classification in PRIVATE_CLASSES else ""

@@ -140,3 +140,18 @@ def test_runtime_candidate_never_selects_unqualified_or_unobserved_model():
     )
     assert route.state == "UNAVAILABLE"
     assert route.backend is None
+
+
+def test_capability_selection_preserves_stable_rank_and_local_boundary():
+    first = CapabilityBackend("same", "first", "local", 1.0, frozenset({"coding"}))
+    second = CapabilityBackend("same", "second", "local", 1.0, frozenset({"coding"}))
+    faster_cloud = CapabilityBackend("cloud", "remote", "cloud", 0.1, frozenset({"coding"}))
+    unavailable = CapabilityBackend("a", "off", "local", 0.1, frozenset({"coding"}), False)
+    slower = CapabilityBackend("a", "slow", "local", 2.0, frozenset({"coding"}))
+    for saturated in (False, True):
+        route = select_capability_route((slower, faster_cloud, unavailable, first, second),
+                                        capability="coding", classification="CLOUD_PERMITTED",
+                                        local_saturated=saturated)
+        assert route.backend is first
+        assert route.state == ("QUEUED" if saturated else "READY")
+        assert not route.grants_execution_authority

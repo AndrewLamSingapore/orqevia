@@ -113,3 +113,29 @@ def test_gateway_generation_options_cannot_override_configured_token_limits(monk
     assert gateway.local(prompt="fixture").text == "fixture answer"
     assert calls == [(("fast:1", "http://ollama.test"), {"context_tokens": 8192, "output_tokens": 512})]
     assert payloads[0]["options"] == {"num_ctx": 8192, "num_predict": 512, "temperature": 0.2}
+
+
+def test_low_residency_default_and_explicit_overrides():
+    with patch.dict(os.environ, {}, clear=True):
+        loaded = PrimeSettings.from_env()
+        direct = PrimeSettings(ollama_base_url=loaded.ollama_base_url,
+                               fast_model=loaded.fast_model,
+                               deep_model=loaded.deep_model,
+                               embedding_model=loaded.embedding_model,
+                               multi_specialist_workers=loaded.multi_specialist_workers)
+        assert loaded.keep_alive == direct.keep_alive == "2m"
+    for requested, expected in (("0", 0), ("-1", -1), ("10m", "10m")):
+        with patch.dict(os.environ, {"ORQEVIA_MODEL_KEEP_ALIVE": requested}, clear=True):
+            assert PrimeSettings.from_env().keep_alive == expected
+
+
+def test_example_and_compose_use_consistent_low_residency_defaults():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    example = dict(line.split("=", 1) for line in (root / ".env.example").read_text().splitlines()
+                   if line and not line.startswith("#") and "=" in line)
+    compose = (root / "docker-compose.yml").read_text()
+    for key, value in (("ORQEVIA_MODEL_KEEP_ALIVE", "2m"), ("OLLAMA_KEEP_ALIVE", "2m"),
+                       ("OLLAMA_NUM_PARALLEL", "1"), ("OLLAMA_MAX_LOADED_MODELS", "1")):
+        assert example[key] == value
+        assert "${" + key + ":-" + value + "}" in compose
