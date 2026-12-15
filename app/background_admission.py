@@ -200,3 +200,100 @@ class BackgroundAdmission:
             finally:
                 db.rollback()
         return result
+
+
+# Per-agent admission uses the same compute database and transactional owner
+# control model. No automatic release, cancellation or authority delegation.
+AGENT_ADMISSION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS compute_agent_admission(
+ agent TEXT PRIMARY KEY, held INTEGER NOT NULL CHECK(held IN (0,1)),
+ generation INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL, changed_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS compute_agent_admission_events(
+ agent TEXT NOT NULL, generation INTEGER NOT NULL, held INTEGER NOT NULL CHECK(held IN (0,1)),
+ actor TEXT NOT NULL, reason TEXT NOT NULL, changed_at TEXT NOT NULL, PRIMARY KEY(agent,generation));
+CREATE TRIGGER IF NOT EXISTS compute_owner_agent_admission
+BEFORE UPDATE OF status ON compute_jobs
+WHEN NEW.status='running' AND OLD.status IN ('queued','held')
+ AND EXISTS(SELECT 1 FROM compute_agent_admission
+            WHERE held=1 AND agent IN (OLD.agent,NEW.agent))
+BEGIN
+ SELECT RAISE(IGNORE);
+END;
+"""
+
+
+def agent_admission_held(db, agent):
+    return bool(db.execute(
+        "SELECT 1 FROM compute_agent_admission WHERE agent=? AND held=1", (agent,)
+    ).fetchone())
+
+
+class AgentAdmission(BackgroundAdmission):
+    """Local owner control over future compute queue claims, not running processes."""
+
+    @contextmanager
+    def connect(self, *, readonly=False):
+        from pathlib import Path
+
+        target = Path(self.db_path).resolve().as_uri() + ("?mode=ro" if readonly else "?mode=rw")
+        db = sqlite3.connect(target, uri=True, timeout=20)
+        db.row_factory = sqlite3.Row
+        try:
+            if readonly:
+                db.execute("PRAGMA query_only=ON")
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def _agent(agent):
+        from .agent_registry import registered_agent_ids
+
+        if agent not in registered_agent_ids(include_orchestrator=False):
+            raise ValueError("Explicit canonical agent identity required")
+        return agent
+
+    @classmethod
+    def _read_agent(cls, db, agent):
+        row = db.execute("SELECT * FROM compute_agent_admission WHERE agent=?", (agent,)).fetchone()
+        if row is None:
+            return {"agent": agent, "held": False, "generation": 0, "status": "OPEN"}
+        return {**dict(row), "held": bool(row["held"]), "status": "HELD" if row["held"] else "OPEN"}
+
+    def agent_state(self, agent):
+        agent = self._agent(agent)
+        with self.connect(readonly=True) as db:
+            state = self._read_agent(db, agent)
+            state["database_trigger_installed"] = bool(db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='compute_owner_agent_admission'"
+            ).fetchone())
+            if not state["database_trigger_installed"]:
+                state["status"] = "UNKNOWN_NOT_ENFORCED"
+            state["scope"] = "future compute queue claims only"
+            return state
+
+    def set_agent_held(self, agent, held, *, expected_generation, actor, reason):
+        agent = self._agent(agent)
+        self._validate(actor, reason)
+        if type(held) is not bool or type(expected_generation) is not int:
+            raise ValueError("Explicit state and generation required")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='compute_owner_agent_admission'"
+            ).fetchone():
+                raise ValueError("Agent admission enforcement is not installed")
+            state = self._read_agent(db, agent)
+            if state["generation"] != expected_generation:
+                raise ValueError("Agent admission generation changed")
+            if state["held"] != held:
+                values = (agent, int(held), expected_generation + 1, actor, reason,
+                          datetime.now(timezone.utc).isoformat())
+                db.execute(
+                    "INSERT INTO compute_agent_admission VALUES(?,?,?,?,?,?) "
+                    "ON CONFLICT(agent) DO UPDATE SET held=excluded.held,generation=excluded.generation,"
+                    "actor=excluded.actor,reason=excluded.reason,changed_at=excluded.changed_at", values)
+                db.execute("INSERT INTO compute_agent_admission_events VALUES(?,?,?,?,?,?)",
+                           (agent, expected_generation + 1, int(held), actor, reason, values[-1]))
+        return self.agent_state(agent)

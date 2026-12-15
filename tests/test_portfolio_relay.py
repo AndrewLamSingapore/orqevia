@@ -19,7 +19,7 @@ def test_relay_claim_ingest_and_ack():
     event = {"event_id": "event-0001"}
     def opener(request, timeout):
         requests.append((request.method, request.full_url, request.data))
-        return Response({"events": [event]} if request.method == "GET" else {"ok": True, "acknowledged": 1})
+        return Response({"ok": True, "events": [event]} if request.method == "GET" else {"ok": True, "acknowledged": 1})
     fabric = Fabric()
     poller = PortfolioRelayPoller(fabric, url="https://portal.example/api/portfolio-relay", token="secret", interval_seconds=15, opener=opener)
     assert poller.pull_once() == {"claimed": 1, "ingested": 1, "acknowledged": 1}
@@ -37,14 +37,14 @@ import pytest
 @pytest.mark.parametrize("count", [0, 1, 2])
 def test_acknowledgement_reports_confirmed_count(count):
     def opener(request, timeout):
-        return Response({"events": [{"event_id": "event-0001"}, {"event_id": "event-0002"}]} if request.method == "GET" else {"ok": True, "acknowledged": count})
+        return Response({"ok": True, "events": [{"event_id": "event-0001"}, {"event_id": "event-0002"}]} if request.method == "GET" else {"ok": True, "acknowledged": count})
     poller = PortfolioRelayPoller(Fabric(), url="https://portal.example/api/portfolio-relay", token="secret", opener=opener)
     assert poller.pull_once() == {"claimed": 2, "ingested": 2, "acknowledged": count}
 
 @pytest.mark.parametrize("receipt", [{"ok": False, "acknowledged": 1}, {"ok": True}, {"ok": True, "acknowledged": True}, {"ok": True, "acknowledged": -1}, {"ok": True, "acknowledged": 2}, []])
 def test_invalid_acknowledgement_fails_closed(receipt):
     def opener(request, timeout):
-        return Response({"events": [{"event_id": "event-0001"}]} if request.method == "GET" else receipt)
+        return Response({"ok": True, "events": [{"event_id": "event-0001"}]} if request.method == "GET" else receipt)
     poller = PortfolioRelayPoller(Fabric(), url="https://portal.example/api/portfolio-relay", token="secret", opener=opener)
     with pytest.raises(ValueError, match="Invalid portfolio acknowledgement receipt"):
         poller.pull_once()
@@ -82,7 +82,7 @@ def test_mve001_real_fabric_relay(tmp_path):
     def opener(request, timeout):
         assert request.get_header("Authorization") == "Bearer synthetic-test-only"
         if request.method == "GET":
-            return Response({"events": queue})
+            return Response({"ok": True, "events": queue})
         body = json.loads(request.data)
         assert body["action"] == "ack"
         ack_batches.append(body["event_ids"])
@@ -125,7 +125,7 @@ def test_relay_withholds_ack_until_projection_success():
 
     def opener(request, timeout):
         requests.append(request.method)
-        return Response({"events": [event]} if request.method == "GET" else {"ok": True, "acknowledged": 1})
+        return Response({"ok": True, "events": [event]} if request.method == "GET" else {"ok": True, "acknowledged": 1})
 
     fabric = PartialFabric()
     poller = PortfolioRelayPoller(fabric, url="https://portal.example/api/portfolio-relay", token="synthetic", opener=opener)
@@ -146,7 +146,7 @@ def test_relay_rejects_mismatched_ingest_receipt(identity):
 
     def opener(request, timeout):
         calls.append(request.method)
-        return Response({"events": [{"event_id": "event-0001"}]})
+        return Response({"ok": True, "events": [{"event_id": "event-0001"}]})
 
     poller = PortfolioRelayPoller(
         WrongReceipt(), url="https://portal.example/api/portfolio-relay",
@@ -161,7 +161,7 @@ def test_relay_deduplicates_acknowledgement_batch():
 
     def opener(request, timeout):
         if request.method == "GET":
-            return Response({"events": [event, event]})
+            return Response({"ok": True, "events": [event, event]})
         assert json.loads(request.data) == {"action": "ack", "event_ids": [event["event_id"]]}
         return Response({"ok": True, "acknowledged": 1})
 
@@ -193,7 +193,7 @@ def test_relay_bearer_is_not_forwardable():
         assert request.get_header("Authorization") == "Bearer synthetic"
         assert "Authorization" not in request.headers
         assert request.unredirected_hdrs["Authorization"] == "Bearer synthetic"
-        return Response({"events": []})
+        return Response({"ok": True, "events": []})
     poller = PortfolioRelayPoller(
         Fabric(), url="https://portal.example/relay", token="synthetic", opener=opener,
     )
@@ -208,7 +208,7 @@ def test_default_relay_transport_refuses_redirects(monkeypatch):
 
     class Opener:
         def open(self, request, timeout):
-            return Response({"events": []})
+            return Response({"ok": True, "events": []})
 
     def build(*handlers):
         captured.extend(handlers)
@@ -251,7 +251,7 @@ def test_runtime_relay_uses_scoped_credentials_and_canonical_store(monkeypatch):
     def opener(request, timeout):
         seen.append((request.method, request.get_header("Authorization")))
         called.set()
-        return Response({"events": []})
+        return Response({"ok": True, "events": []})
 
     def factory(store, **kwargs):
         assert store is fabric
@@ -267,3 +267,24 @@ def test_runtime_relay_uses_scoped_credentials_and_canonical_store(monkeypatch):
         relay.stop()
     assert not relay._thread.is_alive()
     assert seen == [("GET", "Bearer " + token)]
+
+
+@pytest.mark.parametrize("receipt", [
+    [], {}, {"events": []}, {"ok": False, "events": [{"event_id": "untrusted"}]},
+    {"ok": True, "reason": "storage unavailable", "events": []},
+    {"ok": True, "events": {}}, {"ok": "true", "events": []},
+    {"ok": True, "events": [{"event_id": "one"}, {"event_id": "two"}]},
+])
+def test_invalid_claim_receipt_never_ingests_or_acknowledges(receipt):
+    calls = []
+    fabric = Fabric()
+
+    def opener(request, timeout):
+        calls.append(request.method)
+        return Response(receipt)
+
+    poller = PortfolioRelayPoller(fabric, url="https://portal.example/relay", token="synthetic", opener=opener)
+    with pytest.raises(ValueError, match="Invalid portfolio claim receipt"):
+        poller.pull_once(limit=1)
+    assert calls == ["GET"]
+    assert fabric.events == []
