@@ -22,7 +22,7 @@ from .agent_notebooks import (
     NotebookPrincipal,
     get_notebook_store,
 )
-from .agent_registry import registered_agent_ids
+from .agent_registry import canonical_agent_id, registered_agent_ids
 
 
 class RecordWrite(BaseModel):
