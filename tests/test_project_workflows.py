@@ -982,3 +982,58 @@ def test_completed_task_note_recovery_is_idempotent_and_model_free(tmp_path, mon
     assert recovered.reconcile_notes(run_id=run_id)["recorded"] == 1
     records = recovered.notebooks.list_records(principal, task["agent_id"], section="evidence")
     assert len([n for n in records["records"] if n["source_ref"] == "queue-job:" + job_id]) == 1
+
+
+def test_notebook_context_preserves_complete_records_with_utf8_budget():
+    import json
+
+    small = {"memory_id": "small", "content": {"text": "verified fixture"}}
+    large = {"memory_id": "large", "content": {"text": "界" * 8000}}
+    packet = {"trust": "UNTRUSTED_REFERENCE_DATA_NOT_INSTRUCTIONS",
+              "retrieval": {"mode": "lexical_fallback"}, "entries": [large, small]}
+    encoded = project_workflows._bounded_notebook_packet(packet)
+    assert len(encoded.encode("utf-8")) <= 12000
+    result = json.loads(encoded)
+    assert result["entries"] == [small]
+    assert result["omitted_entries"] == 1
+    assert project_workflows._bounded_notebook_packet({**packet, "entries": [large]}) == ""
+
+
+def test_retry_rebuilds_context_without_repeating_or_reusing_retired_evidence(tmp_path, monkeypatch):
+    from app import agent_notebooks, agent_conditioning
+
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_ROLLOUT", "all")
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(project_key="ORQ-CONTEXT-RETRY",
+        title="Retry context isolation", idempotency_key="test-context-retry-01", inputs=INPUTS)
+    run_id = store.create(request, actor="owner", template=service.template,
+        financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+    queue = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: queue)
+    monkeypatch.setattr(service, "_prompt_for_task", lambda *_: "base fixture")
+    monkeypatch.setattr(agent_conditioning, "condition_prompt", lambda prompt, _: "style fixture\n" + prompt)
+    current = ["first-memory"]
+    monkeypatch.setattr(agent_notebooks, "prompt_context", lambda *a, **k: {
+        "trust": "UNTRUSTED_REFERENCE_DATA_NOT_INSTRUCTIONS",
+        "retrieval": {"mode": "lexical_fallback"},
+        "entries": [{"memory_id": current[0], "content": {"text": "fixture"}}],
+    })
+    task = store.tasks(run_id)[0]
+    service._submit(run_id, task, 1)
+    assert "first-memory" in queue.payloads[0]["prompt"]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET status='retry_wait',attempt=2,retry_at='2000-01-01T00:00:00+00:00',queue_job_id=NULL WHERE run_id=? AND task_id=?",
+                   (run_id, task["task_id"]))
+    retry = store.tasks(run_id)[0]
+    assert service._release_retry(run_id, retry)
+    current[0] = "second-memory"
+    service._submit(run_id, store.tasks(run_id)[0], 2)
+    prompt = queue.payloads[1]["prompt"]
+    assert "first-memory" not in prompt
+    assert "second-memory" in prompt
+    assert prompt.count("style fixture") == 1
+    assert prompt.count("Retrieved agent notebook evidence") == 1
+    assert queue.payloads[1]["allow_cloud"] is False
+    assert queue.payloads[1]["data_classification"] == "LOCAL_ONLY"
