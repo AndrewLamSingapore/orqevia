@@ -179,3 +179,36 @@ def test_absolute_evidence_path_is_not_a_relative_receipt(tmp_path):
     index = observation(tmp_path)
     index["observations"][0]["path"] = str(tmp_path / "execution.json")
     assert result(tmp_path, index)["verification"]["reason"] == "INVALID_EVIDENCE_PATH"
+
+
+def test_operation_coverage_requires_exact_scope_and_preserves_partial_receipts(tmp_path):
+    index = observation(tmp_path)
+    path = tmp_path / "execution.json"
+    receipt = json.loads(path.read_text())
+    registry = load_fabric_registry()
+    item = next(x for x in registry["fabrics"] if x["id"] == "f14")
+    operations = item["runtime_contract"]["operations"]
+    receipt.update(fabric_id="f14", version=item["version"], scope=operations[0]["scope"])
+
+    def report():
+        path.write_text(json.dumps(receipt))
+        ref = {k: v for k, v in receipt.items() if k not in {"status", "checks"}}
+        ref.update(path="execution.json", sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        index["observations"] = [ref]
+        verified = apply_evidence(registry, index, tmp_path, runtime_revision=REVISION, now=NOW)
+        return registry_report(verified)["operation_coverage"]
+
+    partial = report()
+    assert partial["receipt_covered_operations"] == 1
+    assert partial["fully_receipt_covered_fabrics"] == 0
+    receipt["scope"] = "arbitrary scope"
+    assert report()["receipt_covered_operations"] == 0
+    receipt["checks"] = [
+        {"name": op["operation"], "operation": op["operation"], "scope": op["scope"], "status": "PASS"}
+        for op in operations
+    ]
+    complete = report()
+    assert complete["receipt_covered_operations"] == len(operations)
+    assert complete["fully_receipt_covered_fabrics"] == 1
+    receipt["checks"][0]["status"] = "FAIL"
+    assert report()["receipt_covered_operations"] == 0
