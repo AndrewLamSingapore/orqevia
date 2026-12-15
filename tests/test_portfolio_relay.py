@@ -288,3 +288,67 @@ def test_invalid_claim_receipt_never_ingests_or_acknowledges(receipt):
         poller.pull_once(limit=1)
     assert calls == ["GET"]
     assert fabric.events == []
+
+
+_CLAIM = {"event_id": "event-0001", "claim_token": "c5fcdb1a-49d0-46dd-88b3-2d4ce93d06ee"}
+
+
+def test_fenced_relay_acknowledges_only_current_claim_after_projection():
+    from urllib.parse import parse_qs, urlsplit
+
+    events = [{"event_id": "event-0001"}, {"event_id": "event-0002"}]
+    claims = [_CLAIM, {**_CLAIM, "event_id": "event-0002"}]
+    bodies = []
+
+    class PartialFabric:
+        def ingest(self, event):
+            return {"accepted": True, "projected": event == events[0], "event_id": event["event_id"]}
+
+    def opener(request, timeout):
+        if request.method == "GET":
+            assert parse_qs(urlsplit(request.full_url).query)["claim_protocol"] == ["2"]
+            return Response({"ok": True, "claim_protocol": 2, "events": events, "claims": claims})
+        bodies.append(json.loads(request.data))
+        return Response({"ok": True, "acknowledged": 1})
+
+    poller = PortfolioRelayPoller(
+        PartialFabric(), url="https://portal.example/relay", token="synthetic",
+        opener=opener, claim_protocol="2",
+    )
+    assert poller.pull_once() == {"claimed": 2, "ingested": 1, "acknowledged": 1}
+    assert bodies == [{"action": "ack", "claim_protocol": 2, "claims": [_CLAIM]}]
+
+
+@pytest.mark.parametrize("overrides", [
+    {"claim_protocol": 1}, {"claim_protocol": "2"}, {"claims": None}, {"claims": []},
+    {"claims": [{**_CLAIM, "event_id": "wrong"}]},
+    {"claims": [{**_CLAIM, "claim_token": "invalid"}]},
+    {"claims": [{**_CLAIM, "claim_token": _CLAIM["claim_token"].upper()}]},
+    {"claims": [{**_CLAIM, "extra": True}]},
+    {"events": [{"event_id": "event-0001"}] * 2, "claims": [_CLAIM] * 2},
+])
+def test_fenced_relay_rejects_invalid_binding_before_ingest(overrides):
+    calls = []
+    fabric = Fabric()
+
+    def opener(request, timeout):
+        calls.append(request.method)
+        return Response({"ok": True, "claim_protocol": 2, "events": [{"event_id": "event-0001"}], "claims": [_CLAIM], **overrides})
+
+    poller = PortfolioRelayPoller(fabric, url="https://portal.example/relay", token="synthetic", opener=opener, claim_protocol="2")
+    with pytest.raises(ValueError, match="Invalid portfolio claim binding"):
+        poller.pull_once()
+    assert fabric.events == []
+    assert calls == ["GET"]
+
+
+def test_legacy_consumer_refuses_fenced_response():
+    fabric = Fabric()
+
+    def opener(request, timeout):
+        assert request.method == "GET"
+        return Response({"ok": True, "claim_protocol": 2, "events": [{"event_id": "event-0001"}], "claims": [_CLAIM]})
+
+    with pytest.raises(ValueError, match="Unexpected portfolio claim protocol"):
+        PortfolioRelayPoller(fabric, url="https://portal.example/relay", token="synthetic", opener=opener, claim_protocol="1").pull_once()
+    assert fabric.events == []
