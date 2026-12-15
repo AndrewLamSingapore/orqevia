@@ -59,6 +59,19 @@ def utc(epoch: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
 
 
+def _authority_timestamp(value: Any) -> float:
+    """Validate before conversion; never coerce boolean or textual clocks."""
+    if type(value) not in (int, float):
+        raise PermissionError("authority denied")
+    try:
+        moment = float(value)
+    except OverflowError as exc:
+        raise PermissionError("authority denied") from exc
+    if not math.isfinite(moment):
+        raise PermissionError("authority denied")
+    return moment
+
+
 def require_text(value: Any, field: str, maximum: int = 20_000) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > maximum:
         raise ValueError(f"{field} must be nonempty text of at most {maximum} characters")
@@ -99,7 +112,9 @@ class AuthorityEnvelope:
     expires_at: float
 
     def validate(self, permission: str, *, now: float) -> None:
-        if self.role not in ROLES or self.expires_at <= now or permission not in self.permissions:
+        expiry = _authority_timestamp(self.expires_at)
+        moment = _authority_timestamp(now)
+        if self.role not in ROLES or permission not in self.permissions or expiry <= moment:
             raise PermissionError("authority denied")
 
 
@@ -286,7 +301,7 @@ class Phase2Kernel:
 
     def create_objective(self, *, objective: str, success_criteria: list[str], constraints: list[str],
                          authority: AuthorityEnvelope, now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("objective.create", now=moment)
         text = require_text(objective, "objective")
         criteria = [require_text(item, "success criterion", 1000) for item in success_criteria]
@@ -315,7 +330,7 @@ class Phase2Kernel:
         return self.get_objective(oid, authority=authority, now=moment)
 
     def get_objective(self, objective_id: str, *, authority: AuthorityEnvelope, now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("objective.read", now=moment)
         with closing(self.connect()) as db:
             row = db.execute("select * from phase2_objectives where objective_id=?", (objective_id,)).fetchone()
@@ -332,7 +347,7 @@ class Phase2Kernel:
 
     def checkpoint(self, objective_id: str, *, authority: AuthorityEnvelope, expected_version: int,
                    updates: dict[str, Any], next_action: str, now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("objective.update", now=moment)
         current = self.get_objective(objective_id, authority=authority, now=moment)
         if current["state"] != ObjectiveState.ACTIVE.value or current["objective_version"] != expected_version:
@@ -364,7 +379,7 @@ class Phase2Kernel:
 
     def control(self, objective_id: str, action: str, *, authority: AuthorityEnvelope,
                 now: float | None = None, verification_refs: dict[str, str] | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("objective.control", now=moment)
         current = self.get_objective(objective_id, authority=authority, now=moment)
         action = action.upper()
@@ -463,13 +478,19 @@ class Phase2Kernel:
 
     def record_attempt(self, objective_id: str, *, authority: AuthorityEnvelope, strategy: Any,
                        evidence: Any, outcome: str, now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("objective.update", now=moment)
         current = self.get_objective(objective_id, authority=authority, now=moment)
         if current["state"] != ObjectiveState.ACTIVE.value:
             raise ValueError("attempt denied for non-active objective")
         fingerprint, evidence_digest = digest(strategy), digest(evidence)
         with closing(self.connect()) as db, db:
+            # Serialize the state check, retry count, receipt and event.
+            db.execute("begin immediate")
+            state = db.execute("select state from phase2_objectives where objective_id=?",
+                               (objective_id,)).fetchone()
+            if state is None or state["state"] != ObjectiveState.ACTIVE.value:
+                raise ValueError("attempt denied for non-active objective")
             repeats = db.execute("select count(*) from phase2_attempts where objective_id=? and fingerprint=? and evidence_digest=?",
                                  (objective_id, fingerprint, evidence_digest)).fetchone()[0]
             db.execute("insert into phase2_attempts values(?,?,?,?,?,?)", (str(uuid.uuid4()), objective_id,
@@ -480,7 +501,7 @@ class Phase2Kernel:
 
     def record_effect(self, objective_id: str, *, authority: AuthorityEnvelope, operation_id: str,
                       effect: Any, verified: bool, receipt: Any, now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("effect.record", now=moment)
         current = self.get_objective(objective_id, authority=authority, now=moment)
         if current["state"] != ObjectiveState.ACTIVE.value:
@@ -532,7 +553,7 @@ class Phase2Kernel:
     def record_evidence(self, objective_id: str, *, authority: AuthorityEnvelope, evidence_type: str,
                         source: str, provenance: str, payload: Any, verification: dict[str, Any] | None,
                         evidence_id: str | None = None, now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("objective.update", now=moment)
         current = self.get_objective(objective_id, authority=authority, now=moment)
         if current["state"] != ObjectiveState.ACTIVE.value:
@@ -579,7 +600,7 @@ class Phase2Kernel:
                        source_authority: str, verification_ref: str | None = None,
                        observed_at: float | None = None, supersedes_id: str | None = None,
                        now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("context.write", now=moment)
         EpistemicClass(epistemic_class)
         if scope not in {"OWNER_PRIVATE", "MEMBER_PRIVATE", "APPLICATION", "SYSTEM", "GLOBAL"}:
@@ -621,7 +642,7 @@ class Phase2Kernel:
 
     def compile_context(self, objective_id: str, *, authority: AuthorityEnvelope, now: float | None = None,
                         max_items: int = 24, max_age_seconds: float = 86_400) -> CompiledContext:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         objective = self.get_objective(objective_id, authority=authority, now=moment)
         words = set(TOKEN.findall(objective["objective"].casefold()))
         with closing(self.connect()) as db:
@@ -676,7 +697,7 @@ class Phase2Kernel:
 
     def add_hypothesis(self, objective_id: str, *, authority: AuthorityEnvelope, proposition: str,
                        test: dict[str, Any], now: float | None = None) -> str:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("objective.update", now=moment)
         self.get_objective(objective_id, authority=authority, now=moment)
         hid = str(uuid.uuid4())
@@ -687,7 +708,7 @@ class Phase2Kernel:
 
     def evaluate_hypothesis(self, hypothesis_id: str, *, support: list[str], contradictions: list[str],
                             authority: AuthorityEnvelope, now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("objective.update", now=moment)
         with closing(self.connect()) as db, db:
             row = db.execute("select * from phase2_hypotheses where hypothesis_id=?", (hypothesis_id,)).fetchone()
@@ -703,7 +724,7 @@ class Phase2Kernel:
                        counterexamples_checked: bool, qualification_receipt: dict[str,Any] | None = None,
                        supersedes_id: str | None = None,
                        now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("lesson.qualify", now=moment)
         lesson_text=require_text(lesson,"lesson",4000); reasons = []
         if len(outcomes) < 3: reasons.append("insufficient_repetition")
@@ -764,7 +785,7 @@ class Phase2Kernel:
                           feature_snapshot: dict[str, Any], forecast: dict[str, Any], uncertainty: dict[str, Any],
                           assumptions: list[str], scenario: str, baseline: dict[str, Any], calibration_version: str,
                           generation: str = "PHASE2_CANDIDATE", now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("prediction.create", now=moment)
         self.get_objective(objective_id, authority=authority, now=moment)
         if horizon_end <= as_of:
@@ -796,7 +817,7 @@ class Phase2Kernel:
 
     def resolve_prediction(self, prediction_id: str, *, outcome: dict[str, Any], observed_at: float,
                            score: dict[str, Any], authority: AuthorityEnvelope, now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         authority.validate("prediction.resolve", now=moment)
         with closing(self.connect()) as db, db:
             row = db.execute("select * from phase2_predictions where prediction_id=?", (prediction_id,)).fetchone()
@@ -816,7 +837,7 @@ class Phase2Kernel:
         return {"prediction_id": prediction_id, "status": "SHADOW_RESOLVED", "outcome": outcome, "score": score}
 
     def snapshot(self, objective_id: str, *, authority: AuthorityEnvelope, now: float | None = None) -> dict[str, Any]:
-        moment = self.clock() if now is None else float(now)
+        moment = _authority_timestamp(self.clock() if now is None else now)
         objective = self.get_objective(objective_id, authority=authority, now=moment)
         with closing(self.connect()) as db:
             events,effects,evidence,predictions=self._validated_records(db,objective_id)

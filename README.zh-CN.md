@@ -8,7 +8,7 @@
 
 ## 初次访问
 
-ORQEVIA（奥启维亚）是一个 Python 框架及需身份认证的工作区，用于协调获授权的 AI 与工具辅助任务，并记录可验证的执行回执。运行本地执行实验室即可计算示例结果、检查证据，无需 API 密钥或模型权重。拟议的[成果即服务（RaaS）模式](docs/STRATEGIC-MISSION.md)按验收成果付费，尚未确立商业运营。
+ORQEVIA（奥启维亚）用于协调经授权的任务，并查看结果背后的执行证据。可先体验公开演示中的任务规划、决策分析或本地示例应用；开发者也可运行无需 API 密钥的 Python 执行实验室。私有执行需获得授权。
 
 [公开演示](https://authority-engine-app.vercel.app/orqevia) · [本地执行实验室](README.md#independent-local-execution-laboratory) · [系统架构](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
 
