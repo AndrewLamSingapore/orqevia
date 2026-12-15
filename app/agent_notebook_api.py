@@ -131,7 +131,7 @@ def _unique_keys(pairs):
 
 
 def _agent_digests() -> dict[str, str]:
-    raw = os.getenv("ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON", "{}")
+    raw = os.getenv("ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON", "").strip() or "{}"
     try:
         if len(raw) > 16384:
             raise ValueError("credential configuration exceeds bound")

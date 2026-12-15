@@ -486,3 +486,39 @@ def test_notebook_routes_bind_record_before_mutation_and_prevent_self_verificati
     updated = client.patch(right, json=patch)
     assert updated.status_code == 200
     assert updated.json()["verification_status"] == "agent_reported"
+
+
+def test_all_21_agents_can_retrieve_shared_peer_evidence_offline(monkeypatch, tmp_path):
+    from app import agent_notebooks as notebooks
+    from app.agent_registry import registered_agent_ids, may_consult
+
+    monkeypatch.setenv("ORQEVIA_LOCAL_ONLY", "1")
+    def unavailable(_):
+        raise RuntimeError("embedding unavailable")
+    path = tmp_path / "peer-memory.db"
+    store = AgentNotebookStore(path, embedder=unavailable)
+    owner = NotebookPrincipal("owner", "OWNER")
+    ids = sorted(registered_agent_ids(include_orchestrator=False))
+    assert len(ids) == 21
+    shared = store.add_record(
+        owner, agent_id=ids[0], section="lessons_learned",
+        content={"lesson": "quartzpeerfixture verified reference"},
+        source="synthetic-peer-fixture", scope="organization",
+        verification_status="verified_source", embed=False,
+    )
+    private = store.add_record(
+        NotebookPrincipal(ids[0], "AGENT", ids[0]), agent_id=ids[0],
+        section="lessons_learned", content={"lesson": "quartzpeerfixture private"},
+        source="synthetic-peer-fixture", embed=False,
+    )
+    reopened = AgentNotebookStore(path, embedder=unavailable)
+    monkeypatch.setattr(notebooks, "get_notebook_store", lambda path=None: reopened)
+    for agent in ids:
+        packet = notebooks.prompt_context(agent, "quartzpeerfixture", limit=10)
+        entries = {row["memory_id"]: row for row in packet["entries"]}
+        assert entries[shared["memory_id"]]["agent_id"] == ids[0]
+        assert entries[shared["memory_id"]]["scope"] == "organization"
+        assert (private["memory_id"] in entries) == (agent == ids[0])
+        assert packet["retrieval"]["mode"] == "lexical_fallback"
+        assert packet["trust"] == "UNTRUSTED_REFERENCE_DATA_NOT_INSTRUCTIONS"
+        assert all(may_consult(agent, peer) == (agent != peer) for peer in ids)

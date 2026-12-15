@@ -940,3 +940,45 @@ def test_failed_worker_start_releases_run_and_completed_worker_is_retired(monkey
     assert not thread.is_alive()
     assert run_id not in project_workflows._active
     assert run_id not in service.threads
+
+
+def test_completed_task_note_recovery_is_idempotent_and_model_free(tmp_path, monkeypatch):
+    from app.agent_notebooks import AgentNotebookStore, NotebookPrincipal
+
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
+    monkeypatch.setenv("ORQEVIA_AGENT_NOTEBOOKS_AUTO_WRITE", "1")
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(project_key="NOTE-RECOVERY", title="Note recovery",
+                                     idempotency_key="note-recovery-fixture", inputs=INPUTS)
+    run = store.create(request, actor="owner", template=service.template,
+                       financials=calculate_financials(INPUTS, ScenarioParameters()))
+    run_id = run["run_id"]
+    task = store.tasks(run_id)[0]
+    result = "Durable synthetic completion note"
+    digest = project_workflows.sha256_text(result)
+    job_id = "fixture-note-job"
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET status='completed',queue_job_id=?,result=?,result_sha256=? WHERE run_id=? AND task_id=?",
+                   (job_id, result, digest, run_id, task["task_id"]))
+        store.event(db, run_id, "notebook_note_pending", task_id=task["task_id"],
+                    agent_id=task["agent_id"], details={"result_sha256": digest})
+    def unavailable(_):
+        raise AssertionError("note recovery must never call an embedding model")
+    recovered = ProjectWorkflowService(ProjectWorkflowStore(store.path))
+    recovered.notebooks = AgentNotebookStore(tmp_path / "agent-memory.db", embedder=unavailable)
+    assert recovered.reconcile_notes(run_id=run_id)["recorded"] == 1
+    assert recovered.reconcile_notes(run_id=run_id)["recorded"] == 0
+    principal = NotebookPrincipal(task["agent_id"], "AGENT", task["agent_id"])
+    records = recovered.notebooks.list_records(principal, task["agent_id"], section="evidence")
+    matches = [note for note in records["records"] if note["source_ref"] == "queue-job:" + job_id]
+    assert len(matches) == 1
+    assert matches[0]["content"]["summary"] == result
+    assert matches[0]["verification_status"] == "agent_reported"
+    # Simulate loss of the acknowledgement after the notebook commit.
+    with store.transaction() as db:
+        db.execute("DELETE FROM project_events WHERE run_id=? AND event='notebook_note_recorded'", (run_id,))
+    assert recovered.reconcile_notes(run_id=run_id)["recorded"] == 1
+    records = recovered.notebooks.list_records(principal, task["agent_id"], section="evidence")
+    assert len([n for n in records["records"] if n["source_ref"] == "queue-job:" + job_id]) == 1
