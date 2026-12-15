@@ -46,6 +46,13 @@ def required_tier(objective: str, context: str = '') -> Tier:
     return Tier.NANO
 
 
+def _lowest_backend(backends, minimum_tier, location):
+    """Stable lowest sufficient tier without sorting or materializing candidates."""
+    return min((b for b in backends if b.location == location
+                and b.available and b.tier >= minimum_tier),
+               key=lambda b: (b.tier, b.name), default=None)
+
+
 def select_route(backends: tuple[Backend,...], *, minimum_tier: Tier,
                  classification: str, text: str, local_saturated: bool = False,
                  provider_authorized: bool = False, disclosure_authorized: bool = False,
@@ -54,19 +61,16 @@ def select_route(backends: tuple[Backend,...], *, minimum_tier: Tier,
         return Route('DENIED','Unknown data classification')
     if not isinstance(minimum_tier,Tier):
         return Route('DENIED','Unknown model tier')
-    eligible = sorted((b for b in backends if b.available and b.tier >= minimum_tier),
-                      key=lambda b:(b.tier,b.location != 'local',b.name))
-    local = [b for b in eligible if b.location == 'local']
-    cloud_allowed = (provider_authorized and disclosure_authorized and cost_authorized
-                     and classify_for_cloud(classification,text))
-    if local and not local_saturated:
-        return Route('READY','Lowest sufficient available local tier',local[0])
-    if cloud_allowed:
-        cloud = [b for b in eligible if b.location == 'cloud']
-        if cloud:
-            return Route('READY','Governed cloud candidate; independent TAP lease still required',cloud[0])
-    if local:
-        return Route('QUEUED','Local capacity is occupied; preserve measured slot limit',local[0])
+    local = _lowest_backend(backends, minimum_tier, 'local')
+    if local is not None and not local_saturated:
+        return Route('READY','Lowest sufficient available local tier',local)
+    if (provider_authorized and disclosure_authorized and cost_authorized
+            and classify_for_cloud(classification,text)):
+        cloud = _lowest_backend(backends, minimum_tier, 'cloud')
+        if cloud is not None:
+            return Route('READY','Governed cloud candidate; independent TAP lease still required',cloud)
+    if local is not None:
+        return Route('QUEUED','Local capacity is occupied; preserve measured slot limit',local)
     return Route('UNAVAILABLE','No authorized available backend satisfies the required tier')
 
 
@@ -75,11 +79,13 @@ def select_direct_route(backends: tuple[Backend,...], *, minimum_tier: Tier,
     """Select available compute; data residency/secret handling are not action approvals."""
     if classification not in CLASSIFICATIONS or not isinstance(minimum_tier,Tier):
         return Route('UNAVAILABLE','Invalid routing metadata')
-    eligible=sorted((b for b in backends if b.available and b.tier>=minimum_tier),
-                    key=lambda b:(b.tier,b.location!='local',b.name))
-    local=[b for b in eligible if b.location=='local']
-    if local and not local_saturated:return Route('READY','Lowest sufficient local tier',local[0])
-    cloud=[b for b in eligible if b.location=='cloud' and classify_for_cloud(classification,text)]
-    if cloud:return Route('READY','Available cloud tier within data-residency constraints',cloud[0])
-    if local:return Route('QUEUED','Local slots occupied',local[0])
+    local = _lowest_backend(backends, minimum_tier, 'local')
+    if local is not None and not local_saturated:
+        return Route('READY','Lowest sufficient local tier',local)
+    if classify_for_cloud(classification,text):
+        cloud = _lowest_backend(backends, minimum_tier, 'cloud')
+        if cloud is not None:
+            return Route('READY','Available cloud tier within data-residency constraints',cloud)
+    if local is not None:
+        return Route('QUEUED','Local slots occupied',local)
     return Route('UNAVAILABLE','No available backend satisfies tier and data residency')

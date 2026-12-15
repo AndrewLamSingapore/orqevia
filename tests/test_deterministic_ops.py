@@ -46,3 +46,41 @@ def test_artifact_tamper_is_not_cached(tmp_path):
     assert ops.retrieve_artifact(factory, receipt['artifact_id'])[1] == b'{}'
     (tmp_path/receipt['artifact_id']/receipt['location']).write_bytes(b'changed')
     with pytest.raises(ValueError): ops.retrieve_artifact(factory, receipt['artifact_id'])
+
+
+@pytest.mark.parametrize('operation', ['json_validate', 'json_format'])
+@pytest.mark.parametrize('content', [b'{"n":1e999}', b'{"n":[-1e999]}'])
+def test_exact_json_rejects_overflow(operation, content):
+    ops = DeterministicOps(source_version='fixture')
+    with pytest.raises(ValueError, match='Non-finite JSON number'):
+        ops.execute(operation, content)
+
+
+def test_sha256_uses_single_digest(monkeypatch):
+    original = hashlib.sha256
+    calls = []
+    def counted(content):
+        calls.append(content)
+        return original(content)
+    monkeypatch.setattr(hashlib, 'sha256', counted)
+    ops = DeterministicOps(source_version='fixture')
+    assert ops.execute('sha256', b'abc') == original(b'abc').hexdigest()
+    assert calls == [b'abc']
+
+
+def test_large_format_results_do_not_displace_small_cache_entries():
+    import json
+    import sys
+    ops = DeterministicOps(source_version='fixture', max_entries=2)
+    small = b'{"a":1}'
+    large = json.dumps({'value': 'x' * 10000}).encode()
+    expected = json.dumps(json.loads(large), sort_keys=True, indent=2, ensure_ascii=False)
+    ops.execute('json_format', small)
+    for _ in range(3):
+        assert ops.execute('json_format', large) == expected
+    assert len(ops._cache) == 1
+    assert sum(sys.getsizeof(v) for v in ops._cache.values()) <= ops.MAX_CACHED_RESULT_BYTES
+    assert ops.execute('json_format', small) == '{\n  "a": 1\n}'
+    assert ops.metrics['hits'] == 1
+    assert ops.metrics['misses'] == 4
+    assert ops.metrics['model_calls'] == 0

@@ -84,7 +84,7 @@ class PrimeSettings:
     compute_profile: str = "compat"
     context_tokens: int = 8192
     max_output_tokens: int = 2048
-    keep_alive: str | int = "10m"
+    keep_alive: str | int = "2m"
 
     def __post_init__(self) -> None:
         if not self.evaluator_model:
@@ -113,7 +113,7 @@ class PrimeSettings:
             multi_specialist_workers=_int_env("ORQEVIA_MULTI_SPECIALIST_WORKERS", worker_default, 1, 6),
             context_tokens=_int_env("ORQEVIA_CONTEXT_TOKENS", context_default, 2048, 131072),
             max_output_tokens=_int_env("ORQEVIA_MAX_OUTPUT_TOKENS", output_default, 256, 32768),
-            keep_alive=_keep_alive_env("ORQEVIA_MODEL_KEEP_ALIVE", "10m"),
+            keep_alive=_keep_alive_env("ORQEVIA_MODEL_KEEP_ALIVE", "2m"),
         )
 
     @property
