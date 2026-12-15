@@ -29,13 +29,22 @@ def test_brand_verifier_rejects_wrong_identity_and_replaced_logo_bytes(tmp_path)
     assert module.canonical_branding(tmp_path)
     html = (tmp_path / "index.html").read_text(encoding="utf-8")
     for invalid in (
-        html.replace('src="/pwa/icons/orqevia-official-v1-192.png"', 'src="/pwa/icons/orqevia-command-v2-192.png"'),
-        html.replace('src="/pwa/icons/orqevia-mark.svg"', 'src="/pwa/icons/orqevia-official-v1-192.png"'),
-        html.replace('orqevia-official-v1-master.png 1254w', 'orqevia-command-v2-512.png 512w'),
+        html.replace('src="/pwa/icons/orqevia-mark.svg" width="132"', 'src="/pwa/icons/orqevia-command-v3-192.png" width="132"'),
+        html.replace('src="/pwa/icons/orqevia-mark.svg" width="36"', 'src="/pwa/icons/orqevia-command-v3-192.png" width="36"'),
+        html.replace('href="/pwa/icons/orqevia-command-v3-apple-touch.png"', 'href="/pwa/icons/orqevia-command-v3-512.png"'),
     ):
         (tmp_path / "index.html").write_text(invalid, encoding="utf-8")
         assert not module.canonical_branding(tmp_path)
     (tmp_path / "index.html").write_text(html, encoding="utf-8")
-    master = tmp_path / "icons" / "orqevia-official-v1-master.png"
-    master.write_bytes((tmp_path / "icons" / "orqevia-command-v2-512.png").read_bytes())
+    assert module.canonical_branding(tmp_path)
+    # Every frozen asset must fail independently if its bytes change.
+    for asset in sorted((tmp_path / "icons").iterdir()):
+        original = asset.read_bytes()
+        asset.write_bytes(original + b"tampered")
+        assert not module.canonical_branding(tmp_path), asset.name
+        asset.write_bytes(original)
+    retired = tmp_path / "icons" / "orqevia-official-v1-master.png"
+    retired.write_bytes(b"retired")
     assert not module.canonical_branding(tmp_path)
+    retired.unlink()
+    assert module.canonical_branding(tmp_path)

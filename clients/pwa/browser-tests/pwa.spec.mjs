@@ -42,20 +42,65 @@ test("manifest, service worker and offline shell are installable primitives", as
   expect((await releaseResponse.text()).match(/const RELEASE=['"](orqevia-shell-v\d+)['"]/)[1]).toBe(currentCacheName);
   const cacheNames = await page.evaluate(() => caches.keys());
   expect(cacheNames).toContain(currentCacheName);
-  const cachedLogos = await page.evaluate(async (cacheName) => {
+  const expectedArtwork = [
+    {
+      "name": "orqevia-mark.svg",
+      "bytes": 267,
+      "sha256": "751f0edc0513c596f860301f710a2383e62847b260d7f35d238c33f8b0efef8e"
+    },
+    {
+      "name": "orqevia-command-v3-192.png",
+      "bytes": 1810,
+      "sha256": "14455111c109483d3b35ed921a1e2a5f71dea409bf24f5a1818c9b97eba5a259"
+    },
+    {
+      "name": "orqevia-command-v3-512.png",
+      "bytes": 5219,
+      "sha256": "19468b85f020410d52c2b36e0f56f8d32158f66bf839dc15d0751804bec518ac"
+    },
+    {
+      "name": "orqevia-command-v3-maskable-512.png",
+      "bytes": 4182,
+      "sha256": "ce261b7ae414e86700c5c6ef8e2a4c7d59089c6223436167db959c6a1abba7dd"
+    },
+    {
+      "name": "orqevia-command-v3-apple-touch.png",
+      "bytes": 1684,
+      "sha256": "0793a39c6ac842f70d3eacd352203d5b83cebf786430edc6b69ea4b41837884f"
+    },
+    {
+      "name": "orqevia-command-v3-favicon-16.png",
+      "bytes": 201,
+      "sha256": "de747a4e40db5062124df41d8da2b38543e96b177cba1970a75dcb53ed6fea6a"
+    },
+    {
+      "name": "orqevia-command-v3-favicon-32.png",
+      "bytes": 341,
+      "sha256": "6f72d1cbe3c61f961d0980f2e9e47afc148f22231ba417a2c2041ce2697baac4"
+    },
+    {
+      "name": "orqevia-command-v3-favicon-48.png",
+      "bytes": 497,
+      "sha256": "47ba0f2cca53e0f299ba6d1aca6ab0dd131c2fbfcef399f53c2ff92c23f3da44"
+    }
+  ];
+  const cachedLogos = await page.evaluate(async ({cacheName, names}) => {
     const cache = await caches.open(cacheName);
-    return Promise.all(['192', 'master'].map(async variant => {
-      const response = await cache.match(`/pwa/icons/orqevia-official-v1-${variant}.png`);
+    return Promise.all(names.map(async name => {
+      const response = await cache.match(`/pwa/icons/${name}`);
       if (!response) return null;
       const bytes = await response.arrayBuffer();
       const digest = await crypto.subtle.digest('SHA-256', bytes);
-      return {ok: response.ok, bytes: bytes.byteLength, sha256: Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')};
+      return {name, ok: response.ok, bytes: bytes.byteLength, sha256: Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')};
     }));
+  }, {cacheName: currentCacheName, names: expectedArtwork.map(item => item.name)});
+  expect(cachedLogos).toEqual(expectedArtwork.map(item => ({...item, ok: true})));
+  const cachedIconNames = await page.evaluate(async cacheName => {
+    const keys = await (await caches.open(cacheName)).keys();
+    return keys.map(key => new URL(key.url).pathname).filter(path => path.startsWith('/pwa/icons/')).map(path => path.split('/').pop()).sort();
   }, currentCacheName);
-  expect(cachedLogos).toEqual([
-    {ok: true, bytes: 37462, sha256: 'd7cc5c2c6c63bf87a4afdad5b3cf0fa058444bb16d498ecaaa81e789d0fdeea2'},
-    {ok: true, bytes: 1531581, sha256: 'b3bdd53cc38b24c8be2896f1174b4d5f083be20f94f2042770224c72e2501844'},
-  ]);
+  expect(cachedIconNames).toEqual(expectedArtwork.map(item => item.name).sort());
+
 
   if (browserName === "webkit") {
     test.info().annotations.push({
