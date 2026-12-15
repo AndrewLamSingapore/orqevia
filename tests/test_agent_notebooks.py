@@ -76,10 +76,10 @@ def test_conditioning_is_optional_and_cannot_override_task(tmp_path):
     prompt = condition_prompt(base, "a02", profiles)
     assert prompt.startswith("OPTIONAL BEHAVIORAL CONDITIONING")
     assert "SUBORDINATE TO SYSTEM, SECURITY, PERMISSIONS, EVIDENCE AND TASK" in prompt
-    assert "Upstream MBTI-in-Thoughts priming" in prompt
-    assert "strategic mindset and high intellectual capacity" in prompt
-    assert "Upstream profile excerpt bounded for context budget." in prompt
-    assert "End upstream priming" in prompt
+    assert "Upstream MBTI-in-Thoughts priming" not in prompt
+    assert "strategic mindset and high intellectual capacity" not in prompt
+    assert "INTJ" not in prompt
+    assert "Decision style: analytical" in prompt
     assert prompt.endswith(base)
     profiles.set(
         "a02",
@@ -385,6 +385,109 @@ def test_notebook_admission_denial_preserves_committed_content(tmp_path, monkeyp
     assert store.get_record(a01, record["memory_id"])["content"] == record["content"]
 
 
+def test_notebook_credentials_bind_every_agent_and_preserve_owner_authority(monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from fastapi import HTTPException
+    from app.agent_registry import registered_agent_ids
+    from app.agent_notebook_api import _principal
+
+    agents = sorted(registered_agent_ids(include_orchestrator=False))
+    assert len(agents) == 21
+    spine = "synthetic-spine-owner-credential"
+    admin = "synthetic-separate-notebook-administrator"
+    credentials = {a: "synthetic-unique-notebook-credential-" + a for a in agents}
+    digests = {a: hashlib.sha256(t.encode()).hexdigest() for a, t in credentials.items()}
+    monkeypatch.setenv("ORQEVIA_SPINE_TOKEN", spine)
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", admin)
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON", json.dumps(digests))
+    # Even a legacy unrestricted runtime cannot waive notebook authentication.
+    monkeypatch.setenv("ORQEVIA_OPEN_ACCESS", "1")
+    with pytest.raises(HTTPException) as denied:
+        _principal(None, "owner", "OWNER", None)
+    assert denied.value.status_code == 401
+    assert _principal("Bearer " + spine, "arbitrary", "OWNER", admin).actor_id == "owner"
+    legacy = hmac.new(spine.encode(), b"orqevia-notebook-admin-v1", hashlib.sha256).hexdigest()
+    with pytest.raises(HTTPException):
+        _principal("Bearer " + spine, "owner", "OWNER", legacy)
+    for agent in agents:
+        token = "Bearer " + credentials[agent]
+        assert _principal(token, agent, "AGENT", None).agent_id == agent
+        with pytest.raises(HTTPException):
+            _principal(token, "owner", "OWNER", admin)
+        for peer in agents:
+            if peer != agent:
+                with pytest.raises(HTTPException):
+                    _principal(token, peer, "AGENT", None)
+        with pytest.raises(HTTPException):
+            _principal("Bearer " + spine, agent, "AGENT", None)
+    # Owner-managed revocation cannot spill over to the other identities.
+    revoked = agents[0]
+    digests.pop(revoked)
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON", json.dumps(digests))
+    with pytest.raises(HTTPException):
+        _principal("Bearer " + credentials[revoked], revoked, "AGENT", None)
+    for agent in agents[1:]:
+        assert _principal("Bearer " + credentials[agent], agent, "AGENT", None).agent_id == agent
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", legacy)
+    with pytest.raises(HTTPException) as unconfigured:
+        _principal("Bearer " + spine, "owner", "OWNER", legacy)
+    assert unconfigured.value.status_code == 503
+
+
+def test_notebook_credential_registry_rejects_duplicate_or_malformed_entries(monkeypatch):
+    import json
+    from fastapi import HTTPException
+    from app.agent_registry import registered_agent_ids
+    from app.agent_notebook_api import _agent_digests
+
+    a, b, *_ = sorted(registered_agent_ids(include_orchestrator=False))
+    digest = "a" * 64
+    for raw in (json.dumps({a: digest, b: digest}), json.dumps({a: "invalid"}),
+                '{"' + a + '":"' + digest + '","' + a + '":"' + digest + '"}',
+                json.dumps({"unknown": digest}), "[]"):
+        monkeypatch.setenv("ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON", raw)
+        with pytest.raises(HTTPException) as denied:
+            _agent_digests()
+        assert denied.value.status_code == 503
+
+
+def test_notebook_routes_bind_record_before_mutation_and_prevent_self_verification(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import agent_notebook_api as api
+
+    store = AgentNotebookStore(tmp_path / "route-boundary.db", embedder=embedder)
+    owner = NotebookPrincipal("owner", "OWNER")
+    agent = NotebookPrincipal("a01", "AGENT", "a01")
+    current = store.add_record(owner, agent_id="a01", section="evidence",
+                               content={"text": "original fixture"}, source="fixture",
+                               verification_status="verified_source", embed=False)
+    monkeypatch.setattr(api, "_store", lambda: store)
+    monkeypatch.setattr(api, "_principal", lambda *args: agent)
+    app = FastAPI()
+    app.include_router(api.router)
+    client = TestClient(app)
+    mid = current["memory_id"]
+    wrong = f"/api/agent-notebooks/a02/records/{mid}"
+    right = f"/api/agent-notebooks/a01/records/{mid}"
+    patch = {"content": {"text": "changed"}, "source": "fixture",
+             "expected_version": current["version"], "change_reason": "fixture"}
+    correction = {k: v for k, v in patch.items() if k != "expected_version"}
+    assert client.patch(wrong, json=patch).status_code == 404
+    assert client.post(wrong + "/correct", json=correction).status_code == 404
+    assert client.request("DELETE", wrong, json={"reason": "fixture"}).status_code == 404
+    assert store.get_record(agent, mid)["version"] == current["version"]
+    assert client.patch(right, json={**patch, "verification_status": "verified_execution"}).status_code == 403
+    assert client.post("/api/agent-notebooks/a01/records", json={
+        "section": "evidence", "content": {"text": "self-certified"}, "source": "fixture",
+        "verification_status": "verified_execution"}).status_code == 403
+    updated = client.patch(right, json=patch)
+    assert updated.status_code == 200
+    assert updated.json()["verification_status"] == "agent_reported"
+
+
 def test_all_21_agents_can_retrieve_shared_peer_evidence_offline(monkeypatch, tmp_path):
     from app import agent_notebooks as notebooks
     from app.agent_registry import registered_agent_ids, may_consult
@@ -419,3 +522,34 @@ def test_all_21_agents_can_retrieve_shared_peer_evidence_offline(monkeypatch, tm
         assert packet["retrieval"]["mode"] == "lexical_fallback"
         assert packet["trust"] == "UNTRUSTED_REFERENCE_DATA_NOT_INSTRUCTIONS"
         assert all(may_consult(agent, peer) == (agent != peer) for peer in ids)
+
+
+def test_shared_notebook_requires_explicit_verification_and_revokes_stale_evidence(tmp_path):
+    store = AgentNotebookStore(tmp_path / "shared-trust.db", embedder=embedder)
+    owner = NotebookPrincipal("owner", "OWNER")
+    peer = NotebookPrincipal("a02", "AGENT", "a02")
+    base = dict(agent_id="a01", section="lessons_learned", scope="organization",
+                content={"lesson": "cobaltsharedfixture"}, source="fixture", embed=False)
+    for status in ("agent_reported", "unverified", "disputed", "corrected"):
+        with pytest.raises(ValueError):
+            store.add_record(owner, verification_status=status, **base)
+    record = store.add_record(owner, verification_status="verified_source", **base)
+    mid = record["memory_id"]
+    assert store.get_record(peer, mid)["memory_id"] == mid
+    assert mid in {r["memory_id"] for r in store.search(peer, "cobaltsharedfixture")["results"]}
+    store.update_record(owner, mid, content={"lesson": "cobaltsharedfixture changed"},
+                        source="fixture", expected_version=record["version"],
+                        change_reason="verification withdrawn", verification_status="unverified")
+    with pytest.raises(NotebookPermissionDenied):
+        store.get_record(peer, mid)
+    assert mid not in {r["memory_id"] for r in store.search(peer, "cobaltsharedfixture")["results"]}
+    assert store.get_record(owner, mid)["verification_status"] == "unverified"
+    corrected = store.correct_record(owner, mid, content={"lesson": "cobaltsharedfixture corrected"},
+                                     source="fixture", change_reason="requires re-verification")
+    with pytest.raises(NotebookPermissionDenied):
+        store.get_record(peer, corrected["memory_id"])
+    restored = store.update_record(owner, corrected["memory_id"], content=corrected["content"],
+                                   source="fixture", expected_version=corrected["version"],
+                                   change_reason="independently checked fixture",
+                                   verification_status="verified_execution")
+    assert store.get_record(peer, restored["memory_id"])["verification_status"] == "verified_execution"

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
+import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException
@@ -20,8 +22,7 @@ from .agent_notebooks import (
     NotebookPrincipal,
     get_notebook_store,
 )
-from .agent_registry import RegistryError, canonical_agent_id
-from . import open_access
+from .agent_registry import RegistryError, canonical_agent_id, registered_agent_ids
 
 
 class RecordWrite(BaseModel):
@@ -112,41 +113,88 @@ router = APIRouter(prefix="/api/agent-notebooks", tags=["agent-notebooks"])
 
 
 def _admin_key() -> str:
-    explicit = os.getenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", "").strip()
-    if explicit:
-        return explicit
+    key = os.getenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", "").strip()
     spine = os.getenv("ORQEVIA_SPINE_TOKEN", "").strip()
-    if len(spine) < 16:
+    legacy = hmac.new(spine.encode(), b"orqevia-notebook-admin-v1", hashlib.sha256).hexdigest()
+    if len(key) < 32 or not key.isascii() or key in {spine, legacy}:
         return ""
-    return hmac.new(spine.encode(), b"orqevia-notebook-admin-v1", hashlib.sha256).hexdigest()
+    return key
+
+
+def _unique_keys(pairs):
+    values = {}
+    for key, value in pairs:
+        if key in values:
+            raise ValueError("duplicate credential identity")
+        values[key] = value
+    return values
+
+
+def _agent_digests() -> dict[str, str]:
+    raw = os.getenv("ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON", "").strip() or "{}"
+    try:
+        if len(raw) > 16384:
+            raise ValueError("credential configuration exceeds bound")
+        digests = json.loads(raw, object_pairs_hook=_unique_keys)
+        if (not isinstance(digests, dict)
+                or not set(digests) <= registered_agent_ids(include_orchestrator=False)
+                or any(not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v)
+                       for v in digests.values())
+                or len(set(digests.values())) != len(digests)):
+            raise ValueError("invalid agent credential registry")
+        return digests
+    except (ValueError, TypeError, RecursionError):
+        raise HTTPException(503, "Notebook agent authentication configuration invalid") from None
 
 
 def _principal(authorization: str | None, actor: str | None, role: str | None, admin: str | None) -> NotebookPrincipal:
-    if open_access.enabled():
-        return NotebookPrincipal(actor or "owner", "OWNER")
-    expected = os.getenv("ORQEVIA_SPINE_TOKEN", "").strip()
+    # Notebook data never inherits unrestricted legacy access.
     supplied = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else ""
-    if not expected:
-        raise HTTPException(503, "Notebook authentication is not configured")
-    if not supplied or not hmac.compare_digest(supplied, expected):
+    if not supplied or not supplied.isascii() or len(supplied) > 1024:
         raise HTTPException(401, "Notebook authorization required")
     normalized = (role or "").strip().upper()
+    spine = os.getenv("ORQEVIA_SPINE_TOKEN", "").strip()
     if normalized == "OWNER":
         key = _admin_key()
-        if not key or not admin or not hmac.compare_digest(admin, key):
+        if not key or not spine or not spine.isascii():
+            raise HTTPException(503, "Notebook owner authentication is not configured")
+        if not hmac.compare_digest(supplied, spine):
+            raise HTTPException(401, "Notebook authorization required")
+        if not admin or not admin.isascii() or not hmac.compare_digest(admin, key):
             raise HTTPException(403, "Notebook owner authority required")
-        return NotebookPrincipal(actor or "owner", "OWNER")
-    if normalized == "AGENT" and actor:
-        try:
-            canonical_agent_id(actor)
-        except RegistryError:
-            raise HTTPException(403, "Unknown agent identity") from None
+        return NotebookPrincipal("owner", "OWNER")
+    if normalized == "AGENT":
+        if admin or not actor or actor not in registered_agent_ids(include_orchestrator=False):
+            raise HTTPException(403, "Notebook agent identity required")
+        if len(supplied) < 32 or supplied in {spine, _admin_key()}:
+            raise HTTPException(401, "Notebook agent authorization required")
+        expected = _agent_digests().get(actor)
+        digest = hashlib.sha256(supplied.encode("ascii")).hexdigest()
+        if not expected or not hmac.compare_digest(digest, expected):
+            raise HTTPException(401, "Notebook agent authorization required")
         return NotebookPrincipal(actor, "AGENT", actor)
     raise HTTPException(403, "Notebook actor identity required")
 
 
 def _store() -> AgentNotebookStore:
     return get_notebook_store()
+
+
+def _require_record_route(store: AgentNotebookStore, principal: NotebookPrincipal,
+                          agent_id: str, memory_id: str) -> None:
+    # The record's owning agent is immutable. Bind the route before mutation;
+    # the storage transaction still rechecks access and version.
+    try:
+        expected = canonical_agent_id(agent_id)
+    except RegistryError:
+        raise HTTPException(404, "notebook record not found") from None
+    if store.get_record(principal, memory_id)["agent_id"] != expected:
+        raise HTTPException(404, "notebook record not found")
+
+
+def _assert_agent_verification(principal: NotebookPrincipal, status: str | None) -> None:
+    if principal.role == "AGENT" and status not in {None, "unverified", "agent_reported", "disputed"}:
+        raise HTTPException(403, "Agent reports cannot self-certify verification")
 
 
 @router.get("/health")
@@ -301,6 +349,7 @@ def add_record(
     admin: str | None = Header(default=None, alias="X-ORQEVIA-Notebook-Admin"),
 ):
     principal = _principal(authorization, actor, role, admin)
+    _assert_agent_verification(principal, body.verification_status)
     try:
         return _store().add_record(principal, agent_id=agent_id, **body.model_dump())
     except (NotebookPermissionDenied, NotebookNotFound) as exc:
@@ -339,8 +388,15 @@ def update_record(
     admin: str | None = Header(default=None, alias="X-ORQEVIA-Notebook-Admin"),
 ):
     principal = _principal(authorization, actor, role, admin)
+    _assert_agent_verification(principal, body.verification_status)
+    changes = body.model_dump()
+    # A new content version must not silently inherit a verified label.
+    if changes["verification_status"] is None:
+        changes["verification_status"] = "agent_reported" if principal.role == "AGENT" else "unverified"
     try:
-        value = _store().update_record(principal, memory_id, **body.model_dump())
+        store = _store()
+        _require_record_route(store, principal, agent_id, memory_id)
+        value = store.update_record(principal, memory_id, **changes)
     except NotebookConflict as exc:
         raise HTTPException(409, str(exc)) from None
     except (NotebookPermissionDenied, NotebookNotFound) as exc:
@@ -364,7 +420,9 @@ def correct_record(
 ):
     principal = _principal(authorization, actor, role, admin)
     try:
-        value = _store().correct_record(principal, memory_id, **body.model_dump())
+        store = _store()
+        _require_record_route(store, principal, agent_id, memory_id)
+        value = store.correct_record(principal, memory_id, **body.model_dump())
     except (NotebookPermissionDenied, NotebookNotFound) as exc:
         raise HTTPException(403 if isinstance(exc, NotebookPermissionDenied) else 404, str(exc)) from None
     if value["agent_id"] != canonical_agent_id(agent_id):
@@ -384,7 +442,9 @@ def delete_record(
 ):
     principal = _principal(authorization, actor, role, admin)
     try:
-        value = _store().delete_record(principal, memory_id, reason=body.reason)
+        store = _store()
+        _require_record_route(store, principal, agent_id, memory_id)
+        value = store.delete_record(principal, memory_id, reason=body.reason)
     except (NotebookPermissionDenied, NotebookNotFound) as exc:
         raise HTTPException(403 if isinstance(exc, NotebookPermissionDenied) else 404, str(exc)) from None
     if value["memory_id"] != memory_id:

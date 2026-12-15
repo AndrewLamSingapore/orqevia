@@ -38,9 +38,9 @@ def require_board_owner(admin: str | None) -> None:
     if os.getenv("ORQEVIA_COGNITIVE_BOARD_ENABLED", "0") != "1":
         return
     from .local_inference_policy import local_only
-    key = os.getenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", "").strip()
-    spine = os.getenv("ORQEVIA_SPINE_TOKEN", "").strip()
-    if not local_only() or len(key) < 32 or not key.isascii() or key == spine:
+    from .agent_notebook_api import _admin_key
+    key = _admin_key()
+    if not local_only() or not key:
         raise HTTPException(503, "Local-only owner board access is not configured")
     if not admin or not admin.isascii() or not hmac.compare_digest(admin, key):
         raise HTTPException(403, "Owner board authority required")

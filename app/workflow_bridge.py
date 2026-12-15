@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import os
 from urllib.parse import urlsplit
 
@@ -14,13 +12,14 @@ from fastapi.responses import Response
 
 from . import pwa_sessions
 from . import open_access
+from .agent_notebook_api import _admin_key as notebook_admin_key
 
 router = APIRouter()
 
 
-def _owner(request: Request, *, mutation: bool) -> str:
+def _owner(request: Request, *, mutation: bool, notebook: bool = False) -> str:
     cookie_session = any(name in request.cookies for name in (pwa_sessions.ORQEVIA_COOKIE, pwa_sessions.COOKIE))
-    if open_access.enabled() and not cookie_session:
+    if not notebook and open_access.enabled() and not cookie_session:
         return open_access.OPEN_OWNER_ID
     if not cookie_session:
         raise HTTPException(401, "Trusted Owner session required")
@@ -35,13 +34,10 @@ def _owner(request: Request, *, mutation: bool) -> str:
 
 
 def _admin_key() -> str:
-    explicit = os.getenv("ORQEVIA_NOTEBOOK_ADMIN_TOKEN", "").strip()
-    if explicit:
-        return explicit
-    spine = os.getenv("ORQEVIA_SPINE_TOKEN", "").strip()
-    if len(spine) < 16:
+    key = notebook_admin_key()
+    if not key:
         raise HTTPException(503, "Notebook administration is not configured")
-    return hmac.new(spine.encode(), b"orqevia-notebook-admin-v1", hashlib.sha256).hexdigest()
+    return key
 
 
 def _backend() -> str:
@@ -53,7 +49,7 @@ def _backend() -> str:
 
 
 async def _forward(request: Request, path: str, *, mutation: bool, notebook: bool = False) -> Response:
-    _owner(request, mutation=mutation)
+    _owner(request, mutation=mutation, notebook=notebook)
     token = os.getenv("ORQEVIA_SPINE_TOKEN", "").strip()
     if len(token) < 16:
         raise HTTPException(503, "Backend authority unavailable")
