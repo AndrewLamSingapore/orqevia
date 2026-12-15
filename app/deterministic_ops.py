@@ -16,12 +16,16 @@ class DeterministicOps:
     VERSION = '1.0'
     MAX_CACHED_RESULT_BYTES = 4096
 
-    def __init__(self, *, source_version, max_entries=128):
+    def __init__(self, *, source_version, max_entries=128, result_budget_bytes=None):
         if not isinstance(source_version, str) or not source_version or not 1 <= max_entries <= 1024:
             raise ValueError('Bounded cache and explicit source version required')
         self.source_version = source_version
         self.max_entries = max_entries
+        if result_budget_bytes is not None and (type(max_entries) is not int or type(result_budget_bytes) is not int or not 4096 <= result_budget_bytes <= max_entries * self.MAX_CACHED_RESULT_BYTES):
+            raise ValueError("Bounded result budget required")
         self._cache = OrderedDict()
+        self._result_budget = result_budget_bytes
+        self._retained_result_bytes = 0
         self._lock = RLock()
         self.metrics = {'hits': 0, 'misses': 0, 'operations': 0, 'model_calls': 0}
 
@@ -60,12 +64,19 @@ class DeterministicOps:
                 return value
             value = json.loads(content, parse_constant=invalid_constant, parse_float=finite_float, object_pairs_hook=unique_object)
             result = True if operation == 'json_validate' else json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
-        # Large results remain valid outputs, but do not occupy the shared cache.
-        # getsizeof bounds retained result objects, not total process RSS.
-        if sys.getsizeof(result) <= self.MAX_CACHED_RESULT_BYTES:
+        if self._result_budget is None:
+            if sys.getsizeof(result) <= self.MAX_CACHED_RESULT_BYTES:
+                self._cache[key] = result
+                while len(self._cache) > self.max_entries:
+                    self._cache.popitem(last=False)
+            return result
+        size = sys.getsizeof(result)
+        if size <= max(self.MAX_CACHED_RESULT_BYTES, self._result_budget // 4):
+            while self._cache and (len(self._cache) >= self.max_entries or self._retained_result_bytes + size > self._result_budget):
+                _, evicted = self._cache.popitem(last=False)
+                self._retained_result_bytes -= sys.getsizeof(evicted)
             self._cache[key] = result
-            while len(self._cache) > self.max_entries:
-                self._cache.popitem(last=False)
+            self._retained_result_bytes += size
         return result
 
     def retrieve_file(self, root, relative, *, expected_sha256=None):
