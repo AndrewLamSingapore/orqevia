@@ -1,4 +1,5 @@
 """Local-only transport and redacted configuration checks for notebook certification."""
+
 from __future__ import annotations
 
 import hashlib
@@ -20,11 +21,17 @@ def local_base(value: str) -> str:
     base = value.rstrip("/")
     parsed = urllib.parse.urlsplit(base)
     try:
-        valid = (parsed.scheme in {"http", "https"}
-                 and parsed.hostname in {"127.0.0.1", "::1", "localhost"}
-                 and parsed.username is None and parsed.password is None
-                 and not parsed.path and not parsed.query and not parsed.fragment
-                 and parsed.port is not None and 1 <= parsed.port <= 65535)
+        valid = (
+            parsed.scheme in {"http", "https"}
+            and parsed.hostname in {"127.0.0.1", "::1", "localhost"}
+            and parsed.username is None
+            and parsed.password is None
+            and not parsed.path
+            and not parsed.query
+            and not parsed.fragment
+            and parsed.port is not None
+            and 1 <= parsed.port <= 65535
+        )
     except ValueError:
         valid = False
     if not valid:
@@ -81,9 +88,14 @@ def credential_preflight(env: Mapping[str, str]) -> dict:
         for agent in ids:
             token = tokens.get(agent)
             digest = digests.get(agent)
-            if (not isinstance(token, str) or not 32 <= len(token) <= 1024
-                    or not token.isascii() or token != token.strip()
-                    or token in {spine, admin, legacy} or not isinstance(digest, str)):
+            if (
+                not isinstance(token, str)
+                or not 32 <= len(token) <= 1024
+                or not token.isascii()
+                or token != token.strip()
+                or token in {spine, admin, legacy}
+                or not isinstance(digest, str)
+            ):
                 continue
             actual = hashlib.sha256(token.encode("ascii")).hexdigest()
             if digest.isascii() and hmac.compare_digest(actual, digest):
@@ -94,6 +106,10 @@ def credential_preflight(env: Mapping[str, str]) -> dict:
             issues.append("one or more agent credential bindings are invalid")
     except (ValueError, TypeError, RecursionError):
         issues.append("invalid credential registry")
-    return {"status": "PASS" if not issues else "FAIL",
-            "scope": "offline credential configuration only",
-            "registered_agents": len(ids), "valid_bindings": configured, "issues": issues}
+    return {
+        "status": "PASS" if not issues else "FAIL",
+        "scope": "offline credential configuration only",
+        "registered_agents": len(ids),
+        "valid_bindings": configured,
+        "issues": issues,
+    }

@@ -9,15 +9,17 @@ from app.notebook_certification_transport import NoRedirect, credential_prefligh
 
 
 def fixture_config():
-    tokens = {agent: "synthetic-notebook-preflight-credential-" + agent
-              for agent in registered_agent_ids(include_orchestrator=False)}
+    tokens = {
+        agent: "synthetic-notebook-preflight-credential-" + agent
+        for agent in registered_agent_ids(include_orchestrator=False)
+    }
     return {
         "ORQEVIA_SPINE_TOKEN": "synthetic-spine-preflight-credential",
         "ORQEVIA_NOTEBOOK_ADMIN_TOKEN": "synthetic-independent-admin-credential",
         "ORQEVIA_NOTEBOOK_CERT_AGENT_TOKENS_JSON": json.dumps(tokens),
-        "ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON": json.dumps({
-            agent: hashlib.sha256(token.encode()).hexdigest() for agent, token in tokens.items()
-        }),
+        "ORQEVIA_NOTEBOOK_AGENT_TOKEN_SHA256_JSON": json.dumps(
+            {agent: hashlib.sha256(token.encode()).hexdigest() for agent, token in tokens.items()}
+        ),
     }
 
 
@@ -38,8 +40,13 @@ def test_preflight_reports_only_configuration_status():
 
 
 def test_local_transport_rejects_external_origin_and_redirect(monkeypatch):
-    for value in ("https://example.invalid:443", "http://127.0.0.1:8000/other",
-                  "http://owner@127.0.0.1:8000", "http://localhost", "http://127.0.0.1:99999"):
+    for value in (
+        "https://example.invalid:443",
+        "http://127.0.0.1:8000/other",
+        "http://owner@127.0.0.1:8000",
+        "http://localhost",
+        "http://127.0.0.1:99999",
+    ):
         with pytest.raises(ValueError):
             local_base(value)
     assert local_base("http://127.0.0.1:8000/") == "http://127.0.0.1:8000"
