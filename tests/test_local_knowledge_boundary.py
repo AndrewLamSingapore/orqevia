@@ -69,9 +69,10 @@ def test_private_bridge_uses_server_owner_binding_and_does_not_forward_cookies(m
     monkeypatch.setenv('ORQEVIA_LOCAL_INTELLIGENCE_URL','http://knowledge:8150')
     assert client.get('/api/orqevia/knowledge/documents').status_code==200
     assert len(recorded)==2 and recorded[1].url.host=='knowledge'
-    monkeypatch.setenv('ORQEVIA_LOCAL_INTELLIGENCE_URL','http://evil.invalid')
-    assert client.get('/api/orqevia/knowledge/documents').status_code==503
-    assert len(recorded)==2
+    for target in ('', 'http://evil.invalid'):
+        monkeypatch.setenv('ORQEVIA_LOCAL_INTELLIGENCE_URL',target)
+        assert client.get('/api/orqevia/knowledge/documents').status_code==503
+        assert len(recorded)==2
 
 def test_open_access_owner_matches_configured_private_service_identity(monkeypatch):
     from types import SimpleNamespace
