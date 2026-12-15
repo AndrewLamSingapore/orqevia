@@ -553,3 +553,68 @@ def test_shared_notebook_requires_explicit_verification_and_revokes_stale_eviden
                                    change_reason="independently checked fixture",
                                    verification_status="verified_execution")
     assert store.get_record(peer, restored["memory_id"])["verification_status"] == "verified_execution"
+
+
+def test_expired_project_grant_and_unverified_organization_are_hidden_from_list_export_and_directory(tmp_path):
+    store = AgentNotebookStore(tmp_path / "acl-read.db", embedder=embedder)
+    owner = NotebookPrincipal("owner", "OWNER")
+    agent = NotebookPrincipal("a01", "AGENT", "a01")
+    store.project_create(owner, "ACL-PROJECT", "Fixture")
+    store.project_grant(owner, "ACL-PROJECT", "a01", "write")
+    def add(scope, **kwargs):
+        return store.add_record(owner, agent_id="a01", section="lessons_learned",
+            scope=scope, content={"text": "scoped fixture"}, source="fixture",
+            verification_status="verified_source", embed=False, **kwargs)
+    private = add("private")
+    shared = add("organization")
+    project = add("project", project_id="ACL-PROJECT")
+    store.project_grant(owner, "ACL-PROJECT", "a01", "read",
+                        expires_at="2000-01-01T00:00:00+00:00")
+    store.update_record(owner, shared["memory_id"], content=shared["content"],
+        source="fixture", expected_version=shared["version"],
+        change_reason="withdraw verification", verification_status="unverified")
+    for record in (project, shared):
+        with pytest.raises(NotebookPermissionDenied):
+            store.get_record(agent, record["memory_id"])
+    for listing in (store.list_records(agent, "a01"), store.export_notebook(agent, "a01")):
+        ids = {r["memory_id"] for r in listing["records"]}
+        assert private["memory_id"] in ids
+        assert project["memory_id"] not in ids
+        assert shared["memory_id"] not in ids
+    own = store.list_notebooks(agent)["agents"][0]
+    owner_view = next(a for a in store.list_notebooks(owner)["agents"] if a["agent_id"] == "a01")
+    assert owner_view["sections"]["lessons_learned"] - own["sections"]["lessons_learned"] == 2
+
+
+def test_notebook_health_requires_owner(monkeypatch):
+    from fastapi import HTTPException
+    from app import agent_notebook_api as api
+
+    monkeypatch.setattr(api, "_principal", lambda *args: NotebookPrincipal("a01", "AGENT", "a01"))
+    monkeypatch.setattr(api, "_store", lambda: pytest.fail("agent must not inspect global health"))
+    with pytest.raises(HTTPException) as denied:
+        api.health(None, None, None, None)
+    assert denied.value.status_code == 403
+
+
+def test_deduplication_and_replay_do_not_cross_notebook_scopes(tmp_path):
+    from app.agent_notebooks import NotebookConflict
+
+    store = AgentNotebookStore(tmp_path / "dedup-scope.db", embedder=embedder)
+    owner = NotebookPrincipal("owner", "OWNER")
+    agent = NotebookPrincipal("a01", "AGENT", "a01")
+    store.project_create(owner, "SCOPE-PROJECT", "Fixture")
+    store.project_grant(owner, "SCOPE-PROJECT", "a01", "write")
+    args = dict(agent_id="a01", section="lessons_learned",
+                content={"text": "identical fixture"}, source="fixture",
+                verification_status="verified_source", embed=False)
+    private = store.add_record(owner, **args)
+    project = store.add_record(owner, scope="project", project_id="SCOPE-PROJECT", **args)
+    shared = store.add_record(owner, scope="organization", **args)
+    assert len({private["memory_id"], project["memory_id"], shared["memory_id"]}) == 3
+    assert store.add_record(owner, **args)["memory_id"] == private["memory_id"]
+    keyed = store.add_record(owner, scope="organization", idempotency_key="scope-fixture", **args)
+    with pytest.raises(NotebookConflict):
+        store.add_record(agent, idempotency_key="scope-fixture", **args)
+    assert store.add_record(owner, scope="organization", idempotency_key="scope-fixture",
+                            **args)["memory_id"] == keyed["memory_id"]
