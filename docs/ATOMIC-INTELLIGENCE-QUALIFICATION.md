@@ -120,3 +120,23 @@ The dispatch path no longer imports the unused local class binding. Regression
 tests cover these changes. No runtime memory, latency, energy or independent
 benchmark improvement is claimed before measurement. No model or research
 artifact is promoted; historical negative results remain evidence.
+
+
+## Opt-in byte-budgeted cache experiment — 16 December 2026
+
+The default 4096-byte per-result policy is unchanged. The existing class now
+has an explicit experimental result_budget_bytes option, bounded by the
+original aggregate result-object ceiling (4096 bytes times max_entries).
+Eligible individual results are limited to the greater of 4096 bytes and one
+quarter of the chosen budget. Least-recently-used eviction enforces both
+entry and byte limits. No production caller is enabled.
+
+Paired isolated CPython 3.13.5 x86-64 measurement (seven alternating-order
+trials, median microseconds per operation, synthetic JSON, fresh cache):
+repeated large 351.302 to 40.421; mixed hot 94.423 to 12.386; mixed scan
+91.064 to 95.417; unique large 346.466 to 349.048; repeated small 1.534 to
+1.480. At 512 KiB the mixed scan retained 461149 result-object bytes versus
+6198 by default, and had 215 versus 704 hits. Retain the default until
+representative independent workload qualification establishes benefit.
+These are isolated execution measurements, not whole-process RSS, live
+runtime savings, energy measurements, or independent acceptance.
