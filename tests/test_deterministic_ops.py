@@ -84,3 +84,39 @@ def test_large_format_results_do_not_displace_small_cache_entries():
     assert ops.metrics['hits'] == 1
     assert ops.metrics['misses'] == 4
     assert ops.metrics['model_calls'] == 0
+
+
+@pytest.mark.parametrize("budget", [True, 4095, 524289, 4096.0, "4096"])
+def test_opt_in_result_budget_rejects_invalid_values(budget):
+    with pytest.raises(ValueError, match="Bounded result budget required"):
+        DeterministicOps(source_version="fixture", result_budget_bytes=budget)
+
+
+def test_opt_in_result_budget_reuses_large_outputs_and_bounds_eviction():
+    import json
+    import sys
+
+    ops = DeterministicOps(source_version="fixture", result_budget_bytes=524288)
+    raw = json.dumps({"value": "x" * 65536}).encode()
+    expected = json.dumps(json.loads(raw), sort_keys=True, indent=2, ensure_ascii=False)
+    assert ops.execute("json_format", raw) == expected
+    assert ops.execute("json_format", raw) == expected
+    assert ops.metrics["hits"] == 1
+    for i in range(32):
+        ops.execute("json_format", json.dumps({"i": i, "value": "x" * 65536}).encode())
+        assert sum(sys.getsizeof(v) for v in ops._cache.values()) == ops._retained_result_bytes <= 524288
+        assert len(ops._cache) <= ops.max_entries
+    assert ops.metrics["model_calls"] == 0
+
+
+def test_opt_in_result_budget_preserves_oversize_output_without_retention():
+    import json
+
+    ops = DeterministicOps(source_version="fixture", result_budget_bytes=524288)
+    raw = json.dumps({"value": "x" * 200000}).encode()
+    expected = json.dumps(json.loads(raw), sort_keys=True, indent=2, ensure_ascii=False)
+    assert ops.execute("json_format", raw) == expected
+    assert not ops._cache
+    assert ops._retained_result_bytes == 0
+    with pytest.raises(ValueError):
+        ops.execute("json_format", b'{"n":1e999}')
