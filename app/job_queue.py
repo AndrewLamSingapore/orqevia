@@ -362,6 +362,10 @@ class JobQueue:
                vram_mb: int = 0, timeout_seconds: int = 300, max_retries: int = 2,
                max_cost_usd: float = 0.0, allow_cloud: bool = False,
                external_execution: bool = False, harness_envelope: dict | None = None, classification: str = "R0", preferred_provider: str | None = None, data_classification: str = 'LOCAL_ONLY', task_class: str = 'auto', response_format: str = 'text', response_schema: dict | None = None, response_schema_order: str = 'canonical', idempotency_key: str | None = None, request_digest: str | None = None, reservation_seconds: int = 0, before_admission=None, _single_flight_id: str | None = None) -> dict:
+        # The generated internal namespace is not an ordinary submission key.
+        if (_single_flight_id is None and isinstance(idempotency_key, str)
+                and re.fullmatch(r"sf-[0-9a-f]{32}", idempotency_key)):
+            raise ValueError("Single-flight submission keys are reserved")
         # Internal single-flight admission uses this same transaction, never a
         # caller-provided digest, external callback or held-job bypass.
         if _single_flight_id is not None and (

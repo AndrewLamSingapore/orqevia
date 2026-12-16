@@ -230,3 +230,21 @@ def test_expiry_between_claim_and_dispatch_denies_wire_intent(flight):
     )
     with flight.queue.connect() as db:
         assert not db.execute("SELECT 1 FROM compute_events WHERE job_id=? AND event_type='local_request_dispatched'", (job["id"],)).fetchone()
+
+
+def test_ordinary_submission_cannot_claim_single_flight_key(flight, monkeypatch):
+    ensure_source = flight._ensure_source
+    monkeypatch.setattr(flight, "_ensure_source", lambda _: None)
+    pending = submit(flight)
+    with flight.queue.connect(read_only=True) as db:
+        flight_id = db.execute("SELECT id FROM compute_single_flights").fetchone()[0]
+    with pytest.raises(ValueError, match="Single-flight submission keys are reserved"):
+        flight.queue.submit(agent="a02", model="fixture", prompt="synthetic",
+                            max_retries=0, idempotency_key="sf-" + flight_id)
+    with flight.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 0
+    monkeypatch.setattr(flight, "_ensure_source", ensure_source)
+    admitted = submit(flight)
+    assert admitted["consumer_id"] == pending["consumer_id"]
+    assert admitted["status"] == "queued"
