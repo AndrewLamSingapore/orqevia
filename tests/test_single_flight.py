@@ -104,3 +104,57 @@ def test_rejected_source_drops_pending_payload(flight, monkeypatch):
         row = db.execute("SELECT state,request_json FROM compute_single_flights").fetchone()
         assert row["state"] == "FAILED"
         assert row["request_json"] is None
+
+
+def test_last_consumer_cancellation_before_admission_inserts_no_job(flight, monkeypatch):
+    original = flight.queue.submit
+    def cancel_before_submit(**kwargs):
+        with flight.queue.connect() as db:
+            consumer = db.execute("SELECT id FROM compute_flight_consumers").fetchone()[0]
+        flight.cancel(consumer, scope="owner-fixture")
+        return original(**kwargs)
+    monkeypatch.setattr(flight.queue, "submit", cancel_before_submit)
+    result = submit(flight)
+    assert result["status"] == "cancelled" and result["source_job_id"] is None
+    with flight.queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT state,request_json FROM compute_single_flights").fetchone()[:] == ("CANCELLED", None)
+
+
+def test_worker_sees_bound_source_at_first_visible_commit(flight, monkeypatch):
+    from app.job_queue import Provider
+    original = flight.queue.submit
+    worker = JobQueue(flight.queue.db_path, flight.queue.policy)
+    def claim_after_submit(**kwargs):
+        job = original(**kwargs)
+        with worker.connect() as db:
+            bound = db.execute("SELECT source_job_id,state FROM compute_single_flights").fetchone()
+            assert tuple(bound) == (job["id"], "ACTIVE")
+        claimed = worker.claim("competing-worker", [Provider("fixture-local", "local", "fixture", 8192, 0, 1)])
+        assert claimed["id"] == job["id"]
+        return job
+    monkeypatch.setattr(flight.queue, "submit", claim_after_submit)
+    assert submit(flight)["status"] == "running"
+
+
+def test_failure_before_binding_commit_rolls_back_and_reconciles(flight, monkeypatch):
+    original = flight.queue._event
+    def fail_binding(db, job_id, event, details):
+        if event == "single_flight_source_bound":
+            raise RuntimeError("synthetic transaction interruption")
+        return original(db, job_id, event, details)
+    with monkeypatch.context() as patch:
+        patch.setattr(flight.queue, "_event", fail_binding)
+        with pytest.raises(RuntimeError, match="synthetic transaction interruption"):
+            submit(flight)
+    with flight.queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 0
+        assert db.execute("SELECT state FROM compute_single_flights").fetchone()[0] == "PENDING"
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy), clock=lambda: 100)
+    assert restarted.reconcile() == 1
+    first = submit(restarted)
+    assert first["status"] == "queued" and first["source_job_id"]
+    assert submit(restarted) == first
+    with restarted.queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 1

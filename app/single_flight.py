@@ -36,7 +36,7 @@ def fingerprint(request, *, scope, work_key, model_digest, prompt_version, optio
         raise ValueError("Single-flight is local inference only")
     if request.get("response_schema_order", "canonical") != "canonical":
         raise ValueError("Order-sensitive schemas require separate qualification")
-    if any(k in request for k in ("idempotency_key", "request_digest", "before_admission", "reservation_seconds")):
+    if any(k in request for k in ("idempotency_key", "request_digest", "before_admission", "reservation_seconds", "_single_flight_id")):
         raise ValueError("Single-flight owns its internal submission binding")
     if not all(isinstance(request.get(k), str) and request[k].strip() for k in ("model", "agent", "prompt")):
         raise ValueError("Explicit agent, model and prompt required")
@@ -170,6 +170,7 @@ class SingleFlightQueue:
 
     def _ensure_source(self, flight_id):
         with self.queue.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM compute_single_flights WHERE id=?", (flight_id,)).fetchone()
             if row is None or row["source_job_id"] or row["state"] != "PENDING":
                 return
@@ -182,12 +183,11 @@ class SingleFlightQueue:
                 return
             request = json.loads(row["request_json"])
         try:
-            # The existing atomic per-agent idempotency transaction closes the
-            # crash/race window between flight reservation and job submission.
-            job = self.queue.submit(**request, idempotency_key="sf-" + flight_id)
+            self.queue.submit(**request, idempotency_key="sf-" + flight_id,
+                              _single_flight_id=flight_id)
         except ValueError as exc:
-            if str(exc) == "INFERENCE_QUEUE_FULL":
-                return  # Durable accepted reservation; retry on executor wakeup.
+            if str(exc) in ("INFERENCE_QUEUE_FULL", "SINGLE_FLIGHT_NOT_PENDING"):
+                return
             with self.queue.connect() as db:
                 db.execute(
                     "UPDATE compute_single_flights SET state='FAILED',error_code='REQUEST_REJECTED',request_json=NULL "
@@ -195,20 +195,6 @@ class SingleFlightQueue:
                     (flight_id,),
                 )
             raise
-        with self.queue.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT source_job_id FROM compute_single_flights WHERE id=?", (flight_id,)).fetchone()
-            if row["source_job_id"] not in (None, job["id"]):
-                raise ValueError("Single-flight source binding changed")
-            db.execute(
-                "UPDATE compute_single_flights SET source_job_id=?,state='ACTIVE',request_json=NULL WHERE id=?",
-                (job["id"], flight_id),
-            )
-            if not db.execute(
-                "SELECT 1 FROM compute_flight_consumers WHERE flight_id=? AND cancelled=0 LIMIT 1", (flight_id,)
-            ).fetchone():
-                self.queue.cancel_in_connection(db, job["id"])
-        self.queue.wake.set()
 
     def get(self, consumer_id, *, scope):
         scope_hash = hashlib.sha256(scope.encode()).hexdigest()
@@ -247,8 +233,15 @@ class SingleFlightQueue:
             remaining = db.execute(
                 "SELECT count(*) FROM compute_flight_consumers WHERE flight_id=? AND cancelled=0", (row["flight_id"],)
             ).fetchone()[0]
-            if not remaining and row["source_job_id"]:
-                self.queue.cancel_in_connection(db, row["source_job_id"])
+            if not remaining:
+                if row["source_job_id"]:
+                    self.queue.cancel_in_connection(db, row["source_job_id"])
+                else:
+                    db.execute(
+                        "UPDATE compute_single_flights SET state='CANCELLED',request_json=NULL "
+                        "WHERE id=? AND state='PENDING' AND source_job_id IS NULL",
+                        (row["flight_id"],),
+                    )
             self.queue._event(
                 db,
                 row["source_job_id"],
