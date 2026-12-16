@@ -248,3 +248,27 @@ def test_ordinary_submission_cannot_claim_single_flight_key(flight, monkeypatch)
     admitted = submit(flight)
     assert admitted["consumer_id"] == pending["consumer_id"]
     assert admitted["status"] == "queued"
+
+
+def test_fresh_single_flight_cannot_dispatch_without_trusted_runtime_binding(flight):
+    from app.job_queue import Provider
+    result = submit(flight)
+    provider = Provider("fixture-local", "local", "fixture", 8192, 0, 1)
+    job = flight.queue.claim("fixture-worker", [provider])
+    assert job["id"] == result["source_job_id"]
+    with flight.queue.connect(read_only=True) as db:
+        assert flight.queue._single_flight_source_fresh(db, job["id"])
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert not flight.queue.record_local_request_dispatch(
+        job["id"], provider.name, receipt, expected_attempt=job["attempts"])
+    with flight.queue.connect(read_only=True) as db:
+        assert not db.execute(
+            "SELECT 1 FROM compute_events WHERE job_id=? AND event_type='local_request_dispatched'",
+            (job["id"],),
+        ).fetchone()
+    flight.queue.cancel(job["id"])
+    ordinary = flight.queue.submit(agent="a02", model="fixture", prompt="ordinary fixture")
+    claimed = flight.queue.claim("fixture-worker", [provider])
+    assert claimed["id"] == ordinary["id"]
+    assert flight.queue.record_local_request_dispatch(
+        claimed["id"], provider.name, receipt, expected_attempt=claimed["attempts"])

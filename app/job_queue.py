@@ -311,8 +311,13 @@ class JobQueue:
                 return False
             if self._local_request_evidence(c, job_id, expected_attempt, 'local_request_dispatched') is not None:
                 return False
-            if (self._single_flight_table_present(c)
-                    and not self._single_flight_source_fresh(c, job_id)):
+            # Single-flight is a qualification-only contract until the actual
+            # model identity and effective payload are bound by trusted runtime
+            # evidence. A fresh reservation alone is not wire authorization.
+            if self._single_flight_table_present(c) and c.execute(
+                "SELECT 1 FROM compute_single_flights WHERE source_job_id=?",
+                (job_id,),
+            ).fetchone():
                 return False
             self._event(c, job_id, 'local_request_dispatched', {**receipt, 'attempt': expected_attempt, 'provider': provider})
             return True
