@@ -138,3 +138,55 @@ def test_authenticated_cognitive_api_dispatches_exact_operation(engine, monkeypa
     assert response.status_code == 200
     assert response.json()["result"]["data"] == hashlib.sha256(b"abc").hexdigest()
     assert len(engine.receipts) == 1
+
+
+def test_validation_does_not_format_input(engine, monkeypatch):
+    from app.deterministic_ops import DeterministicOps
+
+    original = DeterministicOps.execute
+    calls = []
+
+    def observed(self, operation, content):
+        calls.append(operation)
+        return original(self, operation, content)
+
+    monkeypatch.setattr(DeterministicOps, "execute", observed)
+    result = engine.execute(
+        intent="json_validate", context='{"nested":[1,2,3]}',
+        deterministic_operation="json_validate",
+    )
+    assert result["result"]["data"] is True
+    assert calls == ["json_validate"]
+    assert result["result"]["usage"]["model_calls"] == 0
+
+
+def test_memory_lookup_uses_one_strict_parse_without_temporary_cache(engine, monkeypatch):
+    from app import deterministic_ops
+
+    original = deterministic_ops.parse_strict_json
+    calls = []
+
+    def observed(content):
+        calls.append(content)
+        return original(content)
+
+    monkeypatch.setattr(deterministic_ops, "parse_strict_json", observed)
+    monkeypatch.setattr(deterministic_ops.DeterministicOps, "__init__", forbidden)
+    selector = '{"kind":"semantic","key":"absent"}'
+    result = engine.execute(intent="memory_get", context=selector, deterministic_operation="memory_get")
+    assert result["result"]["data"]["status"] == "not_found"
+    assert calls == [selector.encode("utf-8")]
+    assert result["result"]["usage"]["model_calls"] == 0
+
+
+@pytest.mark.parametrize("selector", [
+    '{"kind":"semantic","key":"first","key":"second"}',
+    '{"kind":"semantic","key":NaN}',
+    '{"kind":"semantic","key":1e400}',
+    '{"kind":"semantic","key":"'+ "x" * 4096 +'"}',
+])
+def test_invalid_memory_selector_never_reaches_storage(engine, monkeypatch, selector):
+    monkeypatch.setattr(engine.memory, "get", forbidden)
+    with pytest.raises(ValueError):
+        engine.execute(intent="memory_get", context=selector, deterministic_operation="memory_get")
+    assert not engine.receipts

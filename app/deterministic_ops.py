@@ -12,12 +12,53 @@ from threading import RLock
 from .sink_guard import safe_local_path
 
 
+MAX_JSON_DEPTH = 64
+
+
+def _check_json_depth(value, depth=0):
+    """Limit container nesting independently of Python decoder recursion behavior."""
+    if isinstance(value, (dict, list)):
+        if depth >= MAX_JSON_DEPTH:
+            raise ValueError('JSON nesting exceeds operation limit')
+        children = value.values() if isinstance(value, dict) else value
+        for child in children:
+            if isinstance(child, (dict, list)):
+                _check_json_depth(child, depth + 1)
+
+
+def parse_strict_json(content: bytes):
+    """Parse bounded JSON once, without caching mutable parsed values."""
+    if not isinstance(content, bytes) or len(content) > 2_000_000:
+        raise ValueError('Bounded bytes required')
+    def invalid_constant(value):
+        raise ValueError('Non-finite JSON constant')
+    def unique_object(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError('Duplicate JSON key')
+            value[key] = item
+        return value
+    def finite_float(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError('Non-finite JSON number')
+        return value
+    try:
+        value = json.loads(content, parse_constant=invalid_constant, parse_float=finite_float, object_pairs_hook=unique_object)
+        _check_json_depth(value)
+        return value
+    except RecursionError:
+        raise ValueError('JSON nesting exceeds interpreter limit') from None
+
+
 class DeterministicOps:
     VERSION = '1.0'
     MAX_CACHED_RESULT_BYTES = 4096
 
     def __init__(self, *, source_version, max_entries=128):
-        if not isinstance(source_version, str) or not source_version or not 1 <= max_entries <= 1024:
+        if (not isinstance(source_version, str) or not source_version
+                or type(max_entries) is not int or not 1 <= max_entries <= 1024):
             raise ValueError('Bounded cache and explicit source version required')
         self.source_version = source_version
         self.max_entries = max_entries
@@ -32,7 +73,7 @@ class DeterministicOps:
     def _execute(self, operation, content: bytes):
         if not isinstance(content, bytes) or len(content) > 2_000_000:
             raise ValueError('Bounded bytes required')
-        if operation not in {'sha256', 'json_format', 'json_validate'}:
+        if not isinstance(operation, str) or operation not in {'sha256', 'json_format', 'json_validate'}:
             raise ValueError('Unsupported deterministic operation')
         key = (self.VERSION, self.source_version, operation, hashlib.sha256(content).hexdigest())
         self.metrics['operations'] += 1
@@ -44,22 +85,11 @@ class DeterministicOps:
         if operation == 'sha256':
             result = key[-1]
         else:
-            def invalid_constant(value):
-                raise ValueError('Non-finite JSON constant')
-            def unique_object(pairs):
-                value = {}
-                for key, item in pairs:
-                    if key in value:
-                        raise ValueError('Duplicate JSON key')
-                    value[key] = item
-                return value
-            def finite_float(token):
-                value = float(token)
-                if not math.isfinite(value):
-                    raise ValueError('Non-finite JSON number')
-                return value
-            value = json.loads(content, parse_constant=invalid_constant, parse_float=finite_float, object_pairs_hook=unique_object)
-            result = True if operation == 'json_validate' else json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
+            try:
+                value = parse_strict_json(content)
+                result = True if operation == 'json_validate' else json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
+            except RecursionError:
+                raise ValueError('JSON nesting exceeds interpreter limit') from None
         # Large results remain valid outputs, but do not occupy the shared cache.
         # getsizeof bounds retained result objects, not total process RSS.
         if sys.getsizeof(result) <= self.MAX_CACHED_RESULT_BYTES:

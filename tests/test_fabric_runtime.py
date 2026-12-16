@@ -153,6 +153,16 @@ def test_tool_allowlist_arguments_and_governance(tmp_path):
         ("geo.distance", {"a": [0, 0], "b": [0, 1], "shell": "ignored"}, {"a": [0, 0], "b": [0, 1]}),
         ("mlp.reference", {"rows": []}, {"rows": [{"x": 0.5}]}),
         ("mlp.reference", {"rows": [{"x": True}]}, {"rows": [{"x": 0.5}]}),
+        ("text.sha256", {}, {"text": "abc"}),
+        ("text.sha256", {"text": True}, {"text": "abc"}),
+        ("text.sha256", {"text": "\ud800"}, {"text": "abc"}),
+        ("text.sha256", {"text": "x" * 8001}, {"text": "abc"}),
+        ("text.sha256", {"text": "abc", "path": "/etc/passwd"}, {"text": "abc"}),
+        ("json.validate", {}, {"text": "{}"}),
+        ("json.validate", {"text": True}, {"text": "{}"}),
+        ("json.validate", {"text": "\ud800"}, {"text": "{}"}),
+        ("json.validate", {"text": "x" * 8001}, {"text": "{}"}),
+        ("json.validate", {"text": "{}", "path": "/etc/passwd"}, {"text": "{}"}),
     ],
 )
 def test_invalid_nested_tool_input_does_not_bind_execution(tmp_path, tool, arguments, valid):
@@ -179,15 +189,25 @@ def test_positional_coordinate_bounds_precede_journal_admission(tmp_path):
 def test_local_tool_contract_and_governance_agree(tmp_path):
     contracts = runtime.executable_contracts()
     invoke = contracts["f09"]["operations"][0]
-    expected = {"geo.distance": ("f04", "distance_km"), "mlp.reference": ("f06", "reference_infer")}
+    expected = {"geo.distance": ("f04", "distance_km"), "mlp.reference": ("f06", "reference_infer"),
+                "text.sha256": ("f09", "sha256_text"),
+                "json.validate": ("f09", "validate_json")}
     assert invoke["input_schema"]["properties"]["tool"]["enum"] == list(expected)
     inputs = {variant["properties"]["tool"]["const"]: variant for variant in invoke["input_schema"]["oneOf"]}
     outputs = {variant["properties"]["tool"]["const"]: variant for variant in invoke["output_schema"]["oneOf"]}
     assert inputs.keys() == outputs.keys() == expected.keys()
     for tool, (fabric, operation) in expected.items():
-        target = next(op for op in contracts[fabric]["operations"] if op["operation"] == operation)
-        assert inputs[tool]["properties"]["arguments"] == target["input_schema"]
-        assert outputs[tool]["properties"]["result"] == target["output_schema"]
+        if tool in {"text.sha256", "json.validate"}:
+            assert inputs[tool]["properties"]["arguments"] == {"type": "object", "additionalProperties": False,
+                "required": ["text"], "properties": {"text": {"type": "string", "maxLength": 8000}}}
+            if tool == "text.sha256":
+                assert outputs[tool]["properties"]["result"]["properties"]["sha256"]["pattern"] == "^[a-f0-9]{64}$"
+            else:
+                assert outputs[tool]["properties"]["result"]["properties"] == {"valid": {"type": "boolean"}}
+        else:
+            target = next(op for op in contracts[fabric]["operations"] if op["operation"] == operation)
+            assert inputs[tool]["properties"]["arguments"] == target["input_schema"]
+            assert outputs[tool]["properties"]["result"] == target["output_schema"]
     for tool in (*expected, "shell", "mcp.unapproved"):
         for consequential in (False, True):
             decision = run(
@@ -768,3 +788,61 @@ def test_unknown_empty_receipt_status_fails_closed(tmp_path):
         )
     with pytest.raises(runtime.FabricUnavailable, match="integrity"):
         runtime.read_execution(tmp_path, receipt["execution_id"], principal())
+
+
+@pytest.mark.parametrize("text", ["", "abc", "中文🌱", "x" * 8000])
+def test_atomic_text_digest_receipt_and_replay(tmp_path, text):
+    arguments = {"tool": "text.sha256", "arguments": {"text": text}}
+    receipt = run(tmp_path, "f09", "invoke_tool", arguments)
+    assert receipt["version"] == "1.2.0"
+    assert receipt["result"] == {"tool": "text.sha256", "result": {
+        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}, "credential_disclosed": False}
+    assert runtime.read_execution(tmp_path, receipt["execution_id"], principal()) == receipt
+    assert run(tmp_path, "f09", "invoke_tool", arguments, execution_id=receipt["execution_id"]) == receipt
+    with pytest.raises(ValueError, match="Unsupported operation"):
+        run(tmp_path, "f09", "sha256_text", {"text": text})
+
+
+@pytest.mark.parametrize(
+    ("text", "valid"),
+    [
+        ('{"nested":[true,null,42],"name":"中文"}', True),
+        ("null", True),
+        ("0", True),
+        ('"' + "x" * 7998 + '"', True),
+        ("", False),
+        ('{"a":1,"a":2}', False),
+        ('{"n":1e999}', False),
+        ("NaN", False),
+        ("{}{}", False),
+        ("[" * 64 + "0" + "]" * 64, True),
+        ("[" * 65 + "0" + "]" * 65, False),
+        ("[" * 4000 + "]" * 4000, False),
+    ],
+)
+def test_atomic_json_validation_receipt_and_replay(tmp_path, text, valid, monkeypatch):
+    from app import deterministic_ops
+
+    parse = deterministic_ops.parse_strict_json
+    calls = []
+
+    def observed(content):
+        calls.append(content)
+        return parse(content)
+
+    monkeypatch.setattr(deterministic_ops, "parse_strict_json", observed)
+
+    def forbid_cache(*args, **kwargs):
+        pytest.fail("One-shot JSON validation must not create a cache")
+
+    monkeypatch.setattr(deterministic_ops.DeterministicOps, "__init__", forbid_cache)
+    arguments = {"tool": "json.validate", "arguments": {"text": text}}
+    receipt = run(tmp_path, "f09", "invoke_tool", arguments)
+    assert receipt["version"] == "1.2.0"
+    assert receipt["result"] == {"tool": "json.validate", "result": {"valid": valid}, "credential_disclosed": False}
+    assert calls == [text.encode("utf-8")]
+    assert runtime.read_execution(tmp_path, receipt["execution_id"], principal()) == receipt
+    assert run(tmp_path, "f09", "invoke_tool", arguments, execution_id=receipt["execution_id"]) == receipt
+    assert len(calls) == 1
+    with pytest.raises(ValueError, match="Unsupported operation"):
+        run(tmp_path, "f09", "validate_json", {"text": text})

@@ -84,3 +84,50 @@ def test_large_format_results_do_not_displace_small_cache_entries():
     assert ops.metrics['hits'] == 1
     assert ops.metrics['misses'] == 4
     assert ops.metrics['model_calls'] == 0
+
+
+@pytest.mark.parametrize('max_entries', [True, False, 1.5, '2', None, 0, 1025])
+def test_cache_capacity_requires_bounded_integer(max_entries):
+    with pytest.raises(ValueError, match='Bounded cache'):
+        DeterministicOps(source_version='fixture', max_entries=max_entries)
+
+
+@pytest.mark.parametrize('operation', [None, [], {}, 7])
+def test_malformed_operation_is_rejected_without_cache_admission(operation):
+    ops = DeterministicOps(source_version='fixture')
+    with pytest.raises(ValueError, match='Unsupported deterministic operation'):
+        ops.execute(operation, b'abc')
+    assert ops.metrics['operations'] == 0
+    assert not ops._cache
+
+
+@pytest.mark.parametrize('operation', ['json_validate', 'json_format'])
+def test_excessive_json_nesting_is_a_controlled_input_failure(operation):
+    from app.deterministic_ops import MAX_JSON_DEPTH
+    depth = MAX_JSON_DEPTH + 1
+    content = b'[' * depth + b'0' + b']' * depth
+    ops = DeterministicOps(source_version='fixture')
+    with pytest.raises(ValueError, match='JSON nesting exceeds'):
+        ops.execute(operation, content)
+    assert not ops._cache
+    assert ops.execute('json_validate', b'{}') is True
+
+
+@pytest.mark.parametrize("prefix,suffix", [(b"[", b"]"), (b'{"x":', b"}")])
+@pytest.mark.parametrize("operation", ["json_validate", "json_format"])
+def test_portable_json_depth_boundary(prefix, suffix, operation):
+    from app.deterministic_ops import MAX_JSON_DEPTH
+
+    ops = DeterministicOps(source_version="fixture")
+    for depth in (MAX_JSON_DEPTH - 1, MAX_JSON_DEPTH):
+        result = ops.execute(operation, prefix * depth + b'0' + suffix * depth)
+        assert result is True if operation == "json_validate" else isinstance(result, str)
+    with pytest.raises(ValueError, match="JSON nesting exceeds operation limit"):
+        ops.execute(operation, prefix * (MAX_JSON_DEPTH + 1) + b'0' + suffix * (MAX_JSON_DEPTH + 1))
+
+
+def test_depth_limit_does_not_count_brackets_inside_strings():
+    from app.deterministic_ops import parse_strict_json
+
+    text = "[" * 100 + "}" * 100
+    assert parse_strict_json(('"' + text + '"').encode()) == text
