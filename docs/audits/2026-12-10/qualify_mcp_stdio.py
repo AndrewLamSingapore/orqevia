@@ -28,13 +28,13 @@ def serve():
 
 
 async def qualify():
-    from mcp import Client, StdioServerParameters
+    from mcp import Client, MCPError, StdioServerParameters
 
     observations = []
     for mode, expected in (("auto", "2026-07-28"), ("legacy", "2025-11-25")):
         target = StdioServerParameters(
             command=sys.executable,
-            args=[str(Path(__file__).resolve()), "--fixture"],
+            args=["-I", str(Path(__file__).resolve()), "--fixture"],
             encoding_error_handler="strict",
         )
         async with asyncio.timeout(20):
@@ -46,7 +46,19 @@ async def qualify():
                 result = await client.call_tool("synthetic_read", {})
                 require(not result.is_error, "Fixture returned an error")
                 require(result.structured_content == {"value": "orqevia-mcp-fixture"}, "Wrong fixture result")
-        observations.append({"mode": mode, "protocol": expected, "tool": "synthetic_read"})
+                # The pinned SDK may express unknown tools as a tool error or
+                # a JSON-RPC invalid-parameters error. Neither may succeed.
+                try:
+                    denied = await client.call_tool("not_registered", {})
+                except MCPError as exc:
+                    require(exc.error.code == -32602, "Unexpected protocol error")
+                else:
+                    require(denied.is_error, "Unknown fixture tool unexpectedly succeeded")
+                recovered = await client.call_tool("synthetic_read", {})
+                require(not recovered.is_error, "Known tool unavailable after denial")
+                require(recovered.structured_content == result.structured_content, "Wrong recovery value")
+        observations.append({"mode": mode, "protocol": expected, "tool": "synthetic_read",
+                             "unknown_tool_denied": True, "read_after_denial": True})
     print(json.dumps({"scope": "ISOLATED_SYNTHETIC_STDIO_ONLY", "sdk": SDK, "observations": observations}))
 
 
