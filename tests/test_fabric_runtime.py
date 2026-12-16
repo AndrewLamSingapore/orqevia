@@ -155,6 +155,7 @@ def test_tool_allowlist_arguments_and_governance(tmp_path):
         ("mlp.reference", {"rows": [{"x": True}]}, {"rows": [{"x": 0.5}]}),
         ("text.sha256", {}, {"text": "abc"}),
         ("text.sha256", {"text": True}, {"text": "abc"}),
+        ("text.sha256", {"text": "\ud800"}, {"text": "abc"}),
         ("text.sha256", {"text": "x" * 8001}, {"text": "abc"}),
         ("text.sha256", {"text": "abc", "path": "/etc/passwd"}, {"text": "abc"}),
     ],
