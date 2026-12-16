@@ -280,6 +280,26 @@ class JobQueue:
             self._event(c,job_id,'local_dispatch_protocol_entered',{'attempt':expected_attempt,'provider':provider})
             return True
 
+    @staticmethod
+    def _single_flight_deadline_valid(deadline):
+        return (type(deadline) in (int, float) and math.isfinite(deadline)
+                and deadline > time.time())
+
+    @staticmethod
+    def _single_flight_table_present(c):
+        return bool(c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_single_flights'"
+        ).fetchone())
+
+    def _single_flight_source_fresh(self, c, job_id):
+        # Called within an existing claim or dispatch transaction.
+        row = c.execute(
+            "SELECT expires_epoch,state FROM compute_single_flights WHERE source_job_id=?",
+            (job_id,),
+        ).fetchone()
+        return row is None or (row["state"] == "ACTIVE"
+                               and self._single_flight_deadline_valid(row["expires_epoch"]))
+
     def record_local_request_dispatch(self, job_id, provider, receipt, *, expected_attempt):
         """Commit an exclusive dispatch intent before any backend network request."""
         self._validate_local_request_binding(receipt, expected_attempt)
@@ -290,6 +310,9 @@ class JobQueue:
                     or row['cloud_inflight'] or row['status'] != 'running'):
                 return False
             if self._local_request_evidence(c, job_id, expected_attempt, 'local_request_dispatched') is not None:
+                return False
+            if (self._single_flight_table_present(c)
+                    and not self._single_flight_source_fresh(c, job_id)):
                 return False
             self._event(c, job_id, 'local_request_dispatched', {**receipt, 'attempt': expected_attempt, 'provider': provider})
             return True
@@ -405,7 +428,7 @@ class JobQueue:
                 prior=c.execute('SELECT request_sha256,job_id FROM compute_submission_keys WHERE agent=? AND key_sha256=?',(canonical_agent,key_hash)).fetchone()
                 if _single_flight_id is not None:
                     flight = c.execute(
-                        "SELECT state,source_job_id,request_json FROM compute_single_flights WHERE id=?",
+                        "SELECT state,source_job_id,request_json,expires_epoch FROM compute_single_flights WHERE id=?",
                         (_single_flight_id,),
                     ).fetchone()
                     if prior:
@@ -419,6 +442,8 @@ class JobQueue:
                                     (_single_flight_id,),
                                 ).fetchone()):
                             raise ValueError("SINGLE_FLIGHT_NOT_PENDING")
+                        if not self._single_flight_deadline_valid(flight["expires_epoch"]):
+                            raise ValueError("SINGLE_FLIGHT_EXPIRED")
                         # The persisted request must match the exact admitted input.
                         from inspect import signature
 
@@ -857,7 +882,12 @@ class JobQueue:
             def candidates():
                 while rows := cursor.fetchmany(1000):
                     yield from rows
+            flight_table = self._single_flight_table_present(c)
             for row in candidates():
+                if flight_table and not self._single_flight_source_fresh(c, row['id']):
+                    self.cancel_in_connection(c, row['id'])
+                    self._event(c, row['id'], 'single_flight_expired_before_claim', {})
+                    continue
                 if row['status'] == 'held' and row['lease_until'] <= claim_time:
                     continue
                 # Revalidate persisted identities under the current registry before
@@ -927,6 +957,11 @@ class JobQueue:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT * FROM compute_jobs WHERE id=? AND status='queued' AND local_inflight=0 AND cloud_inflight=0", (job_id,)).fetchone()
             if row is None:
+                return None
+            if (self._single_flight_table_present(c)
+                    and not self._single_flight_source_fresh(c, job_id)):
+                self.cancel_in_connection(c, job_id)
+                self._event(c, job_id, "single_flight_expired_before_claim", {})
                 return None
             try:
                 canonical = canonical_agent_id(row["agent"])

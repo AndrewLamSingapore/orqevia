@@ -65,6 +65,8 @@ class SingleFlightQueue:
                   expires_epoch REAL NOT NULL, state TEXT NOT NULL, error_code TEXT);
                 CREATE INDEX IF NOT EXISTS compute_flight_lookup
                   ON compute_single_flights(fingerprint,expires_epoch);
+                CREATE INDEX IF NOT EXISTS compute_flight_source_lookup
+                  ON compute_single_flights(source_job_id);
                 CREATE TABLE IF NOT EXISTS compute_flight_consumers(
                   id TEXT PRIMARY KEY, scope_hash TEXT NOT NULL, consumer_hash TEXT NOT NULL,
                   flight_id TEXT NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0,
@@ -187,6 +189,14 @@ class SingleFlightQueue:
                               _single_flight_id=flight_id)
         except ValueError as exc:
             if str(exc) in ("INFERENCE_QUEUE_FULL", "SINGLE_FLIGHT_NOT_PENDING"):
+                return
+            if str(exc) == "SINGLE_FLIGHT_EXPIRED":
+                with self.queue.connect() as db:
+                    db.execute(
+                        "UPDATE compute_single_flights SET state='FAILED',error_code='SINGLE_FLIGHT_EXPIRED',request_json=NULL "
+                        "WHERE id=? AND state='PENDING' AND source_job_id IS NULL",
+                        (flight_id,),
+                    )
                 return
             with self.queue.connect() as db:
                 db.execute(

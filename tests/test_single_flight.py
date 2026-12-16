@@ -23,7 +23,7 @@ def submit(flight, consumer="first", **overrides):
 
 @pytest.fixture
 def flight(tmp_path):
-    return SingleFlightQueue(JobQueue(tmp_path / "queue.db", QueuePolicy()), clock=lambda: 100)
+    return SingleFlightQueue(JobQueue(tmp_path / "queue.db", QueuePolicy()))
 
 
 def test_equivalent_consumers_share_one_queued_source(flight):
@@ -151,7 +151,7 @@ def test_failure_before_binding_commit_rolls_back_and_reconciles(flight, monkeyp
         assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 0
         assert db.execute("SELECT state FROM compute_single_flights").fetchone()[0] == "PENDING"
-    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy), clock=lambda: 100)
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
     assert restarted.reconcile() == 1
     first = submit(restarted)
     assert first["status"] == "queued" and first["source_job_id"]
@@ -185,3 +185,48 @@ def test_atomic_admission_rejects_changed_omitted_defaults(flight, monkeypatch, 
     admitted = submit(flight)
     assert admitted["status"] == "queued"
     assert flight.queue.get(admitted["source_job_id"])["priority"] == 50
+
+
+def expire_flight(flight):
+    with flight.queue.connect() as db:
+        db.execute("UPDATE compute_single_flights SET expires_epoch=0")
+
+
+def test_expired_pending_cannot_admit_after_restart(flight, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(flight, "_ensure_source", lambda _: None)
+        pending = submit(flight)
+    expire_flight(flight)
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+    assert restarted.reconcile() == 1
+    result = restarted.get(pending["consumer_id"], scope="owner-fixture")
+    assert result["status"] == "failed"
+    assert result["error"] == "SINGLE_FLIGHT_EXPIRED"
+    with restarted.queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT request_json FROM compute_single_flights").fetchone()[0] is None
+
+
+def test_expired_queued_source_is_not_claimable(flight):
+    from app.job_queue import Provider
+    result = submit(flight)
+    expire_flight(flight)
+    provider = Provider("fixture-local", "local", "fixture", 8192, 0, 1)
+    assert flight.queue.claim("fixture-worker", [provider]) is None
+    job = flight.queue.get(result["source_job_id"])
+    assert job["status"] == "cancelled" and job["attempts"] == 0
+
+
+def test_expiry_between_claim_and_dispatch_denies_wire_intent(flight):
+    from app.job_queue import Provider
+    result = submit(flight)
+    provider = Provider("fixture-local", "local", "fixture", 8192, 0, 1)
+    job = flight.queue.claim("fixture-worker", [provider])
+    assert job["id"] == result["source_job_id"]
+    expire_flight(flight)
+    assert not flight.queue.record_local_request_dispatch(
+        job["id"], provider.name, {"route": "/api/chat", "request_payload_sha256": "a" * 64},
+        expected_attempt=job["attempts"],
+    )
+    with flight.queue.connect() as db:
+        assert not db.execute("SELECT 1 FROM compute_events WHERE job_id=? AND event_type='local_request_dispatched'", (job["id"],)).fetchone()
