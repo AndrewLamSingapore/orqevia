@@ -131,3 +131,30 @@ def test_depth_limit_does_not_count_brackets_inside_strings():
 
     text = "[" * 100 + "}" * 100
     assert parse_strict_json(('"' + text + '"').encode()) == text
+
+
+@pytest.mark.parametrize("operation,content", [
+    ("sha256", b"abc"),
+    ("json_validate", b'{"ok":true}'),
+    ("json_format", '{"b":2,"a":"中文"}'.encode()),
+])
+def test_stateless_and_cached_exact_results_match(operation, content):
+    from app.deterministic_ops import execute_native
+
+    assert execute_native(operation, content) == DeterministicOps(source_version="fixture").execute(operation, content)
+
+
+@pytest.mark.parametrize("operation,content", [
+    (None, b"abc"),
+    ("json_validate", b'{"a":1,"a":2}'),
+    ("json_format", b'{"n":1e999}'),
+    ("sha256", b"x" * 2_000_001),
+    ("sha256", "abc"),
+])
+def test_stateless_exact_rejects_same_invalid_inputs(operation, content):
+    from app.deterministic_ops import execute_native
+
+    with pytest.raises(ValueError):
+        execute_native(operation, content)
+    with pytest.raises(ValueError):
+        DeterministicOps(source_version="fixture").execute(operation, content)
