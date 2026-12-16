@@ -88,6 +88,8 @@ The separate remote discovery probe passed on [run 49818201922](https://github.c
 
 [Run 49819313056](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49819313056) confirmed a successful public Microsoft Learn search, zero OSV findings for the 28-package lock, and HTTP 401 authentication challenges at GitHub and Supabase. Vercel catalog discovery was not verified (SDK ExceptionGroup); a bounded HTTP preflight now distinguishes authentication denial from other transport failures. See the [official Vercel client requirements](https://vercel.com/docs/agent-resources/vercel-mcp). No authenticated operation was tested.
 
+The next isolated dispatch probe reuses the actual ConnectorRegistry, SinkGuard, canonical registry loader and ActionLedger. It copies the canonical registry into temporary storage and adds a fixture-only Microsoft Learn eligibility to Evidence Agent a07; it does not edit the canonical registry. Other agents, direct dispatch, stale version, unapproved query and unapproved task must be denied before the single live public search. The resulting action records must be persisted and their hash chain checked. The test's actor and task are trusted fixture identities, not authenticated production principals. This does not activate the connector, change F09, or grant production authority.
+
 No provider is admitted to F09 by this document. Do not install redundant
 servers or copy ChatGPT connector tokens into ORQEVIA. ABEX and DELL remain
 outside this off-host experiment.
