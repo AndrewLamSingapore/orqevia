@@ -243,3 +243,44 @@ def test_shared_memory_vector_operations():
     assert embedding_cosine([1.0], [1.0, 0.0]) == 0.0
     assert embedding_cosine([0.0], [1.0]) == 0.0
     assert embedding_cosine([1e300, 1e300], [1e300, 1e300]) == pytest.approx(1.0)
+
+
+def test_orphan_vectors_are_not_decoded_or_counted(memory, monkeypatch):
+    write(memory, "current", "emerald")
+    memory.index_pending()
+    with closing(memory.store.connect()) as db, db:
+        db.executemany("insert into memory_embeddings values(?,?,?,?,?,?,?)", [
+            ("semantic", f"orphan-{i}", "fixture", "old", "[0,1]", 2, "old")
+            for i in range(2500)
+        ])
+        db.execute("insert into memory_embeddings values(?,?,?,?,?,?,?)",
+                   ("semantic", "current", "other-model", "old", "[0,1]", 2, "old"))
+    original = memory._validate_vector
+    decoded = []
+    def validate(value):
+        decoded.append(value)
+        return original(value)
+    monkeypatch.setattr(memory, "_validate_vector", validate)
+    results = memory.search("unrelated")
+    assert [row["memory_key"] for row in results] == ["current"]
+    assert memory.last_status["indexed_vectors"] == 1
+    assert memory.last_status["compatible_vectors"] == 1
+    # One candidate decode per pass, plus the query vector validation.
+    assert decoded == [[1.0, 0.0]] * 3
+
+
+def test_vector_lookup_across_batches_preserves_exact_identity(memory):
+    with closing(memory.store.connect()) as db, db:
+        db.executemany("insert into memory_embeddings values(?,?,?,?,?,?,?)", [
+            ("semantic", f"item-{i}", "fixture", f"digest-{i}", "[1,0]", 2, "now")
+            for i in range(801)
+        ])
+        db.execute("insert into memory_embeddings values(?,?,?,?,?,?,?)",
+                   ("project", "item-0", "fixture", "wrong-kind", "[0,1]", 2, "now"))
+    candidates = [{"memory_kind": "semantic", "memory_key": f"item-{i}"} for i in range(801)]
+    stored = memory._stored_vectors(candidates + [candidates[0]])
+    assert len(stored) == 801
+    assert stored[("semantic", "item-0")] == ("digest-0", [1.0, 0.0])
+    assert stored[("semantic", "item-800")] == ("digest-800", [1.0, 0.0])
+    assert ("project", "item-0") not in stored
+    assert memory._stored_vectors([]) == {}

@@ -1,7 +1,9 @@
+import contextlib
+import io
 import unittest
 from unittest.mock import patch
 
-from scripts.public_execution_lab import execute, render
+from scripts.public_execution_lab import execute, main, render
 
 
 class PublicExecutionLabTests(unittest.TestCase):
@@ -15,6 +17,30 @@ class PublicExecutionLabTests(unittest.TestCase):
         self.assertEqual(data["tampered_receipt_check"]["verdict"], "INVALID")
         self.assertEqual(data["receipt"]["envelope"]["verification"]["state"], "PARTIAL")
         self.assertIsNone(data["receipt"]["signature"])
+
+    def test_unexpected_integrity_verdicts_fail_closed(self):
+        for verdicts in (("INVALID", "INVALID"), ("VALID", "VALID")):
+            with self.subTest(verdicts=verdicts), patch(
+                "scripts.public_execution_lab.validate_receipt",
+                side_effect=[{"verdict": value} for value in verdicts],
+            ), self.assertRaisesRegex(RuntimeError, "integrity check failed"):
+                execute("800", "70")
+        with patch(
+            "scripts.public_execution_lab.EvidenceLedger.verify_chain",
+            return_value={"verdict": "INVALID"},
+        ), self.assertRaisesRegex(RuntimeError, "integrity check failed"):
+            execute("800", "70")
+
+    def test_cli_does_not_publish_failed_result(self):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch("sys.argv", ["public_execution_lab"]), patch(
+            "scripts.public_execution_lab.execute", side_effect=RuntimeError("integrity failure")
+        ), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as error:
+                main()
+        self.assertEqual(error.exception.code, 1)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("integrity check failed", stderr.getvalue())
 
     def test_changed_inputs_and_bounds(self):
         self.assertEqual(execute("100000", "1")["result"]["batches"], 100000)
