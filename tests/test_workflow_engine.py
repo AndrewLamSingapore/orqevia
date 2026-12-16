@@ -38,24 +38,24 @@ def test_all_registered_agents_receive_only_declared_atomic_inputs():
     assert len(actors) == 21
     inputs = {actor: {"value": index} for index, actor in enumerate(actors)}
     inputs["unrelated"] = {"value": "not part of any task"}
-    tasks = tuple(Task(actor, (), actor, "read", input_keys=(actor,)) for actor in actors)
+    tasks = tuple(Task(actor, (), actor, "read", input_keys=(actor,), output_keys=("value",)) for actor in actors)
 
     def read(task, values, dependencies):
         assert set(values) == {task.agent}
         assert dependencies == {}
         value = values[task.agent]["value"]
         values[task.agent]["value"] = -1
-        return value
+        return {"value": value}
 
     result = execute(tasks, {"read": read}, inputs, workers=3)
     assert result["status"] == "COMPLETED"
-    assert {actor: row["result"] for actor, row in result["tasks"].items()} == {
+    assert {actor: row["result"]["value"] for actor, row in result["tasks"].items()} == {
         actor: index for index, actor in enumerate(actors)}
     assert all(inputs[actor]["value"] == index for index, actor in enumerate(actors))
 
 
 def test_atomic_input_projection_preserves_dependency_and_mutation_isolation(tmp_path):
-    tasks = (Task("first", (), "a17", "produce", input_keys=("fact",)),
+    tasks = (Task("first", (), "a17", "produce", input_keys=("fact",), output_keys=("value",)),
              Task("next", ("first",), "a18", "verify", input_keys=()),
              Task("legacy", (), "a09", "legacy"))
     inputs = {"fact": {"value": 7}, "other": "unrelated"}
@@ -91,4 +91,28 @@ def test_invalid_atomic_input_declarations_rejected_before_dispatch(keys):
              Task("invalid", (), "a18", "run", input_keys=keys))
     with pytest.raises(ValueError, match="atomic task input"):
         execute(tasks, {"run": lambda *args: calls.append(args)}, {"present": 1})
+    assert calls == []
+
+
+@pytest.mark.parametrize("bad_result", [{"extra": 1, "value": 2}, {}, "wrong type"])
+def test_atomic_output_mismatch_fails_and_blocks_dependents(bad_result):
+    calls = []
+    tasks = (Task("producer", (), "a17", "produce", output_keys=("value",)),
+             Task("dependent", ("producer",), "a18", "consume"),
+             Task("independent", (), "a09", "safe", output_keys=()))
+    result = execute(tasks, {"produce": lambda *args: bad_result,
+                            "consume": lambda *args: calls.append(args),
+                            "safe": lambda *args: {}}, {})
+    assert result["tasks"]["producer"]["status"] == "FAILED"
+    assert result["tasks"]["dependent"]["status"] == "BLOCKED"
+    assert result["tasks"]["independent"]["status"] == "COMPLETED"
+    assert calls == []
+
+
+@pytest.mark.parametrize("keys", [("value", "value"), ("",), ["value"], ("value", 1)])
+def test_invalid_atomic_output_declaration_rejected_before_dispatch(keys):
+    calls = []
+    with pytest.raises(ValueError, match="atomic task output"):
+        execute((Task("bad", (), "a17", "run", output_keys=keys),),
+                {"run": lambda *args: calls.append(args)}, {})
     assert calls == []
