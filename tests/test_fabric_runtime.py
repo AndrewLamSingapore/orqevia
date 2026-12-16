@@ -815,6 +815,8 @@ def test_atomic_text_digest_receipt_and_replay(tmp_path, text):
         ('{"n":1e999}', False),
         ("NaN", False),
         ("{}{}", False),
+        ("[" * 64 + "0" + "]" * 64, True),
+        ("[" * 65 + "0" + "]" * 65, False),
         ("[" * 4000 + "]" * 4000, False),
     ],
 )
