@@ -1615,7 +1615,7 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         from .workflow_engine import Task, execute
 
         tasks = (
-            Task(execution_id + ":digest", (, input_keys=("text",)), "a17", "digest"),
+            Task(execution_id + ":digest", (), "a17", "digest", input_keys=("text",)),
             Task(execution_id + ":summary", (execution_id + ":digest",), "a18", "summary", input_keys=("text",)),
         )
         handlers = {
