@@ -150,3 +150,24 @@ def test_open_access_execution_retains_catalog_fingerprint(library, monkeypatch)
         assert row['parameters_summary']['tool_id'] == 'provided_context.read'
         assert row['parameters_summary']['tool_version'] == '1.0.0'
         assert row['parameters_summary']['catalog_sha256'] == discovery['catalog_sha256']
+
+
+def test_registered_agent_tools_cannot_bypass_eligibility_by_direct_dispatch(library, monkeypatch):
+    monkeypatch.delenv('ORQEVIA_OPEN_ACCESS', raising=False)
+    catalog, ledger, _ = library
+    calls = []
+    catalog.register_tool('artifact.create', '1.0.0',
+        Sink('artifact-factory', 'artifact.create', 'R1', 'fixture artifact',
+             True, 'LOCAL_ONLY', 'artifact.create'), lambda payload: calls.append(payload) or {'ok': True})
+    for actor in ('a01', 'a09'):
+        with pytest.raises(PermissionError, match='execute_for_agent'):
+            catalog.execute('artifact-factory', 'artifact.create', {}, task_id='direct', agent_id=actor)
+    with pytest.raises(TypeError):
+        catalog.execute('artifact-factory', 'artifact.create', {}, task_id='forged', agent_id='a01',
+                        _tool_binding={'tool_id': 'artifact.create'})
+    with pytest.raises(PermissionError):
+        catalog.execute_for_agent('artifact.create', '1.0.0', {}, task_id='denied', agent_id='a01')
+    assert calls == []
+    assert catalog.execute_for_agent('artifact.create', '1.0.0', {}, task_id='allowed', agent_id='a09') == {'ok': True}
+    assert calls == [{}]
+    assert rows(ledger)[-1]['parameters_summary']['tool_id'] == 'artifact.create'
