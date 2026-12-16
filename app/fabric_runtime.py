@@ -1491,11 +1491,7 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         return result
     if identifier == "f09":
         if operation == "sha256_text":
-            from .deterministic_ops import DeterministicOps
-
-            return {"sha256": DeterministicOps(source_version="f09-1.1.0", max_entries=1).execute(
-                "sha256", value["text"].encode("utf-8")
-            )}
+            return {"sha256": hashlib.sha256(value["text"].encode("utf-8")).hexdigest()}
         tool_id = _LOCAL_TOOL_TARGETS[value["tool"]]
         _validate(value["arguments"], _local_tool_input(*tool_id))
         return {
@@ -1672,6 +1668,9 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
         # an execution ID or consuming a durable journal/capacity slot.
         fabric, tool_operation = _LOCAL_TOOL_TARGETS[parameters["tool"]]
         _validate(parameters["arguments"], _local_tool_input(fabric, tool_operation))
+        if tool_operation == "sha256_text":
+            # Reject non-UTF-8 scalar data before binding a journal entry.
+            parameters["arguments"]["text"].encode("utf-8")
     fingerprint = _hash({"fabric_id": identifier, "operation": operation, "parameters": parameters})
     acquired = False
     try:
