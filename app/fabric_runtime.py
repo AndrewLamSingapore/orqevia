@@ -483,11 +483,13 @@ _LOCAL_TOOL_TARGETS = {
     "geo.distance": ("f04", "distance_km"),
     "mlp.reference": ("f06", "reference_infer"),
     "text.sha256": ("f09", "sha256_text"),
+    "json.validate": ("f09", "validate_json"),
 }
 
 
 _BUILTIN_OUTPUTS = {
     "sha256_text": _result_object({"sha256": _R_SHA}),
+    "validate_json": _result_object({"valid": {"type": "boolean"}}),
     "list_models": _result_object(
         {
             "models": _result_array(
@@ -944,7 +946,7 @@ BUILTINS = {
         "limitations": ["Delegation, job submission and cancellation use the existing compute API."],
     },
     "f09": {
-        "version": "1.1.0",
+        "version": "1.2.0",
         "operations": [
             _op(
                 "invoke_tool",
@@ -1070,7 +1072,7 @@ BUILTINS = {
         "limitations": ["Long-running recovery, schedules and approvals use existing project workflow API."],
     },
     "f24": {
-        "version": "1.1.0",
+        "version": "1.2.0",
         "operations": [
             _op(
                 "evaluate_tool_permission",
@@ -1117,7 +1119,7 @@ BUILTINS = {
 
 
 def _local_tool_input(fabric, operation):
-    if (fabric, operation) == ("f09", "sha256_text"):
+    if fabric == "f09" and operation in {"sha256_text", "validate_json"}:
         return _object({"text": {"type": "string", "maxLength": 8000}}, ("text",))
     return next(op["input_schema"] for op in BUILTINS[fabric]["operations"] if op["operation"] == operation)
 
@@ -1492,6 +1494,14 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
     if identifier == "f09":
         if operation == "sha256_text":
             return {"sha256": hashlib.sha256(value["text"].encode("utf-8")).hexdigest()}
+        if operation == "validate_json":
+            from .deterministic_ops import parse_strict_json
+
+            try:
+                parse_strict_json(value["text"].encode("utf-8"))
+            except ValueError:
+                return {"valid": False}
+            return {"valid": True}
         tool_id = _LOCAL_TOOL_TARGETS[value["tool"]]
         _validate(value["arguments"], _local_tool_input(*tool_id))
         return {
@@ -1668,7 +1678,7 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
         # an execution ID or consuming a durable journal/capacity slot.
         fabric, tool_operation = _LOCAL_TOOL_TARGETS[parameters["tool"]]
         _validate(parameters["arguments"], _local_tool_input(fabric, tool_operation))
-        if tool_operation == "sha256_text":
+        if fabric == "f09" and tool_operation in {"sha256_text", "validate_json"}:
             # Reject non-UTF-8 scalar data before binding a journal entry.
             parameters["arguments"]["text"].encode("utf-8")
     fingerprint = _hash({"fabric_id": identifier, "operation": operation, "parameters": parameters})
