@@ -50,6 +50,26 @@ discovery, schema and output validation, cancellation, timeouts, connection
 loss, stale schema, revoked authority and untrusted tool results. Deny
 unknown operations. No generic shell or blanket agent permission is granted.
 
+### Off-host SDK interoperability candidate
+
+The [official Python SDK v2.3.0](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v2.3.0)
+supports the 2026-07-28 stateless protocol and the legacy initialization
+handshake. The opt-in [stdio qualification probe](qualify_mcp_stdio.py)
+checks both modes against a fixed synthetic read-only tool in a subprocess.
+It accepts no arbitrary executable, endpoint, credential or tool argument.
+
+Run only in a disposable off-host Python environment with the separately
+reviewed and locked SDK dependency closure. The candidate requires exactly
+`mcp==2.3.0`; do not install it in the production environment or change
+the existing runtime lock for this experiment. Execute
+`python docs/audits/2026-12-10/qualify_mcp_stdio.py` in that environment.
+A successful output establishes only SDK-to-SDK synthetic stdio negotiation,
+listing and invocation. Record the environment lock, source revision and
+actual exit status. It does not qualify external servers, ORQEVIA dispatch,
+permissions, cancellation, timeout recovery, or physical hosts. Those require
+separate evidence. No automatic installation or live network connection is
+part of the probe.
+
 ## Phase 4 — completion criteria
 
 - Each discovered CLI and MCP server has a distinct, evidence-bound disposition.
