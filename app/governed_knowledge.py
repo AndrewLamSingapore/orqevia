@@ -123,17 +123,18 @@ class GovernedKnowledgeStore:
         return hashlib.sha256(json.dumps(protected, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
 
     @classmethod
-    def _verify_memory_row(cls, row: sqlite3.Row) -> None:
+    def _verify_memory_row(cls, row: sqlite3.Row) -> Any:
         data = dict(row)
         try:
             Scope(data["scope"])
             MemoryClass(data["memory_class"])
             TemporalState(data["temporal_state"])
-            json.loads(data["value_json"])
+            value = json.loads(data["value_json"])
         except (ValueError, TypeError, json.JSONDecodeError) as error:
             raise ValueError("corrupted governed memory record") from error
         if not data.get("record_sha256") or data["record_sha256"] != cls._memory_digest(data):
             raise ValueError("governed memory integrity mismatch")
+        return value
 
     @staticmethod
     def _can_access(context: AccessContext, scope: Scope, scope_id: str) -> bool:
@@ -306,10 +307,11 @@ class GovernedKnowledgeStore:
             row = db.execute("select * from governed_memory where record_id=?", (record_id,)).fetchone()
         if not row:
             raise KeyError(record_id)
-        self._verify_memory_row(row)
+        value = self._verify_memory_row(row)
         self._require_access(context, Scope(row["scope"]), row["scope_id"])
         result = dict(row)
-        result["value"] = json.loads(result.pop("value_json"))
+        result.pop("value_json")
+        result["value"] = value
         result["content_is_authority"] = False
         return result
 
@@ -319,19 +321,22 @@ class GovernedKnowledgeStore:
             return []
         with closing(self.connect()) as db, db:
             predicate, bindings = self._read_scope_filter(context)
+            if not include_history:
+                # Exclude known retired states, but retain invalid states for integrity rejection.
+                predicate += " and temporal_state not in (?,?)"
+                bindings += (TemporalState.HISTORICAL.value, TemporalState.SUPERSEDED.value)
             rows = db.execute(
                 f"select * from governed_memory where {predicate} order by created_at desc limit 2000",
                 bindings,
             ).fetchall()
         ranked = []
         for row in rows:
-            self._verify_memory_row(row)
+            value = self._verify_memory_row(row)
             scope = Scope(row["scope"])
             if not self._can_access(context, scope, row["scope_id"]):
                 continue
             if not include_history and row["temporal_state"] != TemporalState.CURRENT.value:
                 continue
-            value = json.loads(row["value_json"])
             overlap = len(wanted & _tokens(f"{row['memory_key']} {json.dumps(value, ensure_ascii=False)}"))
             if not overlap:
                 continue
