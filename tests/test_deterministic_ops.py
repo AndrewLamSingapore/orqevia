@@ -84,3 +84,50 @@ def test_large_format_results_do_not_displace_small_cache_entries():
     assert ops.metrics['hits'] == 1
     assert ops.metrics['misses'] == 4
     assert ops.metrics['model_calls'] == 0
+
+
+@pytest.mark.parametrize('operation', ['json_validate', 'json_format'])
+def test_deep_json_fails_as_invalid_input(operation):
+    ops = DeterministicOps(source_version='fixture')
+    raw = b'[' * 10000 + b'0' + b']' * 10000
+    with pytest.raises(ValueError, match='JSON nesting'):
+        ops.execute(operation, raw)
+    assert not ops._cache
+    assert ops.execute('json_validate', b'{}') is True
+
+
+def test_format_output_bound_counts_utf8_and_preserves_cache(monkeypatch):
+    ops = DeterministicOps(source_version='fixture')
+    monkeypatch.setattr(ops, 'MAX_FORMATTED_BYTES', 8)
+    assert ops.execute('json_format', b'{}') == '{}'
+    raw = '"ééé"'.encode()
+    assert ops.execute('json_format', raw) == '"ééé"'
+    with pytest.raises(ValueError, match='output bound'):
+        ops.execute('json_format', '"éééé"'.encode())
+    assert ops.execute('json_validate', '"éééé"'.encode()) is True
+    assert ops.execute('json_format', b'{}') == '{}'
+    assert ops.metrics['hits'] == 1
+
+
+def test_pretty_print_expansion_is_bounded():
+    ops = DeterministicOps(source_version='fixture')
+    raw = b'[' * 40 + b'[' + b'0,' * 30000 + b'0]' + b']' * 40
+    assert len(raw) < ops.MAX_INPUT_BYTES
+    assert ops.execute('json_validate', raw) is True
+    with pytest.raises(ValueError, match='output bound'):
+        ops.execute('json_format', raw)
+    assert len(ops._cache) == 1
+
+
+@pytest.mark.parametrize('limit', [True, 1.5, '2', None])
+def test_cache_capacity_requires_integer(limit):
+    with pytest.raises(ValueError):
+        DeterministicOps(source_version='fixture', max_entries=limit)
+
+
+def test_malformed_operation_and_schema_types_are_rejected():
+    ops = DeterministicOps(source_version='fixture')
+    with pytest.raises(ValueError):
+        ops.execute([], b'{}')
+    with pytest.raises(ValueError):
+        ops.validate_schema({'a': 1}, {'a': []})
