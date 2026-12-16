@@ -22,6 +22,51 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
+      - name: Audit exact SDK lock against OSV advisories
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          import urllib.request
+          from pathlib import Path
+
+          lock = Path("docs/audits/2026-12-10/mcp-probe-linux-py312.lock")
+          packages = []
+          for line in lock.read_text().splitlines():
+              if not line.strip() or line.startswith("#"):
+                  continue
+              match = re.fullmatch(r"([a-z0-9-]+)==([^ ]+) --hash=sha256:[a-f0-9]{64}", line)
+              if not match:
+                  raise RuntimeError("Malformed package lock")
+              packages.append(match.groups())
+          if len(packages) != 28 or len({name for name, _ in packages}) != len(packages):
+              raise RuntimeError("Unexpected package closure")
+          queries = [{"package": {"name": name, "ecosystem": "PyPI"}, "version": version}
+                     for name, version in packages]
+          request = urllib.request.Request(
+              "https://api.osv.dev/v1/querybatch",
+              data=json.dumps({"queries": queries}).encode(),
+              headers={"Content-Type": "application/json"},
+          )
+          with urllib.request.urlopen(request, timeout=20) as response:
+              payload = response.read(2097153)
+          if len(payload) > 2097152:
+              raise RuntimeError("Advisory response exceeds bound")
+          results = json.loads(payload)["results"]
+          if len(results) != len(packages) or any(not isinstance(row, dict) for row in results):
+              raise RuntimeError("Incomplete advisory evidence")
+          findings = [
+              {"package": name, "version": version,
+               "advisories": [v["id"] for v in row.get("vulns", [])]}
+              for (name, version), row in zip(packages, results)
+              if row.get("vulns")
+          ]
+          print(json.dumps({"scope": "OSV_KNOWN_ADVISORIES_ONLY", "packages": len(packages),
+                            "findings": findings}))
+          if findings:
+              raise SystemExit("Known advisories require review before execution")
+          PY
       - name: Resolve disposable wheel-only SDK environment
         shell: bash
         run: |
@@ -43,7 +88,7 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
             timeout --kill-after=5s 60s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_stdio.py
-      - name: Inspect official public MCP tool catalog (no tool calls)
+      - name: Qualify one fixed public MCP documentation search
         shell: bash
         run: |
           set -euo pipefail
