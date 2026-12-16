@@ -145,6 +145,37 @@ def test_tool_allowlist_arguments_and_governance(tmp_path):
     assert denied["allowed"] is False
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments", "valid"),
+    [
+        ("geo.distance", {}, {"a": [0, 0], "b": [0, 1]}),
+        ("geo.distance", {"a": [91, 0], "b": [0, 1]}, {"a": [0, 0], "b": [0, 1]}),
+        ("geo.distance", {"a": [0, 0], "b": [0, 1], "shell": "ignored"}, {"a": [0, 0], "b": [0, 1]}),
+        ("mlp.reference", {"rows": []}, {"rows": [{"x": 0.5}]}),
+        ("mlp.reference", {"rows": [{"x": True}]}, {"rows": [{"x": 0.5}]}),
+    ],
+)
+def test_invalid_nested_tool_input_does_not_bind_execution(tmp_path, tool, arguments, valid):
+    identifier = str(uuid.uuid4())
+    with patch.object(runtime, "_builtin") as dispatch:
+        with pytest.raises(ValueError):
+            run(tmp_path, "f09", "invoke_tool", {"tool": tool, "arguments": arguments}, execution_id=identifier)
+        dispatch.assert_not_called()
+    assert not (tmp_path / "fabric-runtime/executions.db").exists()
+    receipt = run(tmp_path, "f09", "invoke_tool", {"tool": tool, "arguments": valid}, execution_id=identifier)
+    assert receipt["status"] == "COMPLETED"
+    assert receipt["result"]["tool"] == tool
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        assert db.execute("SELECT COUNT(*) FROM executions").fetchone()[0] == 1
+
+
+def test_positional_coordinate_bounds_precede_journal_admission(tmp_path):
+    with pytest.raises(ValueError):
+        run(tmp_path, parameters={"a": [91, 0], "b": [0, 1]})
+    assert not (tmp_path / "fabric-runtime/executions.db").exists()
+    assert run(tmp_path, parameters={"a": [90, 180], "b": [-90, -180]})["status"] == "COMPLETED"
+
+
 def test_local_tool_contract_and_governance_agree(tmp_path):
     contracts = runtime.executable_contracts()
     invoke = contracts["f09"]["operations"][0]
