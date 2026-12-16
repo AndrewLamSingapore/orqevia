@@ -167,8 +167,6 @@ class ConnectorRegistry:
         from .action_records import ActionRecord,DirectExecutor,action_ledger
         try:sink,handler=self._sinks[(connector_id,action_id)]
         except KeyError:raise LookupError('Connector action unavailable') from None
-        if _tool_binding is None:
-            self._guard.check(sink,payload,task_id=task_id,agent_id=agent_id)
         try:summary={'payload_sha256':payload_digest(payload)}
         except Exception:summary={'payload_summary':'unavailable'}
         if _tool_binding is not None:
@@ -177,7 +175,12 @@ class ConnectorRegistry:
             classification=classification or sink.authority_class,
             parameters_summary=summary)
         def operation():
-            if _tool_binding is not None:
-                self._guard.check(sink,payload,task_id=task_id,agent_id=agent_id)
+            # Both direct and agent-bound calls enforce concrete authorization
+            # at the same execution boundary, after the started observation.
+            if sink.operation_tags and not open_access.enabled():
+                expected = summary.get('payload_sha256')
+                if expected is None or payload_digest(payload) != expected:
+                    raise PermissionError('Protected connector payload changed or is not digestible')
+            self._guard.check(sink,payload,task_id=task_id,agent_id=agent_id)
             return handler(payload)
         return DirectExecutor(action_ledger()).execute(record,operation)
