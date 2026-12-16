@@ -150,6 +150,25 @@ class GovernedKnowledgeStore:
             return actor == "APPLICATION" and context.actor_id == scope_id
         return False
 
+    @staticmethod
+    def _read_scope_filter(context: AccessContext) -> tuple[str, tuple[str, ...]]:
+        """Select authorized scope candidates before applying the retrieval cap."""
+        clauses = ["scope=?"]
+        parameters = [Scope.SYSTEM.value]
+        actor = context.actor_type.upper()
+        private_scope = {
+            "OWNER": Scope.OWNER_PRIVATE,
+            "MEMBER": Scope.MEMBER_PRIVATE,
+            "APPLICATION": Scope.APPLICATION,
+        }.get(actor)
+        if private_scope is not None:
+            clauses.append("(scope=? and scope_id=?)")
+            parameters.extend((private_scope.value, context.actor_id))
+        if actor in {"OWNER", "MEMBER"} and context.household_id is not None:
+            clauses.append("(scope=? and scope_id=?)")
+            parameters.extend((Scope.HOUSEHOLD_SHARED.value, context.household_id))
+        return "(" + " or ".join(clauses) + ")", tuple(parameters)
+
     @classmethod
     def _require_access(cls, context: AccessContext, scope: Scope, scope_id: str) -> None:
         if not cls._can_access(context, scope, scope_id):
@@ -299,7 +318,11 @@ class GovernedKnowledgeStore:
         if not wanted:
             return []
         with closing(self.connect()) as db, db:
-            rows = db.execute("select * from governed_memory order by created_at desc limit 2000").fetchall()
+            predicate, bindings = self._read_scope_filter(context)
+            rows = db.execute(
+                f"select * from governed_memory where {predicate} order by created_at desc limit 2000",
+                bindings,
+            ).fetchall()
         ranked = []
         for row in rows:
             self._verify_memory_row(row)
@@ -356,7 +379,11 @@ class GovernedKnowledgeStore:
         if not wanted:
             return []
         with closing(self.connect()) as db, db:
-            rows = db.execute("select * from rag_documents order by created_at desc limit 2000").fetchall()
+            predicate, bindings = self._read_scope_filter(context)
+            rows = db.execute(
+                f"select * from rag_documents where {predicate} order by created_at desc limit 2000",
+                bindings,
+            ).fetchall()
         ranked = []
         for row in rows:
             try:
