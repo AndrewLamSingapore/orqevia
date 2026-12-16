@@ -52,6 +52,29 @@ def parse_strict_json(content: bytes):
         raise ValueError('JSON nesting exceeds interpreter limit') from None
 
 
+def _validate_exact_input(operation, content):
+    if not isinstance(content, bytes) or len(content) > 2_000_000:
+        raise ValueError('Bounded bytes required')
+    if not isinstance(operation, str) or operation not in {'sha256', 'json_format', 'json_validate'}:
+        raise ValueError('Unsupported deterministic operation')
+
+
+def _compute_exact(operation, content):
+    if operation == 'sha256':
+        return hashlib.sha256(content).hexdigest()
+    try:
+        value = parse_strict_json(content)
+        return True if operation == 'json_validate' else json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
+    except RecursionError:
+        raise ValueError('JSON nesting exceeds interpreter limit') from None
+
+
+def execute_native(operation, content: bytes):
+    """One-shot exact computation without allocating a cache or hashing JSON for a cache key."""
+    _validate_exact_input(operation, content)
+    return _compute_exact(operation, content)
+
+
 class DeterministicOps:
     VERSION = '1.0'
     MAX_CACHED_RESULT_BYTES = 4096
@@ -71,10 +94,7 @@ class DeterministicOps:
             return self._execute(operation, content)
 
     def _execute(self, operation, content: bytes):
-        if not isinstance(content, bytes) or len(content) > 2_000_000:
-            raise ValueError('Bounded bytes required')
-        if not isinstance(operation, str) or operation not in {'sha256', 'json_format', 'json_validate'}:
-            raise ValueError('Unsupported deterministic operation')
+        _validate_exact_input(operation, content)
         key = (self.VERSION, self.source_version, operation, hashlib.sha256(content).hexdigest())
         self.metrics['operations'] += 1
         if key in self._cache:
@@ -85,11 +105,7 @@ class DeterministicOps:
         if operation == 'sha256':
             result = key[-1]
         else:
-            try:
-                value = parse_strict_json(content)
-                result = True if operation == 'json_validate' else json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
-            except RecursionError:
-                raise ValueError('JSON nesting exceeds interpreter limit') from None
+            result = _compute_exact(operation, content)
         # Large results remain valid outputs, but do not occupy the shared cache.
         # getsizeof bounds retained result objects, not total process RSS.
         if sys.getsizeof(result) <= self.MAX_CACHED_RESULT_BYTES:
