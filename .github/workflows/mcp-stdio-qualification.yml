@@ -1,0 +1,43 @@
+name: Isolated MCP stdio qualification
+on:
+  push:
+    branches: [test/mcp-stdio-qualification]
+    paths:
+      - 'docs/audits/2026-12-10/qualify_mcp_stdio.py'
+      - '.github/workflows/mcp-stdio-qualification.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-stdio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Resolve disposable wheel-only SDK environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/mcp-probe"
+          PY="$RUNNER_TEMP/mcp-probe/bin/python"
+          WHEELS="$RUNNER_TEMP/mcp-wheels"
+          mkdir -p "$WHEELS"
+          "$PY" -m pip --isolated download --index-url https://pypi.org/simple --only-binary=:all: --dest "$WHEELS" 'mcp==2.3.0'
+          sha256sum "$WHEELS"/*.whl
+          "$PY" -m pip --isolated install --no-index --only-binary=:all: --find-links "$WHEELS" 'mcp==2.3.0'
+          "$PY" -m pip check
+          "$PY" -m pip freeze --all
+      - name: Run synthetic probe without inherited credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mcp-empty-home"
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 60s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_stdio.py
