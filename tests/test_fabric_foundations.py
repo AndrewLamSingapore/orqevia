@@ -206,6 +206,7 @@ def test_document_parse_real_formats_and_hashes(tmp_path, format_, text, expecte
         ("json", '{"n":1e999}'),
         ("json", "[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]"),
         ("json", '{"unfinished":'),
+        ("json", '\ufeff{"a":1}'),
         ("csv", "id,id\n1,2"),
         ("csv", "id,name\n1"),
         ("csv", 'id\n"unterminated'),
@@ -326,3 +327,33 @@ def test_all_contracts_have_explicit_operations_and_limits():
             assert operation["scope"] and operation["input_schema"]["additionalProperties"] is False
             assert operation["output_schema"]["additionalProperties"] is False
     assert all("VERIFIED" not in contract for contract in foundations.CONTRACTS.values())
+
+
+def test_document_json_operations_share_strict_native_parser(tmp_path, monkeypatch):
+    from app import deterministic_ops
+
+    parse = deterministic_ops.parse_strict_json
+    calls = []
+
+    def observed(content):
+        calls.append(content)
+        return parse(content)
+
+    def forbid_cache(*args, **kwargs):
+        pytest.fail("Document parsing must not create a temporary cache")
+
+    monkeypatch.setattr(deterministic_ops, "parse_strict_json", observed)
+    monkeypatch.setattr(deterministic_ops.DeterministicOps, "__init__", forbid_cache)
+    left = '{"label":"中文","value":1}'
+    right = '{"value":1,"label":"中文"}'
+    result = invoke(tmp_path, "f30", "parse-document", {"format": "json", "text": left})
+    assert result["document"] == {"label": "中文", "value": 1}
+    assert calls == [left.encode("utf-8")]
+    calls.clear()
+    comparison = invoke(tmp_path, "f30", "compare-documents",
+                        {"format": "json", "left": left, "right": right})
+    assert comparison["semantic_equal"] is True
+    assert calls == [left.encode("utf-8"), right.encode("utf-8")]
+    calls.clear()
+    invoke(tmp_path, "f30", "parse-document", {"format": "csv", "text": "a,b\n1,2\n"})
+    assert calls == []
