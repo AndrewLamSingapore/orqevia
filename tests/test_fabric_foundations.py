@@ -206,6 +206,7 @@ def test_document_parse_real_formats_and_hashes(tmp_path, format_, text, expecte
         ("json", '{"n":1e999}'),
         ("json", "[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]"),
         ("json", '{"unfinished":'),
+        ("json", '\ufeff{"a":1}'),
         ("csv", "id,id\n1,2"),
         ("csv", "id,name\n1"),
         ("csv", 'id\n"unterminated'),
