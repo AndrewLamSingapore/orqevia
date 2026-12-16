@@ -58,8 +58,8 @@ handshake. The opt-in [stdio qualification probe](qualify_mcp_stdio.py)
 checks both modes against a fixed synthetic read-only tool in a subprocess.
 It accepts no arbitrary executable, endpoint, credential or tool argument.
 
-Run only in a disposable off-host Python environment with the separately
-reviewed and locked SDK dependency closure. The candidate requires exactly
+Run only in a disposable off-host Python environment with the hash-pinned Linux Python 3.12 SDK dependency closure captured from
+run 49817608735. This is an observed lock, not a completed vulnerability audit. The candidate requires exactly
 `mcp==2.3.0`; do not install it in the production environment or change
 the existing runtime lock for this experiment. Execute
 `python docs/audits/2026-12-10/qualify_mcp_stdio.py` in that environment.
@@ -69,6 +69,28 @@ actual exit status. It does not qualify external servers, ORQEVIA dispatch,
 permissions, cancellation, timeout recovery, or physical hosts. Those require
 separate evidence. No automatic installation or live network connection is
 part of the probe.
+
+### External provider triage
+
+The synthetic probe passed on [run 49817608735](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49817608735).
+The separate remote discovery probe targets only Microsoft Learn's official
+public endpoint; it sends no account data and calls no remote tool. A catalog
+receipt is not functional or authorized execution evidence.
+
+| Provider | Official reference | Disposition |
+| --- | --- | --- |
+| Microsoft Learn | https://learn.microsoft.com/training/support/mcp | Public catalog discovery candidate |
+| GitHub | https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server | Requires separate scoped authentication; existing repository connector not ORQEVIA proof |
+| Vercel | https://vercel.com/docs/agent-resources/vercel-mcp | Assess public tools separately; account operations require authentication |
+| Supabase | https://supabase.com/docs/guides/ai-tools/mcp | Scoped nonproduction project and read-only mode before functional qualification |
+| Context7 | https://context7.com/docs/installation | Compare with Microsoft Learn and existing documentation access; scoped authentication as required |
+| Hugging Face | https://huggingface.co/docs/hub/agents-mcp | Assess model research need before authentication |
+| Playwright | https://github.com/microsoft/playwright-mcp | Prefer existing browser qualification; add only distinct capability |
+| Neon, Google Drive, Higgsfield, security scanning, search | Existing service capabilities require separate inventory | No direct MCP endpoint or ORQEVIA grant asserted |
+
+No provider is admitted to F09 by this document. Do not install redundant
+servers or copy ChatGPT connector tokens into ORQEVIA. ABEX and DELL remain
+outside this off-host experiment.
 
 ## Phase 4 — completion criteria
 

@@ -4,7 +4,8 @@
     questions, explain bugs, review changes or propose patches.
 
 .DESCRIPTION
-    This helper is deliberately read-only and cannot modify anything:
+    This helper does not modify repository files. External review transmits selected
+    text and the question to the configured provider and requires explicit approval:
 
       * it only reads files inside -RepoPath;
       * it refuses secret-like paths (.env, keys, tokens, credential stores, the
@@ -20,10 +21,10 @@
     stored in this script or in the repository.
 
 .EXAMPLE
-    .\scripts\read-only-deepseek.ps1 -Question "Explain what scripts/check_status_authority.py does."
+    .\scripts\read-only-deepseek.ps1 -Path scripts/check_status_authority.py -Question "Explain this file." -DryRun
 
 .EXAMPLE
-    .\scripts\read-only-deepseek.ps1 -Path scripts/check_canonical_state.py,STATUS.md -Question "Review these two files for contradictions."
+    .\scripts\read-only-deepseek.ps1 -Path scripts/check_canonical_state.py,STATUS.md -Question "Review these two files for contradictions." -ApproveExternalReview
 
 .EXAMPLE
     .\scripts\read-only-deepseek.ps1 -Question "anything" -DryRun
@@ -38,11 +39,17 @@ param(
     [string]$Model = 'deepseek-flash',
     [string]$ConfigPath = (Join-Path $env:USERPROFILE '.codex\config.toml'),
     [ValidateRange(1, 300)][int]$TimeoutSeconds = 180,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$ApproveExternalReview
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Local read-only access does not authorize external data transfer or provider use.
+if (-not $DryRun -and (-not $ApproveExternalReview -or $Path.Count -eq 0)) {
+    throw 'External review requires explicit -Path and -ApproveExternalReview after reviewing the question, selected content and provider.'
+}
 
 $RepoPath = (Resolve-Path -LiteralPath $RepoPath).ProviderPath
 $rootItem = Get-Item -LiteralPath $RepoPath -Force

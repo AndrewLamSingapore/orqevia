@@ -5,6 +5,8 @@ on:
     paths:
       - 'docs/audits/2026-12-10/qualify_mcp_stdio.py'
       - '.github/workflows/mcp-stdio-qualification.yml'
+      - 'docs/audits/2026-12-10/mcp-probe-linux-py312.lock'
+      - 'docs/audits/2026-12-10/qualify_mcp_remote.py'
 
 permissions:
   contents: read
@@ -28,9 +30,9 @@ jobs:
           PY="$RUNNER_TEMP/mcp-probe/bin/python"
           WHEELS="$RUNNER_TEMP/mcp-wheels"
           mkdir -p "$WHEELS"
-          "$PY" -m pip --isolated download --index-url https://pypi.org/simple --only-binary=:all: --dest "$WHEELS" 'mcp==2.3.0'
+          "$PY" -m pip --isolated download --index-url https://pypi.org/simple --only-binary=:all: --dest "$WHEELS" --require-hashes -r docs/audits/2026-12-10/mcp-probe-linux-py312.lock
           sha256sum "$WHEELS"/*.whl
-          "$PY" -m pip --isolated install --no-index --only-binary=:all: --find-links "$WHEELS" 'mcp==2.3.0'
+          "$PY" -m pip --isolated install --no-index --only-binary=:all: --find-links "$WHEELS" --require-hashes -r docs/audits/2026-12-10/mcp-probe-linux-py312.lock
           "$PY" -m pip check
           "$PY" -m pip freeze --all
       - name: Run synthetic probe without inherited credentials
@@ -41,3 +43,10 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
             timeout --kill-after=5s 60s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_stdio.py
+      - name: Inspect official public MCP tool catalog (no tool calls)
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 45s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_remote.py
