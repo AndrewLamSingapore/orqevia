@@ -180,3 +180,40 @@ def test_invalid_or_oversized_output_never_reaches_dependents(output):
     assert result["tasks"]["produce"]["status"] == "FAILED"
     assert result["tasks"]["consume"]["status"] == "BLOCKED"
     assert calls == []
+
+
+@pytest.mark.parametrize("available,expected", [(1048575, "FAILED"), (1048576, "COMPLETED")])
+def test_budgeted_atomic_work_respects_existing_measured_memory_reserve(monkeypatch, available, expected):
+    from types import SimpleNamespace
+    import psutil
+    from app import compute_profile
+
+    monkeypatch.setattr(compute_profile, "runtime_compute_profile", lambda: {"minimum_available_mib": 1})
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(available=available))
+    calls = []
+    tasks = (Task("budgeted", (), "a17", "run", max_input_bytes=1024, max_output_bytes=1024),
+             Task("dependent", ("budgeted",), "a18", "run"),
+             Task("legacy", (), "a09", "run"))
+
+    def run(task, inputs, deps):
+        calls.append(task.id)
+        return {"value": 1}
+
+    result = execute(tasks, {"run": run}, {}, workers=1)["tasks"]
+    assert result["budgeted"]["status"] == expected
+    assert result["legacy"]["status"] == "COMPLETED"
+    if expected == "FAILED":
+        assert result["budgeted"]["error"] == "PermissionError"
+        assert result["dependent"]["status"] == "BLOCKED"
+        assert calls == ["legacy"]
+    else:
+        assert result["dependent"]["status"] == "COMPLETED"
+        assert set(calls) == {"budgeted", "dependent", "legacy"}
+
+
+def test_budgeted_work_retains_optional_profile_fallback(monkeypatch):
+    from app import compute_profile
+    monkeypatch.setattr(compute_profile, "runtime_compute_profile", lambda: None)
+    result = execute((Task("bounded", (), "a17", "run", max_output_bytes=16),),
+                     {"run": lambda *args: {"ok": True}}, {})
+    assert result["tasks"]["bounded"]["status"] == "COMPLETED"
