@@ -109,19 +109,31 @@ def qualify_dispatch():
     with tempfile.TemporaryDirectory(prefix="orqevia-mcp-fixture-") as directory:
         fixture = Path(directory) / "registry.json"
         fixture.write_text(json.dumps(registry), encoding="utf-8")
-        with patch.object(agent_registry, "REGISTRY_PATH", fixture), patch.dict(
-            os.environ, {"ORQEVIA_DATA_DIR": directory}
+        with (
+            patch.object(agent_registry, "REGISTRY_PATH", fixture),
+            patch.dict(os.environ, {"ORQEVIA_DATA_DIR": directory}),
         ):
             agent_registry.load_agent_registry.cache_clear()
             try:
-                guard = SinkGuard(lambda intent, value: (
-                    intent.agent_id == actor and intent.task_id == task and value == payload
-                ))
+                guard = SinkGuard(
+                    lambda intent, value: intent.agent_id == actor and intent.task_id == task and value == payload
+                )
                 catalog = ConnectorRegistry(sink_guard=guard)
-                catalog.register_tool(tool_id, "1.0.0", Sink(
-                    "microsoft-learn", "search", "R0", "fixed public documentation query",
-                    True, "PUBLIC", tool_id, operation_tags=frozenset({"external_message"})
-                ), handler)
+                catalog.register_tool(
+                    tool_id,
+                    "1.0.0",
+                    Sink(
+                        "microsoft-learn",
+                        "search",
+                        "R0",
+                        "fixed public documentation query",
+                        True,
+                        "PUBLIC",
+                        tool_id,
+                        operation_tags=frozenset({"external_message"}),
+                    ),
+                    handler,
+                )
                 denied = 0
                 for row in agents:
                     other = row["agent_id"]
@@ -129,30 +141,36 @@ def qualify_dispatch():
                         continue
                     if catalog.discover_for_agent(other)["tools"]:
                         raise RuntimeError("Unqualified actor discovered external tool")
-                    deny(lambda: catalog.execute_for_agent(
-                        tool_id, "1.0.0", payload, task_id=task, agent_id=other))
+                    deny(lambda: catalog.execute_for_agent(tool_id, "1.0.0", payload, task_id=task, agent_id=other))
                     denied += 1
-                deny(lambda: catalog.execute("microsoft-learn", "search", payload,
-                                             task_id=task, agent_id=actor))
-                deny(lambda: catalog.execute_for_agent(
-                    tool_id, "9.0.0", payload, task_id=task, agent_id=actor))
-                deny(lambda: catalog.execute_for_agent(
-                    tool_id, "1.0.0", {"query": "unapproved fixture"}, task_id=task, agent_id=actor))
-                deny(lambda: catalog.execute_for_agent(
-                    tool_id, "1.0.0", payload, task_id="unapproved-task", agent_id=actor))
+                deny(lambda: catalog.execute("microsoft-learn", "search", payload, task_id=task, agent_id=actor))
+                deny(lambda: catalog.execute_for_agent(tool_id, "9.0.0", payload, task_id=task, agent_id=actor))
+                deny(
+                    lambda: catalog.execute_for_agent(
+                        tool_id, "1.0.0", {"query": "unapproved fixture"}, task_id=task, agent_id=actor
+                    )
+                )
+                deny(
+                    lambda: catalog.execute_for_agent(
+                        tool_id, "1.0.0", payload, task_id="unapproved-task", agent_id=actor
+                    )
+                )
                 if attempts:
                     raise RuntimeError("Denied action reached remote handler")
-                result = catalog.execute_for_agent(
-                    tool_id, "1.0.0", payload, task_id=task, agent_id=actor)
+                result = catalog.execute_for_agent(tool_id, "1.0.0", payload, task_id=task, agent_id=actor)
                 ledger = action_ledger()
                 if not ledger.flush():
                     raise RuntimeError("Action evidence not persisted")
                 rows = [json.loads(line) for line in ledger.path.read_text(encoding="utf-8").splitlines()]
                 completed = [row for row in rows if row["phase"] == "completed"]
                 success = [row for row in completed if row["success"]]
-                if (len(attempts) != 1 or len(success) != 1 or len(completed) != denied + 4
-                        or success[0]["agent_id"] != actor
-                        or success[0]["parameters_summary"]["tool_id"] != tool_id):
+                if (
+                    len(attempts) != 1
+                    or len(success) != 1
+                    or len(completed) != denied + 4
+                    or success[0]["agent_id"] != actor
+                    or success[0]["parameters_summary"]["tool_id"] != tool_id
+                ):
                     raise RuntimeError("Unexpected dispatch evidence")
                 previous = "0" * 64
                 for row in rows:
@@ -161,13 +179,22 @@ def qualify_dispatch():
                     if row["previous_sha256"] != previous or hashlib.sha256(raw).hexdigest() != digest:
                         raise RuntimeError("Action evidence chain mismatch")
                     previous = digest
-                print(json.dumps({
-                    **result, "dispatch_scope": "ISOLATED_FIXTURE_GRANT_NOT_PRODUCTION_AUTH",
-                    "fixture_actor": actor, "other_agents_denied": denied,
-                    "direct_dispatch_denied": True, "stale_version_denied": True,
-                    "unapproved_payload_denied": True, "unapproved_task_denied": True,
-                    "persisted_action_records": len(rows), "journal_tail_sha256": previous,
-                }))
+                print(
+                    json.dumps(
+                        {
+                            **result,
+                            "dispatch_scope": "ISOLATED_FIXTURE_GRANT_NOT_PRODUCTION_AUTH",
+                            "fixture_actor": actor,
+                            "other_agents_denied": denied,
+                            "direct_dispatch_denied": True,
+                            "stale_version_denied": True,
+                            "unapproved_payload_denied": True,
+                            "unapproved_task_denied": True,
+                            "persisted_action_records": len(rows),
+                            "journal_tail_sha256": previous,
+                        }
+                    )
+                )
             finally:
                 agent_registry.load_agent_registry.cache_clear()
                 if not close_ledgers():

@@ -57,8 +57,15 @@ async def qualify():
                 recovered = await client.call_tool("synthetic_read", {})
                 require(not recovered.is_error, "Known tool unavailable after denial")
                 require(recovered.structured_content == result.structured_content, "Wrong recovery value")
-        observations.append({"mode": mode, "protocol": expected, "tool": "synthetic_read",
-                             "unknown_tool_denied": True, "read_after_denial": True})
+        observations.append(
+            {
+                "mode": mode,
+                "protocol": expected,
+                "tool": "synthetic_read",
+                "unknown_tool_denied": True,
+                "read_after_denial": True,
+            }
+        )
     print(json.dumps({"scope": "ISOLATED_SYNTHETIC_STDIO_ONLY", "sdk": SDK, "observations": observations}))
 
 
