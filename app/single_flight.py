@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
 import uuid
@@ -19,6 +20,8 @@ def canonical(value):
 
 
 def fingerprint(request, *, scope, work_key, model_digest, prompt_version, options, independent_key=None):
+    if not isinstance(request, dict):
+        raise ValueError("Explicit request object required")
     if not isinstance(scope, str) or not 1 <= len(scope) <= 512:
         raise ValueError("Verified owner scope required")
     if not isinstance(work_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,256}", work_key):
@@ -29,9 +32,13 @@ def fingerprint(request, *, scope, work_key, model_digest, prompt_version, optio
         raise ValueError("Prompt version required")
     if not isinstance(options, dict):
         raise ValueError("Actual inference options required")
-    if request.get("allow_cloud") or request.get("external_execution"):
+    if request.get("allow_cloud", False) is not False or request.get("external_execution", False) is not False:
         raise ValueError("Single-flight is local inference only")
-    if not request.get("model") or not request.get("agent") or not request.get("prompt"):
+    if request.get("response_schema_order", "canonical") != "canonical":
+        raise ValueError("Order-sensitive schemas require separate qualification")
+    if any(k in request for k in ("idempotency_key", "request_digest", "before_admission", "reservation_seconds")):
+        raise ValueError("Single-flight owns its internal submission binding")
+    if not all(isinstance(request.get(k), str) and request[k].strip() for k in ("model", "agent", "prompt")):
         raise ValueError("Explicit agent, model and prompt required")
     payload = {
         "request": request,
@@ -83,8 +90,10 @@ class SingleFlightQueue:
             raise ValueError("Explicit independence policy required")
         if not isinstance(consumer_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,256}", consumer_key):
             raise ValueError("Stable owned consumer identity required")
-        if "idempotency_key" in request or "request_digest" in request:
-            raise ValueError("Single-flight owns its internal submission binding")
+        if not isinstance(request, dict):
+            raise ValueError("Explicit request object required")
+        if not isinstance(options, dict):
+            raise ValueError("Actual inference options required")
         # Separate work identities, permissions, agents, prompt/configuration
         # versions and freshness contracts cannot collide.
         request = dict(request)
@@ -101,6 +110,12 @@ class SingleFlightQueue:
         scope_hash = hashlib.sha256(scope.encode()).hexdigest()
         consumer_hash = hashlib.sha256(consumer_key.encode()).hexdigest()
         now = self.clock()
+        try:
+            valid_clock = type(now) in (int, float) and math.isfinite(now) and math.isfinite(now + freshness_seconds)
+        except OverflowError:
+            valid_clock = False
+        if not valid_clock or now + freshness_seconds <= now:
+            raise ValueError("Finite flight clock required")
         with self.queue.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             prior = db.execute(
@@ -119,7 +134,9 @@ class SingleFlightQueue:
                 flight = db.execute(
                     "SELECT f.id FROM compute_single_flights f LEFT JOIN compute_jobs j ON j.id=f.source_job_id "
                     "WHERE f.fingerprint=? AND f.expires_epoch>? AND f.state IN ('PENDING','ACTIVE') "
-                    "AND (f.source_job_id IS NULL OR j.status IN ('queued','running')) ORDER BY f.created_epoch DESC LIMIT 1",
+                    "AND (f.source_job_id IS NULL OR j.status IN ('queued','running')) "
+                    "AND EXISTS (SELECT 1 FROM compute_flight_consumers c WHERE c.flight_id=f.id AND c.cancelled=0) "
+                    "ORDER BY f.created_epoch DESC LIMIT 1",
                     (key, now),
                 ).fetchone()
                 if flight:
@@ -173,7 +190,8 @@ class SingleFlightQueue:
                 return  # Durable accepted reservation; retry on executor wakeup.
             with self.queue.connect() as db:
                 db.execute(
-                    "UPDATE compute_single_flights SET state='FAILED',error_code='REQUEST_REJECTED' WHERE id=?",
+                    "UPDATE compute_single_flights SET state='FAILED',error_code='REQUEST_REJECTED',request_json=NULL "
+                    "WHERE id=? AND state='PENDING' AND source_job_id IS NULL",
                     (flight_id,),
                 )
             raise
