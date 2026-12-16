@@ -238,3 +238,57 @@ def test_unrelated_records_cannot_exhaust_authorized_retrieval_window(tmp_path):
         db.search("verified evidence", context=OWNER)
     with pytest.raises(ValueError, match="integrity"):
         db.retrieve_documents("verified evidence", context=OWNER)
+
+
+def test_retired_records_cannot_exhaust_current_memory_window(tmp_path):
+    db = store(tmp_path)
+    visible = write_memory(db, OWNER, Scope.OWNER_PRIVATE, "lam", key="visible")
+    with closing(db.connect()) as connection, connection:
+        base = dict(connection.execute("select * from governed_memory where record_id=?",
+                                       (visible["record_id"],)).fetchone())
+        rows = []
+        for index in range(2001):
+            row = {**base, "record_id": f"retired-{index}", "memory_key": f"retired-{index}",
+                   "temporal_state": "HISTORICAL" if index % 2 else "SUPERSEDED",
+                   "created_at": base["created_at"] + index + 1}
+            row["record_sha256"] = db._memory_digest(row)
+            rows.append(row)
+        connection.executemany(
+            "insert into governed_memory values(:record_id,:memory_key,:memory_class,:scope,:scope_id,"
+            ":temporal_state,:value_json,:source,:source_version,:source_authority,:verification_ref,"
+            ":created_at,:supersedes_id,:record_sha256,:write_request_id)", rows)
+    assert [row["record_id"] for row in db.search("verified evidence", context=OWNER)] == [visible["record_id"]]
+    history = db.search("verified evidence", context=OWNER, include_history=True)
+    assert history and all(row["temporal_state"] in {"HISTORICAL", "SUPERSEDED"} for row in history)
+    with closing(db.connect()) as connection, connection:
+        connection.execute("update governed_memory set temporal_state=? where record_id=?",
+                           ("INVALID", visible["record_id"]))
+    with pytest.raises(ValueError, match="corrupted"):
+        db.search("verified evidence", context=OWNER)
+
+
+def test_memory_reuses_verified_decoding_without_second_parse(tmp_path, monkeypatch):
+    from app import governed_knowledge
+
+    db = store(tmp_path)
+    row = write_memory(db, OWNER, Scope.OWNER_PRIVATE, "lam")
+    original = governed_knowledge.json.loads
+    calls = []
+
+    def observed(text, *args, **kwargs):
+        calls.append(text)
+        return original(text, *args, **kwargs)
+
+    monkeypatch.setattr(governed_knowledge.json, "loads", observed)
+    assert db.get(row["record_id"], context=OWNER)["value"] == row["value"]
+    assert len(calls) == 1
+    calls.clear()
+    assert db.search("verified evidence", context=OWNER)[0]["value"] == row["value"]
+    assert len(calls) == 1
+    with closing(db.connect()) as connection, connection:
+        connection.execute("update governed_memory set record_sha256=? where record_id=?",
+                           ("0" * 64, row["record_id"]))
+    with pytest.raises(ValueError, match="integrity"):
+        db.get(row["record_id"], context=OWNER)
+    with pytest.raises(ValueError, match="integrity"):
+        db.search("verified evidence", context=OWNER)
