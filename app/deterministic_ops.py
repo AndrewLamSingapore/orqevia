@@ -12,6 +12,20 @@ from threading import RLock
 from .sink_guard import safe_local_path
 
 
+MAX_JSON_DEPTH = 64
+
+
+def _check_json_depth(value, depth=0):
+    """Limit container nesting independently of Python decoder recursion behavior."""
+    if isinstance(value, (dict, list)):
+        if depth >= MAX_JSON_DEPTH:
+            raise ValueError('JSON nesting exceeds operation limit')
+        children = value.values() if isinstance(value, dict) else value
+        for child in children:
+            if isinstance(child, (dict, list)):
+                _check_json_depth(child, depth + 1)
+
+
 def parse_strict_json(content: bytes):
     """Parse bounded JSON once, without caching mutable parsed values."""
     if not isinstance(content, bytes) or len(content) > 2_000_000:
@@ -31,7 +45,9 @@ def parse_strict_json(content: bytes):
             raise ValueError('Non-finite JSON number')
         return value
     try:
-        return json.loads(content, parse_constant=invalid_constant, parse_float=finite_float, object_pairs_hook=unique_object)
+        value = json.loads(content, parse_constant=invalid_constant, parse_float=finite_float, object_pairs_hook=unique_object)
+        _check_json_depth(value)
+        return value
     except RecursionError:
         raise ValueError('JSON nesting exceeds interpreter limit') from None
 
