@@ -1615,8 +1615,9 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         from .workflow_engine import Task, execute
 
         tasks = (
-            Task(execution_id + ":digest", (), "a17", "digest"),
-            Task(execution_id + ":summary", (execution_id + ":digest",), "a18", "summary"),
+            Task(execution_id + ":digest", (), "a17", "digest", input_keys=("text",), output_keys=("sha256",)),
+            Task(execution_id + ":summary", (execution_id + ":digest",), "a18", "summary", input_keys=("text",),
+                 output_keys=("characters", "words", "dependency_count")),
         )
         handlers = {
             "digest": lambda task, inputs, prior: {"sha256": hashlib.sha256(inputs["text"].encode()).hexdigest()},
