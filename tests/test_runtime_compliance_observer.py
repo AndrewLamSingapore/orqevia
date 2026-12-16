@@ -38,3 +38,39 @@ def test_database_pause_does_not_claim_full_eco_profile_or_deduplication():
     assert report["new_background_starts_since_pause"] == 0
     assert not report["profile_matches"]
     assert report["duplicate_requests_prevented"] is None
+
+
+def test_single_flight_journal_counts_eligible_consumers_not_actual_requests():
+    import sqlite3
+
+    from scripts.observe_runtime_compliance import COALESCED_CONSUMERS_SQL, JOURNAL_PROBE
+
+    with sqlite3.connect(":memory:") as db:
+        db.executescript("""
+            CREATE TABLE compute_jobs(id TEXT, attempts INTEGER);
+            CREATE TABLE compute_single_flights(id TEXT, source_job_id TEXT);
+            CREATE TABLE compute_flight_consumers(flight_id TEXT, cancelled INTEGER);
+            INSERT INTO compute_jobs VALUES ('a', 1), ('b', 2), ('c', 0);
+            INSERT INTO compute_single_flights VALUES ('x', 'a'), ('y', 'b'), ('z', 'c'), ('p', NULL);
+            INSERT INTO compute_flight_consumers VALUES
+                ('x',0), ('x',0), ('x',0), ('x',1),
+                ('y',0), ('y',0), ('z',0), ('z',0), ('p',0), ('p',0);
+        """)
+        assert db.execute(COALESCED_CONSUMERS_SQL).fetchone()[0] == 3
+        db.execute("UPDATE compute_flight_consumers SET cancelled=1")
+        assert db.execute(COALESCED_CONSUMERS_SQL).fetchone()[0] == 0
+    compile(JOURNAL_PROBE, "<journal-probe>", "exec")
+    report = enforcement_matrix("HOME_ECO", {}, {"single_flight": {"eligible_coalesced_consumers": 3}})
+    assert report["eligible_coalesced_consumers"] == 3
+    assert report["duplicate_requests_prevented"] is None
+    assert report["actual_inference_requests"] is None
+    assert report["duplicate_counter_state"] == "JOURNAL_ELIGIBLE_CONSUMERS_ONLY"
+
+
+def test_legacy_or_malformed_single_flight_counts_are_unknown():
+    for raw in ({"coalesced_consumers": 9}, {"eligible_coalesced_consumers": -1},
+                {"eligible_coalesced_consumers": True}, {"eligible_coalesced_consumers": "3"}):
+        report = enforcement_matrix("HOME_ECO", {}, {"single_flight": raw})
+        assert report["eligible_coalesced_consumers"] is None
+        assert report["duplicate_requests_prevented"] is None
+        assert report["duplicate_counter_state"] == "NOT_INSTRUMENTED"

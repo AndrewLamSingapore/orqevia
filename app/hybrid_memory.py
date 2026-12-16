@@ -85,23 +85,42 @@ class HybridMemory:
     def _hash(text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
-    def _stored_vectors(self) -> dict[tuple[str, str], tuple[str, list[float]]]:
-        with closing(self.store.connect()) as db, db:
-            rows = db.execute("select memory_kind,memory_key,content_hash,vector_json,dimensions from memory_embeddings where model=?", (self.embedding_model,)).fetchall()
+    def _stored_vectors(self, candidates: list[dict[str, Any]] | None = None) -> dict[tuple[str, str], tuple[str, list[float]]]:
+        # Keep SQL reads and JSON decoding within the same durable candidate bound.
+        if candidates is None:
+            candidates = self.store.all_durable(limit=2000)
+        keys = list(dict.fromkeys((item["memory_kind"], item["memory_key"]) for item in candidates))
         stored = {}
-        for row in rows:
-            try:
-                vector = self._validate_vector(json.loads(row["vector_json"]))
-                if row["dimensions"] != len(vector):
-                    continue
-            except (ValueError, TypeError, OverflowError, RecursionError):
-                continue
-            stored[(row["memory_kind"], row["memory_key"])] = (row["content_hash"], vector)
+        if not keys:
+            return stored
+        with closing(self.store.connect()) as db, db:
+            db.execute("BEGIN")
+            # 400 identity pairs plus model stay below SQLite's historical
+            # 999-variable limit. Drive indexed lookups from the requested keys.
+            for offset in range(0, len(keys), 400):
+                batch = keys[offset:offset + 400]
+                placeholders = ",".join("(?,?)" for _ in batch)
+                args = [part for key in batch for part in key]
+                rows = db.execute(
+                    f"WITH wanted(kind,key) AS (VALUES {placeholders}) "
+                    "SELECT e.memory_kind,e.memory_key,e.content_hash,e.vector_json,e.dimensions "
+                    "FROM wanted CROSS JOIN memory_embeddings AS e "
+                    "ON e.memory_kind=wanted.kind AND e.memory_key=wanted.key AND e.model=?",
+                    (*args, self.embedding_model),
+                )
+                for row in rows:
+                    try:
+                        vector = self._validate_vector(json.loads(row["vector_json"]))
+                        if row["dimensions"] != len(vector):
+                            continue
+                    except (ValueError, TypeError, OverflowError, RecursionError):
+                        continue
+                    stored[(row["memory_kind"], row["memory_key"])] = (row["content_hash"], vector)
         return stored
 
     def index_pending(self, *, limit: int | None = None) -> dict[str, Any]:
         candidates = self.store.all_durable(limit=2000)
-        stored = self._stored_vectors()
+        stored = self._stored_vectors(candidates)
         pending = []
         for item in candidates:
             text = self._text(item); key = (item["memory_kind"], item["memory_key"]); digest = self._hash(text)
@@ -173,8 +192,8 @@ class HybridMemory:
                 repair_error = indexing.get("repair_error")
             except Exception as exc:
                 repair_error = type(exc).__name__
-            stored = self._stored_vectors()
             candidates = self.store.all_durable(limit=2000)
+            stored = self._stored_vectors(candidates)
             usable = any(
                 stored.get((item["memory_kind"], item["memory_key"]), ("", []))[0]
                 == self._hash(self._text(item))

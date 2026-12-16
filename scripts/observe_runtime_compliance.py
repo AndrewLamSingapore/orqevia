@@ -55,6 +55,9 @@ def enforcement_matrix(requested, settings, journal):
     coordinated = mode == "home_eco" and journal.get("lifecycle_columns_present", False)
     pause = journal.get("background_admission") or {}
     single_flight = journal.get("single_flight") or {}
+    eligible = single_flight.get("eligible_coalesced_consumers")
+    if type(eligible) is not int or eligible < 0:
+        eligible = None
     return {
         "requested_profile": requested,
         "actual_scheduling_mode": mode,
@@ -62,9 +65,10 @@ def enforcement_matrix(requested, settings, journal):
         "profile_matches": coordinated and requested == "HOME_ECO",
         "shared_admission": "DEPLOYED_NOT_FUNCTIONALLY_VERIFIED" if coordinated else "NOT_ENFORCED",
         "patient_deadlines": "NOT_VERIFIED",
-        "duplicate_requests_prevented": single_flight.get("coalesced_consumers"),
+        "duplicate_requests_prevented": None,
+        "eligible_coalesced_consumers": eligible,
         "duplicate_counter_state": (
-            "DURABLE_SINGLE_FLIGHT" if single_flight else "NOT_INSTRUMENTED"
+            "JOURNAL_ELIGIBLE_CONSUMERS_ONLY" if eligible is not None else "NOT_INSTRUMENTED"
         ),
         "actual_inference_requests": None,
         "actual_inference_request_state": "NOT_MEASURED_BY_MODEL_RESIDENCY_OR_JOB_STATUS",
@@ -81,6 +85,16 @@ def enforcement_matrix(requested, settings, journal):
         "background_admission_generation": pause.get("generation"),
         "new_background_starts_since_pause": journal.get("background_starts_since_pause"),
     }
+
+
+# Count extra non-cancelled consumers attached to attempted source jobs.
+# This is the existing single-flight accounting scope, not observed wire calls saved.
+COALESCED_CONSUMERS_SQL = (
+    "SELECT coalesce(sum(n-1),0) FROM ("
+    "SELECT count(*) n FROM compute_flight_consumers c JOIN compute_single_flights f ON f.id=c.flight_id "
+    "JOIN compute_jobs j ON j.id=f.source_job_id WHERE c.cancelled=0 AND j.attempts>0 "
+    "GROUP BY f.id HAVING count(*)>1)"
+)
 
 
 JOURNAL_PROBE = r"""
@@ -105,9 +119,9 @@ with sqlite3.connect('file:/data/compute-queue.db?mode=ro',uri=True,timeout=3) a
   result['background_trigger_present']=bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='compute_owner_background_admission'").fetchone())
   result['background_starts_since_pause']=db.execute('SELECT count(*) FROM compute_jobs WHERE priority<50 AND started_at>?',(row['changed_at'],)).fetchone()[0] if row else None
  result['coaching_pause_marker_present']=pathlib.Path('/data/coaching.pause').exists()
- if db.execute("SELECT 1 FROM sqlite_master WHERE name='compute_single_flights'").fetchone():
+ if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('compute_single_flights','compute_flight_consumers')").fetchone()[0]==2:
   result['single_flight']={'flights':db.execute('SELECT count(*) FROM compute_single_flights').fetchone()[0],
-   'coalesced_consumers':sum(1 for _ in db.execute('SELECT count(*) FROM compute_flight_consumers GROUP BY flight_id HAVING count(*)>1'))}
+   'eligible_coalesced_consumers':db.execute(""" + repr(COALESCED_CONSUMERS_SQL) + r""").fetchone()[0] if 'attempts' in columns else None}
 mem={}
 for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
  k,_,v=line.partition(':')
