@@ -59,12 +59,24 @@ async def main():
     records = []
     for provider, endpoint in PROTECTED:
         records.append(await asyncio.to_thread(auth_boundary, provider, endpoint))
-    # Discovery is a separate observation, not a claim of account access.
-    try:
-        records.append(await public_catalog())
-    except Exception as exc:
-        records.append({"provider": "Vercel", "scope": "PUBLIC_CATALOG_NOT_VERIFIED",
-                        "error_type": type(exc).__name__, "remote_tool_calls": 0})
+    # Record the HTTP boundary even when the SDK reports a grouped error.
+    # Do not attempt OAuth or retry a protected endpoint without credentials.
+    boundary = await asyncio.to_thread(auth_boundary, "Vercel", VERCEL)
+    if boundary["disposition"] in {"AUTH_REQUIRED", "DENIED"}:
+        records.append(boundary)
+    else:
+        try:
+            records.append(await public_catalog())
+        except Exception as exc:
+            def error_types(error):
+                if isinstance(error, BaseExceptionGroup):
+                    return sorted({kind for child in error.exceptions for kind in error_types(child)})
+                return [type(error).__name__]
+
+            records.append({"provider": "Vercel", "scope": "PUBLIC_CATALOG_NOT_VERIFIED",
+                            "http_status": boundary["http_status"],
+                            "authentication_challenge_present": boundary["authentication_challenge_present"],
+                            "error_types": error_types(exc), "remote_tool_calls": 0})
     print(json.dumps({"scope": "CREDENTIAL_FREE_PROVIDER_PREFLIGHT", "observations": records}))
     if any(row.get("disposition") == "REVIEW_REQUIRED" for row in records):
         raise RuntimeError("Unexpected protected endpoint response requires review")

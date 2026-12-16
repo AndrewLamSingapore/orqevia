@@ -78,13 +78,15 @@ The separate remote discovery probe passed on [run 49818201922](https://github.c
 | Provider | Official reference | Disposition |
 | --- | --- | --- |
 | Microsoft Learn | https://learn.microsoft.com/training/support/mcp | Public catalog discovery passed; fixed read-only search candidate |
-| GitHub | https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server | Requires separate scoped authentication; existing repository connector not ORQEVIA proof |
-| Vercel | https://vercel.com/docs/agent-resources/vercel-mcp | Assess public tools separately; account operations require authentication |
-| Supabase | https://supabase.com/docs/guides/ai-tools/mcp | Scoped nonproduction project and read-only mode before functional qualification |
+| GitHub | https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server | Observed HTTP 401 with authentication challenge; existing repository connector not ORQEVIA proof |
+| Vercel | https://vercel.com/docs/agent-resources/vercel-mcp | Public catalog not verified; diagnose HTTP boundary. OAuth requires a supported or CIMD client and explicit consent |
+| Supabase | https://supabase.com/docs/guides/ai-tools/mcp | Observed HTTP 401 with authentication challenge; scoped nonproduction project and read-only mode before functional qualification |
 | Context7 | https://context7.com/docs/installation | Compare with Microsoft Learn and existing documentation access; scoped authentication as required |
 | Hugging Face | https://huggingface.co/docs/hub/agents-mcp | Assess model research need before authentication |
 | Playwright | https://github.com/microsoft/playwright-mcp | Prefer existing browser qualification; add only distinct capability |
 | Neon, Google Drive, Higgsfield, security scanning, search | Existing service capabilities require separate inventory | No direct MCP endpoint or ORQEVIA grant asserted |
+
+[Run 49819313056](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49819313056) confirmed a successful public Microsoft Learn search, zero OSV findings for the 28-package lock, and HTTP 401 authentication challenges at GitHub and Supabase. Vercel catalog discovery was not verified (SDK ExceptionGroup); a bounded HTTP preflight now distinguishes authentication denial from other transport failures. See the [official Vercel client requirements](https://vercel.com/docs/agent-resources/vercel-mcp). No authenticated operation was tested.
 
 No provider is admitted to F09 by this document. Do not install redundant
 servers or copy ChatGPT connector tokens into ORQEVIA. ABEX and DELL remain
