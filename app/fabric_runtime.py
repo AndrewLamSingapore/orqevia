@@ -951,7 +951,10 @@ BUILTINS = {
                 scope="Fixed reviewed local tool allowlist, validated arguments and durable execution audit.",
             )
         ],
-        "limitations": ["No arbitrary CLI, dynamic imports or new MCP server permissions."],
+        "limitations": [
+            "No arbitrary CLI, dynamic imports or new MCP server permissions.",
+            "Only internal deterministic tools; no external MCP transport or server discovery.",
+        ],
     },
     "f10": {
         "version": "1.0.0",
@@ -1278,8 +1281,10 @@ def _validate(value, schema, *, depth=0):
     elif kind == "array":
         if not isinstance(value, list) or not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", 1000):
             raise ValueError("Array bound exceeded")
-        for content in value:
-            _validate(content, schema.get("items", {}), depth=depth + 1)
+        prefix = schema.get("prefixItems", ())
+        for index, content in enumerate(value):
+            item_schema = prefix[index] if index < len(prefix) else schema.get("items", {})
+            _validate(content, item_schema, depth=depth + 1)
     elif kind in {"number", "integer"}:
         if (
             isinstance(value, bool)
@@ -1652,6 +1657,12 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
     if len(_json(parameters).encode()) > 800_000:
         raise ValueError("Parameters exceed bound")
     _validate(parameters, selected["input_schema"])
+    if identifier == "f09":
+        # Validate the selected tool's closed argument contract before binding
+        # an execution ID or consuming a durable journal/capacity slot.
+        fabric, tool_operation = _LOCAL_TOOL_TARGETS[parameters["tool"]]
+        target = next(op for op in contracts[fabric]["operations"] if op["operation"] == tool_operation)
+        _validate(parameters["arguments"], target["input_schema"])
     fingerprint = _hash({"fabric_id": identifier, "operation": operation, "parameters": parameters})
     acquired = False
     try:
