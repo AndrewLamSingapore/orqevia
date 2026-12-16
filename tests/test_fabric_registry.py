@@ -320,6 +320,7 @@ def contract_client(tmp_path, monkeypatch):
         ("f06", "reference_infer", {"rows": [{"x": 0.5}]}),
         ("f09", "invoke_tool", {"tool": "geo.distance", "arguments": {"a": [0, 0], "b": [0, 1]}}),
         ("f09", "invoke_tool", {"tool": "mlp.reference", "arguments": {"rows": [{"x": 0.5}]}}),
+        ("f09", "invoke_tool", {"tool": "text.sha256", "arguments": {"text": "中文"}}),
         ("f10", "inspect_deployed_module", {"module": "fabric_registry"}),
         (
             "f14",

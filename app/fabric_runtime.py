@@ -482,10 +482,12 @@ def _workflow_task(result):
 _LOCAL_TOOL_TARGETS = {
     "geo.distance": ("f04", "distance_km"),
     "mlp.reference": ("f06", "reference_infer"),
+    "text.sha256": ("f09", "sha256_text"),
 }
 
 
 _BUILTIN_OUTPUTS = {
+    "sha256_text": _result_object({"sha256": _R_SHA}),
     "list_models": _result_object(
         {
             "models": _result_array(
@@ -942,7 +944,7 @@ BUILTINS = {
         "limitations": ["Delegation, job submission and cancellation use the existing compute API."],
     },
     "f09": {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "operations": [
             _op(
                 "invoke_tool",
@@ -1068,7 +1070,7 @@ BUILTINS = {
         "limitations": ["Long-running recovery, schedules and approvals use existing project workflow API."],
     },
     "f24": {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "operations": [
             _op(
                 "evaluate_tool_permission",
@@ -1114,15 +1116,18 @@ BUILTINS = {
 }
 
 
-# Conditional schemas describe the two real allowlisted tool signatures. The
-# runtime already validates their nested arguments against those exact tools.
+def _local_tool_input(fabric, operation):
+    if (fabric, operation) == ("f09", "sha256_text"):
+        return _object({"text": {"type": "string", "maxLength": 8000}}, ("text",))
+    return next(op["input_schema"] for op in BUILTINS[fabric]["operations"] if op["operation"] == operation)
+
+
+# The allowlist, nested input validation and published schemas share the same targets.
 BUILTINS["f09"]["operations"][0]["input_schema"]["oneOf"] = [
     _result_object(
         {
             "tool": {"const": tool},
-            "arguments": next(
-                op["input_schema"] for op in BUILTINS[fabric]["operations"] if op["operation"] == operation
-            ),
+            "arguments": _local_tool_input(fabric, operation),
         }
     )
     for tool, (fabric, operation) in _LOCAL_TOOL_TARGETS.items()
@@ -1485,9 +1490,10 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         result["policy"] = public_fields(result["policy"], schema["properties"]["policy"])
         return result
     if identifier == "f09":
+        if operation == "sha256_text":
+            return {"sha256": hashlib.sha256(value["text"].encode("utf-8")).hexdigest()}
         tool_id = _LOCAL_TOOL_TARGETS[value["tool"]]
-        contract = next(op for op in BUILTINS[tool_id[0]]["operations"] if op["operation"] == tool_id[1])
-        _validate(value["arguments"], contract["input_schema"])
+        _validate(value["arguments"], _local_tool_input(*tool_id))
         return {
             "tool": value["tool"],
             "result": _builtin(
@@ -1661,8 +1667,10 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
         # Validate the selected tool's closed argument contract before binding
         # an execution ID or consuming a durable journal/capacity slot.
         fabric, tool_operation = _LOCAL_TOOL_TARGETS[parameters["tool"]]
-        target = next(op for op in contracts[fabric]["operations"] if op["operation"] == tool_operation)
-        _validate(parameters["arguments"], target["input_schema"])
+        _validate(parameters["arguments"], _local_tool_input(fabric, tool_operation))
+        if tool_operation == "sha256_text":
+            # Reject non-UTF-8 scalar data before binding a journal entry.
+            parameters["arguments"]["text"].encode("utf-8")
     fingerprint = _hash({"fabric_id": identifier, "operation": operation, "parameters": parameters})
     acquired = False
     try:
