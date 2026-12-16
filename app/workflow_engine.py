@@ -21,6 +21,7 @@ class Task:
     compute: str = 'deterministic'
     authority_class: str = 'R0'
     input_keys: tuple[str, ...] | None = None
+    output_keys: tuple[str, ...] | None = None
 
 
 def validate(tasks: tuple[Task,...]):
@@ -28,12 +29,13 @@ def validate(tasks: tuple[Task,...]):
     if len(ids)!=len(tasks) or not ids or len(ids)>100:raise ValueError('Invalid task identities or count')
     for task in tasks:
         canonical_agent_id(task.agent)
-        if task.input_keys is not None and (
-            type(task.input_keys) is not tuple
-            or any(type(key) is not str or not key.strip() for key in task.input_keys)
-            or len(set(task.input_keys)) != len(task.input_keys)
-        ):
-            raise ValueError('Invalid atomic task input keys')
+        for name, keys in (('input', task.input_keys), ('output', task.output_keys)):
+            if keys is not None and (
+                type(keys) is not tuple
+                or any(type(key) is not str or not key.strip() for key in keys)
+                or len(set(keys)) != len(keys)
+            ):
+                raise ValueError(f'Invalid atomic task {name} keys')
         if not set(task.dependencies)<=ids or task.id in task.dependencies:raise ValueError('Invalid dependency')
         if task.authority_class not in {'R0','R1','R2','R3','consequential'}:raise ValueError('Unknown authority class')
     resolved=set()
@@ -72,7 +74,12 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
                                    {key: input_snapshot[key] for key in task.input_keys})
             dependency_snapshot = deepcopy({key: complete[key] for key in task.dependencies})
             def operation():
-                return deepcopy(handlers[task.operation](task, task_inputs, dependency_snapshot))
+                result = deepcopy(handlers[task.operation](task, task_inputs, dependency_snapshot))
+                if task.output_keys is not None and (
+                    not isinstance(result, dict) or set(result) != set(task.output_keys)
+                ):
+                    raise ValueError('Atomic task output does not match declared keys')
+                return result
             result = DirectExecutor(action_ledger()).execute(record, operation)
             return {'status':'COMPLETED','result':result,'seconds':time.perf_counter()-tick}
         except Exception as exc:
@@ -98,8 +105,9 @@ def save_template(path: Path, *, name: str, version: str, tasks: tuple[Task,...]
     validate(tasks)
     task_rows = [asdict(task) for task in tasks]
     for row in task_rows:
-        if row['input_keys'] is None:
-            row.pop('input_keys')
+        for key in ('input_keys', 'output_keys'):
+            if row[key] is None:
+                row.pop(key)
     value={'name':name,'version':version,'tasks':task_rows,
            'inputs':input_names,'authority':'Template reuse does not grant execution authority'}
     raw=json.dumps(value,sort_keys=True,indent=2).encode()
@@ -114,8 +122,9 @@ def load_template(path: Path, expected_sha256: str) -> tuple[Task,...]:
     tasks = []
     for item in value['tasks']:
         item = {**item, 'dependencies': tuple(item['dependencies'])}
-        if isinstance(item.get('input_keys'), list):
-            item['input_keys'] = tuple(item['input_keys'])
+        for key in ('input_keys', 'output_keys'):
+            if isinstance(item.get(key), list):
+                item[key] = tuple(item[key])
         tasks.append(Task(**item))
     tasks = tuple(tasks)
     validate(tasks)
