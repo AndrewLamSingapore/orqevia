@@ -103,11 +103,31 @@ def test_malformed_operation_is_rejected_without_cache_admission(operation):
 
 @pytest.mark.parametrize('operation', ['json_validate', 'json_format'])
 def test_excessive_json_nesting_is_a_controlled_input_failure(operation):
-    import sys
-    depth = sys.getrecursionlimit() * 2
+    from app.deterministic_ops import MAX_JSON_DEPTH
+    depth = MAX_JSON_DEPTH + 1
     content = b'[' * depth + b'0' + b']' * depth
     ops = DeterministicOps(source_version='fixture')
     with pytest.raises(ValueError, match='JSON nesting exceeds'):
         ops.execute(operation, content)
     assert not ops._cache
     assert ops.execute('json_validate', b'{}') is True
+
+
+@pytest.mark.parametrize("prefix,suffix", [(b"[", b"]"), (b'{"x":', b"}")])
+@pytest.mark.parametrize("operation", ["json_validate", "json_format"])
+def test_portable_json_depth_boundary(prefix, suffix, operation):
+    from app.deterministic_ops import MAX_JSON_DEPTH
+
+    ops = DeterministicOps(source_version="fixture")
+    for depth in (MAX_JSON_DEPTH - 1, MAX_JSON_DEPTH):
+        result = ops.execute(operation, prefix * depth + b'0' + suffix * depth)
+        assert result is True if operation == "json_validate" else isinstance(result, str)
+    with pytest.raises(ValueError, match="JSON nesting exceeds operation limit"):
+        ops.execute(operation, prefix * (MAX_JSON_DEPTH + 1) + b'0' + suffix * (MAX_JSON_DEPTH + 1))
+
+
+def test_depth_limit_does_not_count_brackets_inside_strings():
+    from app.deterministic_ops import parse_strict_json
+
+    text = "[" * 100 + "}" * 100
+    assert parse_strict_json(('"' + text + '"').encode()) == text
