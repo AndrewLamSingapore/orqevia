@@ -728,7 +728,7 @@ _OPERATION_DEPENDENCIES = {
         "actual queue and compute-ledger.db records with no expiry",
     ],
     "f08": ["app/compute_queue_api.py:queue", "app/job_queue.py:JobQueue.metrics"],
-    "f09": ["app/geospatial.py", "app/fabric_adapters.py:mlp_infer"],
+    "f09": ["app/geospatial.py", "app/fabric_adapters.py:mlp_infer", "Python hashlib.sha256"],
     "f10": ["Python ast", "actual deployed app/*.py source"],
     "f11": [
         "app/local_knowledge_service.py:/browser/inspect",
