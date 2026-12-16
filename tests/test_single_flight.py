@@ -158,3 +158,30 @@ def test_failure_before_binding_commit_rolls_back_and_reconciles(flight, monkeyp
     assert submit(restarted) == first
     with restarted.queue.connect() as db:
         assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("extra", [
+    {"priority": "critical"},
+    {"max_cost_usd": 1.0},
+    {"max_retries": False},
+    {"timeout_seconds": 86400},
+    {"response_schema_order": "declared", "response_format": "strict_json", "response_schema": {"type": "object"}},
+])
+def test_atomic_admission_rejects_changed_omitted_defaults(flight, monkeypatch, extra):
+    ensure_source = flight._ensure_source
+    monkeypatch.setattr(flight, "_ensure_source", lambda _: None)
+    result = submit(flight)
+    assert result["status"] == "pending"
+    with flight.queue.connect(read_only=True) as db:
+        flight_id = db.execute("SELECT id FROM compute_single_flights").fetchone()[0]
+    request = {"agent": "a02", "model": "fixture", "prompt": "synthetic", "max_retries": 0}
+    request.update(extra)
+    with pytest.raises(ValueError):
+        flight.queue.submit(**request, idempotency_key="sf-" + flight_id, _single_flight_id=flight_id)
+    with flight.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 0
+    monkeypatch.setattr(flight, "_ensure_source", ensure_source)
+    admitted = submit(flight)
+    assert admitted["status"] == "queued"
+    assert flight.queue.get(admitted["source_job_id"])["priority"] == 50

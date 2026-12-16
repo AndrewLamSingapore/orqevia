@@ -420,12 +420,37 @@ class JobQueue:
                                 ).fetchone()):
                             raise ValueError("SINGLE_FLIGHT_NOT_PENDING")
                         # The persisted request must match the exact admitted input.
+                        from inspect import signature
+
                         pending = json.loads(flight["request_json"])
-                        actual = dict(submitted)
-                        actual.setdefault("response_schema", None)
-                        actual.setdefault("response_schema_order", "canonical")
-                        actual.setdefault("reservation_seconds", 0)
-                        if any(k not in actual or actual[k] != v for k, v in pending.items()):
+                        if not isinstance(pending, dict) or any(
+                            key in pending for key in (
+                                "self", "idempotency_key", "request_digest", "before_admission",
+                                "_single_flight_id", "reservation_seconds",
+                            )
+                        ):
+                            raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT")
+                        # Bind omitted fields to the queue's actual defaults.
+                        # Subset matching would allow a caller to inject a
+                        # different priority, cost cap or other omitted option.
+                        try:
+                            expected = signature(JobQueue.submit).bind(self, **pending)
+                            expected.apply_defaults()
+                            actual = dict(submitted)
+                            actual.setdefault("response_schema", None)
+                            actual.setdefault("response_schema_order", "canonical")
+                            actual.setdefault("reservation_seconds", 0)
+                            expected_args = {
+                                k: v for k, v in expected.arguments.items()
+                                if k not in {"self", "idempotency_key", "request_digest", "before_admission", "_single_flight_id"}
+                            }
+                            matches = (
+                                json.dumps(expected_args, sort_keys=True, allow_nan=False, separators=(",", ":"))
+                                == json.dumps(actual, sort_keys=True, allow_nan=False, separators=(",", ":"))
+                            )
+                        except (TypeError, ValueError):
+                            matches = False
+                        if not matches:
                             raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT")
                 if prior:
                     if prior['request_sha256']!=request_hash:raise ValueError('idempotency_key conflicts with an existing request')
