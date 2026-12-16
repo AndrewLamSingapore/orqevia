@@ -615,6 +615,9 @@ def _parse_document(format_: str, text: str) -> tuple[Any, dict]:
         try:
             from .deterministic_ops import parse_strict_json
 
+            # Preserve the prior text JSON decoder's rejection of a leading BOM.
+            if text.startswith("\ufeff"):
+                raise ValueError("Unexpected JSON byte order mark")
             document = parse_strict_json(text.encode("utf-8"))
             _bounded_json(document)
         except (ValueError, RecursionError, TypeError, OverflowError):
