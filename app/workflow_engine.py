@@ -20,6 +20,7 @@ class Task:
     tier: str = 'NANO'
     compute: str = 'deterministic'
     authority_class: str = 'R0'
+    input_keys: tuple[str, ...] | None = None
 
 
 def validate(tasks: tuple[Task,...]):
@@ -27,6 +28,12 @@ def validate(tasks: tuple[Task,...]):
     if len(ids)!=len(tasks) or not ids or len(ids)>100:raise ValueError('Invalid task identities or count')
     for task in tasks:
         canonical_agent_id(task.agent)
+        if task.input_keys is not None and (
+            type(task.input_keys) is not tuple
+            or any(type(key) is not str or not key.strip() for key in task.input_keys)
+            or len(set(task.input_keys)) != len(task.input_keys)
+        ):
+            raise ValueError('Invalid atomic task input keys')
         if not set(task.dependencies)<=ids or task.id in task.dependencies:raise ValueError('Invalid dependency')
         if task.authority_class not in {'R0','R1','R2','R3','consequential'}:raise ValueError('Unknown authority class')
     resolved=set()
@@ -44,6 +51,9 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
     if 'handoff' in inputs:
         from .handoff import validate_handoff
         handoff_snapshot = validate_handoff(inputs['handoff'])
+    for task in tasks:
+        if task.input_keys is not None and not set(task.input_keys) <= inputs.keys():
+            raise ValueError('Missing declared atomic task input')
     input_snapshot = deepcopy(inputs)
     if handoff_snapshot is not None:
         input_snapshot['handoff'] = handoff_snapshot
@@ -58,7 +68,8 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
             # Classification is metadata; registered handlers execute directly.
             from .action_records import ActionRecord,DirectExecutor,action_ledger
             record=ActionRecord(task.id,task.agent,task.operation,'workflow',classification=task.authority_class)
-            task_inputs = deepcopy(input_snapshot)
+            task_inputs = deepcopy(input_snapshot if task.input_keys is None else
+                                   {key: input_snapshot[key] for key in task.input_keys})
             dependency_snapshot = deepcopy({key: complete[key] for key in task.dependencies})
             def operation():
                 return deepcopy(handlers[task.operation](task, task_inputs, dependency_snapshot))
@@ -85,7 +96,11 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
 
 def save_template(path: Path, *, name: str, version: str, tasks: tuple[Task,...], input_names: list[str]) -> str:
     validate(tasks)
-    value={'name':name,'version':version,'tasks':[asdict(task) for task in tasks],
+    task_rows = [asdict(task) for task in tasks]
+    for row in task_rows:
+        if row['input_keys'] is None:
+            row.pop('input_keys')
+    value={'name':name,'version':version,'tasks':task_rows,
            'inputs':input_names,'authority':'Template reuse does not grant execution authority'}
     raw=json.dumps(value,sort_keys=True,indent=2).encode()
     with Path(path).open('xb') as stream:stream.write(raw)
@@ -96,6 +111,12 @@ def load_template(path: Path, expected_sha256: str) -> tuple[Task,...]:
     raw=Path(path).read_bytes()
     if hashlib.sha256(raw).hexdigest()!=expected_sha256:raise ValueError('Workflow integrity mismatch')
     value=json.loads(raw)
-    tasks=tuple(Task(**{**item,'dependencies':tuple(item['dependencies'])}) for item in value['tasks'])
+    tasks = []
+    for item in value['tasks']:
+        item = {**item, 'dependencies': tuple(item['dependencies'])}
+        if isinstance(item.get('input_keys'), list):
+            item['input_keys'] = tuple(item['input_keys'])
+        tasks.append(Task(**item))
+    tasks = tuple(tasks)
     validate(tasks)
     return tasks
