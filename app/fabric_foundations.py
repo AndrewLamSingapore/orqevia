@@ -608,23 +608,17 @@ def _graph_execute(operation: str, payload: dict, data_root: Path) -> dict:
                 result["truncated"] = True
 
 
-def _pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("JSON_DUPLICATE_KEY")
-        result[key] = value
-    return result
-
-
 def _parse_document(format_: str, text: str) -> tuple[Any, dict]:
     if format_ == "text":
         return text, {"kind": "text", "items": len(text), "lines": len(text.splitlines())}
     if format_ == "json":
         try:
-            document = json.loads(
-                text, object_pairs_hook=_pairs, parse_constant=lambda _: (_ for _ in ()).throw(ValueError())
-            )
+            from .deterministic_ops import parse_strict_json
+
+            # Preserve the prior text JSON decoder's rejection of a leading BOM.
+            if text.startswith("\ufeff"):
+                raise ValueError("Unexpected JSON byte order mark")
+            document = parse_strict_json(text.encode("utf-8"))
             _bounded_json(document)
         except (ValueError, RecursionError, TypeError, OverflowError):
             raise ValueError("JSON_DOCUMENT_INVALID") from None
