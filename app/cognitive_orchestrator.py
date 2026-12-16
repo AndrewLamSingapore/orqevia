@@ -201,7 +201,7 @@ Rules:
 
     def _execute_exact(self, *, intent: str, department: str, context: str, operation: str) -> dict[str, Any]:
         """Explicit bounded read/compute contract; data is never interpreted as instructions."""
-        from .deterministic_ops import DeterministicOps, parse_strict_json
+        from .deterministic_ops import execute_native, parse_strict_json
 
         if operation not in {"sha256", "json_format", "json_validate", "memory_get"} or intent.strip() != operation:
             raise ValueError("Exact execution requires a matching operation and intent")
@@ -233,7 +233,7 @@ Rules:
                 data = {"status": "found" if record is not None else "not_found", "record": record,
                         "evidence_scope": "stored_record_not_independently_verified_fact"}
             else:
-                data = DeterministicOps(source_version="cognitive-exact-v1", max_entries=1).execute(operation, raw)
+                data = execute_native(operation, raw)
             text = json.dumps(data, ensure_ascii=True, allow_nan=False)
             if len(text.encode("utf-8")) > 4_000_000:
                 raise ValueError("Exact operation result exceeds byte budget")
