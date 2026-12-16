@@ -138,3 +138,23 @@ def test_authenticated_cognitive_api_dispatches_exact_operation(engine, monkeypa
     assert response.status_code == 200
     assert response.json()["result"]["data"] == hashlib.sha256(b"abc").hexdigest()
     assert len(engine.receipts) == 1
+
+
+def test_validation_does_not_format_input(engine, monkeypatch):
+    from app.deterministic_ops import DeterministicOps
+
+    original = DeterministicOps.execute
+    calls = []
+
+    def observed(self, operation, content):
+        calls.append(operation)
+        return original(self, operation, content)
+
+    monkeypatch.setattr(DeterministicOps, "execute", observed)
+    result = engine.execute(
+        intent="json_validate", context='{"nested":[1,2,3]}',
+        deterministic_operation="json_validate",
+    )
+    assert result["result"]["data"] is True
+    assert calls == ["json_validate"]
+    assert result["result"]["usage"]["model_calls"] == 0
