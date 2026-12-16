@@ -29,3 +29,191 @@ def test_failure_isolation_unknown_operation_and_cycle():
     assert result['tasks']['independent']['status']=='COMPLETED'
     with pytest.raises(ValueError,match='cycle'):
         validate((Task('a',('b',),'a17','x'),Task('b',('a',),'a18','x')))
+
+
+def test_all_registered_agents_receive_only_declared_atomic_inputs():
+    from app.agent_registry import registered_agent_ids
+
+    actors = sorted(registered_agent_ids(include_orchestrator=False))
+    assert len(actors) == 21
+    inputs = {actor: {"value": index} for index, actor in enumerate(actors)}
+    inputs["unrelated"] = {"value": "not part of any task"}
+    tasks = tuple(Task(actor, (), actor, "read", input_keys=(actor,), output_keys=("value",)) for actor in actors)
+
+    def read(task, values, dependencies):
+        assert set(values) == {task.agent}
+        assert dependencies == {}
+        value = values[task.agent]["value"]
+        values[task.agent]["value"] = -1
+        return {"value": value}
+
+    result = execute(tasks, {"read": read}, inputs, workers=3)
+    assert result["status"] == "COMPLETED"
+    assert {actor: row["result"]["value"] for actor, row in result["tasks"].items()} == {
+        actor: index for index, actor in enumerate(actors)}
+    assert all(inputs[actor]["value"] == index for index, actor in enumerate(actors))
+
+
+def test_atomic_input_projection_preserves_dependency_and_mutation_isolation(tmp_path):
+    tasks = (Task("first", (), "a17", "produce", input_keys=("fact",), output_keys=("value",)),
+             Task("next", ("first",), "a18", "verify", input_keys=()),
+             Task("legacy", (), "a09", "legacy"))
+    inputs = {"fact": {"value": 7}, "other": "unrelated"}
+
+    def produce(task, values, deps):
+        assert set(values) == {"fact"}
+        values["fact"]["value"] += 1
+        return values["fact"]
+
+    def verify(task, values, deps):
+        assert values == {}
+        assert set(deps) == {"first"}
+        assert deps["first"]["result"] == {"value": 8}
+        deps["first"]["result"]["value"] = 99
+        return True
+
+    handlers = {"produce": produce, "verify": verify,
+                "legacy": lambda task, values, deps: values}
+    path = tmp_path / "atomic.json"
+    digest = save_template(path, name="atomic", version="1", tasks=tasks, input_names=list(inputs))
+    assert load_template(path, digest) == tasks
+    result = execute(load_template(path, digest), handlers, inputs)
+    assert result["status"] == "COMPLETED"
+    assert result["tasks"]["first"]["result"] == {"value": 8}
+    assert result["tasks"]["legacy"]["result"] == inputs
+    assert inputs["fact"]["value"] == 7
+
+
+@pytest.mark.parametrize("keys", [("missing",), ("present", "present"), ("",), ["present"], ("present", 1)])
+def test_invalid_atomic_input_declarations_rejected_before_dispatch(keys):
+    calls = []
+    tasks = (Task("valid", (), "a17", "run"),
+             Task("invalid", (), "a18", "run", input_keys=keys))
+    with pytest.raises(ValueError, match="atomic task input"):
+        execute(tasks, {"run": lambda *args: calls.append(args)}, {"present": 1})
+    assert calls == []
+
+
+@pytest.mark.parametrize("bad_result", [{"extra": 1, "value": 2}, {}, "wrong type"])
+def test_atomic_output_mismatch_fails_and_blocks_dependents(bad_result):
+    calls = []
+    tasks = (Task("producer", (), "a17", "produce", output_keys=("value",)),
+             Task("dependent", ("producer",), "a18", "consume"),
+             Task("independent", (), "a09", "safe", output_keys=()))
+    result = execute(tasks, {"produce": lambda *args: bad_result,
+                            "consume": lambda *args: calls.append(args),
+                            "safe": lambda *args: {}}, {})
+    assert result["tasks"]["producer"]["status"] == "FAILED"
+    assert result["tasks"]["dependent"]["status"] == "BLOCKED"
+    assert result["tasks"]["independent"]["status"] == "COMPLETED"
+    assert calls == []
+
+
+@pytest.mark.parametrize("keys", [("value", "value"), ("",), ["value"], ("value", 1)])
+def test_invalid_atomic_output_declaration_rejected_before_dispatch(keys):
+    calls = []
+    with pytest.raises(ValueError, match="atomic task output"):
+        execute((Task("bad", (), "a17", "run", output_keys=keys),),
+                {"run": lambda *args: calls.append(args)}, {})
+    assert calls == []
+
+
+@pytest.mark.parametrize("field", ["max_input_bytes", "max_output_bytes"])
+@pytest.mark.parametrize("value", [True, 0, -1, 2_000_001, 1.5, "100"])
+def test_invalid_payload_budget_is_rejected_before_dispatch(field, value):
+    calls = []
+    task = Task("bad", (), "a17", "run", **{field: value})
+    with pytest.raises(ValueError, match="byte budget"):
+        execute((task,), {"run": lambda *args: calls.append(args)}, {})
+    assert calls == []
+
+
+def test_atomic_payload_budget_exact_boundary_and_template(tmp_path):
+    import json
+
+    inputs = {"text": "中文🙂"}
+    output = {"value": inputs["text"]}
+    size = lambda value: len(json.dumps(value, ensure_ascii=True, separators=(",", ":"),
+                                       allow_nan=False).encode("ascii"))
+    input_bytes = size({"inputs": inputs, "dependencies": {}})
+    output_bytes = size(output)
+    tasks = (Task("read", (), "a17", "run", input_keys=("text",), output_keys=("value",),
+                  max_input_bytes=input_bytes, max_output_bytes=output_bytes),)
+    path = tmp_path / "budgeted.json"
+    digest = save_template(path, name="budgeted", version="1", tasks=tasks, input_names=["text"])
+    assert load_template(path, digest) == tasks
+    handlers = {"run": lambda task, values, deps: {"value": values["text"]}}
+    result = execute(tasks, handlers, {**inputs, "unrelated": "x" * 10000})
+    assert result["tasks"]["read"]["result"] == output
+
+    from dataclasses import replace
+    calls = []
+    smaller = (replace(tasks[0], max_input_bytes=input_bytes - 1),)
+    result = execute(smaller, {"run": lambda *args: calls.append(args)}, inputs)
+    assert result["tasks"]["read"]["status"] == "FAILED"
+    assert calls == []
+    smaller = (replace(tasks[0], max_output_bytes=output_bytes - 1),)
+    result = execute(smaller, handlers, inputs)
+    assert result["tasks"]["read"]["status"] == "FAILED"
+
+
+def test_dependency_payload_budget_blocks_before_consumer_runs():
+    calls = []
+    tasks = (Task("produce", (), "a17", "produce"),
+             Task("consume", ("produce",), "a18", "consume", input_keys=(), max_input_bytes=128),
+             Task("next", ("consume",), "a09", "consume"))
+    result = execute(tasks, {"produce": lambda *args: {"value": "x" * 1000},
+                             "consume": lambda *args: calls.append(args)}, {})
+    assert result["tasks"]["produce"]["status"] == "COMPLETED"
+    assert result["tasks"]["consume"]["status"] == "FAILED"
+    assert result["tasks"]["next"]["status"] == "BLOCKED"
+    assert calls == []
+
+
+@pytest.mark.parametrize("output", [float("nan"), object(), {"value": "x" * 1000}])
+def test_invalid_or_oversized_output_never_reaches_dependents(output):
+    calls = []
+    tasks = (Task("produce", (), "a17", "produce", max_output_bytes=128),
+             Task("consume", ("produce",), "a18", "consume"))
+    result = execute(tasks, {"produce": lambda *args: output,
+                             "consume": lambda *args: calls.append(args)}, {})
+    assert result["tasks"]["produce"]["status"] == "FAILED"
+    assert result["tasks"]["consume"]["status"] == "BLOCKED"
+    assert calls == []
+
+
+@pytest.mark.parametrize("available,expected", [(1048575, "FAILED"), (1048576, "COMPLETED")])
+def test_budgeted_atomic_work_respects_existing_measured_memory_reserve(monkeypatch, available, expected):
+    from types import SimpleNamespace
+    import psutil
+    from app import compute_profile
+
+    monkeypatch.setattr(compute_profile, "runtime_compute_profile", lambda: {"minimum_available_mib": 1})
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(available=available))
+    calls = []
+    tasks = (Task("budgeted", (), "a17", "run", max_input_bytes=1024, max_output_bytes=1024),
+             Task("dependent", ("budgeted",), "a18", "run"),
+             Task("legacy", (), "a09", "run"))
+
+    def run(task, inputs, deps):
+        calls.append(task.id)
+        return {"value": 1}
+
+    result = execute(tasks, {"run": run}, {}, workers=1)["tasks"]
+    assert result["budgeted"]["status"] == expected
+    assert result["legacy"]["status"] == "COMPLETED"
+    if expected == "FAILED":
+        assert result["budgeted"]["error"] == "PermissionError"
+        assert result["dependent"]["status"] == "BLOCKED"
+        assert calls == ["legacy"]
+    else:
+        assert result["dependent"]["status"] == "COMPLETED"
+        assert set(calls) == {"budgeted", "dependent", "legacy"}
+
+
+def test_budgeted_work_retains_optional_profile_fallback(monkeypatch):
+    from app import compute_profile
+    monkeypatch.setattr(compute_profile, "runtime_compute_profile", lambda: None)
+    result = execute((Task("bounded", (), "a17", "run", max_output_bytes=16),),
+                     {"run": lambda *args: {"ok": True}}, {})
+    assert result["tasks"]["bounded"]["status"] == "COMPLETED"

@@ -20,6 +20,25 @@ class Task:
     tier: str = 'NANO'
     compute: str = 'deterministic'
     authority_class: str = 'R0'
+    input_keys: tuple[str, ...] | None = None
+    output_keys: tuple[str, ...] | None = None
+    max_input_bytes: int | None = None
+    max_output_bytes: int | None = None
+
+
+MAX_TASK_PAYLOAD_BYTES = 2_000_000
+
+
+def _check_payload_budget(value, limit, label):
+    """Bound compact ASCII JSON transfer size, not process memory or runtime."""
+    if limit is None:
+        return
+    encoder = json.JSONEncoder(ensure_ascii=True, separators=(',', ':'), allow_nan=False)
+    size = 0
+    for chunk in encoder.iterencode(value):
+        size += len(chunk)
+        if size > limit:
+            raise ValueError(f'Atomic task {label} exceeds byte budget')
 
 
 def validate(tasks: tuple[Task,...]):
@@ -27,6 +46,16 @@ def validate(tasks: tuple[Task,...]):
     if len(ids)!=len(tasks) or not ids or len(ids)>100:raise ValueError('Invalid task identities or count')
     for task in tasks:
         canonical_agent_id(task.agent)
+        for name, keys in (('input', task.input_keys), ('output', task.output_keys)):
+            if keys is not None and (
+                type(keys) is not tuple
+                or any(type(key) is not str or not key.strip() for key in keys)
+                or len(set(keys)) != len(keys)
+            ):
+                raise ValueError(f'Invalid atomic task {name} keys')
+        for name, limit in (('input', task.max_input_bytes), ('output', task.max_output_bytes)):
+            if limit is not None and (type(limit) is not int or not 1 <= limit <= MAX_TASK_PAYLOAD_BYTES):
+                raise ValueError(f'Invalid atomic task {name} byte budget')
         if not set(task.dependencies)<=ids or task.id in task.dependencies:raise ValueError('Invalid dependency')
         if task.authority_class not in {'R0','R1','R2','R3','consequential'}:raise ValueError('Unknown authority class')
     resolved=set()
@@ -44,6 +73,9 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
     if 'handoff' in inputs:
         from .handoff import validate_handoff
         handoff_snapshot = validate_handoff(inputs['handoff'])
+    for task in tasks:
+        if task.input_keys is not None and not set(task.input_keys) <= inputs.keys():
+            raise ValueError('Missing declared atomic task input')
     input_snapshot = deepcopy(inputs)
     if handoff_snapshot is not None:
         input_snapshot['handoff'] = handoff_snapshot
@@ -58,10 +90,22 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
             # Classification is metadata; registered handlers execute directly.
             from .action_records import ActionRecord,DirectExecutor,action_ledger
             record=ActionRecord(task.id,task.agent,task.operation,'workflow',classification=task.authority_class)
-            task_inputs = deepcopy(input_snapshot)
-            dependency_snapshot = deepcopy({key: complete[key] for key in task.dependencies})
+            selected = (input_snapshot if task.input_keys is None else
+                        {key: input_snapshot[key] for key in task.input_keys})
+            dependencies = {key: complete[key] for key in task.dependencies}
             def operation():
-                return deepcopy(handlers[task.operation](task, task_inputs, dependency_snapshot))
+                if task.max_input_bytes is not None or task.max_output_bytes is not None:
+                    from .compute_profile import require_bounded_work_capacity
+                    require_bounded_work_capacity()
+                _check_payload_budget({'inputs': selected, 'dependencies': dependencies},
+                                      task.max_input_bytes, 'input')
+                result = handlers[task.operation](task, deepcopy(selected), deepcopy(dependencies))
+                if task.output_keys is not None and (
+                    not isinstance(result, dict) or set(result) != set(task.output_keys)
+                ):
+                    raise ValueError('Atomic task output does not match declared keys')
+                _check_payload_budget(result, task.max_output_bytes, 'output')
+                return deepcopy(result)
             result = DirectExecutor(action_ledger()).execute(record, operation)
             return {'status':'COMPLETED','result':result,'seconds':time.perf_counter()-tick}
         except Exception as exc:
@@ -85,7 +129,12 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
 
 def save_template(path: Path, *, name: str, version: str, tasks: tuple[Task,...], input_names: list[str]) -> str:
     validate(tasks)
-    value={'name':name,'version':version,'tasks':[asdict(task) for task in tasks],
+    task_rows = [asdict(task) for task in tasks]
+    for row in task_rows:
+        for key in ('input_keys', 'output_keys', 'max_input_bytes', 'max_output_bytes'):
+            if row[key] is None:
+                row.pop(key)
+    value={'name':name,'version':version,'tasks':task_rows,
            'inputs':input_names,'authority':'Template reuse does not grant execution authority'}
     raw=json.dumps(value,sort_keys=True,indent=2).encode()
     with Path(path).open('xb') as stream:stream.write(raw)
@@ -96,6 +145,13 @@ def load_template(path: Path, expected_sha256: str) -> tuple[Task,...]:
     raw=Path(path).read_bytes()
     if hashlib.sha256(raw).hexdigest()!=expected_sha256:raise ValueError('Workflow integrity mismatch')
     value=json.loads(raw)
-    tasks=tuple(Task(**{**item,'dependencies':tuple(item['dependencies'])}) for item in value['tasks'])
+    tasks = []
+    for item in value['tasks']:
+        item = {**item, 'dependencies': tuple(item['dependencies'])}
+        for key in ('input_keys', 'output_keys'):
+            if isinstance(item.get(key), list):
+                item[key] = tuple(item[key])
+        tasks.append(Task(**item))
+    tasks = tuple(tasks)
     validate(tasks)
     return tasks
