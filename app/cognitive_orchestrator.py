@@ -233,10 +233,6 @@ Rules:
                 record = self.memory.get(selector["kind"], selector["key"])
                 data = {"status": "found" if record is not None else "not_found", "record": record,
                         "evidence_scope": "stored_record_not_independently_verified_fact"}
-            elif operation == "json_validate":
-                # Formatting also rejects non-finite numbers produced by exponent overflow.
-                ops.execute("json_format", raw)
-                data = True
             else:
                 data = ops.execute(operation, raw)
             text = json.dumps(data, ensure_ascii=True, allow_nan=False)
