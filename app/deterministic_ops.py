@@ -12,6 +12,30 @@ from threading import RLock
 from .sink_guard import safe_local_path
 
 
+def parse_strict_json(content: bytes):
+    """Parse bounded JSON once, without caching mutable parsed values."""
+    if not isinstance(content, bytes) or len(content) > 2_000_000:
+        raise ValueError('Bounded bytes required')
+    def invalid_constant(value):
+        raise ValueError('Non-finite JSON constant')
+    def unique_object(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError('Duplicate JSON key')
+            value[key] = item
+        return value
+    def finite_float(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError('Non-finite JSON number')
+        return value
+    try:
+        return json.loads(content, parse_constant=invalid_constant, parse_float=finite_float, object_pairs_hook=unique_object)
+    except RecursionError:
+        raise ValueError('JSON nesting exceeds interpreter limit') from None
+
+
 class DeterministicOps:
     VERSION = '1.0'
     MAX_CACHED_RESULT_BYTES = 4096
@@ -45,22 +69,8 @@ class DeterministicOps:
         if operation == 'sha256':
             result = key[-1]
         else:
-            def invalid_constant(value):
-                raise ValueError('Non-finite JSON constant')
-            def unique_object(pairs):
-                value = {}
-                for key, item in pairs:
-                    if key in value:
-                        raise ValueError('Duplicate JSON key')
-                    value[key] = item
-                return value
-            def finite_float(token):
-                value = float(token)
-                if not math.isfinite(value):
-                    raise ValueError('Non-finite JSON number')
-                return value
             try:
-                value = json.loads(content, parse_constant=invalid_constant, parse_float=finite_float, object_pairs_hook=unique_object)
+                value = parse_strict_json(content)
                 result = True if operation == 'json_validate' else json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
             except RecursionError:
                 raise ValueError('JSON nesting exceeds interpreter limit') from None
