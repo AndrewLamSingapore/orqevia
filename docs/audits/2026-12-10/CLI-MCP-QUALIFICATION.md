@@ -73,13 +73,11 @@ part of the probe.
 ### External provider triage
 
 The synthetic probe passed on [run 49817608735](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49817608735).
-The separate remote discovery probe targets only Microsoft Learn's official
-public endpoint; it sends no account data and calls no remote tool. A catalog
-receipt is not functional or authorized execution evidence.
+The separate remote discovery probe passed on [run 49818201922](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49818201922), observing three tools at Microsoft Learn's official public endpoint. The next candidate pins that catalog digest and permits only one fixed public documentation search, validates its argument schema, and records a bounded result digest. No private project data or account credentials are sent. This is not ORQEVIA runtime authorization evidence. The workflow queries OSV for known advisories against all 28 locked package versions before installing the SDK; any finding blocks the candidate. An empty advisory result is not proof of absence of vulnerabilities.
 
 | Provider | Official reference | Disposition |
 | --- | --- | --- |
-| Microsoft Learn | https://learn.microsoft.com/training/support/mcp | Public catalog discovery candidate |
+| Microsoft Learn | https://learn.microsoft.com/training/support/mcp | Public catalog discovery passed; fixed read-only search candidate |
 | GitHub | https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server | Requires separate scoped authentication; existing repository connector not ORQEVIA proof |
 | Vercel | https://vercel.com/docs/agent-resources/vercel-mcp | Assess public tools separately; account operations require authentication |
 | Supabase | https://supabase.com/docs/guides/ai-tools/mcp | Scoped nonproduction project and read-only mode before functional qualification |
