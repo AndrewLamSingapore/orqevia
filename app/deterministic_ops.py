@@ -17,7 +17,8 @@ class DeterministicOps:
     MAX_CACHED_RESULT_BYTES = 4096
 
     def __init__(self, *, source_version, max_entries=128):
-        if not isinstance(source_version, str) or not source_version or not 1 <= max_entries <= 1024:
+        if (not isinstance(source_version, str) or not source_version
+                or type(max_entries) is not int or not 1 <= max_entries <= 1024):
             raise ValueError('Bounded cache and explicit source version required')
         self.source_version = source_version
         self.max_entries = max_entries
@@ -32,7 +33,7 @@ class DeterministicOps:
     def _execute(self, operation, content: bytes):
         if not isinstance(content, bytes) or len(content) > 2_000_000:
             raise ValueError('Bounded bytes required')
-        if operation not in {'sha256', 'json_format', 'json_validate'}:
+        if not isinstance(operation, str) or operation not in {'sha256', 'json_format', 'json_validate'}:
             raise ValueError('Unsupported deterministic operation')
         key = (self.VERSION, self.source_version, operation, hashlib.sha256(content).hexdigest())
         self.metrics['operations'] += 1
@@ -58,8 +59,11 @@ class DeterministicOps:
                 if not math.isfinite(value):
                     raise ValueError('Non-finite JSON number')
                 return value
-            value = json.loads(content, parse_constant=invalid_constant, parse_float=finite_float, object_pairs_hook=unique_object)
-            result = True if operation == 'json_validate' else json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
+            try:
+                value = json.loads(content, parse_constant=invalid_constant, parse_float=finite_float, object_pairs_hook=unique_object)
+                result = True if operation == 'json_validate' else json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
+            except RecursionError:
+                raise ValueError('JSON nesting exceeds interpreter limit') from None
         # Large results remain valid outputs, but do not occupy the shared cache.
         # getsizeof bounds retained result objects, not total process RSS.
         if sys.getsizeof(result) <= self.MAX_CACHED_RESULT_BYTES:
