@@ -142,7 +142,7 @@ class ConnectorRegistry:
             if binding is None or binding[0] != version:
                 raise LookupError('Tool binding unavailable')
             _, (connector_id, action_id) = binding
-            return self.execute(connector_id, action_id, payload,
+            return self._execute(connector_id, action_id, payload,
                                 task_id=task_id, agent_id=agent_id,
                                 _tool_binding={'tool_id': tool_id, 'tool_version': version,
                                                'catalog_sha256': self.discover_for_agent(agent_id)['catalog_sha256']})
@@ -159,11 +159,20 @@ class ConnectorRegistry:
         _, (connector_id, action_id) = binding
         metadata = {'tool_id': tool_id, 'tool_version': version,
                     'catalog_sha256': self.discover_for_agent(agent_id)['catalog_sha256']}
-        return self.execute(connector_id, action_id, payload,
+        return self._execute(connector_id, action_id, payload,
                             task_id=task_id, agent_id=agent_id, _tool_binding=metadata)
 
-    def execute(self,connector_id,action_id,payload,*,task_id,agent_id,classification=None,
-                _tool_binding=None):
+    def execute(self,connector_id,action_id,payload,*,task_id,agent_id,classification=None):
+        """Dispatch application-owned sinks; registered agent tools use their catalog."""
+        if not open_access.enabled() and any(
+            key == (connector_id, action_id) for _, key in self._tools.values()
+        ):
+            raise PermissionError('Registered agent tools require execute_for_agent')
+        return self._execute(connector_id,action_id,payload,task_id=task_id,
+                             agent_id=agent_id,classification=classification)
+
+    def _execute(self,connector_id,action_id,payload,*,task_id,agent_id,classification=None,
+                 _tool_binding=None):
         from .action_records import ActionRecord,DirectExecutor,action_ledger
         try:sink,handler=self._sinks[(connector_id,action_id)]
         except KeyError:raise LookupError('Connector action unavailable') from None
