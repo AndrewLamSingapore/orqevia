@@ -277,15 +277,11 @@ class SingleFlightQueue:
         with self.queue.connect() as db:
             count = db.execute("SELECT count(*) FROM compute_flight_consumers").fetchone()[0]
             flights = db.execute("SELECT count(*) FROM compute_single_flights").fetchone()[0]
-            avoided = db.execute(
-                "SELECT coalesce(sum(n-1),0) FROM ("
-                "SELECT count(*) n FROM compute_flight_consumers c JOIN compute_single_flights f ON f.id=c.flight_id "
-                "JOIN compute_jobs j ON j.id=f.source_job_id WHERE c.cancelled=0 AND j.attempts>0 "
-                "GROUP BY f.id HAVING count(*)>1)"
-            ).fetchone()[0]
+        # Qualification-only flights cannot authorize inference. A worker
+        # claim is not proof of a backend request or avoided computation.
         return {
             "accepted_consumers": count,
             "physical_flights": flights,
-            "eligible_duplicate_calls_avoided": avoided,
-            "accounting_scope": "Executed flights with multiple non-cancelled equivalent consumers; no CPU/token savings inferred",
+            "eligible_duplicate_calls_avoided": 0,
+            "accounting_scope": "QUALIFICATION_ONLY_RESERVATION_COUNTS_NO_AUTHORIZED_INFERENCE_SAVINGS",
         }

@@ -253,9 +253,13 @@ def test_ordinary_submission_cannot_claim_single_flight_key(flight, monkeypatch)
 def test_fresh_single_flight_cannot_dispatch_without_trusted_runtime_binding(flight):
     from app.job_queue import Provider
     result = submit(flight)
+    second = submit(flight, "second")
+    assert second["source_job_id"] == result["source_job_id"]
     provider = Provider("fixture-local", "local", "fixture", 8192, 0, 1)
     job = flight.queue.claim("fixture-worker", [provider])
     assert job["id"] == result["source_job_id"]
+    assert job["attempts"] > 0
+    assert flight.metrics()["eligible_duplicate_calls_avoided"] == 0
     with flight.queue.connect(read_only=True) as db:
         assert flight.queue._single_flight_source_fresh(db, job["id"])
     receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
