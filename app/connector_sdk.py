@@ -142,7 +142,7 @@ class ConnectorRegistry:
             if binding is None or binding[0] != version:
                 raise LookupError('Tool binding unavailable')
             _, (connector_id, action_id) = binding
-            return self.execute(connector_id, action_id, payload,
+            return self._execute(connector_id, action_id, payload,
                                 task_id=task_id, agent_id=agent_id,
                                 _tool_binding={'tool_id': tool_id, 'tool_version': version,
                                                'catalog_sha256': self.discover_for_agent(agent_id)['catalog_sha256']})
@@ -159,16 +159,23 @@ class ConnectorRegistry:
         _, (connector_id, action_id) = binding
         metadata = {'tool_id': tool_id, 'tool_version': version,
                     'catalog_sha256': self.discover_for_agent(agent_id)['catalog_sha256']}
-        return self.execute(connector_id, action_id, payload,
+        return self._execute(connector_id, action_id, payload,
                             task_id=task_id, agent_id=agent_id, _tool_binding=metadata)
 
-    def execute(self,connector_id,action_id,payload,*,task_id,agent_id,classification=None,
-                _tool_binding=None):
+    def execute(self,connector_id,action_id,payload,*,task_id,agent_id,classification=None):
+        """Dispatch application-owned sinks; registered agent tools use their catalog."""
+        if not open_access.enabled() and any(
+            key == (connector_id, action_id) for _, key in self._tools.values()
+        ):
+            raise PermissionError('Registered agent tools require execute_for_agent')
+        return self._execute(connector_id,action_id,payload,task_id=task_id,
+                             agent_id=agent_id,classification=classification)
+
+    def _execute(self,connector_id,action_id,payload,*,task_id,agent_id,classification=None,
+                 _tool_binding=None):
         from .action_records import ActionRecord,DirectExecutor,action_ledger
         try:sink,handler=self._sinks[(connector_id,action_id)]
         except KeyError:raise LookupError('Connector action unavailable') from None
-        if _tool_binding is None:
-            self._guard.check(sink,payload,task_id=task_id,agent_id=agent_id)
         try:summary={'payload_sha256':payload_digest(payload)}
         except Exception:summary={'payload_summary':'unavailable'}
         if _tool_binding is not None:
@@ -177,7 +184,12 @@ class ConnectorRegistry:
             classification=classification or sink.authority_class,
             parameters_summary=summary)
         def operation():
-            if _tool_binding is not None:
-                self._guard.check(sink,payload,task_id=task_id,agent_id=agent_id)
+            # Both direct and agent-bound calls enforce concrete authorization
+            # at the same execution boundary, after the started observation.
+            if sink.operation_tags and not open_access.enabled():
+                expected = summary.get('payload_sha256')
+                if expected is None or payload_digest(payload) != expected:
+                    raise PermissionError('Protected connector payload changed or is not digestible')
+            self._guard.check(sink,payload,task_id=task_id,agent_id=agent_id)
             return handler(payload)
         return DirectExecutor(action_ledger()).execute(record,operation)
