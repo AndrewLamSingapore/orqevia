@@ -116,3 +116,67 @@ def test_invalid_atomic_output_declaration_rejected_before_dispatch(keys):
         execute((Task("bad", (), "a17", "run", output_keys=keys),),
                 {"run": lambda *args: calls.append(args)}, {})
     assert calls == []
+
+
+@pytest.mark.parametrize("field", ["max_input_bytes", "max_output_bytes"])
+@pytest.mark.parametrize("value", [True, 0, -1, 2_000_001, 1.5, "100"])
+def test_invalid_payload_budget_is_rejected_before_dispatch(field, value):
+    calls = []
+    task = Task("bad", (), "a17", "run", **{field: value})
+    with pytest.raises(ValueError, match="byte budget"):
+        execute((task,), {"run": lambda *args: calls.append(args)}, {})
+    assert calls == []
+
+
+def test_atomic_payload_budget_exact_boundary_and_template(tmp_path):
+    import json
+
+    inputs = {"text": "中文🙂"}
+    output = {"value": inputs["text"]}
+    size = lambda value: len(json.dumps(value, ensure_ascii=True, separators=(",", ":"),
+                                       allow_nan=False).encode("ascii"))
+    input_bytes = size({"inputs": inputs, "dependencies": {}})
+    output_bytes = size(output)
+    tasks = (Task("read", (), "a17", "run", input_keys=("text",), output_keys=("value",),
+                  max_input_bytes=input_bytes, max_output_bytes=output_bytes),)
+    path = tmp_path / "budgeted.json"
+    digest = save_template(path, name="budgeted", version="1", tasks=tasks, input_names=["text"])
+    assert load_template(path, digest) == tasks
+    handlers = {"run": lambda task, values, deps: {"value": values["text"]}}
+    result = execute(tasks, handlers, {**inputs, "unrelated": "x" * 10000})
+    assert result["tasks"]["read"]["result"] == output
+
+    from dataclasses import replace
+    calls = []
+    smaller = (replace(tasks[0], max_input_bytes=input_bytes - 1),)
+    result = execute(smaller, {"run": lambda *args: calls.append(args)}, inputs)
+    assert result["tasks"]["read"]["status"] == "FAILED"
+    assert calls == []
+    smaller = (replace(tasks[0], max_output_bytes=output_bytes - 1),)
+    result = execute(smaller, handlers, inputs)
+    assert result["tasks"]["read"]["status"] == "FAILED"
+
+
+def test_dependency_payload_budget_blocks_before_consumer_runs():
+    calls = []
+    tasks = (Task("produce", (), "a17", "produce"),
+             Task("consume", ("produce",), "a18", "consume", input_keys=(), max_input_bytes=128),
+             Task("next", ("consume",), "a09", "consume"))
+    result = execute(tasks, {"produce": lambda *args: {"value": "x" * 1000},
+                             "consume": lambda *args: calls.append(args)}, {})
+    assert result["tasks"]["produce"]["status"] == "COMPLETED"
+    assert result["tasks"]["consume"]["status"] == "FAILED"
+    assert result["tasks"]["next"]["status"] == "BLOCKED"
+    assert calls == []
+
+
+@pytest.mark.parametrize("output", [float("nan"), object(), {"value": "x" * 1000}])
+def test_invalid_or_oversized_output_never_reaches_dependents(output):
+    calls = []
+    tasks = (Task("produce", (), "a17", "produce", max_output_bytes=128),
+             Task("consume", ("produce",), "a18", "consume"))
+    result = execute(tasks, {"produce": lambda *args: output,
+                             "consume": lambda *args: calls.append(args)}, {})
+    assert result["tasks"]["produce"]["status"] == "FAILED"
+    assert result["tasks"]["consume"]["status"] == "BLOCKED"
+    assert calls == []
