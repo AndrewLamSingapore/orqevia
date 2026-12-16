@@ -191,5 +191,15 @@ class ConnectorRegistry:
                 if expected is None or payload_digest(payload) != expected:
                     raise PermissionError('Protected connector payload changed or is not digestible')
             self._guard.check(sink,payload,task_id=task_id,agent_id=agent_id)
+            if not open_access.enabled():
+                if _tool_binding is not None:
+                    tool_id = _tool_binding['tool_id']
+                    binding = self._tools.get(tool_id)
+                    agent = self._registered_agent(agent_id)
+                    if (binding != (_tool_binding['tool_version'], (connector_id, action_id))
+                            or tool_id not in agent['tool_eligibility']):
+                        raise PermissionError('Tool binding or agent eligibility changed before dispatch')
+                if sink.operation_tags and payload_digest(payload) != summary.get('payload_sha256'):
+                    raise PermissionError('Protected connector payload changed during authorization')
             return handler(payload)
         return DirectExecutor(action_ledger()).execute(record,operation)
