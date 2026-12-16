@@ -94,6 +94,9 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
                         {key: input_snapshot[key] for key in task.input_keys})
             dependencies = {key: complete[key] for key in task.dependencies}
             def operation():
+                if task.max_input_bytes is not None or task.max_output_bytes is not None:
+                    from .compute_profile import require_bounded_work_capacity
+                    require_bounded_work_capacity()
                 _check_payload_budget({'inputs': selected, 'dependencies': dependencies},
                                       task.max_input_bytes, 'input')
                 result = handlers[task.operation](task, deepcopy(selected), deepcopy(dependencies))
