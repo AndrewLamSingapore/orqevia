@@ -175,3 +175,50 @@ def test_unknown_operation_and_unavailable_runtimes_are_not_passed():
     # F31 and F33 are owned by the central runtime, not this adapter.
     assert set(CONTRACTS) == {"f17", "f32"}
     assert MAX_IMAGE_PIXELS == 262144
+
+
+@pytest.mark.parametrize("fabric,operation,parameters", [
+    ("f17", "image.inspect", payload(png())),
+    ("f17", "document.inspect", {"text": "Hello world\n星 空"}),
+    ("f32", "image.measure", payload(png())),
+])
+def test_multimodal_operations_runtime_receipts(tmp_path, monkeypatch, fabric, operation, parameters):
+    import json
+    import uuid
+    from copy import deepcopy
+    from app import fabric_multimodal, fabric_runtime
+    from app.collective_intelligence import CollectivePrincipal
+
+    original = fabric_multimodal.execute
+    before = deepcopy(parameters)
+    expected = original(fabric, operation, parameters)
+    identity = CollectivePrincipal("fixture-tenant", "fixture-owner", "fixture-actor",
+                                    roles=frozenset({"OWNER"}))
+    execution_id = str(uuid.uuid4())
+    calls = []
+
+    def observed(*args, **kwargs):
+        calls.append(args[:2])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(fabric_multimodal, "execute", observed)
+
+    def invoke():
+        return fabric_runtime.execute_fabric(fabric, operation, parameters, principal=identity,
+                                             data_root=tmp_path, execution_id=execution_id)
+
+    receipt = invoke()
+    assert receipt["status"] == "COMPLETED"
+    assert receipt["result"] == expected
+    assert receipt["version"] == CONTRACTS[fabric]["version"]
+    assert receipt["result_sha256"] == hashlib.sha256(
+        json.dumps(expected, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+                   allow_nan=False).encode()).hexdigest()
+    assert fabric_runtime.read_execution(tmp_path, execution_id, identity) == receipt
+    assert invoke() == receipt
+    assert calls == [(fabric, operation)]
+    assert parameters == before
+    outsider = CollectivePrincipal("fixture-tenant", "different-owner", "fixture-actor",
+                                    roles=frozenset({"OWNER"}))
+    with pytest.raises(KeyError):
+        fabric_runtime.read_execution(tmp_path, execution_id, outsider)
