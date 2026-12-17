@@ -117,7 +117,15 @@ jobs:
           }
           // The repository name is living-worlds; its existing event source remains game-platform.
           const { simulateScenario, asPortfolioEvent } = await import(pathToFileURL(root + '/mve_sources/living-worlds/server/services/portfolioSimulation.js'));
-          const spec = { seed: 'MVE-001-synthetic-game', iterations: 100, baseline: 10, volatility: 2 };
+          // Fixed synthetic scoring rule: maximize mean, baseline unchanged.
+          // Held-out seeds are fixed before ranking; no tuning from their outcomes.
+          const spec = { seed: 'MVE-001-synthetic-game', iterations: 100, strategies: [
+            { id: 'baseline', parameters: { baseline: 10, volatility: 2 } },
+            { id: 'candidate-a', parameters: { baseline: 12, volatility: 2 } },
+            { id: 'candidate-b', parameters: { baseline: 8, volatility: 2 } },
+          ] };
+          const heldOut = Array.from({ length: 12 }, (_, i) => simulateScenario({ ...spec, seed: 'MVE-001-held-out-' + i }));
+          writeFileSync(temp + '/held-out-game.json', JSON.stringify(heldOut));
           const simulation = simulateScenario(spec);
           assert.deepEqual(simulation, simulateScenario(spec));
           const game = asPortfolioEvent(simulation, 'MVE-001-synthetic-game');
@@ -145,6 +153,8 @@ jobs:
           from pathlib import Path
           from app.event_fabric import EventFabric
           from app.portfolio_relay import PortfolioRelayPoller
+          from app.fabric_analytics import execute
+          from app.generated.portfolio_contracts import assert_contract
 
           root = Path(os.environ["MVE_TMP"])
           events = json.loads((root / "events.json").read_text())
@@ -180,6 +190,58 @@ jobs:
           assert len(games) == 1
           assert games[0]["payload"]["real_world_proof"] is False
           assert games[0]["payload"]["authoritative"] is False
+          # Qualification adapter only: no public endpoint, dispatch or learning.
+          # Use the existing f22 ranker and the shared advisory contract.
+          original = next(e for e in events if e["source"] == "game-platform")
+          def advisory(stored):
+              for key in ("event_id", "correlation_id", "source", "event_type", "evidence_level"):
+                  if stored.get(key) != original[key]:
+                      raise ValueError("Wrong evidence identity")
+              payload = stored["payload"]
+              if payload.get("authoritative") is not False or payload.get("real_world_proof") is not False:
+                  raise ValueError("Evidence boundary violation")
+              rows = payload["results"]
+              rank = execute("f22", "rank_alternatives", {
+                  "criteria": [{"id": "mean", "weight": 1, "direction": "maximize"}],
+                  "alternatives": [{"id": row["strategy_id"], "values": {"mean": row["metrics"]["mean"]}} for row in rows],
+              })["ranking"]
+              shared = {"schema_version": "1.0.0", "reasoner_version": "f22-mve-001-fixture-v1",
+                        "confidence": 0, "evidence_refs": [stored["event_id"]],
+                        "decision_summary": "Synthetic comparative mean only; confidence uncalibrated; no execution authority."}
+              if len(rank) < 2 or rank[0]["score"] == rank[1]["score"]:
+                  return assert_contract("reasoning-output-v1", dict(shared, kind="abstain", gaps=["no_unique_preferred_strategy"]))
+              return assert_contract("reasoning-output-v1", dict(shared, kind="recommendation", recommendation=rank[0]["id"]))
+
+          answer = advisory(games[0])
+          assert answer["kind"] == "recommendation"
+          # Independent arithmetic oracle on training metrics, not ranker output.
+          oracle = max(original["payload"]["results"], key=lambda row: row["metrics"]["mean"])
+          assert answer["recommendation"] == oracle["strategy_id"]
+          restored = EventFabric(str(root / "events.db"))
+          reread = next(e for e in restored.recent() if e["event_id"] == original["event_id"])
+          assert advisory(reread) == answer
+          for key, value in (("event_id", "foreign"), ("correlation_id", "foreign"), ("source", "velyqua"), ("evidence_level", "E5")):
+              try:
+                  advisory(dict(reread, **{key: value}))
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("Invalid evidence identity accepted")
+          tied = json.loads(json.dumps(reread))
+          for row in tied["payload"]["results"]:
+              row["metrics"]["mean"] = 10
+          assert advisory(tied)["kind"] == "abstain"
+          held_out = json.loads((root / "held-out-game.json").read_text())
+          gains = []
+          for trial in held_out:
+              assert trial["authoritative"] is False and trial["real_world_proof"] is False
+              means = {row["strategy_id"]: row["metrics"]["mean"] for row in trial["results"]}
+              gains.append(means[answer["recommendation"]] - means["baseline"])
+          assert len(gains) == 12 and min(gains) > 1
+          print(json.dumps({"scope": "synthetic_fixture_advisory_only", "event_id": original["event_id"],
+                            "correlation_id": original["correlation_id"], "advisory": answer,
+                            "held_out_seeds": len(gains), "minimum_mean_gain": min(gains),
+                            "mean_gain": sum(gains) / len(gains), "live_feedback": False, "learning_verified": False}))
           assert all(e["payload"]["synthetic"] is True for e in fabric.recent() if e["source"] != "game-platform")
           with fabric.connect() as db:
               assert db.execute("SELECT count(*) FROM event_projections WHERE status='projected'").fetchone()[0] == 44
