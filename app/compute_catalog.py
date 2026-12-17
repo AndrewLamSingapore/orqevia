@@ -120,7 +120,19 @@ def load_catalog(path=None):
 
 def choose(entries,minimum,classification,text):
     if classification not in CLASSIFICATIONS:raise ValueError('Invalid data classification')
-    eligible=[x for x in entries if x.get('enabled') and Tier[x['tier']]>=minimum and (x['location']=='local' or classify_for_cloud(classification,text))]
+    eligible = []
+    cloud_allowed = None
+    for entry in entries:
+        if not entry.get('enabled') or Tier[entry['tier']] < minimum:
+            continue
+        if entry['location'] != 'local':
+            # Classification and supplied text are fixed for this selection.
+            # Defer the disclosure scan until an external candidate needs it.
+            if cloud_allowed is None:
+                cloud_allowed = classify_for_cloud(classification, text)
+            if not cloud_allowed:
+                continue
+        eligible.append(entry)
     # Measurements are deployment-supplied evidence; missing measurements sort last.
     eligible.sort(key=lambda x:(float(x.get('expected_seconds',float('inf'))),float(x.get('expected_cost_usd',float('inf'))),Tier[x['tier']],x['id']))
     return eligible
