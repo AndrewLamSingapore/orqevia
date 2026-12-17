@@ -169,7 +169,7 @@ def main():
                   'native_runtime_configuration', 'qualification_reservation',
                   'service_health_probes', 'historical_source_preparation',
                   'control_surface_contract', 'pwa_bridge_cookie_compatibility'])
-    names.extend(['capability_selection', 'sqlite_backup', 'project_workflows'])
+    names.extend(['capability_selection', 'sqlite_backup', 'project_workflows', 'offline_survival'])
     names.append('public_execution_lab')
     names.append('local_inference_policy')
     names.append('gateway_config_preflight')
