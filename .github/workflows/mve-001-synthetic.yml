@@ -193,6 +193,31 @@ jobs:
           set -euo pipefail
           python -B -m scripts.benchmark_portfolio_concurrency | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/concurrent.json"
 
+      - name: Compare portfolio source revisions on event fabric changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- app/event_fabric.py; then
+            exit 0
+          fi
+          baseline="$RUNNER_TEMP/sqlite-baseline-source"
+          git worktree add --detach "$baseline" "$BASE_SHA"
+          evidence="$RUNNER_TEMP/sqlite-benchmark-evidence"
+          printf 'baseline=%s\ncandidate=%s\n' "$(git -C "$baseline" rev-parse HEAD)" "$(git rev-parse HEAD)" > "$evidence/paired-source.txt"
+          for repetition in 1 2 3; do
+            if [ "$repetition" = 2 ]; then
+              python -B -m scripts.benchmark_portfolio_fabric | tee "$evidence/after-$repetition.json"
+              (cd "$baseline" && python -B -m scripts.benchmark_portfolio_fabric) | tee "$evidence/before-$repetition.json"
+            else
+              (cd "$baseline" && python -B -m scripts.benchmark_portfolio_fabric) | tee "$evidence/before-$repetition.json"
+              python -B -m scripts.benchmark_portfolio_fabric | tee "$evidence/after-$repetition.json"
+            fi
+          done
+
       - name: Retain SQLite benchmark evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
