@@ -1,4 +1,5 @@
 """Shared credential and bounded scope checks; no runtime or open-access authority."""
+
 import hashlib
 import hmac
 import math
