@@ -1074,6 +1074,15 @@ class JobQueue:
                 self._event(c, job_id, 'terminal_cloud_execution_settled', {'cost_usd': cost})
                 return dict(c.execute('SELECT * FROM compute_jobs WHERE id=?', (job_id,)).fetchone())
             if row["status"]!="running": raise ValueError("job is not running")
+            # Qualification-only single-flight sources cannot dispatch. A
+            # successful finish must not manufacture a shared model contribution.
+            if not error and self._single_flight_table_present(c) and c.execute(
+                "SELECT 1 FROM compute_single_flights WHERE source_job_id=?",
+                (job_id,),
+            ).fetchone():
+                error = "SINGLE_FLIGHT_RUNTIME_BINDING_REQUIRED"
+                retryable = False
+                inference_receipt = None
             if self.policy.coordinated:
                 timing = json.loads(row['timings_json'] or '{}')
                 timing.update(timing_metrics or {})

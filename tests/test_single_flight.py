@@ -465,3 +465,36 @@ def test_matching_expected_contract_still_blocks_real_transport_path(flight, mon
     assert flight.metrics()["eligible_duplicate_calls_avoided"] == 0
     assert all(flight.get(receipt["consumer_id"], scope="owner-fixture")["result"] is None
                for receipt in (first, second))
+
+
+def test_single_flight_cannot_complete_without_authorized_dispatch(flight):
+    from app.job_queue import Provider
+
+    first = submit(flight)
+    second = submit(flight, "second")
+    provider = Provider("fixture-local", "local", "fixture", 8192, 0, 1)
+    job = flight.queue.claim("fixture-worker", [provider])
+    assert job["id"] == first["source_job_id"] == second["source_job_id"]
+    rejected = flight.queue.finish(
+        job["id"], result="unverified fixture output", expected_attempt=job["attempts"],
+        inference_receipt={"request_payload_sha256": "a" * 64},
+    )
+    assert rejected["status"] == "failed"
+    assert rejected["error"] == "SINGLE_FLIGHT_RUNTIME_BINDING_REQUIRED"
+    assert rejected["inference_receipt"] is None
+    for receipt in (first, second):
+        consumer = flight.get(receipt["consumer_id"], scope="owner-fixture")
+        assert consumer["status"] == "failed" and consumer["result"] is None
+    with flight.queue.connect(read_only=True) as db:
+        assert not db.execute(
+            "SELECT 1 FROM compute_events WHERE job_id=? AND event_type IN "
+            "('local_request_dispatched','local_request_completed','completed')", (job["id"],)
+        ).fetchone()
+    assert flight.metrics()["eligible_duplicate_calls_avoided"] == 0
+
+    ordinary = flight.queue.submit(agent="a02", model="fixture", prompt="ordinary fixture")
+    claimed = flight.queue.claim("fixture-worker", [provider])
+    assert claimed["id"] == ordinary["id"]
+    assert flight.queue.finish(
+        claimed["id"], result="ordinary fixture output", expected_attempt=claimed["attempts"]
+    )["status"] == "completed"
