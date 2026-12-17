@@ -225,3 +225,50 @@ def test_context_budget_serializes_envelope_and_each_record_once(monkeypatch):
     result = pack(items, max_bytes=100_000)
     assert len(result["context"]) == 100
     assert calls == ["envelope"] + ["record"] * 100
+
+
+def test_context_hashes_each_distinct_text_and_freshness_group_once(monkeypatch):
+    import app.context_pack as module
+
+    text = 'fixture 🦀 "quoted"'
+    raw = text.encode("utf-8")
+    original = module.hashlib.sha256
+    calls = []
+
+    def counted(content=b""):
+        if content == raw:
+            calls.append(content)
+        return original(content)
+
+    monkeypatch.setattr(module.hashlib, "sha256", counted)
+    items = [candidate(f"source-{i:02d}", text, observed_at=NOW - i) for i in range(20)]
+    items += [
+        candidate(f"receipt-{i}", text, observed_at=None, max_age_seconds=None, receipt_only=True)
+        for i in range(5)
+    ]
+    result = pack(items, max_bytes=100_000)
+    assert len(calls) == 2
+    assert result["omitted"]["duplicate"] == 23
+    assert len(result["context"]) == 2
+    records = {record["source_freshness"]: record for record in result["context"]}
+    observed = records["SOURCE_OBSERVED"]
+    receipt = records["UNKNOWN_RECEIPT_ONLY"]
+    assert len(observed["sources"]) == 20
+    assert len(receipt["sources"]) == 5
+    assert observed["observed_at"] == NOW - 19
+    assert observed["fresh_until"] == NOW + 41
+    assert receipt["observed_at"] is None and receipt["fresh_until"] is None
+    assert observed["content_sha256"] == receipt["content_sha256"] == original(raw).hexdigest()
+
+
+def test_context_dedup_does_not_conflate_different_text_on_digest_collision(monkeypatch):
+    import app.context_pack as module
+
+    class FixtureDigest:
+        def hexdigest(self):
+            return "a" * 64
+
+    monkeypatch.setattr(module.hashlib, "sha256", lambda _data: FixtureDigest())
+    result = pack([candidate("one", "first"), candidate("two", "second")])
+    assert [record["content"] for record in result["context"]] == ["first", "second"]
+    assert result["omitted"]["duplicate"] == 0
