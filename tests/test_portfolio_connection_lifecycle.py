@@ -3,7 +3,7 @@
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from threading import Barrier
+from threading import Barrier, Lock
 
 import pytest
 
@@ -184,3 +184,34 @@ def test_separate_fabrics_preserve_atomic_first_admission(tmp_path, conflicting)
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
         assert db.execute("SELECT count(*) FROM durable_memory").fetchone()[0] == 0
+
+
+def test_same_fabric_concurrent_replay_executes_each_projector_once(tmp_path, monkeypatch):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    event = fixture("the-portal", "E2")
+    start = Barrier(4, timeout=5)
+    calls = []
+    guard = Lock()
+    once = fabric._once
+
+    def tracked(event_id, projector, action):
+        with guard:
+            calls.append(projector)
+        return once(event_id, projector, action)
+
+    monkeypatch.setattr(fabric, "_once", tracked)
+
+    def deliver():
+        start.wait()
+        return fabric.ingest(event)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pending = [pool.submit(deliver) for _ in range(4)]
+        receipts = [future.result(timeout=15) for future in pending]
+    assert sum(receipt["inserted"] for receipt in receipts) == 1
+    assert all(receipt["projected"] and len(receipt["projections"]) == 4 for receipt in receipts)
+    assert calls == ["governed_memory_candidate", "semantic_graph",
+                     "bounded_cognitive_review", "evaluation_record"]
+    assert fabric.recover_pending()["attempted"] == 0
+    assert all(item["replayed"] for receipt in receipts if not receipt["inserted"]
+               for item in receipt["projections"])

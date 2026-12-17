@@ -76,6 +76,7 @@ def main():
     names.append('job_queue')
     names.append('hf_qa_server')
     names.append('agent_role_contract_matrix')
+    names.append('agent_identity_offline_proof')
     names.append('agent_certification')
     names.append('agent_certification_manifest_json')
     names.append('agent_capability_route')
@@ -163,7 +164,7 @@ def main():
     names.append('fabric_browser')
     names.append('fabric_research')
     names.extend(['resource_guardian', 'home_eco', 'background_admission',
-                  'eco_runtime_benchmark', 'runtime_compliance_observer'])
+                  'eco_runtime_benchmark', 'runtime_compliance_observer', 'single_flight'])
     names.extend(['deterministic_scheduling', 'operational_health_collector'])
     names.extend(['capability_depot', 'evidence_lens_bridge', 'evolution_experiments',
                   'native_runtime_configuration', 'qualification_reservation',
