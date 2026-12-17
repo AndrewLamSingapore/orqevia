@@ -38,7 +38,7 @@ def validate(content, idempotency_key):
     )
 
 
-def serve(fd, maxwell=False):
+def serve(fd, maxwell=False, variable=False):
     from mcp.server import MCPServer
 
     require(version("mcp") == "2.3.0", "Unreviewed SDK version")
@@ -60,7 +60,12 @@ def serve(fd, maxwell=False):
                 require(raw and len(raw) <= MAX_FRAME, "Invalid mission bridge response")
                 return json.loads(raw)
 
-            if maxwell:
+            if variable:
+                @server.tool()
+                def submit_maxwell_plan(content: str, idempotency_key: str) -> dict[str, Any]:
+                    """Bounded educational workload JSON; no quotes, customer records or dispatch."""
+                    return submit(content, idempotency_key)
+            elif maxwell:
                 @server.tool()
                 def submit_maxwell_workload(content: str, idempotency_key: str) -> dict[str, Any]:
                     """Request one of two fixed educational workload cases. No quotes or crew dispatch."""
@@ -73,7 +78,7 @@ def serve(fd, maxwell=False):
             server.run(transport="stdio")
 
 
-async def probe(sdk_python, maxwell_checkout=None):
+async def probe(sdk_python, maxwell_checkout=None, variable=False):
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
     from app import interface_contract as contract, open_access
@@ -81,8 +86,10 @@ async def probe(sdk_python, maxwell_checkout=None):
 
     require(not open_access.enabled(), "Guarded mode required")
     maxwell = maxwell_checkout is not None
-    scope = "mcp.mission.maxwell-fixture" if maxwell else "mcp.mission.sha256"
-    tool_name = "submit_maxwell_workload" if maxwell else "submit_sha256_mission"
+    scope = ("mcp.mission.maxwell-variable-fixture" if variable else
+             "mcp.mission.maxwell-fixture" if maxwell else "mcp.mission.sha256")
+    tool_name = ("submit_maxwell_plan" if variable else
+                 "submit_maxwell_workload" if maxwell else "submit_sha256_mission")
     qualification = None
     qualification_count = 0
     fixtures = {"maxwell-fixture-one": 0, "maxwell-fixture-two": 1}
@@ -98,6 +105,47 @@ async def probe(sdk_python, maxwell_checkout=None):
                 "estimate": qualification["rows"][fixtures[case]],
                 "receipt": qualification["receipt"],
                 "commercial_quote": False, "crew_dispatch": False}
+    variable_cache = {}
+
+    def variable_input(content):
+        from app.deterministic_ops import parse_strict_json
+        value = parse_strict_json(content)
+        keys = {"operation", "container_size", "cartons", "skus",
+                "special_handling", "max_crew", "target_half_hours"}
+        if not isinstance(value, dict) or set(value) != keys:
+            raise ValueError("Unexpected workload fields")
+        if (value["operation"] not in ("stuff", "unstuff")
+                or value["container_size"] not in ("20ft", "40ft")
+                or type(value["special_handling"]) is not bool
+                or any(type(value[k]) is not int for k in
+                       ("cartons", "skus", "max_crew", "target_half_hours"))
+                or not 1 <= value["cartons"] <= 100000
+                or not 1 <= value["skus"] <= min(value["cartons"], 1000)
+                or not 1 <= value["max_crew"] <= 16
+                or not 1 <= value["target_half_hours"] <= 336):
+            raise ValueError("Workload exceeds fixture bounds")
+        return value
+
+    def select_crew(rows, target_half_hours):
+        from decimal import Decimal
+        eligible = [row for row in rows
+                    if Decimal(row["planned_hours_per_worker"]) * 2 <= target_half_hours]
+        best = min(eligible, key=lambda row: (Decimal(row["billable_worker_hours"]), row["crew"]),
+                   default=None)
+        return best["crew"] if best else None
+
+    def variable_brief(request):
+        nonlocal qualification_count
+        from scripts.qualify_maxwell_cognitive_adapter import qualify
+        cases = tuple((request["cartons"], request["skus"], crew, request["special_handling"])
+                      for crew in range(1, request["max_crew"] + 1))
+        result = qualify(maxwell_checkout, cases, operation=request["operation"],
+                         container_size=request["container_size"])
+        qualification_count += 1
+        return {"scope": "SYNTHETIC_ONLY", "request": request, "source_revision": result["revision"],
+                "rows": result["rows"], "recommended_crew": select_crew(result["rows"], request["target_half_hours"]),
+                "receipt": result["receipt"], "commercial_quote": False, "crew_dispatch": False}
+
     token = secrets.token_urlsafe(32)
     other = secrets.token_urlsafe(32)
     policies = {
@@ -129,7 +177,7 @@ async def probe(sdk_python, maxwell_checkout=None):
                 return {"status": 422}
             if not validate(message["content"], message["idempotency_key"]):
                 return {"status": 422}
-            if maxwell and message["content"] not in fixtures:
+            if maxwell and not variable and message["content"] not in fixtures:
                 return {"status": 422}
             if open_access.enabled():
                 return {"status": 403}
@@ -145,7 +193,24 @@ async def probe(sdk_python, maxwell_checkout=None):
                     return {"status": 403}
             except HTTPException as exc:
                 return {"status": exc.status_code}
-            payload = json.dumps(maxwell_brief(message["content"]), sort_keys=True, allow_nan=False) if maxwell else message["content"]
+            if variable:
+                try:
+                    request = variable_input(message["content"])
+                except ValueError:
+                    return {"status": 422}
+                key = message["idempotency_key"]
+                canonical = json.dumps(request, sort_keys=True, allow_nan=False)
+                if key in variable_cache:
+                    previous, payload = variable_cache[key]
+                    if canonical != previous:
+                        return {"status": 409}
+                else:
+                    if len(variable_cache) >= 2:
+                        return {"status": 429}
+                    payload = json.dumps(variable_brief(request), sort_keys=True, allow_nan=False)
+                    variable_cache[key] = (canonical, payload)
+            else:
+                payload = json.dumps(maxwell_brief(message["content"]), sort_keys=True, allow_nan=False) if maxwell else message["content"]
             operation = "json_format" if maxwell else "sha256"
             response = client.post(
                 "/interface/v1/objectives",
@@ -174,7 +239,7 @@ async def probe(sdk_python, maxwell_checkout=None):
                     sdk_python,
                     "-I",
                     str(Path(__file__).resolve()),
-                    "--serve-maxwell" if maxwell else "--serve",
+                    "--serve-variable" if variable else "--serve-maxwell" if maxwell else "--serve",
                     str(child.fileno()),
                     pass_fds=(child.fileno(),),
                     env={"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], "LANG": "C.UTF-8"},
@@ -274,6 +339,13 @@ async def probe(sdk_python, maxwell_checkout=None):
 
         content, key = ("maxwell-fixture-one" if maxwell else "orqevia-mcp-canonical-mission"), "fixture-one"
         modified = "maxwell-fixture-two" if maxwell else "modified"
+        if variable:
+            first_request = {"operation": "unstuff", "container_size": "40ft", "cartons": 735,
+                             "skus": 14, "special_handling": True, "max_crew": 8, "target_half_hours": 8}
+            second_request = {"operation": "stuff", "container_size": "20ft", "cartons": 200,
+                              "skus": 5, "special_handling": False, "max_crew": 3, "target_half_hours": 1}
+            content = json.dumps(first_request)
+            modified = json.dumps(second_request)
         first, changed, invalid = await run_client(
             [
                 (content, key, 202),
@@ -283,7 +355,8 @@ async def probe(sdk_python, maxwell_checkout=None):
         )
         require(not first["idempotent_replay"], "Initial mission was a replay")
         task_id = first["task_id"]
-        (repeated,) = await run_client([(content, key, 202)])
+        replay_content = json.dumps(first_request, sort_keys=True) if variable else content
+        (repeated,) = await run_client([(replay_content, key, 202)])
         require(
             repeated["task_id"] == task_id and repeated["idempotent_replay"],
             "Restarted MCP client did not recover original task",
@@ -302,7 +375,75 @@ async def probe(sdk_python, maxwell_checkout=None):
             hashlib.sha256(downloaded.content).hexdigest() == downloaded.headers["X-Artifact-SHA256"],
             "Artifact integrity mismatch",
         )
-        if maxwell:
+        if variable:
+            from copy import deepcopy
+            from decimal import Decimal
+            from app.evidence_product import validate_receipt
+            from scripts.qualify_maxwell_cognitive_adapter import REVISION, independent_workload
+
+            def check_variable(download, request):
+                require(download.status_code == 200, "Variable artifact unavailable")
+                require(hashlib.sha256(download.content).hexdigest() == download.headers["X-Artifact-SHA256"],
+                        "Variable artifact digest mismatch")
+                brief = json.loads(download.json())
+                rows = [{"cartons": request["cartons"], "skus": request["skus"], "crew": crew,
+                         "special_handling": request["special_handling"],
+                         **{k: str(v) for k, v in independent_workload(
+                             request["cartons"], request["skus"], crew, request["special_handling"]).items()}}
+                        for crew in range(1, request["max_crew"] + 1)]
+                require(brief["rows"] == rows and brief["request"] == request, "Variable parity mismatch")
+                eligible = [(Decimal(row["billable_worker_hours"]), row["crew"]) for row in rows
+                            if Decimal(row["planned_hours_per_worker"]) <= Decimal(request["target_half_hours"]) / 2]
+                require(brief["recommended_crew"] == (min(eligible)[1] if eligible else None),
+                        "Crew choice differs from independent oracle")
+                require(brief["source_revision"] == REVISION and brief["scope"] == "SYNTHETIC_ONLY"
+                        and brief["commercial_quote"] is False and brief["crew_dispatch"] is False,
+                        "Variable scope mismatch")
+                receipt = brief["receipt"]
+                require(validate_receipt(receipt)["verdict"] == "VALID"
+                        and receipt["envelope"]["verification"]["state"] == "PARTIAL", "Receipt invalid or overstated")
+                observation = {"revision": REVISION, "rows": rows, "operation": request["operation"],
+                               "container_size": request["container_size"]}
+                require(any(o.get("value") == observation for o in receipt["envelope"]["observations"]),
+                        "Receipt not bound to workload")
+                altered = deepcopy(receipt)
+                altered["envelope"]["observations"][0]["value"]["rows"][0]["crew"] += 1
+                require(validate_receipt(altered)["verdict"] == "INVALID", "Tampering accepted")
+                return brief
+
+            brief = check_variable(downloaded, first_request)
+            require(brief["recommended_crew"] is not None, "Expected feasible synthetic scenario")
+            invalid_requests = [
+                json.dumps(dict(first_request, cartons=True)),
+                json.dumps(dict(first_request, skus=736)),
+                json.dumps(dict(first_request, max_crew=17)),
+                json.dumps(dict(first_request, target_half_hours=0)),
+                json.dumps(dict(first_request, customer="not permitted")),
+                json.dumps(dict(first_request, special_handling="true")),
+                content[:-1] + ', "cartons": 1}',
+                "not JSON",
+            ]
+            negative = await run_client([(value, "invalid-variable", 422) for value in invalid_requests])
+            require(all(set(value) == {"status"} for value in negative), "Invalid request disclosed data")
+            require(qualification_count == 1, "Denied input computed")
+            (second,) = await run_client([(modified, "fixture-two", 202)])
+            require(second["task_id"] != task_id and not second["idempotent_replay"], "Second mission not distinct")
+            second_status = client.get(f"/interface/v1/tasks/{second['task_id']}", headers=headers)
+            require(second_status.status_code == 200 and second_status.json()["state"] == "COMPLETED",
+                    "Second mission not complete")
+            second_steps = second_status.json()["steps"]
+            require(len(second_steps) == 1 and second_steps[0]["dispatch"]["model_calls"] == 0,
+                    "Unexpected model execution")
+            second_id = second_steps[0]["dispatch"]["artifact"]["artifact_id"]
+            second_brief = check_variable(client.get(f"/interface/v1/artifacts/{second_id}", headers=headers),
+                                          second_request)
+            require(second_brief["recommended_crew"] is None, "Infeasible scenario did not abstain")
+            (excess,) = await run_client([(content, "fixture-three", 429)])
+            require(set(excess) == {"status"} and qualification_count == 2, "Fixture budget not enforced")
+            require(client.get(f"/interface/v1/tasks/{second['task_id']}", headers=foreign).status_code == 404
+                    and client.get(f"/interface/v1/artifacts/{second_id}", headers=foreign).status_code == 404,
+                    "Foreign second mission disclosed")
+        elif maxwell:
             from copy import deepcopy
             from app.evidence_product import validate_receipt
             from scripts.qualify_maxwell_cognitive_adapter import REVISION, independent_workload
@@ -343,17 +484,23 @@ async def probe(sdk_python, maxwell_checkout=None):
         for filename, table in (("interface.db", "requests"), ("objectives.db", "objectives")):
             with sqlite3.connect(Path(os.environ["ORQEVIA_DATA_DIR"]) / filename) as db:
                 count = db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-            require(count == 1, "Duplicate durable mission")
+            require(count == (2 if variable else 1), "Duplicate durable mission")
     print(
         json.dumps(
             {
-                "scope": ("ISOLATED_MCP_MAXWELL_PLANNING_BRIEF" if maxwell else "ISOLATED_MCP_WIRE_CANONICAL_DETERMINISTIC_MISSION"),
-                **({"maxwell_revision": brief["source_revision"], "estimate": brief["estimate"],
+                "scope": ("ISOLATED_MCP_MAXWELL_VARIABLE_PLAN" if variable else "ISOLATED_MCP_MAXWELL_PLANNING_BRIEF" if maxwell else "ISOLATED_MCP_WIRE_CANONICAL_DETERMINISTIC_MISSION"),
+                **({"maxwell_revision": brief["source_revision"], "rows": brief["rows"],
+                    "recommended_crew": brief["recommended_crew"], "infeasible_abstention": True,
+                    "negative_inputs_denied": len(invalid_requests), "fixture_budget_denied": True,
+                    "receipt_integrity": "VALID", "receipt_verification": "PARTIAL_UNSIGNED",
+                    "tampered_receipt_denied": True, "commercial_acceptance": False,
+                    "fixture_computations": qualification_count} if variable else
+                   {"maxwell_revision": brief["source_revision"], "estimate": brief["estimate"],
                     "receipt_integrity": "VALID", "tampered_receipt_denied": True,
                     "receipt_verification": "PARTIAL_UNSIGNED", "commercial_acceptance": False,
                     "fixture_computations": qualification_count} if maxwell else {}),
                 "protocol": "2025-11-25",
-                "mission_count": 1,
+                "mission_count": 2 if variable else 1,
                 "model_calls": 0,
                 "subprocess_restart_replay": True,
                 "modified_replay_denied": True,
@@ -369,10 +516,10 @@ async def probe(sdk_python, maxwell_checkout=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] in {"--serve", "--serve-maxwell"}:
-        serve(int(sys.argv[2]), maxwell=sys.argv[1] == "--serve-maxwell")
+    if len(sys.argv) == 3 and sys.argv[1] in {"--serve", "--serve-maxwell", "--serve-variable"}:
+        serve(int(sys.argv[2]), maxwell=sys.argv[1] == "--serve-maxwell", variable=sys.argv[1] == "--serve-variable")
     elif ((len(sys.argv) == 3 and sys.argv[1] == "--probe")
-          or (len(sys.argv) == 4 and sys.argv[1] == "--maxwell-probe")):
+          or (len(sys.argv) == 4 and sys.argv[1] in {"--maxwell-probe", "--variable-probe"})):
         with tempfile.TemporaryDirectory(prefix="orqevia-mcp-mission-") as directory:
             os.environ.update(
                 {
@@ -383,6 +530,6 @@ if __name__ == "__main__":
                 }
             )
             sys.path.insert(0, str(ROOT))
-            asyncio.run(probe(sys.argv[2], Path(sys.argv[3]).resolve() if len(sys.argv) == 4 else None))
+            asyncio.run(probe(sys.argv[2], Path(sys.argv[3]).resolve() if len(sys.argv) == 4 else None, variable=sys.argv[1] == "--variable-probe"))
     else:
         raise SystemExit("Use the isolated qualification entrypoint only.")

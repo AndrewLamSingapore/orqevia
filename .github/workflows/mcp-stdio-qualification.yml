@@ -152,6 +152,15 @@ jobs:
             timeout --kill-after=5s 120s "$RUNNER_TEMP/mcp-backend/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_mission.py --maxwell-probe "$RUNNER_TEMP/mcp-probe/bin/python" .qualification-maxwell
 
+      - name: Qualify variable workload and crew planning through isolated MCP
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 120s "$RUNNER_TEMP/mcp-backend/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_mission.py --variable-probe "$RUNNER_TEMP/mcp-probe/bin/python" .qualification-maxwell
+
       - name: Qualify one fixed public MCP documentation search
         if: github.event_name == 'push'
         shell: bash
