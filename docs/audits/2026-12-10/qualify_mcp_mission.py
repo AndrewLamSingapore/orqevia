@@ -17,6 +17,7 @@ import tempfile
 import time
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 MAX_FRAME = 65536
 ROOT = Path(__file__).resolve().parents[3]
@@ -44,7 +45,7 @@ def serve(fd):
             server = MCPServer("orqevia-restricted-mission-fixture")
 
             @server.tool()
-            def submit_sha256_mission(content: str, idempotency_key: str) -> dict:
+            def submit_sha256_mission(content: str, idempotency_key: str) -> dict[str, Any]:
                 """Submit bounded synthetic text for a local SHA-256 mission. No automatic retry."""
                 if not validate(content, idempotency_key):
                     return {"status": 422}
@@ -176,6 +177,8 @@ async def probe(sdk_python):
                         result = await call("tools/call", {"name": "submit_sha256_mission",
                                             "arguments": {"content": content, "idempotency_key": key}})
                         require(not result.get("isError"), "Unexpected tool protocol failure")
+                        require(isinstance(result.get("structuredContent"), dict),
+                                "Missing structured mission output from SDK")
                         value = result["structuredContent"]
                         require(value["status"] == status, "Unexpected mission status")
                         values.append(value)
