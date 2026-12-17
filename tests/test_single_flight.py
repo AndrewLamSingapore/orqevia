@@ -3,6 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import hashlib
+import json
+
 import pytest
 
 from app.job_queue import JobQueue, QueuePolicy
@@ -363,3 +366,53 @@ def test_concurrent_equivalent_reservations_across_queue_instances(flight):
         ).fetchone()[0] == 0
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert flight.metrics()["eligible_duplicate_calls_avoided"] == 0
+
+
+def test_expected_contract_survives_atomic_admission_and_restart(flight):
+    from app.single_flight import canonical
+
+    result = submit(flight)
+    with flight.queue.connect(read_only=True) as db:
+        row = db.execute(
+            "SELECT fingerprint,request_json,source_job_id,expected_contract_json FROM compute_single_flights"
+        ).fetchone()
+    assert row["request_json"] is None
+    assert row["source_job_id"] == result["source_job_id"]
+    contract = json.loads(row["expected_contract_json"])
+    expected_request = {"agent": "a02", "model": "fixture", "prompt": "synthetic", "max_retries": 0}
+    assert contract == {
+        "schema": "orqevia.single-flight-expected.v1",
+        "fingerprint": row["fingerprint"],
+        "model_digest": "sha256:" + "a" * 64,
+        "prompt_version_sha256": hashlib.sha256(b"v1").hexdigest(),
+        "options_sha256": hashlib.sha256(canonical({"temperature": 0}).encode()).hexdigest(),
+        "request_sha256": hashlib.sha256(canonical(expected_request).encode()).hexdigest(),
+        "freshness_seconds": 60,
+    }
+    assert len(row["expected_contract_json"].encode()) < 1024
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+    assert submit(restarted) == result
+    assert submit(restarted, "second")["source_job_id"] == result["source_job_id"]
+    assert restarted.metrics()["eligible_duplicate_calls_avoided"] == 0
+
+
+def test_legacy_flight_is_not_upgraded_by_a_consumer_assertion(flight):
+    original = submit(flight)
+    # Simulate the prior schema and a historical reservation without a contract.
+    with flight.queue.connect() as db:
+        db.execute("ALTER TABLE compute_single_flights DROP COLUMN expected_contract_json")
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+    assert submit(restarted) == original
+    new = submit(restarted, "second")
+    assert new["source_job_id"] != original["source_job_id"]
+    with restarted.queue.connect(read_only=True) as db:
+        rows = dict(db.execute("SELECT source_job_id,expected_contract_json FROM compute_single_flights"))
+    assert rows[original["source_job_id"]] is None
+    assert rows[new["source_job_id"]] is not None
+    assert restarted.metrics()["eligible_duplicate_calls_avoided"] == 0
+
+
+def test_freshness_option_cannot_shadow_execution_identity(flight):
+    with pytest.raises(ValueError, match="Freshness is a separate"):
+        submit(flight, options={"temperature": 0, "freshness_seconds": 999})
+    assert flight.metrics()["accepted_consumers"] == 0

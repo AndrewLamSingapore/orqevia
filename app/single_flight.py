@@ -62,7 +62,8 @@ class SingleFlightQueue:
                 CREATE TABLE IF NOT EXISTS compute_single_flights(
                   id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, scope_hash TEXT NOT NULL,
                   request_json TEXT, source_job_id TEXT, created_epoch REAL NOT NULL,
-                  expires_epoch REAL NOT NULL, state TEXT NOT NULL, error_code TEXT);
+                  expires_epoch REAL NOT NULL, state TEXT NOT NULL, error_code TEXT,
+                  expected_contract_json TEXT);
                 CREATE INDEX IF NOT EXISTS compute_flight_lookup
                   ON compute_single_flights(fingerprint,expires_epoch);
                 CREATE INDEX IF NOT EXISTS compute_flight_source_lookup
@@ -72,6 +73,12 @@ class SingleFlightQueue:
                   flight_id TEXT NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0,
                   created_epoch REAL NOT NULL, UNIQUE(scope_hash,consumer_hash));
             """)
+            # Serialize schema upgrades across independent queue instances.
+            # Legacy rows remain NULL; no assertion is reconstructed from a hash.
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(compute_single_flights)")}
+            if "expected_contract_json" not in columns:
+                db.execute("ALTER TABLE compute_single_flights ADD COLUMN expected_contract_json TEXT")
 
     def submit(
         self,
@@ -96,6 +103,8 @@ class SingleFlightQueue:
             raise ValueError("Explicit request object required")
         if not isinstance(options, dict):
             raise ValueError("Actual inference options required")
+        if "freshness_seconds" in options:
+            raise ValueError("Freshness is a separate execution contract field")
         # Separate work identities, permissions, agents, prompt/configuration
         # versions and freshness contracts cannot collide.
         request = dict(request)
@@ -109,6 +118,17 @@ class SingleFlightQueue:
             options={**options, "freshness_seconds": freshness_seconds},
             independent_key=consumer_key if independent else None,
         )
+        # Store only fixed-size comparison evidence, not a second raw prompt
+        # or options payload. These are expected caller assertions, not runtime proof.
+        expected_contract = canonical({
+            "schema": "orqevia.single-flight-expected.v1",
+            "fingerprint": key,
+            "model_digest": model_digest,
+            "prompt_version_sha256": hashlib.sha256(prompt_version.encode("utf-8")).hexdigest(),
+            "options_sha256": hashlib.sha256(canonical(options).encode("utf-8")).hexdigest(),
+            "request_sha256": hashlib.sha256(canonical(request).encode("utf-8")).hexdigest(),
+            "freshness_seconds": freshness_seconds,
+        })
         scope_hash = hashlib.sha256(scope.encode()).hexdigest()
         consumer_hash = hashlib.sha256(consumer_key.encode()).hexdigest()
         now = self.clock()
@@ -121,13 +141,15 @@ class SingleFlightQueue:
         with self.queue.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             prior = db.execute(
-                "SELECT c.id,c.flight_id,f.fingerprint FROM compute_flight_consumers c "
+                "SELECT c.id,c.flight_id,f.fingerprint,f.expected_contract_json FROM compute_flight_consumers c "
                 "JOIN compute_single_flights f ON f.id=c.flight_id "
                 "WHERE c.scope_hash=? AND c.consumer_hash=?",
                 (scope_hash, consumer_hash),
             ).fetchone()
             if prior:
-                if prior["fingerprint"] != key:
+                if (prior["fingerprint"] != key or
+                        (prior["expected_contract_json"] is not None
+                         and prior["expected_contract_json"] != expected_contract)):
                     raise ValueError("Consumer identity conflicts with original request")
                 consumer_id, flight_id = prior["id"], prior["flight_id"]
             else:
@@ -135,11 +157,12 @@ class SingleFlightQueue:
                     raise ValueError("SINGLE_FLIGHT_CONSUMER_CAPACITY")
                 flight = db.execute(
                     "SELECT f.id FROM compute_single_flights f LEFT JOIN compute_jobs j ON j.id=f.source_job_id "
-                    "WHERE f.fingerprint=? AND f.expires_epoch>? AND f.state IN ('PENDING','ACTIVE') "
+                    "WHERE f.fingerprint=? AND f.expected_contract_json=? AND f.expires_epoch>? "
+                    "AND f.state IN ('PENDING','ACTIVE') "
                     "AND (f.source_job_id IS NULL OR j.status IN ('queued','running')) "
                     "AND EXISTS (SELECT 1 FROM compute_flight_consumers c WHERE c.flight_id=f.id AND c.cancelled=0) "
                     "ORDER BY f.created_epoch DESC LIMIT 1",
-                    (key, now),
+                    (key, expected_contract, now),
                 ).fetchone()
                 if flight:
                     flight_id = flight["id"]
@@ -156,8 +179,11 @@ class SingleFlightQueue:
                         raise ValueError("SINGLE_FLIGHT_PENDING_CAPACITY")
                     flight_id = uuid.uuid4().hex
                     db.execute(
-                        "INSERT INTO compute_single_flights VALUES(?,?,?,?,NULL,?,?,?,NULL)",
-                        (flight_id, key, scope_hash, canonical(request), now, now + freshness_seconds, "PENDING"),
+                        "INSERT INTO compute_single_flights "
+                        "(id,fingerprint,scope_hash,request_json,source_job_id,created_epoch,expires_epoch,"
+                        "state,error_code,expected_contract_json) VALUES(?,?,?,?,NULL,?,?,?,NULL,?)",
+                        (flight_id, key, scope_hash, canonical(request), now, now + freshness_seconds,
+                         "PENDING", expected_contract),
                     )
                 consumer_id = uuid.uuid4().hex
                 db.execute(
