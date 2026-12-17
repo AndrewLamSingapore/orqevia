@@ -259,5 +259,71 @@ class ContractTests(unittest.TestCase):
         assert len(set(ids)) == 1
 
 
+
+    def test_external_mission_concurrent_retry_requires_reconciliation_then_replays(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        entered, release = Event(), Event()
+        original = self.dispatch.side_effect
+
+        def paused_dispatch(*args, **kwargs):
+            entered.set()
+            if not release.wait(10):
+                raise RuntimeError("Fixture dispatch synchronization timed out")
+            return original(*args, **kwargs)
+
+        self.dispatch.side_effect = paused_dispatch
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(self.submit)
+            try:
+                assert entered.wait(5)
+                conflict = self.submit()
+                assert conflict.status_code == 409, conflict.text
+                assert 'reconciliation' in conflict.text.lower()
+                assert self.dispatch.call_count == 1
+                changed = self.client.post('/interface/v1/objectives', headers=self.headers,
+                    json={'objective': 'modified during dispatch', 'idempotency_key': 'one'})
+                assert changed.status_code == 409
+            finally:
+                release.set()
+            first = pending.result(timeout=10)
+        assert first.status_code == 202, first.text
+        task = first.json()['task_id']
+        # A fresh transport instance has no client-side response cache.
+        with TestClient(self.client.app, base_url='https://testserver') as reconnect:
+            repeated = reconnect.post('/interface/v1/objectives', headers=self.headers,
+                json={'objective': 'fixture supplied facts', 'idempotency_key': 'one'})
+        assert repeated.status_code == 202, repeated.text
+        assert repeated.json()['task_id'] == task and repeated.json()['idempotent_replay']
+        assert self.dispatch.call_count == 1
+        other = {'X-Client-ID': 'other', 'Authorization': 'Bearer other'}
+        separate = self.client.post('/interface/v1/objectives', headers=other,
+            json={'objective': 'fixture supplied facts', 'idempotency_key': 'one'})
+        assert separate.status_code == 202, separate.text
+        assert separate.json()['task_id'] != task and not separate.json()['idempotent_replay']
+        assert self.dispatch.call_count == 2
+        assert self.client.get(f'/interface/v1/tasks/{task}', headers=other).status_code == 404
+
+    def test_external_mission_ambiguous_dispatch_never_automatically_retries(self):
+        self.dispatch.side_effect = RuntimeError('synthetic dispatch uncertainty')
+        with self.assertRaises(RuntimeError):
+            self.submit()
+        with TestClient(self.client.app, base_url='https://testserver') as reconnect:
+            retry = reconnect.post('/interface/v1/objectives', headers=self.headers,
+                json={'objective': 'fixture supplied facts', 'idempotency_key': 'one'})
+        assert retry.status_code == 409, retry.text
+        assert 'reconciliation' in retry.text.lower()
+        assert self.dispatch.call_count == 1
+        with sqlite3.connect(Path(self.tmp.name) / 'interface.db') as db:
+            rows = db.execute('SELECT client,key,task FROM requests').fetchall()
+        assert len(rows) == 1 and rows[0][:2] == ('dell', 'one') and rows[0][2]
+        # Revocation is checked before any replay lookup or dispatch.
+        self.policies.pop('dell')
+        with patch.dict(os.environ, {'ORQEVIA_INTERFACE_CLIENTS_JSON': json.dumps(self.policies)}):
+            assert self.submit().status_code == 401
+        assert self.dispatch.call_count == 1
+
+
 if __name__ == '__main__':
     unittest.main()
