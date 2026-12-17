@@ -58,7 +58,7 @@ def compare(stores, case):
         raise RuntimeError("Retrieval parity failed")
     measurements = [{"cpu_ns": [], "wall_ns": []} for _ in stores]
     for index in range(6):
-        for side in (range(2) if index % 2 == 0 else reversed(range(2))):
+        for side in range(2) if index % 2 == 0 else reversed(range(2)):
             cpu, wall = time.process_time_ns(), time.perf_counter_ns()
             observed = stores[side].search(query, kinds=kinds, limit=limit)
             measurements[side]["cpu_ns"].append(time.process_time_ns() - cpu)
