@@ -13,6 +13,7 @@ import re
 import secrets
 import socket
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -76,6 +77,59 @@ def serve(fd, maxwell=False, variable=False):
                     """Submit bounded synthetic text for a local SHA-256 mission. No automatic retry."""
                     return submit(content, idempotency_key)
             server.run(transport="stdio")
+
+
+def verify_fresh_backend():
+    """Reopen disposable canonical storage in a new Python interpreter.
+
+    This deliberately verifies canonical interface recovery, not recovery
+    of the MCP fixture's in-memory workload cache or a production service.
+    """
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import interface_contract as contract, open_access
+
+    require(not open_access.enabled(), "Guarded mode required")
+    request = json.load(sys.stdin)
+    require(os.getpid() != request["parent_pid"], "Not a fresh process")
+    headers, foreign = request["headers"], request["foreign"]
+    app = FastAPI()
+    app.include_router(contract.router)
+    with TestClient(app, base_url="https://testserver") as client:
+        for mission in request["missions"]:
+            task_id, artifact_id = mission["task_id"], mission["artifact_id"]
+            task = client.get(f"/interface/v1/tasks/{task_id}", headers=headers)
+            require(task.status_code == 200 and task.json()["state"] == "COMPLETED",
+                    "Persisted completed task not recovered")
+            steps = task.json()["steps"]
+            require(len(steps) == 1 and steps[0]["dispatch"]["model_calls"] == 0
+                    and steps[0]["dispatch"]["artifact"]["artifact_id"] == artifact_id,
+                    "Recovered task or artifact identity changed")
+            artifact = client.get(f"/interface/v1/artifacts/{artifact_id}", headers=headers)
+            require(artifact.status_code == 200
+                    and hashlib.sha256(artifact.content).hexdigest() == mission["digest"]
+                    and artifact.headers["X-Artifact-SHA256"] == mission["digest"],
+                    "Persisted artifact changed")
+            replay = client.post("/interface/v1/objectives", headers=headers, json=mission["body"])
+            require(replay.status_code == 202 and replay.json()["task_id"] == task_id
+                    and replay.json()["idempotent_replay"], "Canonical replay created or lost task")
+            changed = dict(mission["body"], context="modified recovery request")
+            require(client.post("/interface/v1/objectives", headers=headers, json=changed).status_code == 409,
+                    "Modified canonical replay accepted")
+            require(client.get(f"/interface/v1/tasks/{task_id}", headers=foreign).status_code == 404
+                    and client.get(f"/interface/v1/artifacts/{artifact_id}", headers=foreign).status_code == 404,
+                    "Foreign recovery disclosed data")
+        policies = json.loads(os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"])
+        policies.pop("mission")
+        os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"] = json.dumps(policies)
+        require(client.post("/interface/v1/objectives", headers=headers,
+                            json=request["missions"][0]["body"]).status_code == 401,
+                "Revoked canonical replay accepted")
+    for filename, table in (("interface.db", "requests"), ("objectives.db", "objectives")):
+        with sqlite3.connect(Path(os.environ["ORQEVIA_DATA_DIR"]) / filename) as db:
+            require(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == len(request["missions"]),
+                    "Fresh backend created duplicate mission")
+    print("CANONICAL_FRESH_PROCESS_RECOVERY_OK")
 
 
 async def probe(sdk_python, maxwell_checkout=None, variable=False):
@@ -476,6 +530,21 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
             client.get(f"/interface/v1/artifacts/{artifact_id}", headers=foreign).status_code == 404,
             "Cross-client artifact disclosed",
         )
+        if variable:
+            # Preserve only the exact already-submitted canonical bodies in
+            # the parent test oracle. No fixture cache is passed to the backend.
+            recovery_policies = os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"]
+            recovery_missions = []
+            for mission_key, mission_task, mission_artifact in (
+                    (key, task_id, artifact_id), ("fixture-two", second["task_id"], second_id)):
+                raw = client.get(f"/interface/v1/artifacts/{mission_artifact}", headers=headers)
+                require(raw.status_code == 200, "Recovery oracle artifact missing")
+                recovery_missions.append({
+                    "task_id": mission_task, "artifact_id": mission_artifact,
+                    "digest": hashlib.sha256(raw.content).hexdigest(),
+                    "body": {"objective": "json_format", "context": variable_cache[mission_key][1],
+                             "deterministic_operation": "json_format", "idempotency_key": mission_key},
+                })
         policies.pop("mission")
         publish()
         (revoked,) = await run_client([(content, key, 401)])
@@ -485,6 +554,19 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
             with sqlite3.connect(Path(os.environ["ORQEVIA_DATA_DIR"]) / filename) as db:
                 count = db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             require(count == (2 if variable else 1), "Duplicate durable mission")
+    if variable:
+        # The original TestClient is closed. A clean interpreter imports the
+        # canonical backend afresh and uses the same disposable on-disk data.
+        child_env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "ORQEVIA_DATA_DIR",
+                     "ORQEVIA_COMPUTE_QUEUE_DB", "ORQEVIA_SPINE_TOKEN", "ORQEVIA_OPEN_ACCESS")
+                     if k in os.environ}
+        child_env["ORQEVIA_INTERFACE_CLIENTS_JSON"] = recovery_policies
+        result = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--fresh-backend"],
+                                input=json.dumps({"parent_pid": os.getpid(), "headers": headers,
+                                                  "foreign": foreign, "missions": recovery_missions}),
+                                text=True, capture_output=True, env=child_env, timeout=30, check=False)
+        require(result.returncode == 0 and "CANONICAL_FRESH_PROCESS_RECOVERY_OK" in result.stdout,
+                "Fresh canonical backend process recovery failed")
     print(
         json.dumps(
             {
@@ -494,7 +576,8 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
                     "negative_inputs_denied": len(invalid_requests), "fixture_budget_denied": True,
                     "receipt_integrity": "VALID", "receipt_verification": "PARTIAL_UNSIGNED",
                     "tampered_receipt_denied": True, "commercial_acceptance": False,
-                    "fixture_computations": qualification_count} if variable else
+                    "fixture_computations": qualification_count, "canonical_fresh_process_recovery": True,
+                    "mcp_fixture_cache_restart_verified": False} if variable else
                    {"maxwell_revision": brief["source_revision"], "estimate": brief["estimate"],
                     "receipt_integrity": "VALID", "tampered_receipt_denied": True,
                     "receipt_verification": "PARTIAL_UNSIGNED", "commercial_acceptance": False,
@@ -516,7 +599,16 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] in {"--serve", "--serve-maxwell", "--serve-variable"}:
+    if sys.argv[1:] == ["--fresh-backend"]:
+        directory = Path(os.environ.get("ORQEVIA_DATA_DIR", "")).resolve()
+        require(directory.name.startswith("orqevia-mcp-mission-")
+                and (directory / "interface.db").is_file()
+                and (directory / "objectives.db").is_file()
+                and os.environ.get("ORQEVIA_OPEN_ACCESS") == "0",
+                "Fresh backend requires disposable guarded mission data")
+        sys.path.insert(0, str(ROOT))
+        verify_fresh_backend()
+    elif len(sys.argv) == 3 and sys.argv[1] in {"--serve", "--serve-maxwell", "--serve-variable"}:
         serve(int(sys.argv[2]), maxwell=sys.argv[1] == "--serve-maxwell", variable=sys.argv[1] == "--serve-variable")
     elif ((len(sys.argv) == 3 and sys.argv[1] == "--probe")
           or (len(sys.argv) == 4 and sys.argv[1] in {"--maxwell-probe", "--variable-probe"})):
