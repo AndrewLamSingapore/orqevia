@@ -60,7 +60,9 @@ def trial(module, requests, workers, cached, trace=False):
     entries = len(cache._cache) if cache is not None else 0
     retained = sum(sys.getsizeof(value) for value in cache._cache.values()) if cache is not None else 0
     if cache is not None:
-        if metrics["operations"] != len(requests) or metrics["hits"] + metrics["misses"] + metrics.get("bypasses", 0) != len(requests):
+        if metrics["operations"] != len(requests) or metrics["hits"] + metrics["misses"] + metrics.get(
+            "bypasses", 0
+        ) != len(requests):
             raise RuntimeError("Cache accounting mismatch")
         if metrics["model_calls"] != 0 or entries > CAPACITY or retained > CAPACITY * cache.MAX_CACHED_RESULT_BYTES:
             raise RuntimeError("Cache bounds or inference contract violated")
