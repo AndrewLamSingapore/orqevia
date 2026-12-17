@@ -79,6 +79,63 @@ def serve(fd, maxwell=False, variable=False):
             server.run(transport="stdio")
 
 
+def sign_recovery_artifact(raw, task_id, artifact_id, original_request, signer, grant_id):
+    """Sign exact delivered synthetic bytes in the parent test oracle only."""
+    from app.evidence_product import canonical_bytes
+    from app.trust_fabric_v1 import DOMAIN, canonical
+    from scripts.qualify_maxwell_cognitive_adapter import REVISION
+
+    action_id = "mission-" + hashlib.sha256(canonical_bytes([task_id, artifact_id])).hexdigest()
+    request_digest = hashlib.sha256(canonical_bytes(original_request)).hexdigest()
+    grant = {
+        "product": "maxwell", "issuer": "recovery-fixture", "key_id": "fixture-key",
+        "action": action_id, "scope": "synthetic-read-only", "request_sha256": request_digest,
+        "expires": "2026-12-17T00:05:00Z", "revoked": False,
+    }
+    fields = [
+        DOMAIN, "maxwell", action_id, "recovery-fixture", "fixture-key", grant_id,
+        "synthetic-read-only", "SYNTHETIC_ONLY", REVISION, "2026-12-17T00:00:00Z",
+        "2026-12-17T00:05:00Z", request_digest, hashlib.sha256(raw).hexdigest(),
+    ]
+    record = {"fields": fields, "signature": signer.sign(canonical(fields)).hex()}
+    return canonical(record).hex(), grant
+
+
+def verify_recovered_signature(mission, artifact, public_key, grants):
+    """Verify original signed bytes against separate test-oracle policy."""
+    from copy import deepcopy
+    from app.evidence_product import canonical_bytes
+    from app.trust_fabric_v1 import verify_wire
+    from scripts.qualify_maxwell_cognitive_adapter import REVISION
+
+    wire = bytes.fromhex(mission["signed_wire"])
+    pins = {("recovery-fixture", "fixture-key"): {
+        "key": public_key, "not_before": "2026-12-17T00:00:00Z",
+        "not_after": "2026-12-17T01:00:00Z", "revoked": False,
+    }}
+    clock = "2026-12-17T00:01:00Z"
+    fields = json.loads(wire)["fields"]
+    brief = json.loads(artifact.json())
+    require(fields[2] == "mission-" + hashlib.sha256(
+        canonical_bytes([mission["task_id"], mission["artifact_id"]])).hexdigest(),
+        "Signature not bound to recovered mission and artifact IDs")
+    require(fields[8] == REVISION == brief["source_revision"]
+            and fields[11] == hashlib.sha256(canonical_bytes(brief["request"])).hexdigest(),
+            "Signed request or source binding changed")
+    require(verify_wire(wire, artifact.content, pins, grants, clock) == "VALID",
+            "Original signature did not verify over recovered bytes")
+    require(verify_wire(wire, artifact.content + b" ", pins, grants, clock) == "INVALID",
+            "Altered recovered bytes accepted")
+    require(verify_wire(wire, artifact.content, {}, grants, clock) == "UNKNOWN",
+            "Missing trust pin accepted")
+    revoked = deepcopy(grants)
+    revoked[fields[5]]["revoked"] = True
+    require(verify_wire(wire, artifact.content, pins, revoked, clock) == "INVALID",
+            "Revoked recovery signature grant accepted")
+    require(verify_wire(wire, artifact.content, pins, grants, fields[10]) == "INVALID",
+            "Expired recovery signature accepted")
+
+
 def verify_fresh_backend():
     """Reopen disposable canonical storage in a new Python interpreter.
 
@@ -110,6 +167,7 @@ def verify_fresh_backend():
                     and hashlib.sha256(artifact.content).hexdigest() == mission["digest"]
                     and artifact.headers["X-Artifact-SHA256"] == mission["digest"],
                     "Persisted artifact changed")
+            verify_recovered_signature(mission, artifact, request["public_key"], request["signature_grants"])
             replay = client.post("/interface/v1/objectives", headers=headers, json=mission["body"])
             require(replay.status_code == 202 and replay.json()["task_id"] == task_id
                     and replay.json()["idempotent_replay"], "Canonical replay created or lost task")
@@ -130,6 +188,7 @@ def verify_fresh_backend():
             require(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == len(request["missions"]),
                     "Fresh backend created duplicate mission")
     print("CANONICAL_FRESH_PROCESS_RECOVERY_OK")
+    print("SIGNED_ORIGINAL_ARTIFACT_RECOVERY_OK")
 
 
 async def probe(sdk_python, maxwell_checkout=None, variable=False):
@@ -534,17 +593,30 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
             # Preserve only the exact already-submitted canonical bodies in
             # the parent test oracle. No fixture cache is passed to the backend.
             recovery_policies = os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"]
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+            signer = Ed25519PrivateKey.generate()
+            recovery_public_key = signer.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+            recovery_signature_grants = {}
             recovery_missions = []
-            for mission_key, mission_task, mission_artifact in (
-                    (key, task_id, artifact_id), ("fixture-two", second["task_id"], second_id)):
+            for mission_key, mission_task, mission_artifact, original_request in (
+                    (key, task_id, artifact_id, first_request),
+                    ("fixture-two", second["task_id"], second_id, second_request)):
                 raw = client.get(f"/interface/v1/artifacts/{mission_artifact}", headers=headers)
                 require(raw.status_code == 200, "Recovery oracle artifact missing")
+                grant_id = "recovery-" + mission_key
+                signed_wire, grant = sign_recovery_artifact(
+                    raw.content, mission_task, mission_artifact, original_request, signer, grant_id)
+                recovery_signature_grants[grant_id] = grant
                 recovery_missions.append({
+                    "signed_wire": signed_wire,
                     "task_id": mission_task, "artifact_id": mission_artifact,
                     "digest": hashlib.sha256(raw.content).hexdigest(),
                     "body": {"objective": "json_format", "context": variable_cache[mission_key][1],
                              "deterministic_operation": "json_format", "idempotency_key": mission_key},
                 })
+            del signer  # Only public verification material crosses the process boundary.
         policies.pop("mission")
         publish()
         (revoked,) = await run_client([(content, key, 401)])
@@ -563,10 +635,14 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
         child_env["ORQEVIA_INTERFACE_CLIENTS_JSON"] = recovery_policies
         result = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--fresh-backend"],
                                 input=json.dumps({"parent_pid": os.getpid(), "headers": headers,
-                                                  "foreign": foreign, "missions": recovery_missions}),
+                                                  "foreign": foreign, "missions": recovery_missions,
+                                                   "public_key": recovery_public_key,
+                                                   "signature_grants": recovery_signature_grants}),
                                 text=True, capture_output=True, env=child_env, timeout=30, check=False)
         require(result.returncode == 0 and "CANONICAL_FRESH_PROCESS_RECOVERY_OK" in result.stdout,
                 "Fresh canonical backend process recovery failed")
+        require("SIGNED_ORIGINAL_ARTIFACT_RECOVERY_OK" in result.stdout,
+                "Recovered original signature qualification failed")
     print(
         json.dumps(
             {
@@ -577,7 +653,9 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
                     "receipt_integrity": "VALID", "receipt_verification": "PARTIAL_UNSIGNED",
                     "tampered_receipt_denied": True, "commercial_acceptance": False,
                     "fixture_computations": qualification_count, "canonical_fresh_process_recovery": True,
-                    "mcp_fixture_cache_restart_verified": False} if variable else
+                    "signed_original_artifacts_recovered": 2, "signature_verifier": "Python Ed25519",
+                     "signature_scope": "DISPOSABLE_PARENT_TEST_ORACLE", "external_issuer_trust": False,
+                     "mcp_fixture_cache_restart_verified": False} if variable else
                    {"maxwell_revision": brief["source_revision"], "estimate": brief["estimate"],
                     "receipt_integrity": "VALID", "tampered_receipt_denied": True,
                     "receipt_verification": "PARTIAL_UNSIGNED", "commercial_acceptance": False,
