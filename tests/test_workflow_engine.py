@@ -328,3 +328,20 @@ def test_unconsumed_handoff_is_still_validated_before_dispatch(monkeypatch):
         execute((Task("first", (), "a17", "read", input_keys=()),),
                 {"read": lambda *args: calls.append(args)}, {"handoff": {}})
     assert calls == []
+
+
+def test_static_priority_order_preserves_dependencies_and_id_ties():
+    calls = []
+    tasks = (
+        Task("child", ("parent",), "a17", "run", priority=100),
+        Task("zeta", (), "a18", "run", priority=80),
+        Task("parent", (), "a09", "run", priority=10),
+        Task("alpha", (), "a18", "run", priority=80),
+    )
+    def run(task, values, deps):
+        calls.append(task.id)
+        return task.id
+
+    result = execute(tasks, {"run": run}, {}, workers=1)
+    assert result["status"] == "COMPLETED"
+    assert calls == ["alpha", "zeta", "parent", "child"]
