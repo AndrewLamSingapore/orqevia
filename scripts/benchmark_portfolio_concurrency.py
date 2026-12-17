@@ -1,6 +1,7 @@
 """Bounded concurrent ingestion baseline on disposable SQLite databases."""
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -16,6 +17,7 @@ from contextlib import closing
 from itertools import permutations
 from pathlib import Path
 
+from app import event_fabric
 from app.event_fabric import EventFabric
 from scripts.benchmark_portfolio_fabric import event, summarize
 
@@ -129,6 +131,7 @@ def trial(workers, workload="mixed", profile_sql=False):
             assert db.execute("SELECT count(*) FROM durable_memory").fetchone()[0] == 0
         return {
             "workers": workers,
+            "event_fabric_sha256": hashlib.sha256(Path(event_fabric.__file__).read_bytes()).hexdigest(),
             "workload": workload,
             "profile_sql": profile_sql,
             "latency": summarize([duration for duration, _, _, _, _ in results]),
@@ -148,12 +151,12 @@ def trial(workers, workload="mixed", profile_sql=False):
         }
 
 
-def isolated_trial(workers, workload="mixed", profile_sql=False):
+def isolated_trial(workers, workload="mixed", profile_sql=False, source_root=None):
+    root = source_root or Path(__file__).resolve().parents[1]
     command = [
         sys.executable,
         "-B",
-        "-m",
-        "scripts.benchmark_portfolio_concurrency",
+        str(Path(__file__).resolve()),
         "--trial-workers",
         str(workers),
         "--workload",
@@ -163,13 +166,15 @@ def isolated_trial(workers, workload="mixed", profile_sql=False):
         command.append("--profile-sql")
     completed = subprocess.run(
         command,
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": str(root)},
         check=True,
         capture_output=True,
         text=True,
         timeout=120,
     )
     result = json.loads(completed.stdout)
+    assert result["event_fabric_sha256"] == hashlib.sha256((root / "app/event_fabric.py").read_bytes()).hexdigest()
     assert result["workers"] == workers
     assert result["workload"] == workload and result["profile_sql"] == profile_sql
     if sys.platform == "linux":
@@ -236,14 +241,41 @@ def benchmark(workload="mixed", profile_sql=False):
     }
 
 
+def paired_replay(baseline):
+    """Compare the same harness and fixtures against two verified source trees."""
+    roots = {"before": baseline.resolve(), "after": Path(__file__).resolve().parents[1]}
+    trials = []
+    for profile_sql in (False, True):
+        for repetition, order in enumerate(permutations(WORKERS), start=1):
+            sides = ("before", "after") if repetition % 2 else ("after", "before")
+            for workers in order:
+                for side in sides:
+                    result = isolated_trial(workers, "replay", profile_sql, roots[side])
+                    trials.append({"repetition": repetition, "side": side, **result})
+    return {
+        "scope": "paired synthetic replay, separate profiled and unprofiled trials",
+        "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "source_commits": {
+            side: subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            for side, root in roots.items()
+        },
+        "trials": trials,
+    }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trial-workers", type=int, choices=WORKERS)
     parser.add_argument("--workload", choices=WORKLOADS, default="mixed")
     parser.add_argument("--profile-sql", action="store_true")
     parser.add_argument("--diagnostics", action="store_true")
+    parser.add_argument("--compare-replay-root", type=Path)
     args = parser.parse_args()
-    if args.diagnostics:
+    if args.compare_replay_root is not None:
+        if args.trial_workers is not None or args.diagnostics:
+            parser.error("--compare-replay-root requires standalone comparison mode")
+        result = paired_replay(args.compare_replay_root)
+    elif args.diagnostics:
         if args.trial_workers is not None:
             parser.error("--diagnostics cannot be combined with --trial-workers")
         result = {"workloads": [benchmark(workload, True) for workload in WORKLOADS]}

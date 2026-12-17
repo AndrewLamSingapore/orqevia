@@ -253,6 +253,7 @@ jobs:
                       raise SystemExit("Benchmark correctness mismatch")
           print("PASS: six paired source-verified SQLite trials")
           PY
+          python -B -m scripts.benchmark_portfolio_concurrency --compare-replay-root "$baseline" | tee "$evidence/paired-replay.json"
 
       - name: Compare hybrid retrieval source revisions
         if: github.event_name == 'pull_request'
