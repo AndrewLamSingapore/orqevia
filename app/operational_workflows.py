@@ -52,6 +52,20 @@ def select_template(objective):
     return choices[normalized]
 
 
+def workflow_tasks(objective):
+    """Canonical named task graph, shared by advisory preview and execution."""
+    select_template(objective)
+    return (
+        Task('normalize', (), canonical_agent_id('data'), 'normalize',
+             input_keys=('rows',), output_keys=('valid', 'errors')),
+        Task('total', ('normalize',), canonical_agent_id('metrics'), 'total', input_keys=()),
+        Task('quality', ('normalize',), canonical_agent_id('data-quality'), 'quality', input_keys=(),
+             output_keys=('invalid_rows', 'duplicate_item_rows', 'valid_count', 'input_count')),
+        Task('deliver', ('total', 'quality'), canonical_agent_id('verification'), 'deliver',
+             authority_class='R1', input_keys=('rows',), output_keys=('artifact', 'validation')),
+    )
+
+
 def from_objective(objective, context):
     """Recognize only this existing named workflow with valid structured context.
 
@@ -93,10 +107,11 @@ def execute_workflow(body: WorkflowRequest, *, parent_task_id=None):
     metrics={'model_calls':0,'input_tokens':0,'output_tokens':0,'cost_usd':0,
              'human_interventions':0,'readback_retries':0,'artifact_creations':0,
              'cost_scope':'EXTERNAL_MODEL_CALLS_ONLY','total_execution_cost_usd':None}
-    actors={role:canonical_agent_id(role) for role in ('data','metrics','data-quality','verification')}
+    tasks=workflow_tasks(body.objective)
+    actors=dict(zip(('data','metrics','data-quality','verification'), (task.agent for task in tasks), strict=True))
     def normalize(task,inputs,deps):
         valid=[];errors=[]
-        for index,row in enumerate(body.rows):
+        for index,row in enumerate(inputs['rows']):
             if set(row)!={'item','amount'} or not isinstance(row.get('item'),str) or not 1<=len(row['item'])<=128:
                 errors.append({'row':index,'code':'ROW_SCHEMA_MISMATCH'});continue
             try:value=amount(row['amount'])
@@ -112,14 +127,14 @@ def execute_workflow(body: WorkflowRequest, *, parent_task_id=None):
             if row['item'] in seen:duplicates.append(row['row'])
             seen.add(row['item'])
         return {'invalid_rows':data['errors'],'duplicate_item_rows':duplicates,
-                'valid_count':len(data['valid']),'input_count':len(body.rows)}
+                'valid_count':len(data['valid']),'input_count':len(data['valid'])+len(data['errors'])}
     def verify_deliver(task,inputs,deps):
         quality_result=deps['quality']['result'];actual=Decimal(deps['total']['result'])
         # Independently reconcile both arithmetic and data-quality findings
         # against the original inputs before creating a deliverable.
         check=Decimal(0)
         invalid=[];duplicates=[];seen=set();valid_count=0
-        for index,row in enumerate(body.rows):
+        for index,row in enumerate(inputs['rows']):
             if set(row)!={'item','amount'} or not isinstance(row.get('item'),str) or not 1<=len(row['item'])<=128:
                 invalid.append({'row':index,'code':'ROW_SCHEMA_MISMATCH'});continue
             try:check+=amount(row['amount'])
@@ -155,11 +170,8 @@ def execute_workflow(body: WorkflowRequest, *, parent_task_id=None):
             metadata,content=factory.retrieve(receipt['artifact_id'])
         if hashlib.sha256(content).hexdigest()!=receipt['sha256']:raise ValueError('Artifact readback mismatch')
         return {'artifact':metadata,'validation':report['validation']}
-    tasks=(Task('normalize',(),actors['data'],'normalize'),
-           Task('total',('normalize',),actors['metrics'],'total'),
-           Task('quality',('normalize',),actors['data-quality'],'quality'),
-           Task('deliver',('total','quality'),actors['verification'],'deliver',authority_class='R1'))
-    outcome=execute(tasks,{'normalize':normalize,'total':total,'quality':quality,'deliver':verify_deliver},{},workers=2)
+    outcome=execute(tasks,{'normalize':normalize,'total':total,'quality':quality,'deliver':verify_deliver},
+                    {'rows':body.rows},workers=2)
     delivery=outcome['tasks']['deliver'].get('result',{})
     metrics['elapsed_seconds']=time.perf_counter()-started
     return {'workflow_run_id':run_id,'template':template,'status':outcome['status'],
