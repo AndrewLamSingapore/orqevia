@@ -329,3 +329,27 @@ def test_china_cloud_projection_distinguishes_configuration_from_policy(environm
         assert "DASHSCOPE_API_KEY" not in response.text
         monkeypatch.setenv("ORQEVIA_LOCAL_ONLY", "1")
         assert client.get("/api/osip/v1/status", headers=headers()).json()["models"]["entries"][0]["policy_status"] == "POLICY_BLOCKED"
+
+
+def test_named_atomic_preview_matches_execution_graph_without_executing(environment):
+    from app.operational_workflows import workflow_tasks
+    from app.agent_registry import load_agent_registry
+
+    root, client = environment
+    registry = {row["agent_id"]: row for row in load_agent_registry()["agents"]}
+    for objective in ("Reconcile tabular totals", "Validate inconsistent rows"):
+        response = client.post("/api/osip/v1/plans", headers=headers(), json={"objective": objective})
+        assert response.status_code == 200
+        value = plane.Plan.model_validate(response.json())
+        tasks = workflow_tasks(objective)
+        assert [step.id for step in value.steps] == [task.id for task in tasks]
+        assert [step.depends_on for step in value.steps] == [list(task.dependencies) for task in tasks]
+        assert [step.capabilities for step in value.steps] == [
+            list(registry[task.agent]["capability_requirements"]) for task in tasks]
+        assert value.execution_performed is False and value.grants_execution_authority is False
+        assert "Conditional preview" in value.disclosure
+        assert "valid structured rows" in value.disclosure
+    response = client.post("/api/osip/v1/plans", headers=headers(),
+                           json={"objective": "Reconcile tabular totals and deploy"})
+    assert [step["id"] for step in response.json()["steps"]] == ["scope", "reason", "verify"]
+    assert not list(root.iterdir())
