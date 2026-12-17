@@ -96,13 +96,24 @@ class EventFabric:
         value=dict(assert_contract("portfolio-event-v1",dict(event)))
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
         with closing(self.connect()) as db, db:
-            inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
-            if inserted:
-                db.execute("insert into portfolio_recovery_v1(event_id) values(?)",(value["event_id"],))
-            else:
-                existing=db.execute("select schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?",(value["event_id"],)).fetchone()
-                incoming=row[1:-1]
-                if not existing or tuple(existing)!=incoming:raise ValueError("event_id already exists with a different canonical event")
+            lookup = ("select schema_version,event_type,source,occurred_at,evidence_level,"
+                      "correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?")
+            identity = (value["event_id"],)
+            existing = db.execute(lookup, identity).fetchone()
+            inserted = False
+            if existing is None:
+                inserted = db.execute(
+                    "insert or ignore into portfolio_events(event_id,schema_version,event_type,source,"
+                    "occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,"
+                    "received_at) values(?,?,?,?,?,?,?,?,?,?,?)", row
+                ).rowcount == 1
+                if inserted:
+                    db.execute("insert into portfolio_recovery_v1(event_id) values(?)", identity)
+                else:
+                    # Another connection may have admitted the event since the read.
+                    existing = db.execute(lookup, identity).fetchone()
+            if not inserted and (existing is None or tuple(existing) != row[1:-1]):
+                raise ValueError("event_id already exists with a different canonical event")
         projections=self.project(value)
         return {"accepted":True,"inserted":inserted,"event_id":value["event_id"],"projections":projections,"projected":all(item["status"]=="projected" for item in projections)}
     def recover_pending(self, *, limit: int = 20, after_event_id: str = "") -> dict[str, Any]:
