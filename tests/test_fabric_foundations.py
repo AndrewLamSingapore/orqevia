@@ -207,6 +207,7 @@ def test_document_parse_real_formats_and_hashes(tmp_path, format_, text, expecte
         ("json", "[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]"),
         ("json", '{"unfinished":'),
         ("json", '\ufeff{"a":1}'),
+        ("json", '[\x001\x00]\x00'),
         ("csv", "id,id\n1,2"),
         ("csv", "id,name\n1"),
         ("csv", 'id\n"unterminated'),
@@ -348,12 +349,12 @@ def test_document_json_operations_share_strict_native_parser(tmp_path, monkeypat
     right = '{"value":1,"label":"中文"}'
     result = invoke(tmp_path, "f30", "parse-document", {"format": "json", "text": left})
     assert result["document"] == {"label": "中文", "value": 1}
-    assert calls == [left.encode("utf-8")]
+    assert calls == [left]
     calls.clear()
     comparison = invoke(tmp_path, "f30", "compare-documents",
                         {"format": "json", "left": left, "right": right})
     assert comparison["semantic_equal"] is True
-    assert calls == [left.encode("utf-8"), right.encode("utf-8")]
+    assert calls == [left, right]
     calls.clear()
     invoke(tmp_path, "f30", "parse-document", {"format": "csv", "text": "a,b\n1,2\n"})
     assert calls == []
