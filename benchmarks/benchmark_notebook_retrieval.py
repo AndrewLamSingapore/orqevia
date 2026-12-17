@@ -72,7 +72,9 @@ def measure(stores, principals, expected, case):
         sample["median_cpu_ms"] = statistics.median(sample["cpu_ns"]) / 1e6
         sample["median_wall_ms"] = statistics.median(sample["wall_ns"]) / 1e6
     if case == "indexed":
-        assert samples[0]["vector_validations"] == 2 * COUNT + 1
+        # Canonical main already short-circuits preflight. Preserve that bound
+        # on both source revisions rather than requiring the retired extra pass.
+        assert samples[0]["vector_validations"] == COUNT + 2
         assert samples[1]["vector_validations"] == COUNT + 2
     else:
         assert samples[0]["vector_validations"] == samples[1]["vector_validations"] == 0
