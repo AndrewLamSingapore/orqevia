@@ -78,3 +78,29 @@ def test_direct_consequence_checks_authority_at_dispatch(monkeypatch, change):
         assert calls == []
     assert [phase for phase, _ in events] == ["started", "completed"]
     assert events[-1][1]["success"] is (change == "unchanged")
+
+
+def test_authorizer_cannot_mutate_protected_payload_after_binding(monkeypatch):
+    from app import action_records
+
+    monkeypatch.delenv("ORQEVIA_OPEN_ACCESS", raising=False)
+    calls = []
+    events = []
+
+    class Ledger:
+        def emit(self, record, phase, **details):
+            events.append((phase, details))
+
+    def authorize(intent, payload):
+        payload["target"] = "changed"
+        return True
+
+    monkeypatch.setattr(action_records, "action_ledger", lambda: Ledger())
+    registry = ConnectorRegistry(sink_guard=SinkGuard(authorize))
+    registry.register(sink(frozenset({"external_message"})), lambda value: calls.append(value))
+    with pytest.raises(PermissionError, match="changed during authorization"):
+        registry.execute("fixture", "effect", {"target": "original"},
+                         task_id="fixture", agent_id="a01")
+    assert not calls
+    assert [phase for phase, _ in events] == ["started", "completed"]
+    assert events[-1][1]["success"] is False
