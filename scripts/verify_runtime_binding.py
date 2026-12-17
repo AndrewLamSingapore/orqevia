@@ -3,6 +3,7 @@
 The observer and approval source must already be trusted. This module does not
 capture or authenticate evidence, attest loaded weights, or grant execution.
 """
+
 import hashlib
 import json
 import re
@@ -41,8 +42,13 @@ def verify(approved, before, after, attempt, observed, *, max_window_ns):
     from separately verified referenced bytes. The attempt is the durable
     queue dispatch projection, and observed is a separate transport witness.
     """
-    for value, keys in ((approved, _ANCHOR), (before, _SNAPSHOT), (after, _SNAPSHOT),
-                        (attempt, _ATTEMPT), (observed, _OBSERVED)):
+    for value, keys in (
+        (approved, _ANCHOR),
+        (before, _SNAPSHOT),
+        (after, _SNAPSHOT),
+        (attempt, _ATTEMPT),
+        (observed, _OBSERVED),
+    ):
         _shape(value, keys)
     _require(_matches(_ID, approved["host_id"]) and _matches(_ID, approved["volume"]))
     image = approved["image_id"]
@@ -55,8 +61,12 @@ def verify(approved, before, after, attempt, observed, *, max_window_ns):
         _require(_matches(_ID, snapshot["boot_id"]) and _matches(_HEX, snapshot["container_id"]))
         _require(all(_uint(snapshot[key]) for key in ("pid", "started_ns", "restart_count", "observed_ns")))
         _require(snapshot["pid"] > 0 and snapshot["started_ns"] <= snapshot["observed_ns"])
-    _require(all(type(observed[key]) is type(before[key]) and observed[key] == before[key] == after[key]
-                 for key in _GENERATION | {"host_id"}))
+    _require(
+        all(
+            type(observed[key]) is type(before[key]) and observed[key] == before[key] == after[key]
+            for key in _GENERATION | {"host_id"}
+        )
+    )
     _require(_matches(_ID, attempt["job_id"]) and _matches(_ID, attempt["provider"]))
     _require(_uint(attempt["attempt"]) and attempt["attempt"] > 0)
     _require(attempt["route"] in ("/api/chat", "/api/embeddings"))
@@ -67,5 +77,9 @@ def verify(approved, before, after, attempt, observed, *, max_window_ns):
     _require(after["observed_ns"] - before["observed_ns"] <= max_window_ns)
     binding = {"approved": approved, "before": before, "after": after, "attempt": attempt, "observed": observed}
     raw = json.dumps(binding, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    return {"scope": "OFFLINE_RUNTIME_BINDING_CONSISTENCY_ONLY", "binding_sha256": hashlib.sha256(raw).hexdigest(),
-            "execution_authority": False, "model_provenance_verified": False}
+    return {
+        "scope": "OFFLINE_RUNTIME_BINDING_CONSISTENCY_ONLY",
+        "binding_sha256": hashlib.sha256(raw).hexdigest(),
+        "execution_authority": False,
+        "model_provenance_verified": False,
+    }
