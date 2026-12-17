@@ -105,9 +105,9 @@ def require_compute_capacity(model, endpoint=None, *, already_admitted=False, co
     for value,key in ((context_tokens,'context_tokens'),(output_tokens,'output_limit')):
         if value is not None and (type(value) is not int or not 0<value<=profile[key]):
             raise PermissionError('Request token envelope exceeds measured Compute Profile')
-    if already_admitted is True:
-        return
-    if profile:
+    # An owned reservation waives only the duplicate RAM check, not the
+    # reported runtime identity check when an endpoint is supplied.
+    if already_admitted is not True:
         try:require_bounded_work_capacity()
         except PermissionError:
             raise PermissionError('Measured Compute Profile memory reserve reached; local inference held') from None

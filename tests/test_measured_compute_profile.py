@@ -257,3 +257,54 @@ def test_identity_inventory_rejects_valid_prefix_with_oversized_suffix(measured,
                         lambda url, timeout: io.BytesIO(version if url.endswith("/api/version") else payload))
     with pytest.raises(RuntimeError, match="identity unavailable"):
         cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
+
+
+@pytest.mark.parametrize("case,expected_error,expected_routes", [
+    ("match", None, ["/api/version", "/api/tags"]),
+    ("version_drift", "runtime differs", ["/api/version"]),
+    ("digest_drift", "digest differs", ["/api/version", "/api/tags"]),
+    ("missing_model", "digest differs", ["/api/version", "/api/tags"]),
+    ("malformed", "identity unavailable", ["/api/version", "/api/tags"]),
+    ("unavailable", "identity unavailable", ["/api/version"]),
+])
+def test_owned_reservation_revalidates_reported_runtime_without_second_ram_check(
+    measured, monkeypatch, case, expected_error, expected_routes
+):
+    calls = []
+
+    def no_second_ram_check():
+        pytest.fail("An existing reservation must not recheck free RAM")
+
+    monkeypatch.setattr(cp, "require_bounded_work_capacity", no_second_ram_check)
+
+    def response(url, timeout):
+        assert timeout == 1
+        route = url.removeprefix("http://fixture")
+        calls.append(route)
+        if case == "unavailable":
+            raise TimeoutError("fixture")
+        if route == "/api/version":
+            version = "wrong" if case == "version_drift" else "fixture-ollama"
+            return io.BytesIO(json.dumps({"version": version}).encode())
+        assert route == "/api/tags"
+        if case == "malformed":
+            return io.BytesIO(b'{"models": null}')
+        models = [] if case == "missing_model" else [
+            {"name": "gemma3:1b", "digest": ("b" if case == "digest_drift" else "a") * 64}
+        ]
+        return io.BytesIO(json.dumps({"models": models}).encode())
+
+    mock_runtime_opener(monkeypatch, response)
+
+    def admit():
+        cp.require_compute_capacity(
+            "gemma3:1b", "http://fixture", already_admitted=True,
+            context_tokens=8192, output_tokens=512,
+        )
+
+    if expected_error:
+        with pytest.raises(RuntimeError, match=expected_error):
+            admit()
+    else:
+        admit()
+    assert calls == expected_routes
