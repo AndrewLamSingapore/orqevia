@@ -21,6 +21,14 @@ ORQEVIA（奥启维亚）用于协调经授权的任务，并查看结果背后�
 [浏览完整作品集](https://github.com/AndrewLamSingapore/AndrewLamSingapore/blob/main/README.zh-CN.md#精选项目)。
 
 
+## 未来愿景
+
+ORQEVIA 的愿景是让人工智能突破孤立应用的局限，形成能够推理、行动、记忆、协作并验证成果的互联智能生态。
+
+**超越对话。  
+超越孤立的智能体。  
+迈向互联、可问责的智能。**
+
 ## 体验 MCP 执行与验证
 
 在可独立复现的隔离测试中，MCP 客户端连接 ORQEVIA，执行真实计算并验证回执。
