@@ -99,7 +99,8 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
     if handoff_snapshot is not None and 'handoff' in input_snapshot:
         input_snapshot['handoff'] = handoff_snapshot
     started=time.perf_counter()
-    pending={task.id:task for task in tasks}
+    # Frozen tasks have stable priorities; deletion preserves the original order.
+    pending={task.id:task for task in sorted(tasks,key=lambda item:(-item.priority,item.id))}
     complete={}
     running={}
     def run(task):
@@ -138,7 +139,7 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
             return {'status':'FAILED','error':type(exc).__name__,'seconds':time.perf_counter()-tick}
     with ThreadPoolExecutor(max_workers=max(1,min(8,workers))) as pool:
         while pending or running:
-            for task in sorted(tuple(pending.values()),key=lambda item:(-item.priority,item.id)):
+            for task in tuple(pending.values()):
                 if not set(task.dependencies)<=complete.keys():continue
                 if any(complete[key]['status']!='COMPLETED' for key in task.dependencies):
                     complete[task.id]={'status':'BLOCKED','reason':'Dependency failed'}
