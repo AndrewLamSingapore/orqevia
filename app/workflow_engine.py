@@ -88,8 +88,15 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
     for task in tasks:
         if task.input_keys is not None and not set(task.input_keys) <= inputs.keys():
             raise ValueError('Missing declared atomic task input')
-    input_snapshot = deepcopy(inputs)
-    if handoff_snapshot is not None:
+    # Only retain shared values that at least one task actually consumes.
+    # A legacy task without an explicit projection still needs the full input.
+    if any(task.input_keys is None for task in tasks):
+        selected_inputs = inputs
+    else:
+        required = {key for task in tasks for key in task.input_keys}
+        selected_inputs = {key: inputs[key] for key in required}
+    input_snapshot = deepcopy(selected_inputs)
+    if handoff_snapshot is not None and 'handoff' in input_snapshot:
         input_snapshot['handoff'] = handoff_snapshot
     started=time.perf_counter()
     pending={task.id:task for task in tasks}
