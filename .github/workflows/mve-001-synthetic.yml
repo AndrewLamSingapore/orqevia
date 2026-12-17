@@ -208,15 +208,35 @@ jobs:
           git worktree add --detach "$baseline" "$BASE_SHA"
           evidence="$RUNNER_TEMP/sqlite-benchmark-evidence"
           printf 'baseline=%s\ncandidate=%s\n' "$(git -C "$baseline" rev-parse HEAD)" "$(git rev-parse HEAD)" > "$evidence/paired-source.txt"
-          for repetition in 1 2 3; do
-            if [ "$repetition" = 2 ]; then
-              python -B -m scripts.benchmark_portfolio_fabric | tee "$evidence/after-$repetition.json"
-              (cd "$baseline" && python -B -m scripts.benchmark_portfolio_fabric) | tee "$evidence/before-$repetition.json"
+          harness="$GITHUB_WORKSPACE/scripts/benchmark_portfolio_fabric.py"
+          before_hash="$(sha256sum "$baseline/app/event_fabric.py" | cut -d' ' -f1)"
+          after_hash="$(sha256sum "$GITHUB_WORKSPACE/app/event_fabric.py" | cut -d' ' -f1)"
+          run_trial() {
+            local root="$1" name="$2"
+            (cd "$root" && PYTHONPATH="$root" python -B "$harness") | tee "$evidence/$name.json"
+          }
+          for repetition in 1 2 3 4 5 6; do
+            if [ "$((repetition % 2))" = 0 ]; then
+              run_trial "$GITHUB_WORKSPACE" "after-$repetition"
+              run_trial "$baseline" "before-$repetition"
             else
-              (cd "$baseline" && python -B -m scripts.benchmark_portfolio_fabric) | tee "$evidence/before-$repetition.json"
-              python -B -m scripts.benchmark_portfolio_fabric | tee "$evidence/after-$repetition.json"
+              run_trial "$baseline" "before-$repetition"
+              run_trial "$GITHUB_WORKSPACE" "after-$repetition"
             fi
           done
+          python - "$evidence" "$before_hash" "$after_hash" <<'PY'
+          import json, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          for side, expected in zip(("before", "after"), sys.argv[2:], strict=True):
+              for index in range(1, 7):
+                  receipt = json.loads((root / f"{side}-{index}.json").read_text())
+                  if receipt["event_fabric_sha256"] != expected:
+                      raise SystemExit("Wrong implementation imported")
+                  if receipt["unique_events"] != 120 or receipt["projection_rows"] != 480 or receipt["durable_promotions"] != 0:
+                      raise SystemExit("Benchmark correctness mismatch")
+          print("PASS: six paired source-verified SQLite trials")
+          PY
 
       - name: Retain SQLite benchmark evidence
         if: always()
