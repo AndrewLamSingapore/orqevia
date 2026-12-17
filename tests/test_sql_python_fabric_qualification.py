@@ -268,8 +268,8 @@ def test_completed_replay_does_not_acquire_inbox_write_transaction(tmp_path, mon
     monkeypatch.setattr(fabric, "connect", traced)
     replay = fabric.ingest(event)
     assert not replay["inserted"] and replay["projected"]
-    assert all(item["replayed"] for item in replay["projections"])
-    assert statements
+    assert replay["projections"] == [{**item, "replayed": True} for item in first["projections"]]
+    assert len(statements) == 2
     assert all(statement.lstrip().upper().startswith("SELECT ") for statement in statements)
 
     statements.clear()

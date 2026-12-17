@@ -92,6 +92,19 @@ class EventFabric:
     def project(self,event:Mapping[str,Any])->list[dict[str,Any]]:
         event_id=event["event_id"]
         return [self._once(event_id,"governed_memory_candidate",lambda:self._memory(event)),self._once(event_id,"semantic_graph",lambda:self._graph(event)),self._once(event_id,"bounded_cognitive_review",lambda:self._review(event)),self._once(event_id,"evaluation_record",lambda:self._evaluation(event))]
+    def _completed_projections(self, db, event_id):
+        """Read immutable successful receipts in one snapshot; incomplete work uses normal recovery."""
+        names = ("governed_memory_candidate", "semantic_graph", "bounded_cognitive_review", "evaluation_record")
+        rows = db.execute(
+            "select projector,details_json from event_projections where event_id=? and status='projected' "
+            "and projector in (?,?,?,?)", (event_id, *names)
+        ).fetchall()
+        if len(rows) != len(names):
+            return None
+        details = {row["projector"]: row["details_json"] for row in rows}
+        return [{"projector": name, "status": "projected", "details": json.loads(details[name]), "replayed": True}
+                for name in names]
+
     def ingest(self,event:Mapping[str,Any])->dict[str,Any]:
         value=dict(assert_contract("portfolio-event-v1",dict(event)))
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
@@ -114,7 +127,9 @@ class EventFabric:
                     existing = db.execute(lookup, identity).fetchone()
             if not inserted and (existing is None or tuple(existing) != row[1:-1]):
                 raise ValueError("event_id already exists with a different canonical event")
-        projections=self.project(value)
+            projections = self._completed_projections(db, value["event_id"]) if not inserted else None
+        if projections is None:
+            projections = self.project(value)
         return {"accepted":True,"inserted":inserted,"event_id":value["event_id"],"projections":projections,"projected":all(item["status"]=="projected" for item in projections)}
     def recover_pending(self, *, limit: int = 20, after_event_id: str = "") -> dict[str, Any]:
         """Explicit, bounded local recovery of events admitted by this revision.
