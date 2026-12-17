@@ -403,6 +403,7 @@ class CollectiveStore:
             "record": subject,
             "previous_hash": prior[0] if prior else "0" * 64,
         }
+        body_json = canonical_json(body)
         db.execute(
             "INSERT INTO audit_events(tenant_id,owner_id,event_id,actor_id,agent_id,execution_id,operation,subject_id,"
             "occurred_at,occurred_epoch,reason,evidence_json,body_json,previous_hash,event_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -419,9 +420,9 @@ class CollectiveStore:
                 body["occurred_epoch"],
                 reason,
                 canonical_json(body["evidence"]),
-                canonical_json(body),
+                body_json,
                 body["previous_hash"],
-                digest(body),
+                hashlib.sha256(body_json.encode("utf-8")).hexdigest(),
             ),
         )
 

@@ -1332,3 +1332,37 @@ def test_bounded_evidence_batch_preserves_scope_order_and_validation(board):
             store._evidence(db, owner, ids + [ids[0]])
         with pytest.raises(CollectiveError, match="bounded list"):
             store._evidence(db, owner, ids[:5] + [42])
+
+
+def test_audit_serializes_each_event_once_and_preserves_chain(board, monkeypatch):
+    import hashlib
+    import json
+
+    from app import collective_intelligence as module
+
+    store, owner, _, _, _ = board
+    with store.connect() as db:
+        before = db.execute("SELECT max(sequence) FROM audit_events").fetchone()[0]
+    canonical = module.canonical_json
+    serialized = {}
+
+    def track(value):
+        text = canonical(value)
+        if isinstance(value, dict) and {"event_id", "record", "previous_hash"} <= value.keys():
+            serialized.setdefault(value["event_id"], []).append(text)
+        return text
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "canonical_json", track)
+        source(store, owner, value="Unicode 中, quotes and newline\n" * 100)
+    with store.connect() as db:
+        rows = db.execute(
+            "SELECT event_id,body_json,event_hash FROM audit_events WHERE sequence>? ORDER BY sequence",
+            (before,),
+        ).fetchall()
+    assert rows and set(serialized) == {row["event_id"] for row in rows}
+    for row in rows:
+        assert serialized[row["event_id"]] == [row["body_json"]]
+        assert row["event_hash"] == hashlib.sha256(row["body_json"].encode("utf-8")).hexdigest()
+        assert row["event_hash"] == digest(json.loads(row["body_json"]))
+    assert store.integrity(owner)["pass"]
