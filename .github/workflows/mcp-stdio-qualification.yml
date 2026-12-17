@@ -106,6 +106,13 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
             timeout --kill-after=5s 60s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_stdio.py --execution-probe
+      - name: Qualify loopback Streamable HTTP with the same execution tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 70s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_stdio.py --http-probe
       - name: Qualify one fixed public MCP documentation search
         if: github.event_name == 'push'
         shell: bash

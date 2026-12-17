@@ -170,3 +170,7 @@ deployment acceptance remain pending.
 ## Inbound ORQEVIA synthetic execution candidate
 
 Use the same pinned disposable SDK environment and run `python -I docs/audits/2026-12-10/qualify_mcp_stdio.py --execution-probe`. The sole exposed tool wraps `scripts.public_execution_lab.execute`; the client independently verifies the returned receipt, checks its observation against the expected calculation, rejects tampering, and tests invalid inputs, unknown tool denial and subsequent recovery in both negotiated modes. The server ledger check is reported by the server. The receipt remains unsigned and PARTIAL. CI evidence is required before any pass claim. This is a local stdio fixture, not an authenticated remote service, private mission dispatcher, ChatGPT connection, or Skydive integration. No runtime dependencies or permissions change.
+
+## Loopback Streamable HTTP candidate
+
+Run `python -I docs/audits/2026-12-10/qualify_mcp_stdio.py --http-probe` in the existing pinned disposable environment. It binds an ephemeral IPv4 loopback socket, uses the same MCP tool factory and client qualification as stdio, checks hostile Host and Origin rejection, and shuts down the listener. Both protocol modes must pass. The client and listener are logically separate but share a process in this fixture; the existing stdio probe retains subprocess coverage. This tests actual loopback TCP HTTP only, not TLS, authentication, external reachability, production resource bounds or native ChatGPT/Skydive interoperability. No deployment or runtime dependency change.
