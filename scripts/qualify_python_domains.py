@@ -210,6 +210,162 @@ def qualify(roots):
     return {"status": "SYNTHETIC_ONLY", "domains": results, "execution_authorized": False, "model_invoked": False}
 
 
+def qualify_collective_board(manifest, contributions, admit):
+    """Exercise the real board with synthetic service principals and admitted digests."""
+    import hashlib
+    import uuid
+
+    from app.collective_intelligence import (
+        CollectiveConflict,
+        CollectiveDenied,
+        CollectivePrincipal,
+        CollectiveStore,
+    )
+    from app.evidence_product import canonical_bytes
+
+    manifest_sha = hashlib.sha256(canonical_bytes(manifest)).hexdigest()
+    clock = [1792735200.0]
+    owner = CollectivePrincipal("fixture-tenant", "fixture-owner", "fixture-owner", roles=frozenset({"OWNER"}))
+    verifier = CollectivePrincipal(
+        "fixture-tenant", "fixture-owner", "fixture-verifier", roles=frozenset({"VERIFIER"})
+    )
+    agents = ("a06", "a19")
+
+    with tempfile.TemporaryDirectory(prefix="orqevia-signed-board-") as directory:
+        store = CollectiveStore(Path(directory) / "board.db", clock=lambda: clock[0])
+        store.provision(owner)
+
+        def command(principal, operation, **payload):
+            result = store.command(principal, operation, payload, uuid.uuid4().hex)
+            require(result["authority"] == "NO_EXECUTION_PERMISSION", "Board granted execution")
+            return result["record"]
+
+        def source(principal, content):
+            return command(
+                principal, "evidence.record", content=content, kind="SOURCE",
+                source="fixture:signed-domain-evidence", environment="TEST",
+            )
+
+        def deny(error, callback, label):
+            try:
+                callback()
+            except error:
+                return
+            raise ValueError(label)
+
+        root = source(owner, {"manifest_sha256": manifest_sha, "mission": manifest["mission"]})
+        puzzle = command(
+            owner, "puzzle.create",
+            title="Synthetic signed five-domain evidence assembly",
+            objective="Validate admitted evidence without conferring operational authority",
+            requirements=[
+                {"key": domain, "description": domain + " signed contribution",
+                 "evidence_criteria": "Exact admitted request, source, artifact and receipt digests"}
+                for domain in sorted(manifest["contributions"])
+            ],
+            assigned_agent_ids=list(agents),
+            completion_condition="All five admitted contributions independently checked in this fixture",
+            evidence_ids=[root["id"]],
+        )
+        require(len(puzzle["data"]["missing_requirements"]) == 5, "Empty assembly accepted")
+
+        def proof(current, checks):
+            return command(
+                verifier, "evidence.record", kind="VERIFICATION", environment="TEST",
+                source="fixture:separate-board-checker", subject_id=current["id"],
+                content={
+                    "plan_id": current["id"], "execution_id": "fixture-assembly",
+                    "candidate_revision": manifest_sha,
+                    "execution_sha256": current["data"].get("assembly_sha256", "0" * 64),
+                    "checks": checks,
+                },
+            )
+
+        def complete(principal, current, evidence):
+            return command(
+                principal, "puzzle.complete", id=current["id"], expected_version=current["version"],
+                reason="Bounded synthetic evidence assembly review", evidence_ids=[evidence["id"]],
+            )
+
+        deny(CollectiveConflict, lambda: complete(verifier, puzzle, root), "Incomplete board completed")
+        claims, sources = {}, {}
+        for index, (domain, binding) in enumerate(sorted(manifest["contributions"].items())):
+            principal = CollectivePrincipal(
+                "fixture-tenant", "fixture-owner", "fixture-agent", agent_id=agents[index % len(agents)],
+                execution_id="fixture-job-" + domain, roles=frozenset({"AGENT"}),
+            )
+            ev = source(principal, {"domain": domain, "manifest_sha256": manifest_sha, **binding})
+            item = command(
+                principal, "claim.contribute", title=domain + " synthetic evidence",
+                statement="Signed fixture contribution admitted: " + binding["artifact_sha256"],
+                classification="OBSERVATION", evidence_ids=[ev["id"]],
+            )
+            claims[domain], sources[domain] = item, ev
+            puzzle = command(
+                principal, "puzzle.contribute", puzzle_id=puzzle["id"], expected_version=puzzle["version"],
+                requirement_key=domain, claim_id=item["id"], evidence_ids=[ev["id"]],
+            )
+        require(puzzle["data"]["missing_requirements"] == [], "Board assembly incomplete")
+        require(len(puzzle["data"]["pieces"]) == 5, "Board lost or duplicated a piece")
+        deny(CollectiveDenied, lambda: complete(owner, puzzle, root), "Owner self-approved assembly")
+
+        # Recheck the signed bytes and each persisted claim/evidence binding.
+        # The board itself is not a cryptographic verifier.
+        require(admit(contributions) == manifest, "Signed contribution recheck failed")
+        for piece in puzzle["data"]["pieces"]:
+            domain = piece["requirement_key"]
+            item = store.lookup_knowledge(owner, piece["claim_id"])
+            ev = store.lookup_evidence(owner, sources[domain]["id"])
+            binding = manifest["contributions"][domain]
+            require(
+                item["id"] == claims[domain]["id"]
+                and item["version"] == piece["claim_version"]
+                and item["data"]["evidence_ids"] == piece["evidence_ids"] == [ev["id"]]
+                and ev["data"]["content"] == {"domain": domain, "manifest_sha256": manifest_sha, **binding},
+                "Persisted contribution provenance mismatch",
+            )
+        bad = proof(puzzle, {"outcome": True, "regression": False, "security": True})
+        deny(CollectiveDenied, lambda: complete(verifier, puzzle, bad), "Failed check accepted")
+        good = proof(puzzle, {"outcome": True, "regression": True, "security": True})
+        completed = complete(verifier, puzzle, good)
+        require(completed["state"] == "COMPLETED", "Independent fixture review failed")
+
+        # A deliberately injected contradictory claim is not a discovered fact.
+        counter = source(owner, {"fixture_counterevidence": "disputed contribution", "manifest_sha256": manifest_sha})
+        disputed = command(
+            owner, "claim.contribute", title="Synthetic contradiction control",
+            statement="Fixture challenge to admitted Maxwell evidence", classification="HYPOTHESIS",
+            evidence_ids=[counter["id"]],
+        )
+        link = command(
+            owner, "knowledge.link", source_id=disputed["id"], target_id=claims["maxwell"]["id"],
+            relation="CONTRADICTS", evidence_ids=[counter["id"]], reason="Injected negative control",
+        )
+        invalidated = store.lookup_puzzle(owner, completed["id"])
+        require(invalidated["state"] == "REQUIRES_REVALIDATION", "Contradiction failed to invalidate")
+        require(
+            any(row["id"] == link["id"] for row in store.find_conflicting_claims(owner, claims["maxwell"]["id"])["items"]),
+            "Contradiction not visible",
+        )
+        clock[0] += 1801
+        reopened = command(
+            owner, "puzzle.reopen", id=invalidated["id"], expected_version=invalidated["version"],
+            reason="Investigate unresolved synthetic discrepancy", evidence_ids=[counter["id"]],
+        )
+        deny(CollectiveConflict, lambda: complete(verifier, reopened, good), "Unresolved contradiction accepted")
+        require(store.integrity(owner)["pass"] is True, "Board integrity failed")
+        return {
+            "board_contributions": 5,
+            "fixture_completion": completed["state"],
+            "contradiction_state": invalidated["state"],
+            "unresolved_decision": "ABSTAIN",
+            "negative_controls": 4,
+            "synthetic_principals": True,
+            "model_reasoning_qualified": False,
+            "execution_authorized": False,
+        }
+
+
 def verify_signed_domains(result, maxwell_root=None):
     """Verify signed projections of executed offline fixtures, not live domain authority."""
     import hashlib
@@ -386,6 +542,7 @@ def verify_signed_domains(result, maxwell_root=None):
             "order_independent": True,
             "negative_controls": 8,
             "collective_reasoning_qualified": False,
+            "board_assembly": qualify_collective_board(manifest, contributions, admit),
         }
     return {
         "scope": "FIVE_DOMAIN_SIGNED_EVIDENCE_ADMISSION" if collective else "FOUR_DOMAIN_SIGNED_SYNTHETIC_OBSERVATIONS",
