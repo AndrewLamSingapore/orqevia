@@ -10,6 +10,8 @@ on:
       - 'tests/test_portfolio_connection_lifecycle.py'
       - 'app/memory.py'
       - 'app/hybrid_memory.py'
+      - 'app/deterministic_ops.py'
+      - 'benchmarks/benchmark_deterministic_cache.py'
       - 'benchmarks/benchmark_hybrid_memory.py'
       - 'tests/test_hybrid_memory_coherence.py'
       - 'tests/test_sql_python_fabric_qualification.py'
@@ -256,6 +258,19 @@ jobs:
           evidence="$RUNNER_TEMP/sqlite-benchmark-evidence"
           python -B -m benchmarks.benchmark_hybrid_memory --before "$RUNNER_TEMP/hybrid-memory-before.py" --after app/hybrid_memory.py | tee "$evidence/hybrid-memory.json"
           printf 'baseline=%s\ncandidate=%s\n' "$BASE_SHA" "$(git rev-parse HEAD)" > "$evidence/hybrid-revisions.txt"
+
+      - name: Measure deterministic cache workload baseline
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- app/deterministic_ops.py benchmarks/benchmark_deterministic_cache.py; then
+            exit 0
+          fi
+          python -B -m benchmarks.benchmark_deterministic_cache | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/deterministic-cache.json"
 
       - name: Retain SQLite benchmark evidence
         if: always()
