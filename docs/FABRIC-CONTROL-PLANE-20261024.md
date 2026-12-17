@@ -129,6 +129,33 @@ operator contracts remain under `local_entrypoint_contract`. Definition and
 schema validation do not change a fabric to VERIFIED; fresh functional evidence
 for its stated scope is still required.
 
+## Source qualification checkpoint — 17 December 2026
+
+The following merged source changes passed their applicable CI workflows.
+These are synthetic or bounded local test results, not newly observed
+production functional receipts.
+
+| Qualified boundary | Merged source | Evidence |
+| --- | --- | --- |
+| Shared atomic input/output contracts for 21 agents and 29 responsibilities; 177 synthetic task instances across valid, input-overflow and output-overflow scenarios | `dc0c27814f250206c2f6424aac1b9d6ad7613b20` | [PR 928](https://github.com/AndrewLamSingapore/orqevia/pull/928), [CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49957550340) |
+| Additional declared input constraints (constants, enums, object size and typed dynamic properties) before fabric admission | `1638e219206f16ed2820a617666fcf1a275a61d0` | [PR 929](https://github.com/AndrewLamSingapore/orqevia/pull/929), [CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49956351249) |
+| Existing 19-operation analytical, foundation and multimodal adapter matrix strengthened with invocation-count, replay and scoped receipt checks | `4215537bf55fa6db2b30405742563f59b054bd06` | [PR 931](https://github.com/AndrewLamSingapore/orqevia/pull/931), [CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49959138576) |
+| All 36 fabrics and 43 operations reject malformed top-level requests before journal admission | `b2d29581136d346d0571b019003898e4bc9c9a27` | [PR 930](https://github.com/AndrewLamSingapore/orqevia/pull/930), [CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49959934667) |
+
+The executable contracts and existing tests remain the authoritative inventories:
+`tests/test_fabric_operation_admission.py`,
+`tests/test_fabric_adapter_runtime_coverage.py` and
+`tests/test_workflow_engine.py`. The admission matrix is not a claim that
+every possible nested constraint is enforced, and the agent matrix uses
+synthetic handlers, not model competence tests. Invocation-count checks
+establish replay behavior for the tested execution identities, not universal
+exactly-once external side effects. No CI result is installed into the
+runtime evidence index or used to change fabric lifecycle state.
+
+Current deployed service availability, functional receipts for the deployed
+revision, independently assessed model quality, physical-device acceptance
+and production release remain separate requirements.
+
 F19 retains source-attributed local observations and adds primary-source HTTPS
 retrieval. This operation accepts only the documented exact primary hosts,
 validates every redirect, limits response size and excerpt length, rejects

@@ -223,7 +223,7 @@ Rules:
             if operation == "memory_get":
                 if len(raw) > 4096:
                     raise ValueError("Exact memory selector exceeds byte budget")
-                selector = parse_strict_json(raw)
+                selector = parse_strict_json(context)
                 if (not isinstance(selector, dict) or set(selector) != {"kind", "key"}
                         or selector["kind"] not in ("semantic", "procedural", "protected")
                         or not isinstance(selector["key"], str) or not selector["key"].strip()
@@ -233,7 +233,7 @@ Rules:
                 data = {"status": "found" if record is not None else "not_found", "record": record,
                         "evidence_scope": "stored_record_not_independently_verified_fact"}
             else:
-                data = execute_native(operation, raw)
+                data = execute_native(operation, raw if operation == 'sha256' else context)
             text = json.dumps(data, ensure_ascii=True, allow_nan=False)
             if len(text.encode("utf-8")) > 4_000_000:
                 raise ValueError("Exact operation result exceeds byte budget")
