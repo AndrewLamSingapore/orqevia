@@ -189,6 +189,8 @@ async def qualify_http(authenticated=False):
         window_seconds = 60
         active = {}
         windows = {}
+        session_owners = {}
+        max_sessions = 32
 
         def issue_fixture_client(client_id):
             token = secrets.token_urlsafe(32)
@@ -273,6 +275,18 @@ async def qualify_http(authenticated=False):
                 if not scope_is_current(item, "synthetic.calculate"):
                     await reject(403)
                     return
+                session_ids = [v for k, v in headers if k.lower() == b"mcp-session-id"]
+                if len(session_ids) > 1:
+                    await reject(400)
+                    return
+                session_id = session_ids[0] if session_ids else None
+                owner = (client_id, item["token_sha256"])
+                if session_id is not None and session_owners.get(session_id) != owner:
+                    await reject(404)
+                    return
+                if session_id is None and len(session_owners) >= max_sessions:
+                    await reject(429)
+                    return
                 delivered = False
 
                 async def bounded_receive():
@@ -282,7 +296,23 @@ async def qualify_http(authenticated=False):
                         return {"type": "http.request", "body": bytes(body), "more_body": False}
                     return await receive()
 
-                await downstream(scope, bounded_receive, send)
+                async def owned_send(message):
+                    if message["type"] == "http.response.start":
+                        issued = [v for k, v in message.get("headers", [])
+                                  if k.lower() == b"mcp-session-id"]
+                        if issued and 200 <= message["status"] < 300:
+                            require(len(issued) == 1, "Ambiguous session identity")
+                            known = session_owners.get(issued[0])
+                            require(known is None or known == owner, "Session ownership mismatch")
+                            if known is None:
+                                require(len(session_owners) < max_sessions, "Session capacity exceeded")
+                                session_owners[issued[0]] = owner
+                        if (scope["method"] == "DELETE" and session_id is not None
+                                and 200 <= message["status"] < 300):
+                            session_owners.pop(session_id, None)
+                    await send(message)
+
+                await downstream(scope, bounded_receive, owned_send)
             finally:
                 active[client_id] -= 1
                 if not active[client_id]:
@@ -355,6 +385,41 @@ async def qualify_http(authenticated=False):
                     policy.pop("fixture")
                     await deny(credentials, 401)
                     policy["fixture"] = item
+
+                    # Bind a real legacy MCP session to its authenticated principal.
+                    # No private session or production credential participates.
+                    wire_headers = {**credentials, "Accept": "application/json, text/event-stream",
+                                    "MCP-Protocol-Version": "2025-11-25"}
+                    init = await raw.post(endpoint, headers=wire_headers, json={
+                        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                                   "clientInfo": {"name": "session-owner-probe", "version": "1"}},
+                    })
+                    require(init.status_code == 200, "Session initialization failed")
+                    session = init.headers.get("mcp-session-id")
+                    require(bool(session), "Expected stateful legacy session")
+                    owner_headers = {**wire_headers, "Mcp-Session-Id": session}
+                    notification = await raw.post(endpoint, headers=owner_headers, json={
+                        "jsonrpc": "2.0", "method": "notifications/initialized",
+                    })
+                    require(notification.status_code == 202, "Session initialization notification failed")
+                    stranger = {**owner_headers, **bounded_client}
+                    listing = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+                    for method in ("POST", "GET", "DELETE"):
+                        response = await raw.request(method, endpoint, headers=stranger,
+                                                     **({"json": listing} if method == "POST" else {}))
+                        require(response.status_code == 404, "Cross-client session access was not denied")
+                    # Rotating a credential must not silently transfer an old session.
+                    rotated = secrets.token_urlsafe(32)
+                    item["token_sha256"] = hashlib.sha256(rotated.encode()).hexdigest()
+                    await deny({**owner_headers, "Authorization": "Bearer " + rotated}, 404)
+                    item.update(saved)
+                    response = await raw.post(endpoint, headers=owner_headers, json=listing)
+                    require(response.status_code == 200 and "calculate_batch_capacity" in response.text,
+                            "Session owner could not recover")
+                    closed = await raw.delete(endpoint, headers=owner_headers)
+                    require(200 <= closed.status_code < 300, "Session termination failed")
+                    await deny(owner_headers, 404)
 
                     # Oversized bodies must be denied before JSON-RPC dispatch,
                     # regardless of whether length was announced in advance.
@@ -437,7 +502,11 @@ async def qualify_http(authenticated=False):
                           "requests_per_window": max_requests, "window_seconds": window_seconds,
                           "declared_and_streamed_oversize_denied": True, "slow_body_timeout": True,
                           "concurrency_denial_and_recovery": True, "quota_exhaustion_denied": True,
-                          "separate_principal_execution": True} if authenticated else None)}))
+                          "separate_principal_execution": True} if authenticated else None),
+                      "fixture_session_ownership": ({"cross_client_post_get_delete_denied": True,
+                          "rotated_credential_denied": True, "owner_recovery": True,
+                          "terminated_session_denied": True, "session_capacity": max_sessions}
+                          if authenticated else None)}))
 
 
 async def qualify_raw_stdio():
