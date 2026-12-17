@@ -776,13 +776,15 @@ class JobQueue:
             # Equal timestamps must tie-break by insertion order (rowid), never
             # by the random job id, so FIFO scheduling stays deterministic.
             where = "status='queued'" if held_job_id is None else "status='held' AND id=?"
+            bindings = [] if held_job_id is None else [held_job_id]
             where += " AND local_inflight=0 AND cloud_inflight=0"
             if self.policy.coordinated:
-                where += " AND not_before <= " + str(claim_time)
+                where += " AND not_before <= ?"
+                bindings.append(claim_time)
                 where += " AND COALESCE(lifecycle_state,'QUEUED') NOT IN ('PAUSED','BLOCKED')"
             cursor=c.execute("""SELECT * FROM compute_jobs WHERE """ + where + """
                 ORDER BY effective_priority(priority,created_at) DESC,
-                         priority DESC,created_at,rowid""", () if held_job_id is None else (held_job_id,))
+                         priority DESC,created_at,rowid""", bindings)
             def candidates():
                 while rows := cursor.fetchmany(1000):
                     yield from rows
