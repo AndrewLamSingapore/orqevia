@@ -194,11 +194,12 @@ class HybridMemory:
                 repair_error = type(exc).__name__
             candidates = self.store.all_durable(limit=2000)
             stored = self._stored_vectors(candidates)
-            usable = any(
-                key in stored and stored[key][0] == self._hash(self._text(item))
-                for item in candidates
-                for key in [(item["memory_kind"], item["memory_key"])]
-            )
+            usable = False
+            for item in candidates:
+                key = (item["memory_kind"], item["memory_key"])
+                if key in stored and stored[key][0] == self._hash(self._text(item)):
+                    usable = True
+                    break
             qv = []
             query_error = None
             if usable:
