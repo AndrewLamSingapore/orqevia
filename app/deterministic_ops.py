@@ -56,10 +56,19 @@ def parse_strict_json(content: bytes | str):
 
 
 def _validate_exact_input(operation, content):
-    if not isinstance(content, bytes) or len(content) > 2_000_000:
-        raise ValueError('Bounded bytes required')
     if not isinstance(operation, str) or operation not in {'sha256', 'json_format', 'json_validate'}:
         raise ValueError('Unsupported deterministic operation')
+    if isinstance(content, str) and operation != 'sha256':
+        if len(content) > 2_000_000:
+            raise ValueError('Bounded text required')
+        raw = content.encode('utf-8')
+    else:
+        if not isinstance(content, bytes):
+            raise ValueError('Bounded bytes required')
+        raw = content
+    if len(raw) > 2_000_000:
+        raise ValueError('Bounded input required')
+    return raw
 
 
 def _compute_exact(operation, content):
@@ -72,7 +81,7 @@ def _compute_exact(operation, content):
         raise ValueError('JSON nesting exceeds interpreter limit') from None
 
 
-def execute_native(operation, content: bytes):
+def execute_native(operation, content: bytes | str):
     """One-shot exact computation without allocating a cache or hashing JSON for a cache key."""
     _validate_exact_input(operation, content)
     return _compute_exact(operation, content)
@@ -92,13 +101,15 @@ class DeterministicOps:
         self._lock = RLock()
         self.metrics = {'hits': 0, 'misses': 0, 'operations': 0, 'model_calls': 0}
 
-    def execute(self, operation, content: bytes):
+    def execute(self, operation, content: bytes | str):
         with self._lock:
             return self._execute(operation, content)
 
-    def _execute(self, operation, content: bytes):
-        _validate_exact_input(operation, content)
-        key = (self.VERSION, self.source_version, operation, hashlib.sha256(content).hexdigest())
+    def _execute(self, operation, content: bytes | str):
+        raw = _validate_exact_input(operation, content)
+        # Binary JSON encoding detection and Unicode text parsing differ.
+        mode = 'text' if isinstance(content, str) else 'binary'
+        key = (self.VERSION, self.source_version, operation, mode, hashlib.sha256(raw).hexdigest())
         self.metrics['operations'] += 1
         if key in self._cache:
             self.metrics['hits'] += 1

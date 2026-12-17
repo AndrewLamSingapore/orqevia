@@ -1383,6 +1383,11 @@ def read_execution(data_root, execution_id, principal):
         ).fetchone()
     if row is None:
         raise KeyError("Execution not found")
+    return _verified_receipt(row)
+
+
+def _verified_receipt(row):
+    """Verify an already-read, identity-scoped persisted receipt."""
     result = dict(row)
     raw = result.pop("result_json")
     try:
@@ -1736,7 +1741,11 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
                 ):
                     raise FabricConflict("Execution identity is already bound")
                 db.rollback()
-                return read_execution(data_root, execution_id, principal)
+                # Terminal rows are immutable through this runtime. A running
+                # row may have completed since the reservation was released.
+                if row["status"] == "RUNNING":
+                    return read_execution(data_root, execution_id, principal)
+                return _verified_receipt(row)
             if db.execute("SELECT COUNT(*) FROM executions").fetchone()[0] >= MAX_RECORDS:
                 raise FabricUnavailable("Execution journal retention limit reached")
             if not SLOTS.acquire(blocking=False):
