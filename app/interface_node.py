@@ -1,6 +1,5 @@
 """Shared client protocol. Client credentials never become tool authority."""
 import hashlib
-import hmac
 import json
 import os
 import math
@@ -18,6 +17,7 @@ from .action_records import action_ledger
 from .artifact_factory import ArtifactFactory
 from .artifact_delivery import create_task_artifact
 from .agent_registry import load_agent_registry, registered_agent_ids
+from .interface_client_checks import bearer_matches, scope_is_current
 from . import open_access
 
 router=APIRouter(prefix='/api/interface/v1',tags=['interface-node'])
@@ -172,20 +172,12 @@ def client_identity(client_id: str | None,authorization: str | None,capability: 
     if open_access.enabled():
         return open_access.owner_identity(client_id)
     policy=client_policy(client_id)
-    supplied=authorization[7:] if authorization and authorization.startswith('Bearer ') else ''
-    digest=hashlib.sha256(supplied.encode()).hexdigest()
-    if not supplied or not hmac.compare_digest(digest,str(policy.get('token_sha256',''))):
+    if not bearer_matches(authorization,policy):
         raise HTTPException(401,'Client authentication required')
-    # Bounded thin-client credentials retain their expiry and scope on legacy
-    # aliases too. Pre-contract local policies remain compatibility-only and
-    # must not be published by the external TLS listener.
-    if 'expires_at' in policy:
-        try:
-            expiry=float(policy['expires_at'])
-            scopes=policy.get('capabilities',[])
-            valid=math.isfinite(expiry) and expiry>time.time() and isinstance(scopes,list) and capability in scopes
-        except (TypeError,ValueError):valid=False
-        if not valid:raise HTTPException(403,'Client scope expired or unavailable')
+    # Preserve legacy local compatibility; external callers must have explicit
+    # expiry and scope checks at their own transport boundary.
+    if 'expires_at' in policy and not scope_is_current(policy,capability):
+        raise HTTPException(403,'Client scope expired or unavailable')
     # Authenticated client identity and task ownership remain; action labels are not permissions.
     return client_id
 

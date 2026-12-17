@@ -18,6 +18,8 @@ on:
       - 'scripts/public_execution_lab.py'
       - 'app/evidence_product.py'
       - 'tests/test_public_execution_lab.py'
+      - 'app/interface_client_checks.py'
+      - 'app/interface_node.py'
 
 permissions:
   contents: read
@@ -113,6 +115,13 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
             timeout --kill-after=5s 70s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_stdio.py --http-probe
+      - name: Qualify scoped fixture authentication over loopback MCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 75s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_stdio.py --authenticated-http-probe
       - name: Qualify one fixed public MCP documentation search
         if: github.event_name == 'push'
         shell: bash

@@ -3,6 +3,9 @@
 import asyncio
 import copy
 import json
+import hashlib
+import secrets
+import time
 import socket
 import sys
 from importlib.metadata import version
@@ -107,7 +110,7 @@ async def qualify_execution(endpoint=None):
     expected_result = {"quantity": 800, "units_per_batch": 70, "batches": 12, "unused_capacity": 40}
     observations = []
     for mode, protocol in (("auto", "2026-07-28"), ("legacy", "2025-11-25")):
-        target = endpoint if endpoint is not None else StdioServerParameters(
+        target = (endpoint() if callable(endpoint) else endpoint) if endpoint is not None else StdioServerParameters(
             command=sys.executable,
             args=["-I", str(Path(__file__).resolve()), "--execution-fixture"],
             encoding_error_handler="strict",
@@ -168,11 +171,45 @@ async def qualify_execution(endpoint=None):
 
 
 
-async def qualify_http():
+async def qualify_http(authenticated=False):
     """Real TCP loopback, not TLS or public deployment."""
     import uvicorn
 
     app = execution_server().streamable_http_app()
+    policy = {}
+    credentials = {}
+    if authenticated:
+        from app.interface_client_checks import bearer_matches, scope_is_current
+        from starlette.responses import JSONResponse
+
+        token = secrets.token_urlsafe(32)
+        credentials = {"Authorization": "Bearer " + token, "X-Client-ID": "fixture"}
+        policy["fixture"] = {
+            "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+            "expires_at": time.time() + 120,
+            "capabilities": ["synthetic.calculate"],
+        }
+        downstream = app
+
+        async def app(scope, receive, send):
+            if scope["type"] != "http":
+                await downstream(scope, receive, send)
+                return
+            headers = scope.get("headers", [])
+            ids = [v.decode("latin-1") for k, v in headers if k.lower() == b"x-client-id"]
+            auth = [v.decode("latin-1") for k, v in headers if k.lower() == b"authorization"]
+            item = policy.get(ids[0], {}) if len(ids) == 1 else {}
+            status = 0
+            if len(auth) != 1 or not bearer_matches(auth[0], item):
+                status = 401
+            elif not scope_is_current(item, "synthetic.calculate"):
+                status = 403
+            if status:
+                response = JSONResponse({"error": "Access denied"}, status_code=status,
+                                        headers={"Cache-Control": "no-store"})
+                await response(scope, receive, send)
+                return
+            await downstream(scope, receive, send)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(16)
@@ -195,7 +232,8 @@ async def qualify_http():
                     headers = (
                         f"POST /mcp HTTP/1.1\r\nHost: {host}\r\n"
                         f"Origin: {origin}\r\n"
-                        "Content-Type: application/json\r\n"
+                        + "".join(f"{key}: {value}\r\n" for key, value in credentials.items())
+                        + "Content-Type: application/json\r\n"
                         "Accept: application/json, text/event-stream\r\n"
                         f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
                     )
@@ -211,14 +249,53 @@ async def qualify_http():
             async with asyncio.timeout(5):
                 await denied("untrusted.invalid", f"http://127.0.0.1:{port}")
                 await denied(f"127.0.0.1:{port}", "https://untrusted.invalid")
-            observations = await qualify_execution(f"http://127.0.0.1:{port}/mcp")
+            endpoint = f"http://127.0.0.1:{port}/mcp"
+            if authenticated:
+                import httpx2
+                from mcp.client.streamable_http import streamable_http_client
+
+                async with httpx2.AsyncClient(trust_env=False, timeout=5) as raw:
+                    async def deny(headers, status):
+                        result = await raw.post(endpoint, headers=headers, json={
+                            "jsonrpc": "2.0", "id": 1, "method": "tools/list",
+                        })
+                        require(result.status_code == status, "Unexpected authentication status")
+
+                    await deny({}, 401)
+                    await deny({**credentials, "Authorization": "Bearer wrong"}, 401)
+                    await deny({**credentials, "X-Client-ID": "unknown"}, 401)
+                    item = policy["fixture"]
+                    saved = item.copy()
+                    item["expires_at"] = time.time() - 1
+                    await deny(credentials, 403)
+                    item.update(saved)
+                    item["capabilities"] = []
+                    await deny(credentials, 403)
+                    item.update(saved)
+                    item.pop("expires_at")
+                    await deny(credentials, 403)
+                    item.update(saved)
+                    policy.pop("fixture")
+                    await deny(credentials, 401)
+                    policy["fixture"] = item
+                async with httpx2.AsyncClient(headers=credentials, trust_env=False, timeout=10) as http:
+                    observations = await qualify_execution(
+                        lambda: streamable_http_client(endpoint, http_client=http)
+                    )
+                policy.clear()
+                async with httpx2.AsyncClient(trust_env=False, timeout=5) as raw:
+                    await deny(credentials, 401)
+            else:
+                observations = await qualify_execution(endpoint)
         finally:
             server.should_exit = True
             await asyncio.wait_for(task, timeout=5)
         require(task.done() and not task.cancelled(), "HTTP shutdown incomplete")
     print(json.dumps({"scope": "ISOLATED_LOOPBACK_HTTP_ONLY", "sdk": SDK,
                       "untrusted_host_denied": True, "untrusted_origin_denied": True,
-                      "listener_closed": True, "observations": observations}))
+                      "listener_closed": True, "observations": observations,
+                      "fixture_authentication": authenticated,
+                      "missing_wrong_unknown_expired_unscoped_revoked_denied": authenticated}))
 
 
 async def qualify_raw_stdio():
@@ -330,6 +407,8 @@ if __name__ == "__main__":
         asyncio.run(qualify_stdio_execution())
     elif sys.argv[1:] == ["--http-probe"]:
         asyncio.run(qualify_http())
+    elif sys.argv[1:] == ["--authenticated-http-probe"]:
+        asyncio.run(qualify_http(authenticated=True))
     elif len(sys.argv) == 1:
         asyncio.run(qualify())
     else:
