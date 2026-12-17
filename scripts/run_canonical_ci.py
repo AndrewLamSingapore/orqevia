@@ -76,6 +76,7 @@ def main():
     names.append('job_queue')
     names.append('hf_qa_server')
     names.append('agent_role_contract_matrix')
+    names.append('agent_identity_offline_proof')
     names.append('agent_certification')
     names.append('agent_certification_manifest_json')
     names.append('agent_capability_route')
