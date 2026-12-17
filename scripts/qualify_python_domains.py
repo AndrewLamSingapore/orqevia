@@ -59,6 +59,7 @@ def velyqua(module):
         "nitrite": "needs_attention",
         "nitrate": "needs_attention",
     }
+    observations = []
     for scenario, state in cases.items():
         out = module.laboratory(scenario, 50, 10)
         require(
@@ -69,12 +70,18 @@ def velyqua(module):
         require(out["preview"]["estimatedNitrate"] == (35 if scenario == "nitrate" else 20), "Arithmetic mismatch")
         if scenario in {"missing", "stale"}:
             require(out["recommendation"]["confidence"] == "limited", "Missing evidence promoted")
+        observations.append({
+            "scenario": scenario, "fictional_volume": 50, "fictional_input": 10,
+            "state": out["recommendation"]["state"], "confidence": out["recommendation"]["confidence"],
+            "estimatedNitrate": out["preview"]["estimatedNitrate"], "actuation_allowed": False,
+        })
     rejects(lambda: module.laboratory("baseline", float("nan"), 10))
     rejects(lambda: module.laboratory("real-tank", 50, 10))
-    return {"fixtures": 5, "negative_controls": 2, "scope": "fictional teaching rules only"}
+    return {"fixtures": 5, "negative_controls": 2, "scope": "fictional teaching rules only", "observations": observations}
 
 
 def portal(module):
+    observations = []
     for entry, language in (("How can cities reduce water waste?", "en"), ("如何减少城市水资源浪费？", "zh-CN")):
         out = module.artifact(entry, language)
         require(
@@ -89,9 +96,13 @@ def portal(module):
             and all(h["performed"] is False and h["falsifier"] and h["experiment"] for h in out["hypotheses"]),
             "Hypothesis controls",
         )
+        observations.append({
+            "entry": entry, "language": language, "evidence_level": out["evidence_level"],
+            "hypotheses": out["hypotheses"], "sources": out["sources"], "model_calls": out["model_calls"],
+        })
     rejects(lambda: module.artifact("x", "en"))
     rejects(lambda: module.artifact("synthetic question", "unsupported"))
-    return {"fixtures": 2, "negative_controls": 2, "scope": "untested conceptual drafts"}
+    return {"fixtures": 2, "negative_controls": 2, "scope": "untested conceptual drafts", "observations": observations}
 
 
 def living(module):
@@ -108,10 +119,15 @@ def living(module):
     require(out == module.replay(journal), "Nondeterministic replay")
     rejects(lambda: module.replay({"version": 1, "actions": [{"type": "MOVE", "destination": "old-archive"}]}))
     rejects(lambda: module.replay({"version": 1, "actions": [], "state": {"health": 99}}))
-    return {"fixtures": 1, "negative_controls": 2, "scope": "local synthetic practice only"}
+    return {
+        "fixtures": 1, "negative_controls": 2, "scope": "local synthetic practice only",
+        "observations": [{"journal": journal, "location": state["location"], "revision": state["revision"],
+                          "actionPoints": state["actionPoints"], "seed": state["seed"]}],
+    }
 
 
 def genesis(module):
+    observations = []
     for height, side, scale in ((146.5, 230.3, 43200), (100, 200, 1000)):
         out = module.experiment(height, side, scale)
         require(
@@ -120,6 +136,11 @@ def genesis(module):
             "Geometry mismatch",
         )
         require("no inference of intention" in out["interpretation"], "Research claim promoted")
+        observations.append({
+            "height": height, "side": side, "scale": scale,
+            "scaled_height_km": out["scaled_height_km"], "scaled_perimeter_km": out["scaled_perimeter_km"],
+            "interpretation": out["interpretation"],
+        })
     rejects(lambda: module.experiment(float("nan"), 200, 1000))
     rejects(lambda: module.experiment(0, 200, 1000))
     with sqlite3.connect(":memory:") as db:
@@ -133,7 +154,10 @@ def genesis(module):
             pass
         else:
             raise ValueError("Unlinked claim accepted")
-    return {"fixtures": 2, "negative_controls": 3, "scope": "exploratory geometry and registry constraints"}
+    return {
+        "fixtures": 2, "negative_controls": 3, "scope": "exploratory geometry and registry constraints",
+        "observations": observations,
+    }
 
 
 CHECKS = {"velyqua": velyqua, "portal": portal, "living-worlds": living, "genesis": genesis}
