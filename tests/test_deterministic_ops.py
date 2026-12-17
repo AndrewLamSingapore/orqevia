@@ -158,3 +158,17 @@ def test_stateless_exact_rejects_same_invalid_inputs(operation, content):
         execute_native(operation, content)
     with pytest.raises(ValueError):
         DeterministicOps(source_version="fixture").execute(operation, content)
+
+
+@pytest.mark.parametrize("text", ['[\x001\x00]\x00', '\ufeff{"a":1}', '[\x00\x00\x001\x00\x00\x00]\x00\x00\x00'])
+def test_strict_json_text_never_reinterprets_encoding(text):
+    from app.deterministic_ops import parse_strict_json
+    with pytest.raises(ValueError):
+        parse_strict_json(text)
+    assert parse_strict_json(r'"\u0000"') == "\x00"
+
+
+def test_strict_binary_json_preserves_existing_encoding_contract():
+    from app.deterministic_ops import parse_strict_json
+    for encoding in ("utf-8-sig", "utf-16", "utf-32"):
+        assert parse_strict_json('[1]'.encode(encoding)) == [1]
