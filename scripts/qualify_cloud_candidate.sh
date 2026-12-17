@@ -23,6 +23,18 @@ services:
     ports: !reset []
     labels:
       com.orqevia.qualification-run: "$ORQEVIA_QUALIFICATION_RUN"
+  # Test the real model mount using the already-built Python image, not Ollama.
+  ollama:
+    image: "$ORQEVIA_IMAGE"
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      disable: true
+    labels:
+      com.orqevia.qualification-run: "$ORQEVIA_QUALIFICATION_RUN"
 EOF
 compose() {
   docker compose --env-file /dev/null -p "$project" -f docker-compose.yml -f deploy/compose.cloud-candidate.yml -f "$scratch/ci-only.yml" "$@"
@@ -62,6 +74,45 @@ done
 test "$(compose config --services)" = backend
 image_id="$(docker image inspect "$ORQEVIA_IMAGE" --format '{{.Id}}')"
 test "$(docker image inspect "$ORQEVIA_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$ORQEVIA_RUNTIME_REVISION"
+# Exercise the actual candidate Compose volume with only synthetic bytes.
+# No model download, backend request, inference, or owner-volume access.
+owns "$ORQEVIA_CLOUD_MODEL_VOLUME"
+test -z "$(docker ps -aq --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")"
+docker run --rm --network none --user 0:0 --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --mount "type=volume,source=$ORQEVIA_CLOUD_MODEL_VOLUME,target=/root/.ollama,volume-nocopy" \
+  --entrypoint python "$image_id" -c 'from pathlib import Path; root=Path("/root/.ollama"); assert not any(root.iterdir()); (root/"synthetic-manifest").write_bytes(b"synthetic-model-identity-v1")'
+test -z "$(docker ps -aq --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")"
+compose --profile inference run --rm --no-deps --pull never -T --entrypoint python ollama - <<'PY' > evidence/model-store-mount.json
+import errno, hashlib, json, os, socket
+from pathlib import Path
+root = Path("/root/.ollama")
+manifest = root / "synthetic-manifest"
+assert {name for _, name in socket.if_nameindex()} == {"lo"}
+assert not Path("/var/run/docker.sock").exists()
+assert os.statvfs(root).f_flag & os.ST_RDONLY
+before = hashlib.sha256(manifest.read_bytes()).hexdigest()
+assert manifest.read_bytes() == b"synthetic-model-identity-v1"
+denials = []
+for name, attempt in (
+    ("create", lambda: (root / "new").touch(exist_ok=False)),
+    ("replace", lambda: manifest.write_bytes(b"changed")),
+    ("rename", lambda: manifest.rename(root / "renamed")),
+    ("delete", manifest.unlink),
+):
+    try:
+        attempt()
+    except OSError as error:
+        assert error.errno == errno.EROFS, (name, error.errno)
+        denials.append(name)
+    else:
+        raise AssertionError("Unexpected writable model mount: " + name)
+assert set(p.name for p in root.iterdir()) == {"synthetic-manifest"}
+assert hashlib.sha256(manifest.read_bytes()).hexdigest() == before
+print(json.dumps({"scope": "SYNTHETIC_COMPOSE_MOUNT_ONLY", "sha256": before,
+                  "write_denials": denials, "model_calls": 0,
+                  "actual_ollama_identity": "UNVERIFIED"}))
+PY
+test -z "$(docker ps -aq --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")"
 launch() {
   compose up -d --no-deps --no-build --pull never backend
   cid="$(compose ps -q backend)"
