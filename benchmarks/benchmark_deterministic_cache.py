@@ -1,4 +1,4 @@
-"""Measure the existing deterministic cache against stateless exact execution."""
+"""Compare baseline and candidate deterministic caches with stateless exact execution."""
 
 import argparse
 import hashlib
@@ -22,10 +22,11 @@ CAPACITY = 128
 def fixtures():
     small = json.dumps({"label": "fixture", "values": list(range(32))})
     large = json.dumps({"values": list(range(1024))})
+    mixed = [("sha256", str(i).encode()) if i % 2 else ("json_format", small) for i in range(OPERATIONS)]
     return (
         ("sha256_hot", 1, [("sha256", b"x" * 65536)] * OPERATIONS),
         ("sha256_concurrent", 4, [("sha256", b"x" * 65536)] * OPERATIONS),
-        ("mixed_hash_json", 1, [(("sha256", str(i).encode()) if i % 2 else ("json_format", small)) for i in range(OPERATIONS)]),
+        ("mixed_hash_json", 1, mixed),
         ("json_format_hot", 1, [("json_format", small)] * OPERATIONS),
         ("json_validate_hot", 1, [("json_validate", large)] * OPERATIONS),
         ("json_format_oversize", 1, [("json_format", large)] * OPERATIONS),
