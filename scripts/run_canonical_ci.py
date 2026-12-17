@@ -35,6 +35,7 @@ def main():
     names.append('governed_knowledge')
     names.append('governed_knowledge_durability')
     names.append('hybrid_memory_coherence')
+    names.append('context_pack')
     names.append('cognitive_exact_execution')
     names.append('memory_durability_verifier')
     names.append('canonical_secret_scan')
@@ -168,7 +169,7 @@ def main():
                   'native_runtime_configuration', 'qualification_reservation',
                   'service_health_probes', 'historical_source_preparation',
                   'control_surface_contract', 'pwa_bridge_cookie_compatibility'])
-    names.extend(['capability_selection', 'sqlite_backup', 'project_workflows'])
+    names.extend(['capability_selection', 'sqlite_backup', 'project_workflows', 'offline_survival'])
     names.append('public_execution_lab')
     names.append('local_inference_policy')
     names.append('gateway_config_preflight')
