@@ -10,6 +10,9 @@ on:
       - 'tests/test_portfolio_connection_lifecycle.py'
       - 'app/memory.py'
       - 'app/hybrid_memory.py'
+      - 'app/agent_notebooks.py'
+      - 'benchmarks/benchmark_notebook_retrieval.py'
+      - 'tests/test_agent_notebooks.py'
       - 'app/deterministic_ops.py'
       - 'benchmarks/benchmark_deterministic_cache.py'
       - 'benchmarks/benchmark_hybrid_memory.py'
@@ -272,6 +275,20 @@ jobs:
           evidence="$RUNNER_TEMP/sqlite-benchmark-evidence"
           python -B -m benchmarks.benchmark_hybrid_memory --before "$RUNNER_TEMP/hybrid-memory-before.py" --after app/hybrid_memory.py | tee "$evidence/hybrid-memory.json"
           printf 'baseline=%s\ncandidate=%s\n' "$BASE_SHA" "$(git rev-parse HEAD)" > "$evidence/hybrid-revisions.txt"
+
+      - name: Compare notebook retrieval source revisions
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- app/agent_notebooks.py benchmarks/benchmark_notebook_retrieval.py; then
+            exit 0
+          fi
+          git show "$BASE_SHA:app/agent_notebooks.py" > "$RUNNER_TEMP/notebook-before.py"
+          python -B -m benchmarks.benchmark_notebook_retrieval --before "$RUNNER_TEMP/notebook-before.py" --after app/agent_notebooks.py | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/notebook-retrieval.json"
 
       - name: Measure deterministic cache workload baseline
         if: github.event_name == 'pull_request'
