@@ -217,3 +217,65 @@ def test_budgeted_work_retains_optional_profile_fallback(monkeypatch):
     result = execute((Task("bounded", (), "a17", "run", max_output_bytes=16),),
                      {"run": lambda *args: {"ok": True}}, {})
     assert result["tasks"]["bounded"]["status"] == "COMPLETED"
+
+
+@pytest.mark.parametrize("value", [True, 0, -1, 3_600_001, 1.5, "100"])
+def test_invalid_result_elapsed_budget_rejected_before_dispatch(value):
+    calls = []
+    task = Task("bad", (), "a17", "run", max_result_elapsed_ms=value)
+    with pytest.raises(ValueError, match="result elapsed budget"):
+        execute((task,), {"run": lambda *args: calls.append(args)}, {})
+    assert calls == []
+
+
+@pytest.mark.parametrize("elapsed_ns,expected", [(10_000_000, "COMPLETED"), (10_000_001, "FAILED")])
+def test_atomic_result_deadline_boundary_and_failure_isolation(monkeypatch, tmp_path, elapsed_ns, expected):
+    from app import workflow_engine
+
+    clock = [100_000_000]
+    monkeypatch.setattr(workflow_engine, "monotonic_ns", lambda: clock[0])
+    calls = []
+    tasks = (Task("produce", (), "a17", "produce", max_result_elapsed_ms=10),
+             Task("dependent", ("produce",), "a18", "consume"),
+             Task("independent", (), "a09", "independent"))
+    path = tmp_path / "deadline.json"
+    digest = save_template(path, name="deadline", version="1", tasks=tasks, input_names=[])
+    assert load_template(path, digest) == tasks
+
+    def produce(*args):
+        clock[0] += elapsed_ns
+        return {"value": 1}
+
+    result = execute(tasks, {"produce": produce,
+                             "consume": lambda *args: calls.append("consume"),
+                             "independent": lambda *args: "ok"}, {}, workers=1)["tasks"]
+    assert result["produce"]["status"] == expected
+    assert result["independent"]["status"] == "COMPLETED"
+    if expected == "FAILED":
+        assert result["produce"]["error"] == "TimeoutError"
+        assert "result" not in result["produce"]
+        assert result["dependent"]["status"] == "BLOCKED"
+        assert calls == []
+    else:
+        assert result["dependent"]["status"] == "COMPLETED"
+        assert calls == ["consume"]
+
+
+def test_expired_preparation_never_invokes_handler(monkeypatch):
+    from app import workflow_engine
+
+    clock = iter([0, 1_000_001])
+    monkeypatch.setattr(workflow_engine, "monotonic_ns", lambda: next(clock))
+    calls = []
+    result = execute((Task("expired", (), "a17", "run", max_result_elapsed_ms=1),),
+                     {"run": lambda *args: calls.append(args)}, {})
+    assert result["tasks"]["expired"]["error"] == "TimeoutError"
+    assert calls == []
+
+
+def test_legacy_tasks_do_not_sample_result_deadline_clock(monkeypatch):
+    from app import workflow_engine
+
+    monkeypatch.setattr(workflow_engine, "monotonic_ns", lambda: pytest.fail("Unexpected deadline clock"))
+    result = execute((Task("legacy", (), "a17", "run"),), {"run": lambda *args: "ok"}, {})
+    assert result["tasks"]["legacy"]["result"] == "ok"
