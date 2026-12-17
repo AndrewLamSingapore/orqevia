@@ -297,6 +297,16 @@ jobs:
                 !input.payload.results.some(row => row.strategy_id === advice.recommendation)) {
               throw Error('Unsupported advice');
             }
+            // Independently recompute the fixture's fixed objective from the
+            // locally retained input. Membership alone permits substitution
+            // of another valid strategy. This is not sender authentication.
+            const ranked = input.payload.results.map(row => ({
+              id: row.strategy_id, mean: row.metrics.mean,
+            })).sort((a, b) => b.mean - a.mean);
+            if (ranked.length < 2 || ranked.some(row => !Number.isFinite(row.mean)) ||
+                new Set(ranked.map(row => row.id)).size !== ranked.length ||
+                ranked[0].mean <= ranked[1].mean ||
+                advice.recommendation !== ranked[0].id) throw Error('Advice contradicts fixture objective');
             return advice.recommendation;
           }
           const selected = accept(receipt);
@@ -308,6 +318,14 @@ jobs:
           }
           for (const edit of [{recommendation:'unknown'}, {evidence_refs:['foreign']}, {confidence:1}]) {
             assert.throws(() => accept({...receipt, advisory:{...receipt.advisory, ...edit}}));
+          }
+          // These are valid alternatives, not malformed or unknown IDs.
+          const otherStrategies = input.payload.results.filter(row => row.strategy_id !== selected);
+          assert.equal(otherStrategies.length, 2);
+          for (const row of otherStrategies) {
+            assert.throws(() => accept({...receipt, advisory:{
+              ...receipt.advisory, recommendation:row.strategy_id,
+            }}), /Advice contradicts fixture objective/);
           }
           assert.throws(() => accept(receipt, 2000000060));
           assert.throws(() => accept(receipt, 2000000000, Buffer.concat([raw, Buffer.from(' ')])));
@@ -321,6 +339,7 @@ jobs:
           console.log(JSON.stringify({scope:'isolated_living_worlds_contract_readback', event_id:input.event_id,
             correlation_id:input.correlation_id, input_sha256:receipt.input_sha256, selected,
             held_out:gains.length, minimum_gain:Math.min(...gains), mean_gain:gains.reduce((a,b)=>a+b,0)/gains.length,
+            valid_alternative_substitution_denied:true,
             authenticated_network:false, production:false, learning_verified:false}));
           JS
 
