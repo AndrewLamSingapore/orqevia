@@ -54,6 +54,18 @@ cleanup() {
       return 1
     fi
   done
+  # Stop only the run-owned detached preflight fixture on an early failure.
+  if [[ -n "${model_cid:-}" ]] && docker container inspect "$model_cid" >/dev/null 2>&1; then
+    if test "$(docker inspect "$model_cid" --format '{{index .Config.Labels "com.orqevia.qualification-run"}}')" != "$ORQEVIA_QUALIFICATION_RUN"; then
+      return 1
+    fi
+    docker stop --timeout 1 "$model_cid" >/dev/null || return 1
+    for _ in 1 2 3 4 5; do
+      if ! docker container inspect "$model_cid" >/dev/null 2>&1; then break; fi
+      sleep 1
+    done
+    if docker container inspect "$model_cid" >/dev/null 2>&1; then return 1; fi
+  fi
   if owns "$ORQEVIA_CLOUD_DATA_VOLUME" && owns "$ORQEVIA_CLOUD_MODEL_VOLUME"; then
     compose down && docker volume rm "$ORQEVIA_CLOUD_DATA_VOLUME" "$ORQEVIA_CLOUD_MODEL_VOLUME"
   else
@@ -61,7 +73,7 @@ cleanup() {
       if owns "$v"; then docker volume rm "$v"; fi
     done
   fi
-  rm -f -- "$scratch/ci-only.yml"
+  rm -f -- "$scratch/ci-only.yml" "$scratch/model-before.json" "$scratch/model-after.json"
   rmdir -- "$scratch"
 }
 test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
@@ -147,7 +159,36 @@ test -z "$(docker ps -aq --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")"
 # Source is streamed from the checked-out revision, not installed into the image.
 # Trust anchors are fixed in this qualification source, not read from the volume.
 owns "$ORQEVIA_CLOUD_MODEL_VOLUME"
-compose --profile inference run --rm --no-deps --pull never -T --entrypoint python ollama -c '
+# Reuse this preflight fixture with a bounded, detached lifetime so the CI
+# host can independently inspect its actual image, generation and mount.
+# The process is Python, never Ollama, and has no network.
+model_cid="$(compose --profile inference run --rm -d --no-deps --pull never --entrypoint python ollama -c 'import time; time.sleep(90)')"
+model_cid="$(docker inspect "$model_cid" --format '{{.Id}}')"
+test "$(docker inspect "$model_cid" --format '{{index .Config.Labels "com.orqevia.qualification-run"}}')" = "$ORQEVIA_QUALIFICATION_RUN"
+snapshot_model_fixture() {
+  test "$(docker ps -aq --no-trunc --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")" = "$model_cid"
+  docker inspect "$model_cid" | python3 -c '
+import json, os, sys
+c = json.load(sys.stdin)[0]
+h, state = c["HostConfig"], c["State"]
+assert c["Id"] == sys.argv[1] and c["Image"] == sys.argv[2]
+assert c["Config"]["Labels"]["com.orqevia.qualification-run"] == os.environ["ORQEVIA_QUALIFICATION_RUN"]
+assert state["Running"] is True and state["Pid"] > 0 and not state["OOMKilled"]
+assert not state["Restarting"] and c["RestartCount"] == 0
+assert h["NetworkMode"] == "none" and h["ReadonlyRootfs"] and not h["Privileged"]
+assert "ALL" in h["CapDrop"] and not h["CapAdd"]
+assert len(c["Mounts"]) == 1
+m = c["Mounts"][0]
+assert (m["Type"], m["Name"], m["Destination"], m["RW"]) == ("volume", os.environ["ORQEVIA_CLOUD_MODEL_VOLUME"], "/root/.ollama", False)
+assert [v for v in c["Config"]["Env"] if v.startswith("OLLAMA_MODELS=")] == ["OLLAMA_MODELS=/root/.ollama/models"]
+print(json.dumps({"container_id": c["Id"], "image_id": c["Image"], "pid": state["Pid"],
+                  "started_at": state["StartedAt"], "restart_count": c["RestartCount"],
+                  "volume": m["Name"], "model_path": "/root/.ollama/models",
+                  "read_only": True, "network_mode": "none"}, sort_keys=True))
+' "$model_cid" "$image_id"
+}
+snapshot_model_fixture > "$scratch/model-before.json"
+docker exec -i "$model_cid" python -c '
 import hashlib, json, os, socket, sys
 from pathlib import Path
 root = Path("/root/.ollama/models")
@@ -178,7 +219,29 @@ print(json.dumps({"scope": "SYNTHETIC_COMPOSE_REFERENCED_BYTES_ONLY",
                   "valid": receipt, "corrupt_blob_rejected": True,
                   "repeat_receipt_equal": True, "actual_ollama_identity": "UNVERIFIED"}))
 ' < scripts/verify_model_store.py > evidence/model-store-preflight.json
+snapshot_model_fixture > "$scratch/model-after.json"
+cmp "$scratch/model-before.json" "$scratch/model-after.json"
+python3 - "$scratch/model-before.json" evidence/model-store-preflight.json <<'PY' > evidence/model-runtime-host-observation.json
+import json, sys
+from pathlib import Path
+host = json.loads(Path(sys.argv[1]).read_text())
+preflight = json.loads(Path(sys.argv[2]).read_text())
+assert preflight["valid"]["manifest_sha256"] == "ccc5399830475dab77168dd483aa13936b077af6ec4856afc8a24bf11247ed21"
+assert preflight["valid"]["model_calls"] == 0
+print(json.dumps({"scope": "SYNTHETIC_HOST_INSPECTION_ONLY", "host_observation": host,
+                  "preflight": preflight["valid"], "generation_unchanged_at_observations": True,
+                  "actual_ollama_identity": "UNVERIFIED", "execution_authority": False,
+                  "model_calls": 0}, sort_keys=True))
+PY
+test "$(docker inspect "$model_cid" --format '{{index .Config.Labels "com.orqevia.qualification-run"}}')" = "$ORQEVIA_QUALIFICATION_RUN"
+docker stop --timeout 1 "$model_cid" >/dev/null
+for _ in 1 2 3 4 5; do
+  if ! docker container inspect "$model_cid" >/dev/null 2>&1; then break; fi
+  sleep 1
+done
 test -z "$(docker ps -aq --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")"
+model_cid=""
+rm -f -- "$scratch/model-before.json" "$scratch/model-after.json"
 # ARM64 already exercises native gateway recovery in the enclosing workflow.
 # Reuse this mount probe without repeating the full cloud recovery workload.
 if [[ "${1:-}" == "--model-mount-only" ]]; then
