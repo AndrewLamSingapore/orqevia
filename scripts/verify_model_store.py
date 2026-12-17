@@ -1,4 +1,5 @@
 """Offline referenced model bytes verification; never grants execution authority."""
+
 from __future__ import annotations
 
 import argparse
@@ -102,8 +103,11 @@ def verify(root_path, manifest_path, expected_digest, *, max_total_bytes):
                 raise ValueError("invalid descriptor")
             name, size = item.get("digest"), item.get("size")
             if (
-                not isinstance(name, str) or not name.startswith("sha256:")
-                or not HEX.fullmatch(name[7:]) or type(size) is not int or size < 0
+                not isinstance(name, str)
+                or not name.startswith("sha256:")
+                or not HEX.fullmatch(name[7:])
+                or type(size) is not int
+                or size < 0
             ):
                 raise ValueError("invalid digest or size")
             if name in blobs and blobs[name] != size:

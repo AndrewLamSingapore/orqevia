@@ -1,4 +1,5 @@
 """Synthetic referenced-byte controls, not real Ollama/model qualification."""
+
 import hashlib
 import json
 import os
@@ -34,8 +35,10 @@ def store(tmp_path):
 def call(store, **kwargs):
     root, manifest, _, _ = store
     return preflight.verify(
-        root, kwargs.pop("path", str(manifest.relative_to(root))),
-        kwargs.pop("digest", sha(manifest.read_bytes())), max_total_bytes=kwargs.pop("budget", 10000),
+        root,
+        kwargs.pop("path", str(manifest.relative_to(root))),
+        kwargs.pop("digest", sha(manifest.read_bytes())),
+        max_total_bytes=kwargs.pop("budget", 10000),
     )
 
 
@@ -47,12 +50,29 @@ def test_valid(store):
     assert receipt["execution_authority"] is False and receipt["model_calls"] == 0
 
 
-@pytest.mark.parametrize("case", [
-    "wrong_manifest", "changed_blob", "missing_blob", "symlink_blob", "symlink_dir",
-    "traversal", "bad_digest", "bad_size", "conflict_size", "duplicate_key", "budget",
-    "fifo", "nonfinite", "manifest_symlink", "schema", "oversized_manifest", "layer_limit",
-    "deep_manifest",
-])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "wrong_manifest",
+        "changed_blob",
+        "missing_blob",
+        "symlink_blob",
+        "symlink_dir",
+        "traversal",
+        "bad_digest",
+        "bad_size",
+        "conflict_size",
+        "duplicate_key",
+        "budget",
+        "fifo",
+        "nonfinite",
+        "manifest_symlink",
+        "schema",
+        "oversized_manifest",
+        "layer_limit",
+        "deep_manifest",
+    ],
+)
 def test_reject(store, case):
     root, manifest, doc, content = store
     blob = root / "blobs" / ("sha256-" + sha(content[1]))
@@ -110,8 +130,15 @@ def test_reject(store, case):
 def test_cli_requires_explicit_anchor_and_emits_no_authority(store):
     root, manifest, _, _ = store
     command = [
-        sys.executable, preflight.__file__, "--root", str(root), "--manifest",
-        str(manifest.relative_to(root)), "--max-total-bytes", "10000", "--expected-sha256",
+        sys.executable,
+        preflight.__file__,
+        "--root",
+        str(root),
+        "--manifest",
+        str(manifest.relative_to(root)),
+        "--max-total-bytes",
+        "10000",
+        "--expected-sha256",
     ]
     passed = subprocess.run(command + [sha(manifest.read_bytes())], capture_output=True, text=True, timeout=5)
     assert passed.returncode == 0 and json.loads(passed.stdout) == call(store)
