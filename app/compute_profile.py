@@ -54,7 +54,11 @@ MAX_IDENTITY_RESPONSE_BYTES = 131072
 
 
 def verify_runtime_identity(profile, endpoint, *, timeout=10):
-    """Bind a measured admission to the live Ollama version and model bytes."""
+    """Compare reported live runtime version and model inventory to the profile.
+
+    This is an observation, not independent weight hashing or an immutable
+    per-attempt runtime binding.
+    """
     from .settings import read_runtime_identity
     try:
         version, installed = read_runtime_identity(
