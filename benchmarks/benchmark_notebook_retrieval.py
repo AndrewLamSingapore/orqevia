@@ -1,4 +1,5 @@
 """Paired real notebook retrieval benchmark; isolated SQLite and stub vectors."""
+
 import argparse
 import hashlib
 import importlib.util
@@ -39,15 +40,14 @@ def invoke(store, principal):
         return VECTOR
 
     store._embedder = embed
-    result = store.search(principal, QUERY, agent_id="a01",
-                          sections=["lessons_learned"], limit=20)
+    result = store.search(principal, QUERY, agent_id="a01", sections=["lessons_learned"], limit=20)
     return result, calls
 
 
 def measure(stores, principals, expected, case):
     samples = [{"cpu_ns": [], "wall_ns": []} for _ in stores]
     for i in range(REPETITIONS):
-        for side in (range(2) if i % 2 == 0 else reversed(range(2))):
+        for side in range(2) if i % 2 == 0 else reversed(range(2)):
             start_cpu, start_wall = time.process_time_ns(), time.perf_counter_ns()
             actual = invoke(stores[side], principals[side])
             samples[side]["cpu_ns"].append(time.process_time_ns() - start_cpu)
@@ -76,10 +76,14 @@ def measure(stores, principals, expected, case):
         assert samples[1]["vector_validations"] == COUNT + 2
     else:
         assert samples[0]["vector_validations"] == samples[1]["vector_validations"] == 0
-    return {"case": case, "before": samples[0], "after": samples[1],
-            "candidate_count": expected[0]["retrieval"]["candidate_count"],
-            "output_sha256": hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest(),
-            "stub_calls_per_search": len(expected[1])}
+    return {
+        "case": case,
+        "before": samples[0],
+        "after": samples[1],
+        "candidate_count": expected[0]["retrieval"]["candidate_count"],
+        "output_sha256": hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest(),
+        "stub_calls_per_search": len(expected[1]),
+    }
 
 
 def main():
@@ -96,10 +100,15 @@ def main():
         original = modules[0].AgentNotebookStore(root / "fixture.db", embedder=lambda _: VECTOR)
         principal = modules[0].NotebookPrincipal("a01", "AGENT", "a01")
         for i in range(COUNT):
-            original.add_record(principal, agent_id="a01", section="lessons_learned",
-                                content={"lesson": f"cobalt synthetic fixture {i}"},
-                                source="fixture", verification_status="verified_execution",
-                                confidence=1.0)
+            original.add_record(
+                principal,
+                agent_id="a01",
+                section="lessons_learned",
+                content={"lesson": f"cobalt synthetic fixture {i}"},
+                source="fixture",
+                verification_status="verified_execution",
+                confidence=1.0,
+            )
         for case in ("indexed", "wrong_model"):
             stores, principals = [], []
             for i, module in enumerate(modules):
@@ -117,13 +126,25 @@ def main():
             assert len(expected[1]) == (1 if case == "indexed" else 0)
             assert expected[0]["retrieval"]["mode"] == ("hybrid" if case == "indexed" else "lexical_fallback")
             results.append(measure(stores, principals, expected, case))
-    print(json.dumps({"scope": "actual isolated notebook search, stub embeddings only",
-                      "records": COUNT, "dimensions": len(VECTOR), "repetitions": REPETITIONS,
-                      "source_sha256": [hashlib.sha256(p.read_bytes()).hexdigest() for p in sources],
-                      "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                      "python": platform.python_version(), "sqlite": sqlite3.sqlite_version,
-                      "real_model_calls": 0, "production_verified": False, "results": results},
-                     sort_keys=True, allow_nan=False))
+    print(
+        json.dumps(
+            {
+                "scope": "actual isolated notebook search, stub embeddings only",
+                "records": COUNT,
+                "dimensions": len(VECTOR),
+                "repetitions": REPETITIONS,
+                "source_sha256": [hashlib.sha256(p.read_bytes()).hexdigest() for p in sources],
+                "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                "python": platform.python_version(),
+                "sqlite": sqlite3.sqlite_version,
+                "real_model_calls": 0,
+                "production_verified": False,
+                "results": results,
+            },
+            sort_keys=True,
+            allow_nan=False,
+        )
+    )
 
 
 if __name__ == "__main__":
