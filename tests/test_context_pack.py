@@ -175,3 +175,53 @@ def test_unpaired_or_invalid_claim_metadata_fails_closed():
         pack([candidate("first", "text", claim_key="slots")])
     with pytest.raises(ContextPackError, match="nonempty strings"):
         pack([candidate("first", "text", claim_key="slots", claim_value="")])
+
+
+def test_incremental_budget_matches_full_serialization_oracle():
+    items = [
+        candidate(f"source-{i:02d}", f'{i}: ' + ('🦀 café "quoted" \\ slash\n' * (1 + i % 5)), priority=i % 3)
+        for i in range(12)
+    ]
+    items.append(candidate("duplicate", items[0].content))
+    full = pack(items, max_bytes=100_000)
+    records = full["context"]
+    assert len(records) == 12
+    assert full["omitted"]["duplicate"] == 1
+    envelope = {**full, "context": [], "omitted": {**full["omitted"], "budget": len(records)}}
+    lower = size(envelope)
+    upper = size({**full, "omitted": {**full["omitted"], "budget": len(records)}})
+    budgets = {lower, upper, upper + 1}
+    for i in range(len(records) + 1):
+        boundary = size({**envelope, "context": records[:i]})
+        budgets.update((boundary - 1, boundary, boundary + 1))
+    budgets.update(range(lower, upper, 37))
+    for budget in sorted(value for value in budgets if value >= lower):
+        selected = []
+        for record in records:
+            if size({**envelope, "context": [*selected, record]}) <= budget:
+                selected.append(record)
+        expected = {
+            **envelope,
+            "context": selected,
+            "omitted": {**envelope["omitted"], "budget": len(records) - len(selected)},
+        }
+        actual = pack(items, max_bytes=budget)
+        assert actual == expected
+        assert size(actual) <= budget
+
+
+def test_context_budget_serializes_envelope_and_each_record_once(monkeypatch):
+    import app.context_pack as module
+
+    items = [candidate(f"source-{i:03d}", f"unique evidence {i}") for i in range(100)]
+    original = module._encoded_size
+    calls = []
+
+    def tracked(value):
+        calls.append("envelope" if "context" in value else "record")
+        return original(value)
+
+    monkeypatch.setattr(module, "_encoded_size", tracked)
+    result = pack(items, max_bytes=100_000)
+    assert len(result["context"]) == 100
+    assert calls == ["envelope"] + ["record"] * 100
