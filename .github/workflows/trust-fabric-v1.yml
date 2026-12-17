@@ -6,6 +6,9 @@ on:
       - 'app/trust_fabric_v1.py'
       - 'tests/test_trust_fabric_v1.py'
       - 'scripts/check_trust_fabric_cross_language.py'
+      - 'scripts/check_maxwell_trust_binding.py'
+      - 'scripts/qualify_maxwell_cognitive_adapter.py'
+      - 'app/evidence_product.py'
       - 'scripts/verify_trust_fabric_v1.mjs'
       - 'scripts/trust_fabric_v1_fixture_runner.mjs'
       - '.github/workflows/trust-fabric-v1.yml'
@@ -15,6 +18,9 @@ on:
       - 'app/trust_fabric_v1.py'
       - 'tests/test_trust_fabric_v1.py'
       - 'scripts/check_trust_fabric_cross_language.py'
+      - 'scripts/check_maxwell_trust_binding.py'
+      - 'scripts/qualify_maxwell_cognitive_adapter.py'
+      - 'app/evidence_product.py'
       - 'scripts/verify_trust_fabric_v1.mjs'
       - 'scripts/trust_fabric_v1_fixture_runner.mjs'
       - '.github/workflows/trust-fabric-v1.yml'
@@ -37,3 +43,12 @@ jobs:
       - run: python -m pip install cryptography==50.0.2 pytest==9.2.0
       - run: python -B -m pytest -q tests/test_trust_fabric_v1.py
       - run: python -B -m scripts.check_trust_fabric_cross_language
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: AndrewLamSingapore/maxwell-operations-toolkit
+          ref: e096aef5232240dc96f6da90c7ae2557fc1c439e
+          path: .qualification-maxwell
+          persist-credentials: false
+      - name: Verify signed Maxwell computed outcomes
+        run: python -B -m scripts.check_maxwell_trust_binding .qualification-maxwell
