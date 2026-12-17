@@ -87,6 +87,34 @@ Record failures as well as successes, and qualify learned changes against
 unchanged oracles before promotion. Preserve rollback and the Owner's
 ability to inspect, override, stop or reverse operations.
 
+## DevOps value flow, feedback and learning
+
+Apply the Three Ways from *The Phoenix Project* through the existing production
+cycle and repository controls; they are operating practices, not another
+coordinator, runtime gate or approval mechanism.
+
+- **Flow:** classify business/product work, internal engineering, planned changes
+  and unplanned recovery work. Prioritize accepted outcomes and the measured
+  bottleneck; inspect concurrent and aging work before opening overlapping
+  candidates. Finish or reconcile existing work before starting equivalent work.
+  Retain independent product boundaries and required security checks.
+- **Feedback:** use existing pull requests, CI, deployment receipts, monitoring
+  and incident records. Track change lead time, successful production deployment
+  frequency, change failure rate and recovery duration for failed deployments
+  where source data supports them; separate CI latency from operational recovery.
+  Record denominators, time windows and missing observations rather than
+  treating merges as deployments or unknown values as zero.
+- **Learning:** compare equivalent workloads against a baseline; retain failed
+  experiments, use reviewed lessons in the existing Academy/Library, and remove
+  redundant work only after dependency, behavior and recovery checks. Measure
+  accepted outcomes, unplanned work and computational cost using existing
+  evidence paths, without new telemetry or mandatory manual reporting.
+
+Use repository-native evidence before adding instrumentation. Review flow at
+existing engineering checkpoints; no fixed WIP gate, queue guard, recurring
+approval or new reporting service is introduced. Preserve owner authority,
+production isolation, security, independent verification and rollback.
+
 ## Non-negotiable engineering principles
 
 - **One unified ecosystem:** no unnecessary duplication of intelligence,
