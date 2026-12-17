@@ -135,22 +135,30 @@ def test_memory_write_before_receipt_failure_is_replay_safe(tmp_path, monkeypatc
 
 
 def test_concurrent_memory_projection_has_single_episode(tmp_path, monkeypatch):
-    fabric = EventFabric(str(tmp_path / "events.db"))
+    path = str(tmp_path / "events.db")
+    fabrics = [EventFabric(path), EventFabric(path)]
     event = fixture("the-portal", "E2")
     barrier = Barrier(2, timeout=5)
-    original = fabric._memory
 
-    def overlapping(value):
-        barrier.wait()
-        return original(value)
+    # In-process coalescing prevents two ingestions on one instance from
+    # reaching the same projector concurrently. Separate instances still
+    # contend on the same durable databases, so force overlap there.
+    def overlapping(original):
+        def project(value):
+            barrier.wait()
+            return original(value)
+        return project
 
-    monkeypatch.setattr(fabric, "_memory", overlapping)
+    for fabric in fabrics:
+        monkeypatch.setattr(fabric, "_memory", overlapping(fabric._memory))
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(fabric.ingest, (event, event)))
+        pending = [pool.submit(fabric.ingest, event) for fabric in fabrics]
+        results = [future.result(timeout=15) for future in pending]
     assert all(result["projected"] for result in results)
-    with closing(fabric.memory.connect()) as db:
+    assert sum(result["inserted"] for result in results) == 1
+    with closing(fabrics[0].memory.connect()) as db:
         assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
-    with closing(fabric.connect()) as db:
+    with closing(fabrics[0].connect()) as db:
         assert db.execute("SELECT count(*) FROM event_projections").fetchone()[0] == 4
 
 
