@@ -82,9 +82,35 @@ test "$(docker image inspect "$ORQEVIA_IMAGE" --format '{{index .Config.Labels "
 # No model download, backend request, inference, or owner-volume access.
 owns "$ORQEVIA_CLOUD_MODEL_VOLUME"
 test -z "$(docker ps -aq --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")"
-docker run --rm --network none --user 0:0 --read-only --cap-drop ALL --security-opt no-new-privileges \
+docker run --rm -i --network none --user 0:0 --read-only --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=volume,source=$ORQEVIA_CLOUD_MODEL_VOLUME,target=/root/.ollama,volume-nocopy" \
-  --entrypoint python "$image_id" -c 'from pathlib import Path; root=Path("/root/.ollama"); assert not any(root.iterdir()); (root/"synthetic-manifest").write_bytes(b"synthetic-model-identity-v1")'
+  --entrypoint python "$image_id" - <<'PY'
+import hashlib, json
+from pathlib import Path
+root = Path("/root/.ollama")
+assert not any(root.iterdir())
+(root / "synthetic-manifest").write_bytes(b"synthetic-model-identity-v1")
+models = root / "models"
+blobs = models / "blobs"
+blobs.mkdir(parents=True)
+manifests = models / "manifests"
+manifests.mkdir()
+config = b"orqevia-synthetic-config-v1"
+def descriptor(data):
+    return {"digest": "sha256:" + hashlib.sha256(data).hexdigest(), "size": len(data)}
+def blob(data, actual):
+    (blobs / descriptor(data)["digest"].replace(":", "-", 1)).write_bytes(actual)
+blob(config, config)
+for name, weights in (
+    ("valid", b"orqevia-synthetic-weights-v1"),
+    ("corrupt", b"orqevia-synthetic-corrupt-v1"),
+):
+    blob(weights, weights if name == "valid" else b"X" * len(weights))
+    entry = descriptor(weights)
+    raw = json.dumps({"schemaVersion": 2, "config": descriptor(config), "layers": [entry, entry]},
+                     sort_keys=True, separators=(",", ":")).encode()
+    (manifests / name).write_bytes(raw)
+PY
 test -z "$(docker ps -aq --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")"
 compose --profile inference run --rm --no-deps --pull never -T --entrypoint python ollama - <<'PY' > evidence/model-store-mount.json
 import errno, hashlib, json, os, socket
@@ -110,12 +136,48 @@ for name, attempt in (
         denials.append(name)
     else:
         raise AssertionError("Unexpected writable model mount: " + name)
-assert set(p.name for p in root.iterdir()) == {"synthetic-manifest"}
+assert set(p.name for p in root.iterdir()) == {"synthetic-manifest", "models"}
 assert hashlib.sha256(manifest.read_bytes()).hexdigest() == before
 print(json.dumps({"scope": "SYNTHETIC_COMPOSE_MOUNT_ONLY", "sha256": before,
                   "write_denials": denials, "model_calls": 0,
                   "actual_ollama_identity": "UNVERIFIED"}))
 PY
+test -z "$(docker ps -aq --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")"
+# Verify structured synthetic bytes under the same actual read-only mount.
+# Source is streamed from the checked-out revision, not installed into the image.
+# Trust anchors are fixed in this qualification source, not read from the volume.
+owns "$ORQEVIA_CLOUD_MODEL_VOLUME"
+compose --profile inference run --rm --no-deps --pull never -T --entrypoint python ollama -c '
+import hashlib, json, os, socket, sys
+from pathlib import Path
+root = Path("/root/.ollama/models")
+assert {name for _, name in socket.if_nameindex()} == {"lo"}
+assert not Path("/var/run/docker.sock").exists()
+assert os.statvfs(root).f_flag & os.ST_RDONLY
+namespace = {"__name__": "offline_preflight"}
+exec(compile(sys.stdin.read(), "verify_model_store.py", "exec"), namespace)
+verify = namespace["verify"]
+valid = "ccc5399830475dab77168dd483aa13936b077af6ec4856afc8a24bf11247ed21"
+corrupt = "1e6c497b0a195bd85fe16bd4b9015c4180ecf18062d0de4e7fa2b63e858bc399"
+receipt = verify(root, "manifests/valid", valid, max_total_bytes=55)
+assert receipt == {"manifest_sha256": valid, "verified_unique_blobs": 2,
+                   "verified_blob_bytes": 55, "scope": "OFFLINE_REFERENCED_BYTES_ONLY",
+                   "execution_authority": False, "model_calls": 0}
+bad = root / "blobs/sha256-715bdf4c166ffd0311fac7b59bb836b113c147f202087fd3a6184f0ddbf96a09"
+assert hashlib.sha256((root / "manifests/corrupt").read_bytes()).hexdigest() == corrupt
+assert bad.read_bytes() == b"X" * 28
+assert hashlib.sha256(bad.read_bytes()).hexdigest() != bad.name[7:]
+try:
+    verify(root, "manifests/corrupt", corrupt, max_total_bytes=55)
+except ValueError as exc:
+    assert str(exc) == "file changed or digest mismatch"
+else:
+    raise AssertionError("Same-length corrupt blob was accepted")
+assert verify(root, "manifests/valid", valid, max_total_bytes=55) == receipt
+print(json.dumps({"scope": "SYNTHETIC_COMPOSE_REFERENCED_BYTES_ONLY",
+                  "valid": receipt, "corrupt_blob_rejected": True,
+                  "repeat_receipt_equal": True, "actual_ollama_identity": "UNVERIFIED"}))
+' < scripts/verify_model_store.py > evidence/model-store-preflight.json
 test -z "$(docker ps -aq --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")"
 # ARM64 already exercises native gateway recovery in the enclosing workflow.
 # Reuse this mount probe without repeating the full cloud recovery workload.

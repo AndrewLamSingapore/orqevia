@@ -7,6 +7,7 @@ on:
       - 'deploy/compose.cloud-candidate.yml'
       - 'docker-compose.yml'
       - 'scripts/qualify_cloud_candidate.sh'
+      - 'scripts/verify_model_store.py'
   workflow_dispatch:
 permissions:
   contents: read
