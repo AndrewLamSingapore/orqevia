@@ -416,3 +416,52 @@ def test_freshness_option_cannot_shadow_execution_identity(flight):
     with pytest.raises(ValueError, match="Freshness is a separate"):
         submit(flight, options={"temperature": 0, "freshness_seconds": 999})
     assert flight.metrics()["accepted_consumers"] == 0
+
+
+def test_matching_expected_contract_still_blocks_real_transport_path(flight, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app import direct_stream
+    from app.job_queue import Provider
+
+    options = {"temperature": 0, "num_ctx": 128, "num_predict": 8}
+    first = submit(flight, options=options)
+    second = submit(flight, "second", options=options)
+    provider = Provider("fixture-local", "local", "fixture", 8192, 0, 1)
+    job = flight.queue.claim("fixture-worker", [provider])
+    assert job["id"] == first["source_job_id"] == second["source_job_id"]
+    settings = SimpleNamespace(
+        ollama_base_url="http://fixture", keep_alive=0, context_tokens=128, max_output_tokens=8
+    )
+    _, _, observed = direct_stream.inference_request(job, provider, settings=settings, options=lambda: options)
+    with flight.queue.connect(read_only=True) as db:
+        raw = db.execute(
+            "SELECT expected_contract_json FROM compute_single_flights WHERE source_job_id=?", (job["id"],)
+        ).fetchone()[0]
+    expected = json.loads(raw)
+    assert expected["options_sha256"] == observed["effective_options_sha256"]
+    attempts = []
+
+    def deny_network(*args, **kwargs):
+        pytest.fail("Transport must not open without a trusted runtime binding")
+
+    def dispatch(receipt):
+        attempts.append(receipt)
+        return flight.queue.record_local_request_dispatch(
+            job["id"], provider.name, receipt, expected_attempt=job["attempts"]
+        )
+
+    monkeypatch.setattr(direct_stream.httpx, "AsyncClient", deny_network)
+    with pytest.raises(PermissionError, match="Local dispatch evidence unavailable"):
+        asyncio.run(direct_stream.infer(
+            job, provider, settings=settings, capacity=lambda _: None, options=lambda: options,
+            dispatch=dispatch, completion=lambda _: pytest.fail("No response was observed"),
+        ))
+    assert attempts == [{"route": "/api/chat", "request_payload_sha256": observed["request_payload_sha256"]}]
+    with flight.queue.connect(read_only=True) as db:
+        assert not db.execute(
+            "SELECT 1 FROM compute_events WHERE job_id=? AND event_type='local_request_dispatched'", (job["id"],)
+        ).fetchone()
+    assert flight.metrics()["eligible_duplicate_calls_avoided"] == 0
+    assert all(flight.get(receipt["consumer_id"], scope="owner-fixture")["result"] is None
+               for receipt in (first, second))
