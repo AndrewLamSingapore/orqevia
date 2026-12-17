@@ -1271,20 +1271,27 @@ def _validate(value, schema, *, depth=0):
     """Validate only the explicit schema vocabulary used by our fixed contracts."""
     if depth > 20:
         raise ValueError("JSON nesting exceeds operation limit")
-    if "enum" in schema and value not in schema["enum"]:
+    if "const" in schema and not _json_equal(value, schema["const"]):
+        raise ValueError("Unsupported constant")
+    if "enum" in schema and not any(_json_equal(value, choice) for choice in schema["enum"]):
         raise ValueError("Unsupported value")
     kind = schema.get("type")
     if kind == "object":
         if not isinstance(value, dict):
             raise ValueError("Object required")
         props = schema.get("properties", {})
-        if schema.get("additionalProperties") is False and set(value) - props.keys():
+        additional = schema.get("additionalProperties", True)
+        if not schema.get("minProperties", 0) <= len(value) <= schema.get("maxProperties", math.inf):
+            raise ValueError("Object bound exceeded")
+        if additional is False and set(value) - props.keys():
             raise ValueError("Unknown operation fields")
         if set(schema.get("required", ())) - value.keys():
             raise ValueError("Missing operation fields")
         for key, content in value.items():
             if key in props:
                 _validate(content, props[key], depth=depth + 1)
+            elif isinstance(additional, dict):
+                _validate(content, additional, depth=depth + 1)
     elif kind == "array":
         if not isinstance(value, list) or not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", 1000):
             raise ValueError("Array bound exceeded")
