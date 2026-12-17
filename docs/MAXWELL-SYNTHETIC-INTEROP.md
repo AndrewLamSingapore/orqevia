@@ -90,9 +90,9 @@ commercial acceptance remain unqualified. The SHA-256 probe remains separately
 required. The exact reviewed head `8944920d571ce04be433b5f1915bf12a44c6d607` passed all four pre-merge workflows and was merged in [PR #987](https://github.com/AndrewLamSingapore/orqevia/pull/987) at `82d11035678451474ea4d13c781537ec3f0da9e2`. [Observed isolated MCP run 50080154989](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50080154989) emitted `ISOLATED_MCP_MAXWELL_PLANNING_BRIEF`, protocol 2025-11-25, one mission, one fixture computation, zero model calls, VALID receipt integrity, PARTIAL_UNSIGNED receipt verification, production=false and commercial_acceptance=false. These are controlled synthetic results, not measured customer value. Post-merge workflows are separate evidence.
 
 
-## Variable workload qualification candidate
+## Variable workload qualification — passed 17 December 2026
 
-The next isolated probe accepts a strictly parsed JSON object containing only
+The isolated probe accepts a strictly parsed JSON object containing only
 operation, container size, cartons (1–100,000), SKUs (1–1,000 and no more than
 cartons), special-handling boolean, maximum crew (1–16), and target time in
 half-hours (1–336). These are test resource bounds, not business capacity limits.
@@ -102,16 +102,15 @@ Among candidates meeting the illustrative rounded duration target, choose the
 lowest billable worker-hours, breaking ties by smaller crew. If none qualifies,
 return no recommendation. Actual site feasibility is not established.
 
-The candidate tests two distinct missions, one feasible and one deliberately
+The passing probe tested two distinct missions, one feasible and one deliberately
 infeasible, checks all crew rows and the selected result against the oracle,
 binds job context and workload evidence to the receipt, verifies artifact
 digests, denies receipt tampering, malformed inputs, duplicate fields, wrong
 types, out-of-bounds requests, cross-client access and revoked authority.
-Canonical JSON reordering on MCP subprocess restart must recover the original
-task; modified replay and excess fixture requests must fail. The fixture
+Canonical JSON reordering on MCP subprocess restart recovered the original
+task; modified replay and excess fixture requests were denied. The fixture
 permits at most two distinct keys, and uses only an in-memory per-key cache.
 This is not durable backend restart recovery or a production MCP adapter.
 
-CI must pass at the reviewed revision before any integrated variable-workload
-result is claimed. Signed independent trust, actual productivity, operational
+[Run 50085389494](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50085389494) emitted `ISOLATED_MCP_MAXWELL_VARIABLE_PLAN`: 735 cartons, 14 SKUs, special handling, eight crew options, four-hour target, four workers selected, 15.581 estimated worker-hours and 16 billable worker-hours. A second infeasible case returned no recommendation. Eight malformed or excessive inputs were rejected, the two-key budget was enforced, two missions and two fixture computations were recorded, and zero model calls occurred. Receipt integrity was VALID, verification PARTIAL_UNSIGNED, production and commercial acceptance false. All six pre-merge workflows passed at `f743c8c9434ac7b25792a872344726e0879974de`; [PR #989](https://github.com/AndrewLamSingapore/orqevia/pull/989) merged at `bf2f9b9cf335a4fa584f6b73caa58048380df5a8`. The result establishes bounded synthetic parity, not general accuracy or operational feasibility. Signed independent trust, actual productivity, operational
 approval and commercial RaaS acceptance remain separate gates.
