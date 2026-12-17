@@ -140,6 +140,8 @@ jobs:
           assert.equal(gameAssessment.reviewable, false);
           assert.throws(() => decideCandidate({_type:'portfolioEvidenceCandidate',reviewable:false}, 'approve'), /below E2/);
           events.push(game);
+          // Exact producer bytes are the fixture's independent input reference.
+          writeFileSync(temp + '/game-input.json', JSON.stringify(game));
           const unsafe = structuredClone(events[0]);
           unsafe.payload.api_key = 'synthetic-test-marker';
           assert.equal(assessPortfolioEvent(unsafe).accepted, false);
@@ -148,6 +150,7 @@ jobs:
           console.log('Decision states 5/5; Authority quarantine 11/11; Living Worlds deterministic simulation passed; unsafe and legacy cases rejected.');
           JS
           python -B - <<'PY'
+          import hashlib
           import json
           import os
           from pathlib import Path
@@ -193,10 +196,7 @@ jobs:
           # Qualification adapter only: no public endpoint, dispatch or learning.
           # Use the existing f22 ranker and the shared advisory contract.
           original = next(e for e in events if e["source"] == "game-platform")
-          def advisory(stored):
-              for key in ("event_id", "correlation_id", "source", "event_type", "evidence_level"):
-                  if stored.get(key) != original[key]:
-                      raise ValueError("Wrong evidence identity")
+          def rank_advisory(stored):
               payload = stored["payload"]
               if payload.get("authoritative") is not False or payload.get("real_world_proof") is not False:
                   raise ValueError("Evidence boundary violation")
@@ -211,6 +211,11 @@ jobs:
               if len(rank) < 2 or rank[0]["score"] == rank[1]["score"]:
                   return assert_contract("reasoning-output-v1", dict(shared, kind="abstain", gaps=["no_unique_preferred_strategy"]))
               return assert_contract("reasoning-output-v1", dict(shared, kind="recommendation", recommendation=rank[0]["id"]))
+
+          def advisory(stored):
+              if any(stored.get(key) != value for key, value in original.items()):
+                  raise ValueError("Wrong or modified evidence")
+              return rank_advisory(stored)
 
           answer = advisory(games[0])
           assert answer["kind"] == "recommendation"
@@ -230,7 +235,21 @@ jobs:
           tied = json.loads(json.dumps(reread))
           for row in tied["payload"]["results"]:
               row["metrics"]["mean"] = 10
-          assert advisory(tied)["kind"] == "abstain"
+          try:
+              advisory(tied)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError("Altered same-ID payload accepted")
+          # Pure ranker tie test, explicitly not trusted evidence.
+          assert rank_advisory(tied)["kind"] == "abstain"
+          raw_input = (root / "game-input.json").read_bytes()
+          assert json.loads(raw_input) == original
+          receipt = {"scope": "synthetic_fixture_advisory_only", "event_id": original["event_id"],
+                     "correlation_id": original["correlation_id"], "source": original["source"],
+                     "evidence_level": "E1", "input_sha256": hashlib.sha256(raw_input).hexdigest(),
+                     "expires_at_epoch": 2000000060, "advisory": answer}
+          (root / "game-advisory.json").write_text(json.dumps(receipt, allow_nan=False))
           held_out = json.loads((root / "held-out-game.json").read_text())
           gains = []
           for trial in held_out:
@@ -251,6 +270,59 @@ jobs:
           print("SYNTHETIC qualification: 11 unique events, 44 projections, 2 replay cycles, 0 pending reviews, invalid and conflicting events rejected.")
           print("BOUNDARY: local simulated transport, no authenticated live services, no physical observations, no publication.")
           PY
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import { pathToFileURL } from 'node:url';
+          const root = process.env.MVE_ROOT, temp = process.env.MVE_TMP;
+          const { assertContract } = await import(pathToFileURL(root + '/mve_sources/living-worlds/server/services/generated/portfolio-contracts.js'));
+          const raw = readFileSync(temp + '/game-input.json');
+          const input = assertContract('portfolio-event-v1', JSON.parse(raw));
+          const receipt = JSON.parse(readFileSync(temp + '/game-advisory.json'));
+          // Test-only handoff in one trusted CI process. This is not a network
+          // authentication mechanism or a new production wire protocol.
+          function accept(candidate, now = 2000000000, bytes = raw) {
+            if (candidate.scope !== 'synthetic_fixture_advisory_only' ||
+                candidate.event_id !== input.event_id || candidate.correlation_id !== input.correlation_id ||
+                candidate.source !== 'game-platform' || candidate.evidence_level !== 'E1' ||
+                input.payload.authoritative !== false || input.payload.real_world_proof !== false ||
+                candidate.input_sha256 !== createHash('sha256').update(bytes).digest('hex') ||
+                !Number.isSafeInteger(candidate.expires_at_epoch) || candidate.expires_at_epoch <= now ||
+                candidate.expires_at_epoch > now + 60) throw Error('Unbound or expired advice');
+            const advice = assertContract('reasoning-output-v1', candidate.advisory);
+            if (advice.kind !== 'recommendation' || advice.confidence !== 0 ||
+                Object.hasOwn(advice, 'proposed_action') ||
+                advice.evidence_refs.length !== 1 || advice.evidence_refs[0] !== input.event_id ||
+                !input.payload.results.some(row => row.strategy_id === advice.recommendation)) {
+              throw Error('Unsupported advice');
+            }
+            return advice.recommendation;
+          }
+          const selected = accept(receipt);
+          assert.equal(accept(structuredClone(receipt)), selected);
+          for (const edit of [{event_id:'foreign'}, {correlation_id:'foreign'}, {source:'velyqua'},
+            {evidence_level:'E5'}, {input_sha256:'0'.repeat(64)}, {expires_at_epoch:2000000000},
+            {expires_at_epoch:2000000061}]) {
+            assert.throws(() => accept({...receipt, ...edit}));
+          }
+          for (const edit of [{recommendation:'unknown'}, {evidence_refs:['foreign']}, {confidence:1}]) {
+            assert.throws(() => accept({...receipt, advisory:{...receipt.advisory, ...edit}}));
+          }
+          assert.throws(() => accept(receipt, 2000000060));
+          assert.throws(() => accept(receipt, 2000000000, Buffer.concat([raw, Buffer.from(' ')])));
+          const heldOut = JSON.parse(readFileSync(temp + '/held-out-game.json'));
+          const gains = heldOut.map(trial => {
+            const mean = id => trial.results.find(row => row.strategy_id === id).metrics.mean;
+            return mean(selected) - mean('baseline');
+          });
+          assert.equal(gains.length, 12);
+          assert.ok(gains.every(gain => gain > 1));
+          console.log(JSON.stringify({scope:'isolated_living_worlds_contract_readback', event_id:input.event_id,
+            correlation_id:input.correlation_id, input_sha256:receipt.input_sha256, selected,
+            held_out:gains.length, minimum_gain:Math.min(...gains), mean_gain:gains.reduce((a,b)=>a+b,0)/gains.length,
+            authenticated_network:false, production:false, learning_verified:false}));
+          JS
 
       - name: Measure bounded disposable portfolio fabric baseline
         shell: bash
