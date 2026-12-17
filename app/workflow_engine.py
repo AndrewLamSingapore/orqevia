@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import time
+from time import monotonic_ns
 
 from .agent_registry import canonical_agent_id
 
@@ -24,9 +25,11 @@ class Task:
     output_keys: tuple[str, ...] | None = None
     max_input_bytes: int | None = None
     max_output_bytes: int | None = None
+    max_result_elapsed_ms: int | None = None
 
 
 MAX_TASK_PAYLOAD_BYTES = 2_000_000
+MAX_TASK_RESULT_ELAPSED_MS = 3_600_000
 
 
 def _check_payload_budget(value, limit, label):
@@ -39,6 +42,12 @@ def _check_payload_budget(value, limit, label):
         size += len(chunk)
         if size > limit:
             raise ValueError(f'Atomic task {label} exceeds byte budget')
+
+
+def _check_result_deadline(deadline):
+    """Reject expired execution before dispatch or result acceptance; never kill a thread."""
+    if deadline is not None and monotonic_ns() > deadline:
+        raise TimeoutError('Atomic task result deadline exceeded')
 
 
 def validate(tasks: tuple[Task,...]):
@@ -56,6 +65,9 @@ def validate(tasks: tuple[Task,...]):
         for name, limit in (('input', task.max_input_bytes), ('output', task.max_output_bytes)):
             if limit is not None and (type(limit) is not int or not 1 <= limit <= MAX_TASK_PAYLOAD_BYTES):
                 raise ValueError(f'Invalid atomic task {name} byte budget')
+        elapsed = task.max_result_elapsed_ms
+        if elapsed is not None and (type(elapsed) is not int or not 1 <= elapsed <= MAX_TASK_RESULT_ELAPSED_MS):
+            raise ValueError('Invalid atomic task result elapsed budget')
         if not set(task.dependencies)<=ids or task.id in task.dependencies:raise ValueError('Invalid dependency')
         if task.authority_class not in {'R0','R1','R2','R3','consequential'}:raise ValueError('Unknown authority class')
     resolved=set()
@@ -94,18 +106,25 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
                         {key: input_snapshot[key] for key in task.input_keys})
             dependencies = {key: complete[key] for key in task.dependencies}
             def operation():
+                deadline = (None if task.max_result_elapsed_ms is None
+                            else monotonic_ns() + task.max_result_elapsed_ms * 1_000_000)
                 if task.max_input_bytes is not None or task.max_output_bytes is not None:
                     from .compute_profile import require_bounded_work_capacity
                     require_bounded_work_capacity()
                 _check_payload_budget({'inputs': selected, 'dependencies': dependencies},
                                       task.max_input_bytes, 'input')
-                result = handlers[task.operation](task, deepcopy(selected), deepcopy(dependencies))
+                task_inputs, task_dependencies = deepcopy(selected), deepcopy(dependencies)
+                _check_result_deadline(deadline)
+                result = handlers[task.operation](task, task_inputs, task_dependencies)
+                _check_result_deadline(deadline)
                 if task.output_keys is not None and (
                     not isinstance(result, dict) or set(result) != set(task.output_keys)
                 ):
                     raise ValueError('Atomic task output does not match declared keys')
                 _check_payload_budget(result, task.max_output_bytes, 'output')
-                return deepcopy(result)
+                snapshot = deepcopy(result)
+                _check_result_deadline(deadline)
+                return snapshot
             result = DirectExecutor(action_ledger()).execute(record, operation)
             return {'status':'COMPLETED','result':result,'seconds':time.perf_counter()-tick}
         except Exception as exc:
@@ -131,7 +150,7 @@ def save_template(path: Path, *, name: str, version: str, tasks: tuple[Task,...]
     validate(tasks)
     task_rows = [asdict(task) for task in tasks]
     for row in task_rows:
-        for key in ('input_keys', 'output_keys', 'max_input_bytes', 'max_output_bytes'):
+        for key in ('input_keys', 'output_keys', 'max_input_bytes', 'max_output_bytes', 'max_result_elapsed_ms'):
             if row[key] is None:
                 row.pop(key)
     value={'name':name,'version':version,'tasks':task_rows,
