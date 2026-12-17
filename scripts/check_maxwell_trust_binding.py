@@ -1,4 +1,5 @@
 """Disposable signed outcome binding; no production keys or execution authority."""
+
 import argparse
 import hashlib
 import json
@@ -32,18 +33,29 @@ def main():
     parser.add_argument("checkout", type=Path)
     root = parser.parse_args().checkout
     keys = {name: Ed25519PrivateKey.generate() for name in ("old-key", "new-key")}
-    pins = {("fixture-issuer", name): {
-        "key": key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex(),
-        "not_before": ISSUED, "not_after": "2026-12-17T01:00:00Z", "revoked": False,
-    } for name, key in keys.items()}
+    pins = {
+        ("fixture-issuer", name): {
+            "key": key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex(),
+            "not_before": ISSUED,
+            "not_after": "2026-12-17T01:00:00Z",
+            "revoked": False,
+        }
+        for name, key in keys.items()
+    }
     grants = {}
     artifacts = []
     records = []
     for index, case in enumerate(((735, 14, 4, True), (200, 5, 3, False)), 1):
         cartons, skus, crew, special = case
         operation, size = ("unstuff", "40ft") if index == 1 else ("stuff", "20ft")
-        request = {"cartons": cartons, "skus": skus, "crew": crew, "special_handling": special,
-                   "operation": operation, "container_size": size}
+        request = {
+            "cartons": cartons,
+            "skus": skus,
+            "crew": crew,
+            "special_handling": special,
+            "operation": operation,
+            "container_size": size,
+        }
         result = qualify(root, (case,), operation=operation, container_size=size)
         receipt = result["receipt"]
         require(validate_receipt(receipt)["verdict"] == "VALID", "Inner receipt invalid")
@@ -54,12 +66,31 @@ def main():
         grant_id = f"grant-{index}"
         name = "old-key" if index == 1 else "new-key"
         # A separately supplied fixture policy, not a trust root from the artifact.
-        grants[grant_id] = {"product": "maxwell", "issuer": "fixture-issuer", "key_id": name,
-            "action": action, "scope": "synthetic-read-only",
-            "request_sha256": digest(canonical_bytes(request)), "expires": EXPIRES, "revoked": False}
-        fields = [DOMAIN, "maxwell", action, "fixture-issuer", name, grant_id,
-                  "synthetic-read-only", "SYNTHETIC_ONLY", REVISION, ISSUED, EXPIRES,
-                  grants[grant_id]["request_sha256"], digest(artifact)]
+        grants[grant_id] = {
+            "product": "maxwell",
+            "issuer": "fixture-issuer",
+            "key_id": name,
+            "action": action,
+            "scope": "synthetic-read-only",
+            "request_sha256": digest(canonical_bytes(request)),
+            "expires": EXPIRES,
+            "revoked": False,
+        }
+        fields = [
+            DOMAIN,
+            "maxwell",
+            action,
+            "fixture-issuer",
+            name,
+            grant_id,
+            "synthetic-read-only",
+            "SYNTHETIC_ONLY",
+            REVISION,
+            ISSUED,
+            EXPIRES,
+            grants[grant_id]["request_sha256"],
+            digest(artifact),
+        ]
         record = {"fields": fields, "signature": keys[name].sign(canonical(fields)).hex()}
         artifacts.append(artifact)
         records.append(record)
@@ -69,8 +100,18 @@ def main():
     def check(label, record, artifact, verdict, pinset=pins, grantset=grants, clock=NOW):
         wire = canonical(record)
         require(verify_wire(wire, artifact, pinset, grantset, clock) == verdict, label)
-        cases.append(deepcopy({"name": label, "wire": wire.hex(), "artifact": artifact.hex(),
-                      "pins": {":".join(k): v for k, v in pinset.items()}, "grants": grantset, "now": clock}))
+        cases.append(
+            deepcopy(
+                {
+                    "name": label,
+                    "wire": wire.hex(),
+                    "artifact": artifact.hex(),
+                    "pins": {":".join(k): v for k, v in pinset.items()},
+                    "grants": grantset,
+                    "now": clock,
+                }
+            )
+        )
         expected.append(verdict)
 
     first, second = records
@@ -101,16 +142,27 @@ def main():
     check("wrong signer", forged, a, "INVALID")
 
     runner = Path(__file__).with_name("trust_fabric_v1_fixture_runner.mjs")
-    output = subprocess.run(["node", str(runner)], input=json.dumps(cases),
-                            text=True, capture_output=True, check=True, timeout=30)
+    output = subprocess.run(
+        ["node", str(runner)], input=json.dumps(cases), text=True, capture_output=True, check=True, timeout=30
+    )
     require(json.loads(output.stdout) == expected, "Node verifier disagrees")
-    print(json.dumps({"scope": "SYNTHETIC_MAXWELL_SIGNED_OUTCOME_BINDING",
-                      "maxwell_revision": REVISION, "computed_outcomes": 2,
-                      "python_node_cases": len(cases), "all_expected": True,
-                      "inner_receipt_verification": "PARTIAL",
-                      "signatures": "DISPOSABLE_ED25519",
-                      "external_issuer_trust": False, "execution_authorized": False,
-                      "production": False, "commercial_acceptance": False}))
+    print(
+        json.dumps(
+            {
+                "scope": "SYNTHETIC_MAXWELL_SIGNED_OUTCOME_BINDING",
+                "maxwell_revision": REVISION,
+                "computed_outcomes": 2,
+                "python_node_cases": len(cases),
+                "all_expected": True,
+                "inner_receipt_verification": "PARTIAL",
+                "signatures": "DISPOSABLE_ED25519",
+                "external_issuer_trust": False,
+                "execution_authorized": False,
+                "production": False,
+                "commercial_acceptance": False,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":
