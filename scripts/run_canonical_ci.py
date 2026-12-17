@@ -68,6 +68,7 @@ def main():
     names.append('competence_frontier')
     names.append('competence_frontier_evaluation')
     names.append('portfolio_reconciliation')
+    names.extend(['portfolio_connection_lifecycle', 'sql_python_fabric_qualification', 'portfolio_graph_integrity'])
     names.append('evidence_lens_qualification_receipt')
     names.append('lens_claim_authority_current')
     names.append('evidence_lens_live_slice')
