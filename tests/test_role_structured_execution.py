@@ -197,10 +197,13 @@ def test_request_completion_observation_requires_clean_terminal_stream(frames, v
     settings = SimpleNamespace(ollama_base_url="http://fixture", keep_alive=0,
                                context_tokens=128, max_output_tokens=32)
     job = {"prompt": "fixture", "timeout_seconds": 5}
-    observed = []
-    client = httpx.AsyncClient(transport=httpx.MockTransport(
-        lambda _: httpx.Response(200, text="".join(json.dumps(frame)+"\n" for frame in frames))
-    ))
+    observed, wire_digests = [], []
+
+    def reply(request):
+        wire_digests.append(hashlib.sha256(request.content).hexdigest())
+        return httpx.Response(200, text="".join(json.dumps(frame)+"\n" for frame in frames))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
     with patch("app.direct_stream.httpx.AsyncClient", return_value=client):
         def execute():
             return asyncio.run(infer(job, provider, settings=settings, capacity=lambda _: None,
@@ -208,8 +211,11 @@ def test_request_completion_observation_requires_clean_terminal_stream(frames, v
         if valid:
             result = execute()
             assert client.is_closed
+            assert len(wire_digests) == 1
+            assert result["inference_receipt"]["request_wire_sha256"] == wire_digests[0]
             assert observed == [{"route": "/api/chat",
-                                 "request_payload_sha256": result["inference_receipt"]["request_payload_sha256"]}]
+                                 "request_payload_sha256": result["inference_receipt"]["request_payload_sha256"],
+                                 "request_wire_sha256": wire_digests[0]}]
         else:
             with pytest.raises(RuntimeError):
                 execute()
