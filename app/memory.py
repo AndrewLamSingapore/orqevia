@@ -5,6 +5,7 @@ and promotes only explicitly durable, keyed items into update-in-place memory.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import os
 import re
@@ -231,18 +232,21 @@ class MemoryStore:
                 f"select * from durable_memory where memory_kind in ({placeholders}) order by updated_at desc limit 500",
                 tuple(sorted(wanted)),
             ).fetchall()
-        ranked: list[tuple[float, dict[str, Any]]] = []
-        for row in rows:
-            item = dict(row)
-            value = json.loads(item.pop("value_json"))
-            haystack = f"{item['memory_kind']} {item['memory_key']} {json.dumps(value, sort_keys=True)}"
-            overlap = len(q & _tokens(haystack))
-            if not overlap:
-                continue
-            score = overlap + float(item.get("confidence") or 0)
-            ranked.append((score, {**item, "value": value, "retrieval_score": round(score, 4)}))
-        ranked.sort(key=lambda pair: (pair[0], pair[1]["updated_at"]), reverse=True)
-        return [item for _, item in ranked[: max(1, min(limit, 50))]]
+        def matches():
+            for row in rows:
+                item = dict(row)
+                value = json.loads(item.pop("value_json"))
+                haystack = f"{item['memory_kind']} {item['memory_key']} {json.dumps(value, sort_keys=True)}"
+                overlap = len(q & _tokens(haystack))
+                if not overlap:
+                    continue
+                score = overlap + float(item.get("confidence") or 0)
+                yield score, {**item, "value": value, "retrieval_score": round(score, 4)}
+
+        # nlargest preserves stable tie ordering while retaining only the
+        # requested number of decoded matches, rather than all 500 candidates.
+        ranked = heapq.nlargest(max(1, min(limit, 50)), matches(), key=lambda pair: (pair[0], pair[1]["updated_at"]))
+        return [item for _, item in ranked]
 
     def all_durable(self, *, kinds: set[str] | None = None, limit: int = 500) -> list[dict[str, Any]]:
         """Return bounded durable candidates for the persistent semantic index."""
