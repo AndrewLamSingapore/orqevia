@@ -432,7 +432,26 @@ class CollectiveStore:
             raise CollectiveError("evidence_ids must be a bounded list of scoped record identifiers")
         if required and not ids:
             raise CollectiveError("supporting evidence is required")
-        return [self._get(db, p, key, "evidence") for key in dict.fromkeys(ids)]
+        keys = list(dict.fromkeys(ids))
+        if len(keys) < 5:
+            return [self._get(db, p, key, "evidence") for key in keys]
+        placeholders = ",".join("?" for _ in keys)
+        rows = {
+            row["id"]: row
+            for row in db.execute(
+                f"SELECT * FROM registry_records WHERE tenant_id=? AND owner_id=? AND id IN ({placeholders})",
+                (*self._scope(p), *keys),
+            )
+        }
+        result = []
+        for key in keys:
+            row = rows.get(key)
+            if row is None or row["kind"] != "evidence":
+                raise CollectiveNotFound("record is unavailable in this scope")
+            record = dict(row)
+            record["data"] = json.loads(record.pop("body_json"))
+            result.append(record)
+        return result
 
     def _agent(self, db: sqlite3.Connection, p: CollectivePrincipal, agent_id: Any) -> str:
         if not isinstance(agent_id, str):

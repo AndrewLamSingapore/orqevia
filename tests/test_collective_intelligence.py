@@ -1298,3 +1298,37 @@ def test_metrics_scoped_audit_aggregates_single_read(board, monkeypatch):
     assert result["registry_health"] == "NOT_CHECKED"
     assert result["integrity"]["pass"] is None
     assert len([sql for sql in statements if "FROM audit_events" in sql]) == 1
+
+
+def test_bounded_evidence_batch_preserves_scope_order_and_validation(board):
+    store, owner, _, _, _ = board
+    records = [source(store, owner, value=f"Fixture evidence {i} 中") for i in range(20)]
+    ids = [record["id"] for record in records]
+    foreign_owner = CollectivePrincipal(owner.tenant_id, "foreign-owner", "fixture", roles=frozenset({"OWNER"}))
+    foreign_tenant = CollectivePrincipal("foreign-tenant", owner.owner_id, "fixture", roles=frozenset({"OWNER"}))
+    foreign_ids = [source(store, principal)["id"] for principal in (foreign_owner, foreign_tenant)]
+    with store.connect() as db:
+        assert store._evidence(db, owner, [], required=False) == []
+        with pytest.raises(CollectiveError, match="supporting evidence is required"):
+            store._evidence(db, owner, [])
+        for size in (1, 4, 5, 20):
+            keys = ids[:size][::-1]
+            expected = [store._get(db, owner, key, "evidence") for key in keys]
+            statements = []
+            db.set_trace_callback(statements.append)
+            assert store._evidence(db, owner, keys) == expected
+            db.set_trace_callback(None)
+            selects = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT")]
+            assert len(selects) == (size if size < 5 else 1)
+        keys = [ids[4], ids[0], ids[1], ids[4], ids[2], ids[3], ids[0]]
+        assert store._evidence(db, owner, keys) == [
+            store._get(db, owner, key, "evidence") for key in dict.fromkeys(keys)
+        ]
+        for invalid in ("missing-evidence", "agent:a01", *foreign_ids):
+            for keys in ([invalid], ids[:5] + [invalid], [invalid] + ids[:5]):
+                with pytest.raises(CollectiveNotFound, match="record is unavailable in this scope"):
+                    store._evidence(db, owner, keys)
+        with pytest.raises(CollectiveError, match="bounded list"):
+            store._evidence(db, owner, ids + [ids[0]])
+        with pytest.raises(CollectiveError, match="bounded list"):
+            store._evidence(db, owner, ids[:5] + [42])
