@@ -975,3 +975,62 @@ def test_identity_receipt_reports_only_bound_principal(tmp_path):
     assert runtime.read_execution(tmp_path, receipt["execution_id"], identity) == receipt
     with pytest.raises(KeyError):
         runtime.read_execution(tmp_path, receipt["execution_id"], principal(tenant="other"))
+
+
+@pytest.mark.parametrize("fabric,operation,parameters,target,method,body", [
+    ("f03", "assess", {"premise": "A fixture.", "claim": "A fixture."},
+     "http://knowledge:8150/semantic/assess", "POST", {"premise": "A fixture.", "claim": "A fixture."}),
+    ("f11", "inspect_workbench", {}, "http://knowledge:8150/browser/inspect", "POST", {}),
+    ("f19", "retrieve_observations", {}, "http://intelligence:8100/api/orqevia/intelligence/geo/events?limit=5",
+     "GET", None),
+    ("f31", "synthesize_speech", {"text": "Fixture"},
+     "http://knowledge:8150/speech/synthesize", "POST", {"text": "Fixture"}),
+])
+def test_service_boundary_rejects_failed_wire_responses_without_retry(
+    tmp_path, monkeypatch, fabric, operation, parameters, target, method, body
+):
+    """Mock only transport; exercise real fixed routing, journal and wire guard."""
+    import httpx
+
+    token = "synthetic-local-service-credential"
+    monkeypatch.setenv("ORQEVIA_SPINE_TOKEN", token)
+    monkeypatch.setenv("ORQEVIA_LOCAL_INTELLIGENCE_URL", "http://knowledge:8150")
+    identity = principal()
+    client = httpx.Client
+    calls = []
+    response = [503, b'{"error":"synthetic-private-diagnostic"}']
+
+    def handle(request):
+        calls.append(str(request.url))
+        assert str(request.url) == target
+        assert request.method == method
+        assert request.headers["Authorization"] == "Bearer " + token
+        assert request.headers["X-ORQEVIA-Owner"] == identity.owner_id
+        assert (json.loads(request.content) if request.content else None) == body
+        return httpx.Response(response[0], content=response[1])
+
+    def configured(**kwargs):
+        assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+        return client(transport=httpx.MockTransport(handle), **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", configured)
+    for status, content in (
+        (503, b'{"error":"synthetic-private-diagnostic"}'),
+        (302, b'{}'),
+        (200, b'{"x":1,"x":2}'),
+        (200, b'{"x":NaN}'),
+        (200, b'[]'),
+        (200, b'{"unexpected":"synthetic-private-diagnostic"}'),
+    ):
+        response[:] = [status, content]
+        identifier = str(uuid.uuid4())
+        count = len(calls)
+        with pytest.raises(runtime.FabricUnavailable):
+            run(tmp_path, fabric, operation, parameters, identity=identity, execution_id=identifier)
+        stored = runtime.read_execution(tmp_path, identifier, identity)
+        assert stored["status"] == "FAILED"
+        assert stored["result"] is None and stored["result_sha256"] is None
+        assert "synthetic-private-diagnostic" not in json.dumps(stored)
+        assert token not in json.dumps(stored)
+        assert run(tmp_path, fabric, operation, parameters, identity=identity, execution_id=identifier) == stored
+        assert len(calls) == count + 1
