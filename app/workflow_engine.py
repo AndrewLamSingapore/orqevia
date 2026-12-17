@@ -125,12 +125,18 @@ def execute(tasks: tuple[Task,...], handlers: dict, inputs: dict, *, workers: in
                 _check_result_deadline(deadline)
                 result = handlers[task.operation](task, task_inputs, task_dependencies)
                 _check_result_deadline(deadline)
-                if task.output_keys is not None and (
-                    not isinstance(result, dict) or set(result) != set(task.output_keys)
-                ):
-                    raise ValueError('Atomic task output does not match declared keys')
-                _check_payload_budget(result, task.max_output_bytes, 'output')
+                def check_output(value):
+                    if task.output_keys is not None and (
+                        not isinstance(value, dict) or set(value) != set(task.output_keys)
+                    ):
+                        raise ValueError('Atomic task output does not match declared keys')
+                    _check_payload_budget(value, task.max_output_bytes, 'output')
+
+                # Retain the pre-copy rejection of oversized output, but also
+                # enforce the contract on the representation actually released.
+                check_output(result)
                 snapshot = deepcopy(result)
+                check_output(snapshot)
                 _check_result_deadline(deadline)
                 return snapshot
             result = DirectExecutor(action_ledger()).execute(record, operation)
