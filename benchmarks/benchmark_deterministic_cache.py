@@ -1,6 +1,8 @@
 """Measure the existing deterministic cache against stateless exact execution."""
 
+import argparse
 import hashlib
+import importlib.util
 import json
 import platform
 import statistics
@@ -8,6 +10,7 @@ import sys
 import time
 import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
+from itertools import permutations
 from pathlib import Path
 
 from app import deterministic_ops as ops
@@ -21,6 +24,8 @@ def fixtures():
     large = json.dumps({"values": list(range(1024))})
     return (
         ("sha256_hot", 1, [("sha256", b"x" * 65536)] * OPERATIONS),
+        ("sha256_concurrent", 4, [("sha256", b"x" * 65536)] * OPERATIONS),
+        ("mixed_hash_json", 1, [(("sha256", str(i).encode()) if i % 2 else ("json_format", small)) for i in range(OPERATIONS)]),
         ("json_format_hot", 1, [("json_format", small)] * OPERATIONS),
         ("json_validate_hot", 1, [("json_validate", large)] * OPERATIONS),
         ("json_format_oversize", 1, [("json_format", large)] * OPERATIONS),
@@ -30,9 +35,9 @@ def fixtures():
     )
 
 
-def trial(requests, workers, cached, trace=False):
-    cache = ops.DeterministicOps(source_version="synthetic", max_entries=CAPACITY) if cached else None
-    execute = cache.execute if cache is not None else ops.execute_native
+def trial(module, requests, workers, cached, trace=False):
+    cache = module.DeterministicOps(source_version="synthetic", max_entries=CAPACITY) if cached else None
+    execute = cache.execute if cache is not None else module.execute_native
 
     def invoke(request):
         return execute(*request)
@@ -55,7 +60,7 @@ def trial(requests, workers, cached, trace=False):
     entries = len(cache._cache) if cache is not None else 0
     retained = sum(sys.getsizeof(value) for value in cache._cache.values()) if cache is not None else 0
     if cache is not None:
-        if metrics["operations"] != len(requests) or metrics["hits"] + metrics["misses"] != len(requests):
+        if metrics["operations"] != len(requests) or metrics["hits"] + metrics["misses"] + metrics.get("bypasses", 0) != len(requests):
             raise RuntimeError("Cache accounting mismatch")
         if metrics["model_calls"] != 0 or entries > CAPACITY or retained > CAPACITY * cache.MAX_CACHED_RESULT_BYTES:
             raise RuntimeError("Cache bounds or inference contract violated")
@@ -69,18 +74,21 @@ def trial(requests, workers, cached, trace=False):
     }
 
 
-def compare(name, workers, requests):
+def compare(baseline, name, workers, requests):
     expected = [ops.execute_native(*request) for request in requests]
-    rows = [[], []]
-    for i in range(6):
-        for side in range(2) if i % 2 == 0 else reversed(range(2)):
-            result, evidence = trial(requests, workers, cached=bool(side))
+    implementations = [(ops, False), (baseline, True), (ops, True)]
+    rows = [[], [], []]
+    for order in permutations(range(3)):
+        for side in order:
+            module, cached = implementations[side]
+            result, evidence = trial(module, requests, workers, cached=cached)
             if result != expected:
                 raise RuntimeError("Exact execution parity failed")
             rows[side].append(evidence)
     summaries = []
     for side, samples in enumerate(rows):
-        result, traced = trial(requests, workers, cached=bool(side), trace=True)
+        module, cached = implementations[side]
+        result, traced = trial(module, requests, workers, cached=cached, trace=True)
         if result != expected:
             raise RuntimeError("Traced output parity failed")
         summaries.append(
@@ -100,16 +108,28 @@ def compare(name, workers, requests):
         "operations": len(requests),
         "output_sha256": hashlib.sha256(json.dumps(expected, ensure_ascii=False).encode()).hexdigest(),
         "stateless": summaries[0],
-        "cached": summaries[1],
+        "baseline_cache": summaries[1],
+        "cached": summaries[2],
     }
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--before", required=True, type=Path)
+    args = parser.parse_args()
+    spec = importlib.util.spec_from_file_location("app._cache_baseline", args.before)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load baseline source")
+    baseline = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(baseline)
     print(
         json.dumps(
             {
                 "scope": "synthetic exact operations; fresh cache each trial; allocation tracing is not RSS",
-                "source_sha256": hashlib.sha256(Path(ops.__file__).read_bytes()).hexdigest(),
+                "source_sha256": [
+                    hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in (args.before, Path(ops.__file__))
+                ],
                 "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                 "python": platform.python_version(),
                 "platform": platform.platform(),
@@ -117,7 +137,7 @@ def main():
                 "repetitions": 6,
                 "real_model_calls": 0,
                 "production_verified": False,
-                "results": [compare(*case) for case in fixtures()],
+                "results": [compare(baseline, *case) for case in fixtures()],
             },
             sort_keys=True,
             allow_nan=False,
