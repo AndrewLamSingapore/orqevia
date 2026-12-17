@@ -296,6 +296,8 @@ jobs:
           set -euo pipefail
           if test "$(docker container inspect orqevia-lp-interface --format '{{index .Config.Labels "com.orqevia.qualification-run"}}' 2>/dev/null)" = "$ORQEVIA_QUALIFICATION_RUN"; then
             docker inspect orqevia-lp-interface --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' | tee evidence/interface-exit.txt
+            # This container uses disposable fixture inputs only. Retain bounded startup stderr before cleanup.
+            docker logs --tail 80 orqevia-lp-interface > evidence/interface-startup.log 2>&1
           fi
       - name: Preserve scoped evidence
         if: always()
