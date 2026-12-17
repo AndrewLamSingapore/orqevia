@@ -76,7 +76,6 @@ def test_completed_job_publication_actual_digest_private_notebook_idempotency(ru
         assert row["scope"] == "private" and row["source_ref"] == "queue-job:" + job["id"]
 
 
-
 def test_all_canonical_agents_publish_and_replay_without_duplicate_collective_records(runtime, monkeypatch, tmp_path):
     from contextlib import closing
     import hashlib
@@ -90,6 +89,14 @@ def test_all_canonical_agents_publish_and_replay_without_duplicate_collective_re
     monkeypatch.setattr(app_runtime, "events", events)
     agents = sorted(registered_agent_ids(include_orchestrator=False))
     assert len(agents) == 21
+    with closing(notebooks.connect()) as db:
+        identity_rows = [tuple(row) for row in db.execute(
+            "SELECT agent_id,source_ref,scope,section FROM agent_memory_records ORDER BY agent_id,source_ref"
+        )]
+    assert [(agent, scope, section) for agent, _, scope, section in identity_rows] == [
+        (agent, "private", "identity") for agent in agents
+    ]
+    assert all(ref.startswith("registry:") for _, ref, _, _ in identity_rows)
     published = {}
     for agent in agents:
         finding = f"Synthetic source-bound contribution from {agent}; not a verified fact."
@@ -120,11 +127,12 @@ def test_all_canonical_agents_publish_and_replay_without_duplicate_collective_re
     assert metrics["integrity"]["pass"]
     with closing(notebooks.connect()) as db:
         rows = db.execute(
-            "SELECT agent_id,source_ref,scope FROM agent_memory_records ORDER BY agent_id"
+            "SELECT agent_id,source_ref,scope,section FROM agent_memory_records ORDER BY agent_id,source_ref"
         ).fetchall()
-        assert [tuple(row) for row in rows] == [
-            (agent, "queue-job:" + published[agent]["job_id"], "private") for agent in agents
-        ]
+        assert [tuple(row) for row in rows] == sorted(identity_rows + [
+            (agent, "queue-job:" + published[agent]["job_id"], "private", "project_knowledge")
+            for agent in agents
+        ])
     with closing(events.connect()) as db:
         assert db.execute("SELECT count(*) FROM portfolio_events").fetchone()[0] == len(agents)
         assert db.execute("SELECT count(*) FROM event_projections WHERE status='projected'").fetchone()[0] == 4 * len(agents)
