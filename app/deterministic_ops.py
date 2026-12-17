@@ -104,13 +104,13 @@ class DeterministicOps:
     def execute(self, operation, content: bytes | str):
         if isinstance(operation, str) and operation == 'sha256':
             # SHA-256 already computes the cache key; retaining its output
-            # cannot avoid any digest work. Hash outside the cache lock.
-            raw = _validate_exact_input(operation, content)
-            result = hashlib.sha256(raw).hexdigest()
+            # cannot avoid digest work. Preserve serialized resource use.
             with self._lock:
+                raw = _validate_exact_input(operation, content)
+                result = hashlib.sha256(raw).hexdigest()
                 self.metrics['operations'] += 1
                 self.metrics['bypasses'] += 1
-            return result
+                return result
         with self._lock:
             return self._execute(operation, content)
 
