@@ -77,6 +77,48 @@ class WorkflowObjectiveIntegrationTests(unittest.TestCase):
             assert dispatch.call_count>=1
             assert 'workflow' not in value['steps'][0]['dispatch']
 
+    def test_continuation_preserves_explicit_capability_selection(self):
+        from app import operational_workflows
+
+        selections = (
+            {'capability': 'responsibility.a02'},
+            {'capabilities': ['responsibility.a02', 'responsibility.a07']},
+        )
+        for selection in selections:
+            initial = objective_api.submit(
+                objective_api.ObjectiveRequest(objective=self.body['objective'], context=self.body['context']),
+                'Bearer workflow-owner-fixture')
+            task_id = initial['id']
+            body = objective_api.ObjectiveRequest(
+                objective=self.body['objective'], context=self.body['context'], **selection)
+            with patch.object(operational_workflows, 'execute_workflow',
+                              side_effect=AssertionError('Explicit capability must not trigger automatic workflow')) as workflow:
+                with patch.object(objective_api, 'dispatch_request',
+                                  return_value={'state':'COMPLETED','result':'explicit-route'}) as dispatch:
+                    value = objective_api.continue_objective(task_id, body, 0, 'explicit-turn',
+                                                             'Bearer workflow-owner-fixture')
+            assert value['revision'] == 1
+            assert workflow.call_count == 0
+            expected = selection.get('capabilities') or [selection['capability']]
+            assert {call.args[0].capability for call in dispatch.call_args_list} == set(expected)
+            assert dispatch.call_count == len(expected)
+
+    def test_automatic_continuation_keeps_deterministic_workflow(self):
+        initial = objective_api.submit(
+            objective_api.ObjectiveRequest(objective=self.body['objective'], context=self.body['context']),
+            'Bearer workflow-owner-fixture')
+        task_id = initial['id']
+        body = objective_api.ObjectiveRequest(objective=self.body['objective'], context=self.body['context'])
+        with patch.object(objective_api, 'dispatch_request',
+                          side_effect=AssertionError('Automatic named workflow must not invoke inference')) as dispatch:
+            value = objective_api.continue_objective(task_id, body, 0, 'auto-turn',
+                                                     'Bearer workflow-owner-fixture')
+        assert value['revision'] == 1
+        assert dispatch.call_count == 0
+        current = objective_api.get(task_id, 'Bearer workflow-owner-fixture')
+        assert current['state'] == 'COMPLETED'
+        assert current['steps'][-1]['dispatch']['workflow']['validation'] == 'PASS'
+
     def test_failed_tool_is_persisted_without_inference_fallback(self):
         with patch.object(ArtifactFactory,'retrieve',side_effect=FileNotFoundError('fixture')):
             response=self.submit()

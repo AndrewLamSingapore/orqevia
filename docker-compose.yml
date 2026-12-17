@@ -16,6 +16,7 @@ services:
     environment:
       # Never inherit unrestricted owner access in the canonical deployment.
       ORQEVIA_OPEN_ACCESS: "0"
+      ORQEVIA_PWA_ACCESS_MODE: "pairing"
       OLLAMA_BASE_URL: http://ollama:11434
       # Queue admission compares this declaration with the measured profile.
       # Keep N=1 unless an isolated qualification authorizes a higher value.
@@ -185,6 +186,7 @@ services:
       - "${ORQEVIA_INTERFACE_BIND_ADDRESS:-127.0.0.1}:${ORQEVIA_INTERFACE_PORT:-8443}:8443"
     environment:
       ORQEVIA_OPEN_ACCESS: "0"
+      ORQEVIA_PWA_ACCESS_MODE: "pairing"
       ORQEVIA_DATA_DIR: /data
       ORQEVIA_SPINE_TOKEN: ${ORQEVIA_SPINE_TOKEN:-}
       ORQEVIA_LOCAL_INTELLIGENCE_URL: ${ORQEVIA_LOCAL_INTELLIGENCE_URL:-http://host.docker.internal:8150}

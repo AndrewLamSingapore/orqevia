@@ -478,3 +478,35 @@ def test_paired_workspace_allows_local_generated_audio_without_remote_media(setu
         assert "media-src 'self' blob:" in policy
         assert "connect-src 'self'" in policy and "object-src 'none'" in policy
         assert 'media-src *' not in policy and 'http:' not in policy
+
+def test_conflicting_session_aliases_fail_closed_without_revoking_either_identity(setup,monkeypatch):
+    monkeypatch.delenv('ORQEVIA_OPEN_ACCESS',raising=False)
+    root,pwa,app,node=setup
+    with TestClient(app,base_url=ORIGIN) as first,TestClient(app,base_url=ORIGIN) as second:
+        a,_=enroll(pwa,first);b,_=enroll(pwa,second)
+        first_token=first.cookies.get(pwa.ORQEVIA_COOKIE)
+        second_token=second.cookies.get(pwa.ORQEVIA_COOKIE)
+        first.cookies.clear()
+        first.cookies.set(pwa.COOKIE,first_token)
+        first.cookies.set(pwa.ORQEVIA_COOKIE,second_token)
+        assert first.get('/interface/v1/health').status_code==401
+        state=first.get('/pwa/api/session')
+        assert state.status_code==200 and state.json()['authenticated'] is False
+        assert 'clientId' not in state.json()
+        with pwa.database() as db:
+            for identity in (a.json()['clientId'],b.json()['clientId']):
+                assert db.execute('SELECT revoked FROM sessions WHERE client_id=?',(identity,)).fetchone()==(0,)
+                assert db.execute('SELECT revoked FROM devices WHERE client_id=?',(identity,)).fetchone()==(0,)
+        assert second.get('/pwa/api/session').json()['clientId']==b.json()['clientId']
+
+
+def test_identical_legacy_and_modern_session_aliases_preserve_identity(setup,monkeypatch):
+    monkeypatch.delenv('ORQEVIA_OPEN_ACCESS',raising=False)
+    root,pwa,app,node=setup
+    with TestClient(app,base_url=ORIGIN) as client:
+        enrolled,_=enroll(pwa,client)
+        raw=client.cookies.get(pwa.ORQEVIA_COOKIE)
+        client.cookies.set(pwa.COOKIE,raw)
+        state=client.get('/pwa/api/session').json()
+        assert state['authenticated'] is True
+        assert state['clientId']==enrolled.json()['clientId']

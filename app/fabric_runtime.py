@@ -314,6 +314,18 @@ def _hash(value):
     return hashlib.sha256(_json(value).encode()).hexdigest()
 
 
+def _input_fingerprint(identifier, operation, raw_parameters):
+    """Hash the original sorted canonical envelope without reserializing parameters."""
+    # The fixed keys are in the same order as _json's sort_keys=True envelope.
+    digest = hashlib.sha256(
+        b'{"fabric_id":' + _json(identifier).encode("utf-8")
+        + b',"operation":' + _json(operation).encode("utf-8") + b',"parameters":'
+    )
+    digest.update(raw_parameters)
+    digest.update(b"}")
+    return digest.hexdigest()
+
+
 def _namespace(principal):
     return _hash([principal.tenant_id, principal.owner_id])
 
@@ -482,10 +494,14 @@ def _workflow_task(result):
 _LOCAL_TOOL_TARGETS = {
     "geo.distance": ("f04", "distance_km"),
     "mlp.reference": ("f06", "reference_infer"),
+    "text.sha256": ("f09", "sha256_text"),
+    "json.validate": ("f09", "validate_json"),
 }
 
 
 _BUILTIN_OUTPUTS = {
+    "sha256_text": _result_object({"sha256": _R_SHA}),
+    "validate_json": _result_object({"valid": {"type": "boolean"}}),
     "list_models": _result_object(
         {
             "models": _result_array(
@@ -942,7 +958,7 @@ BUILTINS = {
         "limitations": ["Delegation, job submission and cancellation use the existing compute API."],
     },
     "f09": {
-        "version": "1.0.0",
+        "version": "1.2.0",
         "operations": [
             _op(
                 "invoke_tool",
@@ -1068,7 +1084,7 @@ BUILTINS = {
         "limitations": ["Long-running recovery, schedules and approvals use existing project workflow API."],
     },
     "f24": {
-        "version": "1.0.0",
+        "version": "1.2.0",
         "operations": [
             _op(
                 "evaluate_tool_permission",
@@ -1114,15 +1130,18 @@ BUILTINS = {
 }
 
 
-# Conditional schemas describe the two real allowlisted tool signatures. The
-# runtime already validates their nested arguments against those exact tools.
+def _local_tool_input(fabric, operation):
+    if fabric == "f09" and operation in {"sha256_text", "validate_json"}:
+        return _object({"text": {"type": "string", "maxLength": 8000}}, ("text",))
+    return next(op["input_schema"] for op in BUILTINS[fabric]["operations"] if op["operation"] == operation)
+
+
+# The allowlist, nested input validation and published schemas share the same targets.
 BUILTINS["f09"]["operations"][0]["input_schema"]["oneOf"] = [
     _result_object(
         {
             "tool": {"const": tool},
-            "arguments": next(
-                op["input_schema"] for op in BUILTINS[fabric]["operations"] if op["operation"] == operation
-            ),
+            "arguments": _local_tool_input(fabric, operation),
         }
     )
     for tool, (fabric, operation) in _LOCAL_TOOL_TARGETS.items()
@@ -1230,27 +1249,29 @@ def execution_response_schema(fabric_id, contract):
     )
 
 
-def executable_contracts():
-    """Assemble the fixed adapter contracts without silent shadowing or omission."""
-    from copy import deepcopy
-
+def _contract_inventory():
+    """Check the complete inventory without copying unrelated schema trees."""
     from .fabric_analytics import CONTRACTS as analytics
     from .fabric_foundations import CONTRACTS as foundations
     from .fabric_multimodal import CONTRACTS as multimodal
     from .fabric_research import CONTRACTS as research_contracts
 
-    result = deepcopy(BUILTINS)
+    result = dict(BUILTINS)
     for contracts in (analytics, foundations, multimodal):
         for identifier, value in contracts.items():
             if identifier in result or not value.get("operations"):
                 raise RuntimeError(f"Duplicate or empty fabric contract: {identifier}")
-            result[identifier] = deepcopy(value)
+            result[identifier] = value
 
-    # F19 deliberately extends its built-in observations with primary-source retrieval.
+    # Assemble the F19 extension without mutating either source contract.
     research = research_contracts["f19"]
-    result["f19"]["version"] = research["version"]
-    result["f19"]["operations"].extend(deepcopy(research["operations"]))
-    result["f19"]["limitations"].extend(research["limitations"])
+    base = result["f19"]
+    result["f19"] = {
+        **base,
+        "version": research["version"],
+        "operations": [*base["operations"], *research["operations"]],
+        "limitations": [*base["limitations"], *research["limitations"]],
+    }
     if set(result) != {f"f{number:02d}" for number in range(1, 37)}:
         raise RuntimeError("Incomplete or unexpected fabric contract inventory")
     for identifier, contract in result.items():
@@ -1260,24 +1281,48 @@ def executable_contracts():
     return result
 
 
+def executable_contracts():
+    """Return an isolated public catalog; callers cannot alter source schemas."""
+    from copy import deepcopy
+
+    return {identifier: deepcopy(contract) for identifier, contract in _contract_inventory().items()}
+
+
+def _execution_contract(identifier):
+    """Check global inventory integrity, then isolate only the requested contract."""
+    from copy import deepcopy
+
+    contracts = _contract_inventory()
+    if identifier not in contracts:
+        raise FabricUnavailable("No executable adapter is installed for this fabric")
+    return deepcopy(contracts[identifier])
+
+
 def _validate(value, schema, *, depth=0):
     """Validate only the explicit schema vocabulary used by our fixed contracts."""
     if depth > 20:
         raise ValueError("JSON nesting exceeds operation limit")
-    if "enum" in schema and value not in schema["enum"]:
+    if "const" in schema and not _json_equal(value, schema["const"]):
+        raise ValueError("Unsupported constant")
+    if "enum" in schema and not any(_json_equal(value, choice) for choice in schema["enum"]):
         raise ValueError("Unsupported value")
     kind = schema.get("type")
     if kind == "object":
         if not isinstance(value, dict):
             raise ValueError("Object required")
         props = schema.get("properties", {})
-        if schema.get("additionalProperties") is False and set(value) - props.keys():
+        additional = schema.get("additionalProperties", True)
+        if not schema.get("minProperties", 0) <= len(value) <= schema.get("maxProperties", math.inf):
+            raise ValueError("Object bound exceeded")
+        if additional is False and set(value) - props.keys():
             raise ValueError("Unknown operation fields")
         if set(schema.get("required", ())) - value.keys():
             raise ValueError("Missing operation fields")
         for key, content in value.items():
             if key in props:
                 _validate(content, props[key], depth=depth + 1)
+            elif isinstance(additional, dict):
+                _validate(content, additional, depth=depth + 1)
     elif kind == "array":
         if not isinstance(value, list) or not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", 1000):
             raise ValueError("Array bound exceeded")
@@ -1338,6 +1383,11 @@ def read_execution(data_root, execution_id, principal):
         ).fetchone()
     if row is None:
         raise KeyError("Execution not found")
+    return _verified_receipt(row)
+
+
+def _verified_receipt(row):
+    """Verify an already-read, identity-scoped persisted receipt."""
     result = dict(row)
     raw = result.pop("result_json")
     try:
@@ -1485,9 +1535,18 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         result["policy"] = public_fields(result["policy"], schema["properties"]["policy"])
         return result
     if identifier == "f09":
+        if operation == "sha256_text":
+            return {"sha256": hashlib.sha256(value["text"].encode("utf-8")).hexdigest()}
+        if operation == "validate_json":
+            from .deterministic_ops import parse_strict_json
+
+            try:
+                parse_strict_json(value["text"])
+            except ValueError:
+                return {"valid": False}
+            return {"valid": True}
         tool_id = _LOCAL_TOOL_TARGETS[value["tool"]]
-        contract = next(op for op in BUILTINS[tool_id[0]]["operations"] if op["operation"] == tool_id[1])
-        _validate(value["arguments"], contract["input_schema"])
+        _validate(value["arguments"], _local_tool_input(*tool_id))
         return {
             "tool": value["tool"],
             "result": _builtin(
@@ -1599,8 +1658,11 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         from .workflow_engine import Task, execute
 
         tasks = (
-            Task(execution_id + ":digest", (), "a17", "digest"),
-            Task(execution_id + ":summary", (execution_id + ":digest",), "a18", "summary"),
+            Task(execution_id + ":digest", (), "a17", "digest", input_keys=("text",), output_keys=("sha256",),
+                 max_input_bytes=128_000, max_output_bytes=512),
+            Task(execution_id + ":summary", (execution_id + ":digest",), "a18", "summary", input_keys=("text",),
+                 output_keys=("characters", "words", "dependency_count"),
+                 max_input_bytes=128_000, max_output_bytes=512),
         )
         handlers = {
             "digest": lambda task, inputs, prior: {"sha256": hashlib.sha256(inputs["text"].encode()).hexdigest()},
@@ -1648,22 +1710,23 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
     """Run once; cross-version POST replay is 409, historical GET stays immutable."""
     if str(uuid.UUID(execution_id)) != execution_id:
         raise ValueError("Canonical execution ID required")
-    contracts = executable_contracts()
-    if identifier not in contracts:
-        raise FabricUnavailable("No executable adapter is installed for this fabric")
-    selected = next((op for op in contracts[identifier]["operations"] if op["operation"] == operation), None)
+    contract = _execution_contract(identifier)
+    selected = next((op for op in contract["operations"] if op["operation"] == operation), None)
     if selected is None:
         raise ValueError("Unsupported operation")
-    if len(_json(parameters).encode()) > 800_000:
+    raw_parameters = _json(parameters).encode("utf-8")
+    if len(raw_parameters) > 800_000:
         raise ValueError("Parameters exceed bound")
     _validate(parameters, selected["input_schema"])
     if identifier == "f09":
         # Validate the selected tool's closed argument contract before binding
         # an execution ID or consuming a durable journal/capacity slot.
         fabric, tool_operation = _LOCAL_TOOL_TARGETS[parameters["tool"]]
-        target = next(op for op in contracts[fabric]["operations"] if op["operation"] == tool_operation)
-        _validate(parameters["arguments"], target["input_schema"])
-    fingerprint = _hash({"fabric_id": identifier, "operation": operation, "parameters": parameters})
+        _validate(parameters["arguments"], _local_tool_input(fabric, tool_operation))
+        if fabric == "f09" and tool_operation in {"sha256_text", "validate_json"}:
+            # Reject non-UTF-8 scalar data before binding a journal entry.
+            parameters["arguments"]["text"].encode("utf-8")
+    fingerprint = _input_fingerprint(identifier, operation, raw_parameters)
     acquired = False
     try:
         with closing(_connect(data_root)) as db, db:
@@ -1674,11 +1737,15 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
                     row["owner"] != principal.owner_id
                     or row["tenant"] != principal.tenant_id
                     or row["input_sha256"] != fingerprint
-                    or row["version"] != contracts[identifier]["version"]
+                    or row["version"] != contract["version"]
                 ):
                     raise FabricConflict("Execution identity is already bound")
                 db.rollback()
-                return read_execution(data_root, execution_id, principal)
+                # Terminal rows are immutable through this runtime. A running
+                # row may have completed since the reservation was released.
+                if row["status"] == "RUNNING":
+                    return read_execution(data_root, execution_id, principal)
+                return _verified_receipt(row)
             if db.execute("SELECT COUNT(*) FROM executions").fetchone()[0] >= MAX_RECORDS:
                 raise FabricUnavailable("Execution journal retention limit reached")
             if not SLOTS.acquire(blocking=False):
@@ -1692,7 +1759,7 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
                     principal.tenant_id,
                     identifier,
                     operation,
-                    contracts[identifier]["version"],
+                    contract["version"],
                     os.getenv("ORQEVIA_RUNTIME_REVISION", "UNKNOWN"),
                     fingerprint,
                     "RUNNING",
@@ -1704,6 +1771,7 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
             SLOTS.release()
         raise
     tick, result, error = time.monotonic(), None, "INTERRUPTED"
+    result_json = result_sha256 = None
     try:
         from .observability import span
 
@@ -1739,7 +1807,9 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
                 result = execute(identifier, operation, parameters)
         if not isinstance(result, dict):
             raise OutputContractViolation("Operation must return an object")
-        _validate_output(result, selected["output_schema"])
+        # Persist the exact canonical representation returned by the guard.
+        result_json = _validate_output(result, selected["output_schema"])
+        result_sha256 = hashlib.sha256(result_json.encode("utf-8")).hexdigest()
         error = None
     except Exception as exception:
         error = type(exception).__name__
@@ -1751,8 +1821,8 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
                     "UPDATE executions SET status=?,result_json=?,result_sha256=?,duration_ms=?,error_code=? WHERE execution_id=? AND status='RUNNING'",
                     (
                         "FAILED" if error else "COMPLETED",
-                        None if error else _json(result),
-                        None if error else _hash(result),
+                        None if error else result_json,
+                        None if error else result_sha256,
                         round((time.monotonic() - tick) * 1000, 3),
                         error,
                         execution_id,

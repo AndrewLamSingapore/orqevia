@@ -696,7 +696,12 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
                 data = DirectExecutor(action_ledger()).execute(calculation_action,
                     lambda:solve_from_context(body.context.encode('utf-8')))
             else:
-                data=build_report(task_id,root) if runtime_status else deterministic_ops.execute(body.deterministic_operation,body.context.encode())
+                if runtime_status:
+                    data = build_report(task_id, root)
+                else:
+                    content = (body.context if body.deterministic_operation in {'json_validate', 'json_format'}
+                               else body.context.encode('utf-8'))
+                    data = deterministic_ops.execute(body.deterministic_operation, content)
         except (ValueError, UnicodeError):
             raise HTTPException(422,'Invalid input for deterministic operation') from None
         factory=ArtifactFactory(root/'artifacts')

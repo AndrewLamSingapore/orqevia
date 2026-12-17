@@ -84,3 +84,122 @@ def test_large_format_results_do_not_displace_small_cache_entries():
     assert ops.metrics['hits'] == 1
     assert ops.metrics['misses'] == 4
     assert ops.metrics['model_calls'] == 0
+
+
+@pytest.mark.parametrize('max_entries', [True, False, 1.5, '2', None, 0, 1025])
+def test_cache_capacity_requires_bounded_integer(max_entries):
+    with pytest.raises(ValueError, match='Bounded cache'):
+        DeterministicOps(source_version='fixture', max_entries=max_entries)
+
+
+@pytest.mark.parametrize('operation', [None, [], {}, 7])
+def test_malformed_operation_is_rejected_without_cache_admission(operation):
+    ops = DeterministicOps(source_version='fixture')
+    with pytest.raises(ValueError, match='Unsupported deterministic operation'):
+        ops.execute(operation, b'abc')
+    assert ops.metrics['operations'] == 0
+    assert not ops._cache
+
+
+@pytest.mark.parametrize('operation', ['json_validate', 'json_format'])
+def test_excessive_json_nesting_is_a_controlled_input_failure(operation):
+    from app.deterministic_ops import MAX_JSON_DEPTH
+    depth = MAX_JSON_DEPTH + 1
+    content = b'[' * depth + b'0' + b']' * depth
+    ops = DeterministicOps(source_version='fixture')
+    with pytest.raises(ValueError, match='JSON nesting exceeds'):
+        ops.execute(operation, content)
+    assert not ops._cache
+    assert ops.execute('json_validate', b'{}') is True
+
+
+@pytest.mark.parametrize("prefix,suffix", [(b"[", b"]"), (b'{"x":', b"}")])
+@pytest.mark.parametrize("operation", ["json_validate", "json_format"])
+def test_portable_json_depth_boundary(prefix, suffix, operation):
+    from app.deterministic_ops import MAX_JSON_DEPTH
+
+    ops = DeterministicOps(source_version="fixture")
+    for depth in (MAX_JSON_DEPTH - 1, MAX_JSON_DEPTH):
+        result = ops.execute(operation, prefix * depth + b'0' + suffix * depth)
+        assert result is True if operation == "json_validate" else isinstance(result, str)
+    with pytest.raises(ValueError, match="JSON nesting exceeds operation limit"):
+        ops.execute(operation, prefix * (MAX_JSON_DEPTH + 1) + b'0' + suffix * (MAX_JSON_DEPTH + 1))
+
+
+def test_depth_limit_does_not_count_brackets_inside_strings():
+    from app.deterministic_ops import parse_strict_json
+
+    text = "[" * 100 + "}" * 100
+    assert parse_strict_json(('"' + text + '"').encode()) == text
+
+
+@pytest.mark.parametrize("operation,content", [
+    ("sha256", b"abc"),
+    ("json_validate", b'{"ok":true}'),
+    ("json_format", '{"b":2,"a":"中文"}'.encode()),
+])
+def test_stateless_and_cached_exact_results_match(operation, content):
+    from app.deterministic_ops import execute_native
+
+    assert execute_native(operation, content) == DeterministicOps(source_version="fixture").execute(operation, content)
+
+
+@pytest.mark.parametrize("operation,content", [
+    (None, b"abc"),
+    ("json_validate", b'{"a":1,"a":2}'),
+    ("json_format", b'{"n":1e999}'),
+    ("sha256", b"x" * 2_000_001),
+    ("sha256", "abc"),
+])
+def test_stateless_exact_rejects_same_invalid_inputs(operation, content):
+    from app.deterministic_ops import execute_native
+
+    with pytest.raises(ValueError):
+        execute_native(operation, content)
+    with pytest.raises(ValueError):
+        DeterministicOps(source_version="fixture").execute(operation, content)
+
+
+@pytest.mark.parametrize("text", ['[\x001\x00]\x00', '\ufeff{"a":1}', '[\x00\x00\x001\x00\x00\x00]\x00\x00\x00'])
+def test_strict_json_text_never_reinterprets_encoding(text):
+    from app.deterministic_ops import parse_strict_json
+    with pytest.raises(ValueError):
+        parse_strict_json(text)
+    assert parse_strict_json(r'"\u0000"') == "\x00"
+
+
+def test_strict_binary_json_preserves_existing_encoding_contract():
+    from app.deterministic_ops import parse_strict_json
+    for encoding in ("utf-8-sig", "utf-16", "utf-32"):
+        assert parse_strict_json('[1]'.encode(encoding)) == [1]
+
+
+@pytest.mark.parametrize("operation", ["json_validate", "json_format"])
+@pytest.mark.parametrize("text", ['[\x001\x00]\x00', '\ufeff{"a":1}', '[\x00\x00\x001\x00\x00\x00]\x00\x00\x00'])
+def test_binary_cache_hits_cannot_authorize_malformed_unicode_json(operation, text):
+    from app.deterministic_ops import execute_native
+
+    ops = DeterministicOps(source_version="fixture")
+    raw = text.encode("utf-8")
+    expected = execute_native(operation, raw)
+    assert ops.execute(operation, raw) == expected
+    with pytest.raises(ValueError):
+        ops.execute(operation, text)
+    with pytest.raises(ValueError):
+        execute_native(operation, text)
+    assert len(ops._cache) == 1
+    assert ops.execute(operation, raw) == expected
+    assert ops.metrics["hits"] == 1
+
+
+def test_valid_unicode_json_reuses_only_matching_text_cache():
+    from app.deterministic_ops import execute_native
+
+    ops = DeterministicOps(source_version="fixture")
+    text = '{"text":"中文","escaped":"\\u0000"}'
+    expected = execute_native("json_format", text)
+    assert ops.execute("json_format", text) == expected
+    assert ops.execute("json_format", text.encode("utf-8")) == expected
+    assert ops.metrics["hits"] == 0
+    assert ops.execute("json_format", text) == expected
+    assert ops.metrics["hits"] == 1

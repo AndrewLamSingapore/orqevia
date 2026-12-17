@@ -425,7 +425,7 @@ def capture_runtime_identity(profile):
     if not data.get("require_runtime_identity"):
         return None
     try:
-        import urllib.request
+        from .compute_profile import _read_runtime_identity_object
         from .settings import SETTINGS
 
         if (
@@ -435,8 +435,7 @@ def capture_runtime_identity(profile):
             return False
 
         def read(path):
-            with urllib.request.urlopen(SETTINGS.ollama_base_url.rstrip("/") + path, timeout=0.5) as response:
-                return json.loads(response.read(131072))
+            return _read_runtime_identity_object(SETTINGS.ollama_base_url, path, timeout=0.5)
 
         if read("/api/version").get("version") != data["qualified_runtime_version"]:
             return False
@@ -539,6 +538,11 @@ def active_queue_reservations(db, model_budgets):
     """Return admission-bound footprints for active attempts, with legacy fallback."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_jobs'").fetchone():
         return []
+    return _active_queue_reservations(db, model_budgets)
+
+
+def _active_queue_reservations(db, model_budgets):
+    """Read active attempts from the required queue schema exactly once."""
     maximum = max(model_budgets.values(), default=0)
     reservations = []
     for row in db.execute(
@@ -573,15 +577,13 @@ def active_queue_memory_bytes(db, model_budgets):
 
 def shared_inference_accounting(db, model_budgets):
     """One accounting view for queue admission and off-queue inference."""
-    active = db.execute(
-        "SELECT count(*) FROM compute_jobs WHERE status='running' OR local_inflight=1 OR cloud_inflight=1"
-    ).fetchone()[0]
+    reservations = _active_queue_reservations(db, model_budgets)
     slots, memory = db.execute(
         """SELECT coalesce(sum(CASE WHEN lane='inference' THEN 1 ELSE 0 END),0),
            coalesce(sum(memory_bytes),0) FROM compute_resource_permits
            WHERE state IN ('RESERVED','RUNNING')"""
     ).fetchone()
-    return active + slots, memory + active_queue_memory_bytes(db, model_budgets)
+    return len(reservations) + slots, memory + sum(row["memory_bytes"] for row in reservations)
 
 
 def background_paused(db):

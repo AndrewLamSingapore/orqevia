@@ -140,21 +140,77 @@ def test_authenticated_cognitive_api_dispatches_exact_operation(engine, monkeypa
     assert len(engine.receipts) == 1
 
 
-def test_validation_does_not_format_input(engine, monkeypatch):
-    from app.deterministic_ops import DeterministicOps
+@pytest.mark.parametrize("operation,context,expected", [
+    ("json_validate", '{"nested":[1,2,3]}', True),
+    ("json_format", '{"b":2,"a":1}', '{\n  "a": 1,\n  "b": 2\n}'),
+])
+def test_one_shot_json_uses_native_computation_without_cache_or_digest(engine, monkeypatch, operation, context, expected):
+    from app import deterministic_ops
 
-    original = DeterministicOps.execute
+    original = deterministic_ops.parse_strict_json
     calls = []
 
-    def observed(self, operation, content):
-        calls.append(operation)
-        return original(self, operation, content)
+    def observed(content):
+        calls.append(content)
+        return original(content)
 
-    monkeypatch.setattr(DeterministicOps, "execute", observed)
-    result = engine.execute(
-        intent="json_validate", context='{"nested":[1,2,3]}',
-        deterministic_operation="json_validate",
-    )
-    assert result["result"]["data"] is True
-    assert calls == ["json_validate"]
+    monkeypatch.setattr(deterministic_ops, "parse_strict_json", observed)
+    monkeypatch.setattr(deterministic_ops.DeterministicOps, "__init__", forbidden)
+    monkeypatch.setattr(deterministic_ops.hashlib, "sha256", forbidden)
+    result = engine.execute(intent=operation, context=context, deterministic_operation=operation)
+    assert result["result"]["data"] == expected
+    assert calls == [context]
     assert result["result"]["usage"]["model_calls"] == 0
+
+
+def test_one_shot_digest_needs_no_cache(engine, monkeypatch):
+    from app import deterministic_ops
+
+    monkeypatch.setattr(deterministic_ops.DeterministicOps, "__init__", forbidden)
+    result = engine.execute(intent="sha256", context="abc", deterministic_operation="sha256")
+    assert result["result"]["data"] == hashlib.sha256(b"abc").hexdigest()
+
+
+def test_memory_lookup_uses_one_strict_parse_without_temporary_cache(engine, monkeypatch):
+    from app import deterministic_ops
+
+    original = deterministic_ops.parse_strict_json
+    calls = []
+
+    def observed(content):
+        calls.append(content)
+        return original(content)
+
+    monkeypatch.setattr(deterministic_ops, "parse_strict_json", observed)
+    monkeypatch.setattr(deterministic_ops.DeterministicOps, "__init__", forbidden)
+    selector = '{"kind":"semantic","key":"absent"}'
+    result = engine.execute(intent="memory_get", context=selector, deterministic_operation="memory_get")
+    assert result["result"]["data"]["status"] == "not_found"
+    assert calls == [selector]
+    assert result["result"]["usage"]["model_calls"] == 0
+
+
+@pytest.mark.parametrize("selector", [
+    '{"kind":"semantic","key":"first","key":"second"}',
+    '{"kind":"semantic","key":NaN}',
+    '{"kind":"semantic","key":1e400}',
+    '{"kind":"semantic","key":"'+ "x" * 4096 +'"}',
+])
+def test_invalid_memory_selector_never_reaches_storage(engine, monkeypatch, selector):
+    monkeypatch.setattr(engine.memory, "get", forbidden)
+    with pytest.raises(ValueError):
+        engine.execute(intent="memory_get", context=selector, deterministic_operation="memory_get")
+    assert not engine.receipts
+
+
+@pytest.mark.parametrize("operation,context", [
+    ("json_validate", '[\x001\x00]\x00'),
+    ("json_format", '\ufeff{"a":1}'),
+    ("memory_get", '\ufeff{"kind":"semantic","key":"item"}'),
+])
+def test_exact_unicode_json_rejects_binary_encoding_markers(engine, monkeypatch, operation, context):
+    monkeypatch.setattr(engine.memory, "get", forbidden)
+    with pytest.raises(ValueError):
+        engine.execute(intent=operation, context=context, deterministic_operation=operation)
+    assert not engine.receipts
+    assert engine.stages[-1]["status"] == "failed"

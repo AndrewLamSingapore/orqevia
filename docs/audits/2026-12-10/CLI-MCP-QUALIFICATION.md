@@ -50,6 +50,50 @@ discovery, schema and output validation, cancellation, timeouts, connection
 loss, stale schema, revoked authority and untrusted tool results. Deny
 unknown operations. No generic shell or blanket agent permission is granted.
 
+### Off-host SDK interoperability candidate
+
+The [official Python SDK v2.3.0](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v2.3.0)
+supports the 2026-07-28 stateless protocol and the legacy initialization
+handshake. The opt-in [stdio qualification probe](qualify_mcp_stdio.py)
+checks both modes against a fixed synthetic read-only tool in a subprocess.
+It accepts no arbitrary executable, endpoint, credential or tool argument.
+
+Run only in a disposable off-host Python environment with the hash-pinned Linux Python 3.12 SDK dependency closure captured from
+run 49817608735. This is an observed lock, not a completed vulnerability audit. The candidate requires exactly
+`mcp==2.3.0`; do not install it in the production environment or change
+the existing runtime lock for this experiment. Execute
+`python docs/audits/2026-12-10/qualify_mcp_stdio.py` in that environment.
+A successful output establishes only SDK-to-SDK synthetic stdio negotiation,
+listing and invocation. Record the environment lock, source revision and
+actual exit status. It does not qualify external servers, ORQEVIA dispatch,
+permissions, cancellation, timeout recovery, or physical hosts. Those require
+separate evidence. No automatic installation or live network connection is
+part of the probe.
+
+### External provider triage
+
+The synthetic probe passed on [run 49817608735](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49817608735).
+The separate remote discovery probe passed on [run 49818201922](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49818201922), observing three tools at Microsoft Learn's official public endpoint. The next candidate pins that catalog digest and permits only one fixed public documentation search, validates its argument schema, and records a bounded result digest. No private project data or account credentials are sent. This is not ORQEVIA runtime authorization evidence. The workflow queries OSV for known advisories against all 28 locked package versions before installing the SDK; any finding blocks the candidate. An empty advisory result is not proof of absence of vulnerabilities.
+
+| Provider | Official reference | Disposition |
+| --- | --- | --- |
+| Microsoft Learn | https://learn.microsoft.com/training/support/mcp | Public catalog discovery passed; fixed read-only search candidate |
+| GitHub | https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server | Observed HTTP 401 with authentication challenge; existing repository connector not ORQEVIA proof |
+| Vercel | https://vercel.com/docs/agent-resources/vercel-mcp | Public catalog not verified; diagnose HTTP boundary. OAuth requires a supported or CIMD client and explicit consent |
+| Supabase | https://supabase.com/docs/guides/ai-tools/mcp | Observed HTTP 401 with authentication challenge; scoped nonproduction project and read-only mode before functional qualification |
+| Context7 | https://context7.com/docs/installation | Compare with Microsoft Learn and existing documentation access; scoped authentication as required |
+| Hugging Face | https://huggingface.co/docs/hub/agents-mcp | Assess model research need before authentication |
+| Playwright | https://github.com/microsoft/playwright-mcp | Prefer existing browser qualification; add only distinct capability |
+| Neon, Google Drive, Higgsfield, security scanning, search | Existing service capabilities require separate inventory | No direct MCP endpoint or ORQEVIA grant asserted |
+
+[Run 49819313056](https://github.com/AndrewLamSingapore/orqevia/actions/runs/49819313056) confirmed a successful public Microsoft Learn search, zero OSV findings for the 28-package lock, and HTTP 401 authentication challenges at GitHub and Supabase. Vercel catalog discovery was not verified (SDK ExceptionGroup); a bounded HTTP preflight now distinguishes authentication denial from other transport failures. See the [official Vercel client requirements](https://vercel.com/docs/agent-resources/vercel-mcp). No authenticated operation was tested.
+
+The next isolated dispatch probe reuses the actual ConnectorRegistry, SinkGuard, canonical registry loader and ActionLedger. It copies the canonical registry into temporary storage and adds a fixture-only Microsoft Learn eligibility to Evidence Agent a07; it does not edit the canonical registry. Other agents, direct dispatch, stale version, unapproved query and unapproved task must be denied before the single live public search. The resulting action records must be persisted and their hash chain checked. The test's actor and task are trusted fixture identities, not authenticated production principals. This does not activate the connector, change F09, or grant production authority.
+
+No provider is admitted to F09 by this document. Do not install redundant
+servers or copy ChatGPT connector tokens into ORQEVIA. ABEX and DELL remain
+outside this off-host experiment.
+
 ## Phase 4 — completion criteria
 
 - Each discovered CLI and MCP server has a distinct, evidence-bound disposition.
