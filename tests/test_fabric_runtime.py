@@ -849,3 +849,51 @@ def test_atomic_json_validation_receipt_and_replay(tmp_path, text, valid, monkey
     assert len(calls) == 1
     with pytest.raises(ValueError, match="Unsupported operation"):
         run(tmp_path, "f09", "validate_json", {"text": text})
+
+
+@pytest.mark.parametrize("value,schema", [
+    (False, {"const": True}),
+    (1, {"const": True}),
+    (True, {"enum": [1]}),
+    ({}, {"type": "object", "minProperties": 1}),
+    ({"a": 1, "b": 2}, {"type": "object", "maxProperties": 1}),
+    ({"a": "not numeric"}, {"type": "object", "additionalProperties": {"type": "number"}}),
+    ({"a": True}, {"type": "object", "additionalProperties": {"type": "integer"}}),
+])
+def test_input_contract_rejects_constants_object_bounds_and_typed_map_values(value, schema):
+    with pytest.raises(ValueError):
+        runtime._validate(value, schema)
+
+
+def test_input_contract_accepts_named_properties_and_typed_map_boundaries():
+    schema = {"type": "object", "minProperties": 2, "maxProperties": 2,
+              "properties": {"label": {"type": "string"}}, "required": ["label"],
+              "additionalProperties": {"type": "number", "minimum": 0}}
+    runtime._validate({"label": "fixture", "score": 0}, schema)
+    runtime._validate(True, {"const": True})
+    runtime._validate(1.0, {"enum": [1]})
+
+
+@pytest.mark.parametrize("fabric,operation,parameters", [
+    ("f22", "rank_alternatives", {
+        "criteria": [{"id": "cost", "weight": 1, "direction": "minimize"}],
+        "alternatives": [{"id": "a", "values": {"cost": "not numeric"}}],
+    }),
+    ("f22", "rank_alternatives", {
+        "criteria": [{"id": "cost", "weight": 1, "direction": "minimize"}],
+        "alternatives": [{"id": "a", "values": {str(i): i for i in range(33)}}],
+    }),
+    ("f25", "linear_counterfactual", {
+        "variables": [{"name": "x", "intercept": 0, "parents": {}, "noise": 0}],
+        "interventions": {},
+    }),
+])
+def test_invalid_fabric_map_contract_does_not_reserve_execution(tmp_path, monkeypatch,
+                                                               fabric, operation, parameters):
+    def forbid_connection(*args, **kwargs):
+        pytest.fail("Invalid parameters must not reach journal admission")
+
+    monkeypatch.setattr(runtime, "_connect", forbid_connection)
+    with pytest.raises(ValueError):
+        run(tmp_path, fabric, operation, parameters)
+    assert not list(tmp_path.iterdir())
