@@ -22,6 +22,14 @@ ORQEVIA helps coordinate authorised work and inspect the evidence behind a resul
 
 **What is established:** The public walkthrough is illustrative; the local synthetic lab is independently runnable. Private execution requires authorization; independent cloud acceptance is not established.
 
+## The Greater Vision
+
+ORQEVIA's ambition is to move artificial intelligence beyond isolated applications into an interconnected ecosystem capable of reasoning, acting, remembering, collaborating and verifying outcomes.
+
+**Beyond conversation.  
+Beyond isolated agents.  
+Towards interconnected, accountable intelligence.**
+
 ## See MCP execution in action
 
 An independently runnable, isolated test connects an MCP client to ORQEVIA and calculates a real result with an inspectable receipt.
