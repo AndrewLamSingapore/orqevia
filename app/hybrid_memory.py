@@ -194,11 +194,12 @@ class HybridMemory:
                 repair_error = type(exc).__name__
             candidates = self.store.all_durable(limit=2000)
             stored = self._stored_vectors(candidates)
-            usable = any(
-                stored.get((item["memory_kind"], item["memory_key"]), ("", []))[0]
-                == self._hash(self._text(item))
-                for item in candidates
-            )
+            usable = False
+            for item in candidates:
+                key = (item["memory_kind"], item["memory_key"])
+                if key in stored and stored[key][0] == self._hash(self._text(item)):
+                    usable = True
+                    break
             qv = []
             query_error = None
             if usable:
@@ -212,18 +213,23 @@ class HybridMemory:
             compatible_count = 0
             for item in candidates:
                 key = (item["memory_kind"], item["memory_key"])
-                current_hash = self._hash(self._text(item))
                 digest, vector = stored.get(key, ("", []))
+                lexical_item = lexical_by_key.get(key)
+                comparable_vector = bool(qv) and len(vector) == len(qv)
+                # Without either a compatible-size vector or lexical evidence,
+                # the content digest cannot contribute to retrieval.
+                current_hash = (
+                    self._hash(self._text(item)) if comparable_vector or lexical_item is not None else None
+                )
                 # Only the exact current SQL content can supply semantic evidence.
                 # Unindexed, changed, corrupt or dimension-mismatched records
                 # remain eligible for deterministic lexical retrieval.
-                compatible = bool(qv) and digest == current_hash and len(vector) == len(qv)
+                compatible = comparable_vector and digest == current_hash
                 if not compatible:
                     unavailable += 1
                 else:
                     compatible_count += 1
                 semantic = self._cosine(qv, vector) if compatible else 0.0
-                lexical_item = lexical_by_key.get(key)
                 lexical_score = (
                     float(lexical_item.get("retrieval_score") or 0.0)
                     if lexical_item is not None and self._hash(self._text(lexical_item)) == current_hash

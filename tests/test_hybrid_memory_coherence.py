@@ -262,3 +262,30 @@ def test_vector_lookup_across_batches_preserves_exact_identity(memory):
     assert stored[("semantic", "item-800")] == ("digest-800", [1.0, 0.0])
     assert ("project", "item-0") not in stored
     assert memory._stored_vectors([]) == {}
+
+
+def test_missing_vectors_without_lexical_match_require_no_search_hash(memory, monkeypatch):
+    write(memory, "item", "emerald")
+    defer_index(memory, monkeypatch)
+    monkeypatch.setattr(memory, "_embed", lambda _: pytest.fail("no usable vectors"))
+    monkeypatch.setattr(memory, "_hash", lambda _: pytest.fail("no evidence requires hashing"))
+    assert memory.search("unrelated") == []
+    assert memory.last_status["unavailable_vectors"] == 1
+    assert memory.last_status["query_inference_attempted"] is False
+
+
+def test_missing_vectors_still_verify_current_lexical_content(memory, monkeypatch):
+    write(memory, "item", "emerald")
+    defer_index(memory, monkeypatch)
+    original = memory._hash
+    calls = []
+
+    def observed(text):
+        calls.append(text)
+        return original(text)
+
+    monkeypatch.setattr(memory, "_hash", observed)
+    result = memory.search("emerald")
+    assert len(result) == 1
+    assert result[0]["retrieval_mode"] == "lexical_fallback"
+    assert len(calls) == 2 and calls[0] == calls[1]
