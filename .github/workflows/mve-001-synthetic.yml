@@ -196,19 +196,6 @@ jobs:
           set -euo pipefail
           python -B -m scripts.benchmark_portfolio_concurrency | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/concurrent.json"
 
-      - name: Diagnose portfolio contention by workload
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin "$BASE_SHA"
-          if git diff --quiet "$BASE_SHA" HEAD -- scripts/benchmark_portfolio_concurrency.py app/event_fabric.py; then
-            exit 0
-          fi
-          python -B -m scripts.benchmark_portfolio_concurrency --diagnostics | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/contention.json"
-
       - name: Compare portfolio source revisions on event fabric changes
         if: github.event_name == 'pull_request'
         env:
