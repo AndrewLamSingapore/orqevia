@@ -76,6 +76,69 @@ def test_completed_job_publication_actual_digest_private_notebook_idempotency(ru
         assert row["scope"] == "private" and row["source_ref"] == "queue-job:" + job["id"]
 
 
+def test_all_canonical_agents_publish_and_replay_without_duplicate_collective_records(runtime, monkeypatch, tmp_path):
+    from contextlib import closing
+    import hashlib
+
+    from app import runtime as app_runtime
+    from app.agent_registry import registered_agent_ids
+    from app.event_fabric import EventFabric
+
+    rt, queue, notebooks, owner = runtime
+    events = EventFabric(str(tmp_path / "collective-events.db"))
+    monkeypatch.setattr(app_runtime, "events", events)
+    agents = sorted(registered_agent_ids(include_orchestrator=False))
+    assert len(agents) == 21
+    with closing(notebooks.connect()) as db:
+        identity_rows = [tuple(row) for row in db.execute(
+            "SELECT agent_id,source_ref,scope,section FROM agent_memory_records ORDER BY agent_id,source_ref"
+        )]
+    assert [(agent, scope, section) for agent, _, scope, section in identity_rows] == [
+        (agent, "private", "identity") for agent in agents
+    ]
+    assert all(ref.startswith("registry:") for _, ref, _, _ in identity_rows)
+    published = {}
+    for agent in agents:
+        finding = f"Synthetic source-bound contribution from {agent}; not a verified fact."
+        job = complete(queue, finding, agent=agent)
+        receipt = rt.publish_job(job["id"], owner)
+        assert receipt["agent_id"] == agent
+        assert receipt["state"] == "PUBLISHED" and receipt["classification"] == "HYPOTHESIS"
+        assert receipt["qualification"] == "NOT_ESTABLISHED_BY_CONTRIBUTION"
+        assert receipt["result_sha256"] == hashlib.sha256(finding.encode()).hexdigest()
+        assert receipt["notebook"]["state"] == "RECORDED"
+        assert receipt["event_projection"]["inserted"] and receipt["event_projection"]["projected"]
+        published[agent] = receipt
+    assert len({item["claim_id"] for item in published.values()}) == len(agents)
+    assert len({item["evidence_id"] for item in published.values()}) == len(agents)
+    for agent in reversed(agents):
+        first = published[agent]
+        replay = rt.publish_job(first["job_id"], owner)
+        for key in ("agent_id", "claim_id", "evidence_id", "result_sha256", "notebook", "qualification"):
+            assert replay[key] == first[key]
+        assert not replay["event_projection"]["inserted"]
+        assert all(item["replayed"] for item in replay["event_projection"]["projections"])
+    store = rt.get_store()
+    metrics = store.metrics(owner)
+    assert metrics["agents"]["registered"] == len(agents)
+    assert metrics["agents"]["verified_contributing_agents"] == len(agents)
+    assert metrics["knowledge"]["claims"] == len(agents)
+    assert metrics["knowledge"]["verified_facts"] == 0
+    assert metrics["integrity"]["pass"]
+    with closing(notebooks.connect()) as db:
+        rows = db.execute(
+            "SELECT agent_id,source_ref,scope,section FROM agent_memory_records ORDER BY agent_id,source_ref"
+        ).fetchall()
+        assert [tuple(row) for row in rows] == sorted(identity_rows + [
+            (agent, "queue-job:" + published[agent]["job_id"], "private", "project_knowledge")
+            for agent in agents
+        ])
+    with closing(events.connect()) as db:
+        assert db.execute("SELECT count(*) FROM portfolio_events").fetchone()[0] == len(agents)
+        assert db.execute("SELECT count(*) FROM event_projections WHERE status='projected'").fetchone()[0] == 4 * len(agents)
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
 def test_disabled_scope_incomplete_and_liveness_do_not_publish(runtime, monkeypatch):
     rt, queue, _, owner = runtime
     pending = queue.submit(agent="a01", prompt="Not executed")
