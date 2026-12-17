@@ -270,7 +270,8 @@ jobs:
           if git diff --quiet "$BASE_SHA" HEAD -- app/deterministic_ops.py benchmarks/benchmark_deterministic_cache.py; then
             exit 0
           fi
-          python -B -m benchmarks.benchmark_deterministic_cache | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/deterministic-cache.json"
+          git show "$BASE_SHA:app/deterministic_ops.py" > "$RUNNER_TEMP/deterministic-cache-before.py"
+          python -B -m benchmarks.benchmark_deterministic_cache --before "$RUNNER_TEMP/deterministic-cache-before.py" | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/deterministic-cache.json"
 
       - name: Retain SQLite benchmark evidence
         if: always()
