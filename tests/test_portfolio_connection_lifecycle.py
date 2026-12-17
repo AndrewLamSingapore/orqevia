@@ -1,7 +1,9 @@
 """Internal SQLite ownership must close handles after commit or rollback."""
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from threading import Barrier
 
 import pytest
 
@@ -141,3 +143,44 @@ def test_partial_replay_retries_only_unfinished_projection(tmp_path, monkeypatch
     assert calls == ["governed_memory_candidate"]
     with closing(fabric.memory.connect()) as db:
         assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("conflicting", [False, True])
+def test_separate_fabrics_preserve_atomic_first_admission(tmp_path, conflicting):
+    path = str(tmp_path / "events.db")
+    fabrics = [EventFabric(path), EventFabric(path)]
+    event = fixture("the-portal", "E2")
+    alternate = {**event, "payload": {"synthetic": True, "value": 99}} if conflicting else event
+    start = Barrier(2, timeout=5)
+
+    def deliver(fabric, value):
+        start.wait()
+        try:
+            return value, fabric.ingest(value)
+        except ValueError as exc:
+            assert "different canonical event" in str(exc)
+            return value, None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = [pool.submit(deliver, fabric, value)
+                   for fabric, value in zip(fabrics, (event, alternate))]
+        results = [future.result(timeout=15) for future in pending]
+
+    accepted = [(value, receipt) for value, receipt in results if receipt is not None]
+    assert len(accepted) == (1 if conflicting else 2)
+    assert sum(receipt["inserted"] for _, receipt in accepted) == 1
+    assert all(receipt["projected"] and len(receipt["projections"]) == 4
+               for _, receipt in accepted)
+    winner = next(value for value, receipt in accepted if receipt["inserted"])
+    fabric = fabrics[0]
+    assert fabric.recent()[0]["payload"] == winner["payload"]
+    assert fabric.recover_pending()["attempted"] == 0
+    with closing(fabric.connect()) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert db.execute("SELECT count(*) FROM portfolio_events").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM portfolio_recovery_v1").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM event_projections WHERE status='projected'").fetchone()[0] == 4
+    with closing(fabric.memory.connect()) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM durable_memory").fetchone()[0] == 0
