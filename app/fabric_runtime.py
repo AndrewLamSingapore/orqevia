@@ -314,6 +314,18 @@ def _hash(value):
     return hashlib.sha256(_json(value).encode()).hexdigest()
 
 
+def _input_fingerprint(identifier, operation, raw_parameters):
+    """Hash the original sorted canonical envelope without reserializing parameters."""
+    # The fixed keys are in the same order as _json's sort_keys=True envelope.
+    digest = hashlib.sha256(
+        b'{"fabric_id":' + _json(identifier).encode("utf-8")
+        + b',"operation":' + _json(operation).encode("utf-8") + b',"parameters":'
+    )
+    digest.update(raw_parameters)
+    digest.update(b"}")
+    return digest.hexdigest()
+
+
 def _namespace(principal):
     return _hash([principal.tenant_id, principal.owner_id])
 
@@ -1237,27 +1249,29 @@ def execution_response_schema(fabric_id, contract):
     )
 
 
-def executable_contracts():
-    """Assemble the fixed adapter contracts without silent shadowing or omission."""
-    from copy import deepcopy
-
+def _contract_inventory():
+    """Check the complete inventory without copying unrelated schema trees."""
     from .fabric_analytics import CONTRACTS as analytics
     from .fabric_foundations import CONTRACTS as foundations
     from .fabric_multimodal import CONTRACTS as multimodal
     from .fabric_research import CONTRACTS as research_contracts
 
-    result = deepcopy(BUILTINS)
+    result = dict(BUILTINS)
     for contracts in (analytics, foundations, multimodal):
         for identifier, value in contracts.items():
             if identifier in result or not value.get("operations"):
                 raise RuntimeError(f"Duplicate or empty fabric contract: {identifier}")
-            result[identifier] = deepcopy(value)
+            result[identifier] = value
 
-    # F19 deliberately extends its built-in observations with primary-source retrieval.
+    # Assemble the F19 extension without mutating either source contract.
     research = research_contracts["f19"]
-    result["f19"]["version"] = research["version"]
-    result["f19"]["operations"].extend(deepcopy(research["operations"]))
-    result["f19"]["limitations"].extend(research["limitations"])
+    base = result["f19"]
+    result["f19"] = {
+        **base,
+        "version": research["version"],
+        "operations": [*base["operations"], *research["operations"]],
+        "limitations": [*base["limitations"], *research["limitations"]],
+    }
     if set(result) != {f"f{number:02d}" for number in range(1, 37)}:
         raise RuntimeError("Incomplete or unexpected fabric contract inventory")
     for identifier, contract in result.items():
@@ -1265,6 +1279,23 @@ def executable_contracts():
         if not names or len(names) != len(set(names)):
             raise RuntimeError(f"Duplicate or empty fabric operations: {identifier}")
     return result
+
+
+def executable_contracts():
+    """Return an isolated public catalog; callers cannot alter source schemas."""
+    from copy import deepcopy
+
+    return {identifier: deepcopy(contract) for identifier, contract in _contract_inventory().items()}
+
+
+def _execution_contract(identifier):
+    """Check global inventory integrity, then isolate only the requested contract."""
+    from copy import deepcopy
+
+    contracts = _contract_inventory()
+    if identifier not in contracts:
+        raise FabricUnavailable("No executable adapter is installed for this fabric")
+    return deepcopy(contracts[identifier])
 
 
 def _validate(value, schema, *, depth=0):
@@ -1674,13 +1705,12 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
     """Run once; cross-version POST replay is 409, historical GET stays immutable."""
     if str(uuid.UUID(execution_id)) != execution_id:
         raise ValueError("Canonical execution ID required")
-    contracts = executable_contracts()
-    if identifier not in contracts:
-        raise FabricUnavailable("No executable adapter is installed for this fabric")
-    selected = next((op for op in contracts[identifier]["operations"] if op["operation"] == operation), None)
+    contract = _execution_contract(identifier)
+    selected = next((op for op in contract["operations"] if op["operation"] == operation), None)
     if selected is None:
         raise ValueError("Unsupported operation")
-    if len(_json(parameters).encode()) > 800_000:
+    raw_parameters = _json(parameters).encode("utf-8")
+    if len(raw_parameters) > 800_000:
         raise ValueError("Parameters exceed bound")
     _validate(parameters, selected["input_schema"])
     if identifier == "f09":
@@ -1691,7 +1721,7 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
         if fabric == "f09" and tool_operation in {"sha256_text", "validate_json"}:
             # Reject non-UTF-8 scalar data before binding a journal entry.
             parameters["arguments"]["text"].encode("utf-8")
-    fingerprint = _hash({"fabric_id": identifier, "operation": operation, "parameters": parameters})
+    fingerprint = _input_fingerprint(identifier, operation, raw_parameters)
     acquired = False
     try:
         with closing(_connect(data_root)) as db, db:
@@ -1702,7 +1732,7 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
                     row["owner"] != principal.owner_id
                     or row["tenant"] != principal.tenant_id
                     or row["input_sha256"] != fingerprint
-                    or row["version"] != contracts[identifier]["version"]
+                    or row["version"] != contract["version"]
                 ):
                     raise FabricConflict("Execution identity is already bound")
                 db.rollback()
@@ -1720,7 +1750,7 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
                     principal.tenant_id,
                     identifier,
                     operation,
-                    contracts[identifier]["version"],
+                    contract["version"],
                     os.getenv("ORQEVIA_RUNTIME_REVISION", "UNKNOWN"),
                     fingerprint,
                     "RUNNING",

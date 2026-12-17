@@ -1074,3 +1074,76 @@ def test_journal_does_not_reserialize_handler_owned_result_after_validation(tmp_
     assert receipt["status"] == "COMPLETED"
     assert receipt["result"]["method"] == "SPHERICAL_HAVERSINE"
     assert receipt["result"]["distance_km"] == pytest.approx(111.195, abs=0.001)
+
+
+def test_execution_contract_matches_catalog_and_is_independently_mutable():
+    catalog = runtime.executable_contracts()
+    for identifier, expected in catalog.items():
+        selected = runtime._execution_contract(identifier)
+        assert selected == expected
+        selected["operations"].clear()
+        assert runtime._execution_contract(identifier) == expected
+    catalog["f19"]["operations"].clear()
+    assert len(runtime.executable_contracts()["f19"]["operations"]) == 2
+
+
+def test_execution_does_not_copy_unrelated_contract_schema(tmp_path, monkeypatch):
+    class Uncopyable:
+        def __deepcopy__(self, memo):
+            pytest.fail("Unrelated contract must not be copied during execution")
+
+    monkeypatch.setitem(runtime.BUILTINS["f10"], "limitations", [Uncopyable()])
+    receipt = run(tmp_path)
+    assert receipt["status"] == "COMPLETED"
+
+
+def test_selected_execution_still_rejects_incomplete_unrelated_inventory(tmp_path, monkeypatch):
+    from app import fabric_multimodal
+
+    monkeypatch.delitem(fabric_multimodal.CONTRACTS, "f32")
+    with pytest.raises(RuntimeError, match="Incomplete or unexpected fabric contract inventory"):
+        run(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_selected_execution_still_rejects_duplicate_unrelated_operations(tmp_path, monkeypatch):
+    from app import fabric_research
+
+    operations = fabric_research.CONTRACTS["f19"]["operations"]
+    monkeypatch.setitem(fabric_research.CONTRACTS["f19"], "operations", [*operations, *operations])
+    with pytest.raises(RuntimeError, match="Duplicate or empty fabric operations: f19"):
+        run(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("parameters", [
+    {},
+    {"b": [None, True, False, -0.0, 1.25], "a": {"text": "星\n\\\""}},
+    {"text": "x" * 8000},
+    {"text": "星" * 1000},
+    {"items": [{"id": i, "score": i / 7} for i in range(100)]},
+])
+def test_reused_input_bytes_preserve_original_canonical_fingerprint(parameters):
+    expected = runtime._hash({"fabric_id": "f30", "operation": "parse-document", "parameters": parameters})
+    assert runtime._input_fingerprint("f30", "parse-document", runtime._json(parameters).encode("utf-8")) == expected
+
+
+def test_fabric_admission_serializes_parameters_once_and_replays_existing_fingerprint(tmp_path, monkeypatch):
+    parameters = {"a": [0, 0], "b": [0, 1]}
+    expected = runtime._hash({"fabric_id": "f04", "operation": "distance_km", "parameters": parameters})
+    original = runtime._json
+    calls = []
+
+    def observed(value):
+        if value is parameters:
+            calls.append(1)
+        if isinstance(value, dict) and set(value) == {"fabric_id", "operation", "parameters"}:
+            pytest.fail("Parameter tree must not be serialized a second time")
+        return original(value)
+
+    monkeypatch.setattr(runtime, "_json", observed)
+    receipt = run(tmp_path, parameters=parameters)
+    assert calls == [1]
+    assert receipt["input_sha256"] == expected
+    assert run(tmp_path, parameters=parameters, execution_id=receipt["execution_id"]) == receipt
+    assert calls == [1, 1]
