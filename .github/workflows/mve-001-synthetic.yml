@@ -193,6 +193,53 @@ jobs:
           set -euo pipefail
           python -B -m scripts.benchmark_portfolio_concurrency | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/concurrent.json"
 
+      - name: Compare inbox replay on the same Linux runner
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- app/event_fabric.py; then
+            exit 0
+          fi
+          parent="$(mktemp -d "$RUNNER_TEMP/replay-pair.XXXXXX")"
+          baseline="$parent/baseline"
+          trap 'git worktree remove --force "$baseline" >/dev/null 2>&1 || true; rmdir "$parent" 2>/dev/null || true' EXIT
+          git worktree add --detach "$baseline" HEAD
+          git show "$BASE_SHA:app/event_fabric.py" > "$baseline/app/event_fabric.py"
+          evidence="$RUNNER_TEMP/sqlite-benchmark-evidence/paired"
+          mkdir -p "$evidence"
+          {
+            printf 'base_source=%s\ncandidate_checkout=%s\n' "$BASE_SHA" "$(git rev-parse HEAD)"
+            printf 'baseline_event_fabric_sha256='
+            sha256sum "$baseline/app/event_fabric.py" | cut -d ' ' -f 1
+            printf 'candidate_event_fabric_sha256='
+            sha256sum app/event_fabric.py | cut -d ' ' -f 1
+            python --version
+            uname -sm
+          } | tee "$evidence/provenance.txt"
+          # Same candidate checkout and harness in both arms; only the inbox
+          # module differs. ABBA order reduces systematic warm-up bias.
+          for trial in 1:baseline 2:candidate 3:candidate 4:baseline; do
+            index="${trial%%:*}"
+            arm="${trial#*:}"
+            root="$GITHUB_WORKSPACE"
+            if [ "$arm" = baseline ]; then root="$baseline"; fi
+            printf 'PAIRED trial=%s arm=%s\n' "$index" "$arm"
+            (
+              cd "$root"
+              python -B -m scripts.benchmark_portfolio_fabric
+            ) | tee "$evidence/$index-$arm-sequential.json"
+            (
+              cd "$root"
+              python -B -m scripts.benchmark_portfolio_concurrency
+            ) | tee "$evidence/$index-$arm-concurrent.json"
+          done
+
       - name: Retain SQLite benchmark evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
