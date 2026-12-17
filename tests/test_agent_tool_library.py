@@ -173,8 +173,37 @@ def test_registered_agent_tools_cannot_bypass_eligibility_by_direct_dispatch(lib
     assert rows(ledger)[-1]['parameters_summary']['tool_id'] == 'artifact.create'
 
 
+def test_agent_eligibility_is_rechecked_after_started_event(library, monkeypatch):
+    from copy import deepcopy
+    from app import action_records, agent_registry
+
+    monkeypatch.delenv("ORQEVIA_OPEN_ACCESS", raising=False)
+    catalog, ledger, _ = library
+    records = deepcopy(agent_registry.load_agent_registry())
+    monkeypatch.setattr(agent_registry, "load_agent_registry", lambda: records)
+    calls = []
+    catalog.register_tool("artifact.create", "1.0.0",
+        Sink("fixture", "artifact.create", "R1", "fixture artifact", True,
+             "LOCAL_ONLY", "artifact.create"), lambda payload: calls.append(payload))
+    original = ledger.emit
+
+    def emit(record, phase, **details):
+        if phase == "started":
+            agent = next(row for row in records["agents"] if row["agent_id"] == "a09")
+            agent["tool_eligibility"].remove("artifact.create")
+        return original(record, phase, **details)
+
+    monkeypatch.setattr(ledger, "emit", emit)
+    monkeypatch.setattr(action_records, "action_ledger", lambda: ledger)
+    with pytest.raises(PermissionError, match="changed before dispatch"):
+        catalog.execute_for_agent("artifact.create", "1.0.0", {},
+                                  task_id="revoked", agent_id="a09")
+    assert not calls
+    assert rows(ledger)[-1]["success"] is False
+
+
 @pytest.mark.parametrize("actor", ["a01", "a09", "a17", "a18"])
-def test_dispatch_catalog_uses_one_eligibility_lookup(library, monkeypatch, actor):
+def test_dispatch_catalog_rechecks_eligibility_before_handler(library, monkeypatch, actor):
     monkeypatch.delenv("ORQEVIA_OPEN_ACCESS", raising=False)
     catalog, ledger, content = library
     catalog.register_tool("artifact.create", "1.0.0",
@@ -186,14 +215,14 @@ def test_dispatch_catalog_uses_one_eligibility_lookup(library, monkeypatch, acto
 
     def observed(agent_id):
         calls.append(agent_id)
-        assert len(calls) == 1
+        assert len(calls) <= 2
         return lookup(agent_id)
 
     monkeypatch.setattr(catalog, "_registered_agent", observed)
     result = catalog.execute_for_agent("provided_context.read", "1.0.0",
         {"relative": "input.json"}, task_id="catalog-snapshot", agent_id=actor)
     assert result == {"sha256": hashlib.sha256(content).hexdigest(), "length": len(content)}
-    assert calls == [actor]
+    assert calls == [actor, actor]
     original = rows(ledger)
     assert len(original) == 2
     assert all(row["parameters_summary"]["catalog_sha256"] == expected["catalog_sha256"]
