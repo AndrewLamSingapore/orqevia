@@ -395,3 +395,33 @@ def test_static_priority_order_preserves_dependencies_and_id_ties():
     result = execute(tasks, {"run": run}, {}, workers=1)
     assert result["status"] == "COMPLETED"
     assert calls == ["alpha", "zeta", "parent", "child"]
+
+
+@pytest.mark.parametrize("copied", [{}, {"value": "x" * 128}, {"value": float("nan")}])
+def test_atomic_output_contract_applies_to_the_actual_released_snapshot(monkeypatch, copied):
+    from app import compute_profile
+
+    monkeypatch.setattr(compute_profile, "runtime_compute_profile", lambda: None)
+
+    class ChangedSnapshot(dict):
+        def __deepcopy__(self, memo):
+            return copied
+
+    calls = []
+    tasks = (
+        Task("producer", (), "a17", "produce", input_keys=(), output_keys=("value",),
+             max_output_bytes=64),
+        Task("dependent", ("producer",), "a18", "consume", input_keys=()),
+        Task("independent", (), "a26", "safe", input_keys=()),
+    )
+    result = execute(tasks, {
+        "produce": lambda *args: ChangedSnapshot(value=1),
+        "consume": lambda *args: calls.append("dependent"),
+        "safe": lambda *args: "ok",
+    }, {})
+    assert result["status"] == "COMPLETED_WITH_FAILURES"
+    assert result["tasks"]["producer"]["status"] == "FAILED"
+    assert "result" not in result["tasks"]["producer"]
+    assert result["tasks"]["dependent"]["status"] == "BLOCKED"
+    assert result["tasks"]["independent"]["result"] == "ok"
+    assert calls == []
