@@ -72,6 +72,15 @@ services:
     profiles: ["inference", "model-check"]
     environment:
       OLLAMA_NO_CLOUD: "1"
+    # Candidate inference consumes a separately prepared model store.
+    # Do not permit weight/manifest updates through this running container.
+    volumes: !override
+      - type: volume
+        source: orqevia-ollama-data
+        target: /root/.ollama
+        read_only: true
+        volume:
+          nocopy: true
   model-init:
     profiles: ["model-check"]
     environment:

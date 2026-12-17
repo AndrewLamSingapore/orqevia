@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import json
+import socket
 import sys
 from importlib.metadata import version
 from pathlib import Path
@@ -81,7 +82,7 @@ def execution_imports():
     return execute, validate_receipt
 
 
-def serve_execution():
+def execution_server():
     from mcp.server import MCPServer
 
     execute, _ = execution_imports()
@@ -92,17 +93,21 @@ def serve_execution():
         """Calculate synthetic batch capacity (decimal strings 1..100000) with an unsigned local receipt. No private execution."""
         return execute(quantity, units_per_batch)
 
-    server.run(transport="stdio")
+    return server
 
 
-async def qualify_execution():
+def serve_execution():
+    execution_server().run(transport="stdio")
+
+
+async def qualify_execution(endpoint=None):
     from mcp import Client, MCPError, StdioServerParameters
 
     _, validate_receipt = execution_imports()
     expected_result = {"quantity": 800, "units_per_batch": 70, "batches": 12, "unused_capacity": 40}
     observations = []
     for mode, protocol in (("auto", "2026-07-28"), ("legacy", "2025-11-25")):
-        target = StdioServerParameters(
+        target = endpoint if endpoint is not None else StdioServerParameters(
             command=sys.executable,
             args=["-I", str(Path(__file__).resolve()), "--execution-fixture"],
             encoding_error_handler="strict",
@@ -159,6 +164,65 @@ async def qualify_execution():
             "invalid_and_unknown_denied": True,
             "recovery": True,
         })
+    return observations
+
+
+
+async def qualify_http():
+    """Real TCP loopback, not TLS or public deployment."""
+    import uvicorn
+
+    app = execution_server().streamable_http_app()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(16)
+        listener.setblocking(False)
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(
+            app, host="127.0.0.1", port=port, access_log=False,
+            lifespan="on", log_level="warning", timeout_graceful_shutdown=2,
+        ))
+        task = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(5):
+                while not server.started:
+                    require(not task.done(), "HTTP listener failed to start")
+                    await asyncio.sleep(0.02)
+            async def denied(host, origin):
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                try:
+                    body = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+                    headers = (
+                        f"POST /mcp HTTP/1.1\r\nHost: {host}\r\n"
+                        f"Origin: {origin}\r\n"
+                        "Content-Type: application/json\r\n"
+                        "Accept: application/json, text/event-stream\r\n"
+                        f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+                    )
+                    writer.write(headers.encode("ascii") + body)
+                    await writer.drain()
+                    status = (await reader.readline()).split()
+                    require(len(status) >= 2 and status[1] in {b"403", b"421"},
+                            "Unexpected Host/Origin rejection status")
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+
+            async with asyncio.timeout(5):
+                await denied("untrusted.invalid", f"http://127.0.0.1:{port}")
+                await denied(f"127.0.0.1:{port}", "https://untrusted.invalid")
+            observations = await qualify_execution(f"http://127.0.0.1:{port}/mcp")
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(task, timeout=5)
+        require(task.done() and not task.cancelled(), "HTTP shutdown incomplete")
+    print(json.dumps({"scope": "ISOLATED_LOOPBACK_HTTP_ONLY", "sdk": SDK,
+                      "untrusted_host_denied": True, "untrusted_origin_denied": True,
+                      "listener_closed": True, "observations": observations}))
+
+
+async def qualify_stdio_execution():
+    observations = await qualify_execution()
     print(json.dumps({"scope": "ISOLATED_ORQEVIA_SYNTHETIC_EXECUTION_MCP_ONLY",
                       "sdk": SDK, "observations": observations}))
 
@@ -170,7 +234,9 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--execution-fixture"]:
         serve_execution()
     elif sys.argv[1:] == ["--execution-probe"]:
-        asyncio.run(qualify_execution())
+        asyncio.run(qualify_stdio_execution())
+    elif sys.argv[1:] == ["--http-probe"]:
+        asyncio.run(qualify_http())
     elif len(sys.argv) == 1:
         asyncio.run(qualify())
     else:
