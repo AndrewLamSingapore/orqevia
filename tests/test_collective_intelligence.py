@@ -1239,3 +1239,62 @@ def test_conclusive_challenge_requires_independent_creator_and_exact_version(boa
         evidence_ids=[independent["id"]],
     )
     assert resolved["state"] == "RESOLVED"
+
+
+def test_metrics_scoped_audit_aggregates_single_read(board, monkeypatch):
+    from contextlib import contextmanager
+
+    store, owner, _, _, _ = board
+    baseline = store.metrics(owner, verify_integrity=False)
+    observations = [
+        ("claim.contribute", "a01"), ("claim.contribute", "a01"),
+        ("claim.contribute", None), ("claim.contribute", "a02"),
+        ("challenge.open", "a03"), ("challenge.open", None),
+        ("gap.detect", "a04"), ("gap.duplicate_observation", "a04"),
+        ("gap.duplicate_observation", "a05"),
+        ("challenge.reopen", None), ("challenge.reopen", "a01"),
+        ("gap.reopen", None), ("puzzle.reopen", None),
+        ("claim.correct", None), ("record.create", None),
+    ]
+    # Synthetic audit rows isolate aggregate retrieval. They are not an
+    # attested history; this test must not request full audit verification.
+    rows = [
+        (owner.tenant_id, owner.owner_id, operation, agent)
+        for operation, agent in observations
+    ] + [
+        ("other-tenant", owner.owner_id, "claim.contribute", "a06"),
+        (owner.tenant_id, "other-owner", "gap.duplicate_observation", "a07"),
+        ("other-tenant", owner.owner_id, "challenge.reopen", None),
+        (owner.tenant_id, "other-owner", "claim.correct", None),
+    ]
+    with store.connect() as db:
+        db.executemany(
+            """INSERT INTO audit_events(tenant_id,owner_id,event_id,actor_id,agent_id,execution_id,
+            operation,subject_id,occurred_at,occurred_epoch,reason,evidence_json,body_json,
+            previous_hash,event_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            [(tenant, account, uuid.uuid4().hex, "fixture", agent, None, operation,
+              "fixture", "2026-10-27T00:00:00+00:00", 1, "fixture", "[]", "{}",
+              "a" * 64, "b" * 64) for tenant, account, operation, agent in rows],
+        )
+    statements = []
+    connect = store.connect
+
+    @contextmanager
+    def traced_connect():
+        with connect() as db:
+            db.set_trace_callback(statements.append)
+            yield db
+
+    monkeypatch.setattr(store, "connect", traced_connect)
+    result = store.metrics(owner, verify_integrity=False)
+    assert result["agents"]["contributing_agents_with_execution_attribution"] == 2
+    assert result["agents"]["questioning_tested_agents"] == 1
+    assert result["agents"]["gap_workflow_tested_agents"] == 2
+    assert result["agents"]["verified_contributing_agents"] == 0
+    assert result["resources"]["audit_events"] == baseline["resources"]["audit_events"] + len(observations)
+    assert result["challenges"]["reopened"] == 2
+    assert result["gaps"]["reopened"] == result["puzzles"]["reopened"] == 1
+    assert result["knowledge"]["corrections_accepted"] == 1
+    assert result["registry_health"] == "NOT_CHECKED"
+    assert result["integrity"]["pass"] is None
+    assert len([sql for sql in statements if "FROM audit_events" in sql]) == 1
