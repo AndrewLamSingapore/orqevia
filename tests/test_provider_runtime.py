@@ -73,3 +73,34 @@ def test_verified_outcome_economics(tmp_path):
     assert r['customer_accepted_outcomes'] is None and r['cost_per_customer_accepted_outcome'] is None
     assert r['cost_scope']=='RECORDED_ATTEMPT_COST_ONLY'
     with pytest.raises(ValueError):metrics.record(attempt_id='3',task_id='t',task_class='coding',tier='NANO',seconds=1,verified=True)
+
+
+@pytest.mark.parametrize("classification,text,allowed", [
+    ("CLOUD_PERMITTED", "public workload", True),
+    ("CLOUD_PERMITTED", "password=fixture-only", False),
+    ("LOCAL_ONLY", "public workload", False),
+    ("SENSITIVE", "public workload", False),
+    ("RESTRICTED", "public workload", False),
+])
+def test_measured_selection_checks_disclosure_once_and_preserves_ranking(monkeypatch, classification, text, allowed):
+    from app import compute_catalog
+
+    calls = []
+    original = compute_catalog.classify_for_cloud
+
+    def observed(kind, value):
+        calls.append((kind, value))
+        return original(kind, value)
+
+    monkeypatch.setattr(compute_catalog, "classify_for_cloud", observed)
+    local = {"id": "local", "tier": "MINI", "location": "local", "enabled": True, "expected_seconds": 3}
+    remote = {"id": "remote", "tier": "MINI", "location": "cloud", "enabled": True, "expected_seconds": 2}
+    second = {**remote, "id": "second", "expected_seconds": 1}
+    disabled = {**remote, "id": "disabled", "enabled": False}
+    insufficient = {**remote, "id": "insufficient", "tier": "NANO"}
+    assert choose([disabled, insufficient, local], Tier.MINI, classification, text) == [local]
+    assert calls == []
+    assert choose([remote, disabled, local, insufficient, second], Tier.MINI, classification, text) == (
+        [second, remote, local] if allowed else [local]
+    )
+    assert calls == [(classification, text)]
