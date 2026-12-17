@@ -111,6 +111,27 @@ jobs:
           path: ${{ runner.temp }}/memory-search-evidence/
           if-no-files-found: ignore
           retention-days: 14
+      - name: Compare context pack source revisions
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA" HEAD -- app/context_pack.py benchmarks/benchmark_context_pack.py; then
+            exit 0
+          fi
+          git show "$BASE_SHA:app/context_pack.py" > "$RUNNER_TEMP/context-pack-before.py"
+          mkdir -p "$RUNNER_TEMP/context-pack-evidence"
+          python -B -m benchmarks.benchmark_context_pack --before "$RUNNER_TEMP/context-pack-before.py" --after app/context_pack.py | tee "$RUNNER_TEMP/context-pack-evidence/comparison.json"
+          printf 'baseline=%s\ncandidate=%s\n' "$BASE_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/context-pack-evidence/revisions.txt"
+      - name: Retain context pack comparison evidence
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: context-pack-comparison
+          path: ${{ runner.temp }}/context-pack-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Grouped ultra-small calibration research and deterministic controls
         run: python -B -m scripts.benchmark_tiny_calibration
       - name: Prospective multi-seed atomic calibration and tuned lookup controls
