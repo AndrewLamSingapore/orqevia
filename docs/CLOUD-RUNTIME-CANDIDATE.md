@@ -44,6 +44,7 @@ of the following, using the existing queue, transport and guardian:
    unexpected or escaping references. Include required configuration,
    tokenizer/template and identity files. Keep the inventory outside the
    candidate's writable scope.
+   The offline diagnostic `python scripts/verify_model_store.py --root ... --manifest ... --expected-sha256 ... --max-total-bytes ...` checks the supplied manifest and referenced blob bytes on a trusted quiesced Linux model root. Supply the independently approved digest and byte budget; do not derive the trust anchor from the store under test. This is a bounded referenced-file check, not a complete directory inventory, real Ollama compatibility test, runtime attestation or execution permission.
 3. **Runtime binding:** inspect the running container's image, mount source and
    read-only flags, including its effective model directory. Confirm no
    concurrent writer or alternate model path, and no unauthorized egress or

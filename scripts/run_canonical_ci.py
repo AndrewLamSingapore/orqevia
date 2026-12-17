@@ -32,6 +32,7 @@ def main():
     names.append('independence_dependency_matrix')
     names.append('capability_router')
     names.append('model_capability_verifier')
+    names.append('model_store_preflight')
     names.append('governed_knowledge')
     names.append('governed_knowledge_durability')
     names.append('hybrid_memory_coherence')
