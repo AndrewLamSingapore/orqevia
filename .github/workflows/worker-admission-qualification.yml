@@ -71,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           run_worker() {
-            docker run --rm -i --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
+            docker run --rm -i --network none --cgroupns private --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
               --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --mount type=volume,source=orqevia-worker-test,target=/data,volume-nocopy \
               -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_OTEL_ENABLED=0 \
               -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 \
@@ -80,6 +80,7 @@ jobs:
           run_worker <<'PY' | tee evidence/worker.json
           import hashlib, json, os, socket, time
           from pathlib import Path
+          fixture_started = time.monotonic()
           from app.job_queue import JobQueue, Provider, QueuePolicy, WorkerPool
           assert os.getuid()==10001 and os.getgid()==10001
           for proc in ("self","1"):
@@ -128,7 +129,36 @@ jobs:
           assert bad["attempts"]==0 and bad["provider"] is None
           receipt={"allowed":good["id"],"denied":bad["id"],"result":good["result"],"fixture_calls":1,"cloud_calls":0}
           Path("/data/receipt.json").write_text(json.dumps(receipt))
-          print(json.dumps(receipt))
+          # Kernel accounting for the isolated container, not Python RSS or host memory.
+          assert Path("/proc/self/cgroup").read_text().splitlines() == ["0::/"], "private cgroup v2 required"
+          root = Path("/sys/fs/cgroup")
+          assert any(
+              line.split()[4] == str(root) and line.split(" - ", 1)[1].split()[0] == "cgroup2"
+              for line in Path("/proc/self/mountinfo").read_text().splitlines()
+          ), "cgroup v2 mount required"
+          def counters(name):
+              return {key: int(value) for key, value in
+                      (line.split() for line in (root / name).read_text().splitlines())}
+          current = int((root / "memory.current").read_text())
+          peak = int((root / "memory.peak").read_text())
+          cpu = counters("cpu.stat")
+          events = counters("memory.events")
+          assert 0 <= current <= peak and peak > 0 and cpu["usage_usec"] > 0
+          assert events["oom"] == events["oom_kill"] == 0
+          resources = {
+              "scope": "private cgroup v2 restricted fixture container from creation to snapshot; excludes image build and final exit",
+              "cpu_usage_usec": cpu["usage_usec"],
+              "cpu_user_usec": cpu["user_usec"],
+              "cpu_system_usec": cpu["system_usec"],
+              "cpu_max": (root / "cpu.max").read_text().strip(),
+              "memory_current_bytes": current,
+              "memory_peak_bytes": peak,
+              "memory_max": (root / "memory.max").read_text().strip(),
+              "memory_events": events,
+              "fixture_wall_seconds": time.monotonic() - fixture_started,
+              "machine": os.uname().machine,
+          }
+          print(json.dumps({**receipt, "container_resources": resources}, sort_keys=True))
           PY
           run_worker <<'PY' | tee evidence/restart.txt
           import json
