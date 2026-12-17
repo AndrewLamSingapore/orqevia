@@ -28,7 +28,7 @@ def complete(queue):
     return queue.finish(job["id"], result="An actual fixture execution, not a production claim.")
 
 
-def test_event_projects_replays_reads_back_and_recovers_failure(local, monkeypatch):
+def test_event_projects_replays_reads_back_and_recovers_failure(local, monkeypatch, tmp_path):
     events, queue = local
     job = complete(queue)
     with pytest.raises(ValueError):
@@ -37,7 +37,12 @@ def test_event_projects_replays_reads_back_and_recovers_failure(local, monkeypat
     assert first["inserted"] and first["projected"]
     second = fa.publish_event(job)
     assert not second["inserted"] and all(p["replayed"] for p in second["projections"])
-    assert fa.event_observation()["projectors_verified"] == 4
+    from tests.test_fabric_adapter_runtime_coverage import assert_receipt
+
+    observation = assert_receipt(tmp_path, "f05", "verify_latest_projection", {})
+    assert observation["projectors_verified"] == 4
+    assert observation["job_id"] == job["id"]
+    assert observation["auto_promoted"] is False
     with events.memory.connect() as db:
         assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
     with events.connect() as db:
@@ -121,12 +126,18 @@ def test_event_detects_projector_content_tampering(local, target):
         fa.event_observation()
 
 
-def test_reviewed_reference_actual_inference_reload_and_no_agent_authority(monkeypatch):
+def test_reviewed_reference_actual_inference_reload_and_no_agent_authority(monkeypatch, tmp_path):
     monkeypatch.setattr(fa, "_MLP", None)
     first = fa.mlp_infer([{"x": 0.5}, {"x": 1.5}], "fixture-reference")
     assert first["output"][0] == pytest.approx(0.25, abs=0.3)
     assert first["output"][1] == pytest.approx(2.25, abs=0.6)
     assert first["grants_agent_authority"] is False and first["automatic_training"] is False
+    from tests.test_fabric_adapter_runtime_coverage import assert_receipt
+
+    observed = assert_receipt(tmp_path, "f06", "reference_infer", {"rows": [{"x": 0.5}, {"x": 1.5}]})
+    assert observed["output"] == first["output"]
+    assert observed["artifact_hash"] == first["artifact_hash"]
+    assert observed["grants_agent_authority"] is False and observed["automatic_training"] is False
     fabric = fa.get_mlp()
     model = next(iter(fabric.models.values()))
     with pytest.raises(PermissionError):
@@ -162,7 +173,7 @@ def test_unreviewed_or_tampered_artifact_cannot_register(tmp_path, monkeypatch):
         fa.get_mlp()
 
 
-def test_hf_observer_uses_actual_persisted_queue_contract_and_freshness(local, tmp_path):
+def test_hf_observer_uses_actual_persisted_queue_contract_and_freshness(local, tmp_path, monkeypatch):
     _, queue = local
     # Explicit SQL fixture, no provider call and no production success claim.
     job = complete(queue)
@@ -198,7 +209,16 @@ def test_hf_observer_uses_actual_persisted_queue_contract_and_freshness(local, t
     # Queue fixture token counts default to null; bind them explicitly too.
     with queue.connect() as db:
         db.execute("UPDATE compute_jobs SET input_tokens=0,output_tokens=0 WHERE id=?", (job["id"],))
-    assert fa.hf_observation(entry)["probe_spends_money"] is False
+    from app import compute_catalog
+    from tests.test_fabric_adapter_runtime_coverage import assert_receipt
+
+    monkeypatch.setattr(compute_catalog, "load_catalog",
+                        lambda: [{**entry, "provider_kind": "huggingface"}])
+    observed = assert_receipt(tmp_path, "f07", "observe_governed_execution", {})
+    assert observed == fa.hf_observation(entry)
+    assert observed["probe_spends_money"] is False
+    assert observed["job_id"] == job["id"]
+    assert observed["actual_cost_usd"] == 0.00001
     with ledger.connect() as db:
         original = db.execute("SELECT details FROM reasoning_attempts").fetchone()[0]
         changed = json.loads(original)
