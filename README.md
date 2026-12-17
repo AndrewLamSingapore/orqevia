@@ -61,6 +61,8 @@ python -m scripts.public_execution_lab --serve
 python -m unittest discover -s tests -p test_public_execution_lab.py -v
 ```
 
+The first command has an expected result of 12 batches and 40 unused units. The lab checks receipt integrity and rejects a modified receipt. External reviewers can reproduce this baseline without an AI account; it does not establish external AI interoperability.
+
 Open `http://127.0.0.1:8765/` for the optional local browser interface. It runs a bounded synthetic batch calculation, invokes the actual portable evidence SDK in a new temporary SQLite ledger, checks the receipt and chain, and rejects an altered receipt. The calculation is local and the receipt is unsigned, with PARTIAL verification. No private workspace, host tasks, production records or trusted signer are accessed. The loopback server is not a public deployment and must not be exposed to the network. The demonstration proves only the scoped local calculation and integrity checks, not independent operation of all ORQEVIA capabilities.
 
 ## Public verification pathway
@@ -96,13 +98,7 @@ Historical records and parked experiments are not active architecture; consult t
 
 ## Start here
 
-| You want to… | Go to |
-| --- | --- |
-| Explore the product | [Public walkthrough](https://authority-engine-app.vercel.app/orqevia); the operational workspace requires authenticated access |
-| Understand the source | [System map](#system-map), [architecture](ORQEVIA-CURRENT-STATE.md) and [PWA guide](clients/pwa/README.md) |
-| Inspect evidence | [Source state and status pointers](STATUS.md) and [local verification](#local-verification); source and CI do not establish current deployment |
-
-[Browse the project and source directory](https://github.com/AndrewLamSingapore/AndrewLamSingapore#selected-work) · [About Andrew](https://authority-engine-app.vercel.app/about)
+[System map](#system-map) · [Local verification](#local-verification) · [PWA guide](clients/pwa/README.md) · [Project directory](https://github.com/AndrewLamSingapore/AndrewLamSingapore#selected-work) · [About Andrew](https://authority-engine-app.vercel.app/about)
 
 ## What makes it different
 
@@ -188,13 +184,7 @@ MIT. See [LICENSE](LICENSE).
 [Shared design standard](https://github.com/AndrewLamSingapore/authority-engine/blob/main/docs/CINEMATIC-STANDARD.md) · [Showcase source](https://github.com/AndrewLamSingapore/authority-engine/blob/main/src/pages/CinematicShowcase.jsx).
 
 <!-- portfolio-cinematic-alignment-20261202 -->
-## The wider journey — from experience to possibility
-
-ORQEVIA is the active orchestration project. JARVIS PRIME is retired and historical only.
-
-[Follow the cinematic journey](https://authority-engine-app.vercel.app/cinematic) · [Inspect operating evidence](https://authority-engine-app.vercel.app/evidence) · [Explore the complete GitHub portfolio](https://github.com/AndrewLamSingapore) · [Connect on LinkedIn](https://www.linkedin.com/in/lam-teck-sing-andrew-79886719/)
-
-These portfolio links do not establish private integration, commercial availability or deployment acceptance.
+[Cinematic journey](https://authority-engine-app.vercel.app/cinematic) · [Operating evidence](https://authority-engine-app.vercel.app/evidence) · [LinkedIn](https://www.linkedin.com/in/lam-teck-sing-andrew-79886719/). Portfolio links do not establish deployment or integration.
 <!-- /portfolio-cinematic-alignment-20261202 -->
 
 ## Independent portable evidence laboratory
