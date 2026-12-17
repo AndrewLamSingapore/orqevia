@@ -3,6 +3,9 @@
 import asyncio
 import copy
 import json
+import hashlib
+import secrets
+import time
 import socket
 import sys
 from importlib.metadata import version
@@ -107,7 +110,7 @@ async def qualify_execution(endpoint=None):
     expected_result = {"quantity": 800, "units_per_batch": 70, "batches": 12, "unused_capacity": 40}
     observations = []
     for mode, protocol in (("auto", "2026-07-28"), ("legacy", "2025-11-25")):
-        target = endpoint if endpoint is not None else StdioServerParameters(
+        target = (endpoint() if callable(endpoint) else endpoint) if endpoint is not None else StdioServerParameters(
             command=sys.executable,
             args=["-I", str(Path(__file__).resolve()), "--execution-fixture"],
             encoding_error_handler="strict",
@@ -168,11 +171,122 @@ async def qualify_execution(endpoint=None):
 
 
 
-async def qualify_http():
+async def qualify_http(authenticated=False):
     """Real TCP loopback, not TLS or public deployment."""
     import uvicorn
 
     app = execution_server().streamable_http_app()
+    policy = {}
+    credentials = {}
+    if authenticated:
+        from app.interface_client_checks import bearer_matches, scope_is_current
+        from starlette.responses import JSONResponse
+
+        # Fixed qualification limits, not production capacity estimates.
+        max_body = 16384
+        max_active = 4
+        max_requests = 64
+        window_seconds = 60
+        active = {}
+        windows = {}
+
+        def issue_fixture_client(client_id):
+            token = secrets.token_urlsafe(32)
+            policy[client_id] = {
+                "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+                "expires_at": time.time() + 120,
+                "capabilities": ["synthetic.calculate"],
+            }
+            return {"Authorization": "Bearer " + token, "X-Client-ID": client_id}
+
+        credentials = issue_fixture_client("fixture")
+        bounded_client = issue_fixture_client("bounded")
+        rate_client = issue_fixture_client("rate")
+        downstream = app
+
+        async def app(scope, receive, send):
+            if scope["type"] != "http":
+                await downstream(scope, receive, send)
+                return
+            headers = scope.get("headers", [])
+            ids = [v.decode("latin-1") for k, v in headers if k.lower() == b"x-client-id"]
+            auth = [v.decode("latin-1") for k, v in headers if k.lower() == b"authorization"]
+            item = policy.get(ids[0], {}) if len(ids) == 1 else {}
+            status = 0
+            if len(auth) != 1 or not bearer_matches(auth[0], item):
+                status = 401
+            elif not scope_is_current(item, "synthetic.calculate"):
+                status = 403
+            async def reject(code):
+                response = JSONResponse({"error": "Request denied"}, status_code=code,
+                                        headers={"Cache-Control": "no-store"})
+                await response(scope, receive, send)
+
+            if status:
+                await reject(status)
+                return
+            client_id = ids[0]
+            # Check and reserve synchronously, before the first await; this
+            # fixture uses one event loop and a finite, server-issued catalog.
+            now = time.monotonic()
+            started, count = windows.get(client_id, (now, 0))
+            if now - started >= window_seconds:
+                started, count = now, 0
+            if count >= max_requests or active.get(client_id, 0) >= max_active:
+                await reject(429)
+                return
+            windows[client_id] = (started, count + 1)
+            active[client_id] = active.get(client_id, 0) + 1
+            try:
+                lengths = [v for k, v in headers if k.lower() == b"content-length"]
+                if lengths and (len(lengths) != 1 or len(lengths[0]) > 10 or not lengths[0].isdigit()):
+                    await reject(400)
+                    return
+                if lengths and int(lengths[0]) > max_body:
+                    await reject(413)
+                    return
+                body = bytearray()
+                try:
+                    async with asyncio.timeout(3):
+                        while True:
+                            message = await receive()
+                            if message["type"] == "http.disconnect":
+                                return
+                            chunk = message.get("body", b"")
+                            if len(chunk) > max_body - len(body):
+                                await reject(413)
+                                return
+                            body.extend(chunk)
+                            if not message.get("more_body", False):
+                                break
+                except TimeoutError:
+                    await reject(408)
+                    return
+                if lengths and int(lengths[0]) != len(body):
+                    await reject(400)
+                    return
+                # Recheck authorization after the potentially slow body read.
+                item = policy.get(client_id, {})
+                if not bearer_matches(auth[0], item):
+                    await reject(401)
+                    return
+                if not scope_is_current(item, "synthetic.calculate"):
+                    await reject(403)
+                    return
+                delivered = False
+
+                async def bounded_receive():
+                    nonlocal delivered
+                    if not delivered:
+                        delivered = True
+                        return {"type": "http.request", "body": bytes(body), "more_body": False}
+                    return await receive()
+
+                await downstream(scope, bounded_receive, send)
+            finally:
+                active[client_id] -= 1
+                if not active[client_id]:
+                    del active[client_id]
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(16)
@@ -195,7 +309,8 @@ async def qualify_http():
                     headers = (
                         f"POST /mcp HTTP/1.1\r\nHost: {host}\r\n"
                         f"Origin: {origin}\r\n"
-                        "Content-Type: application/json\r\n"
+                        + "".join(f"{key}: {value}\r\n" for key, value in credentials.items())
+                        + "Content-Type: application/json\r\n"
                         "Accept: application/json, text/event-stream\r\n"
                         f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
                     )
@@ -211,18 +326,215 @@ async def qualify_http():
             async with asyncio.timeout(5):
                 await denied("untrusted.invalid", f"http://127.0.0.1:{port}")
                 await denied(f"127.0.0.1:{port}", "https://untrusted.invalid")
-            observations = await qualify_execution(f"http://127.0.0.1:{port}/mcp")
+            endpoint = f"http://127.0.0.1:{port}/mcp"
+            if authenticated:
+                import httpx2
+                from mcp.client.streamable_http import streamable_http_client
+
+                async with httpx2.AsyncClient(trust_env=False, timeout=5) as raw:
+                    async def deny(headers, status):
+                        result = await raw.post(endpoint, headers=headers, json={
+                            "jsonrpc": "2.0", "id": 1, "method": "tools/list",
+                        })
+                        require(result.status_code == status, "Unexpected authentication status")
+
+                    await deny({}, 401)
+                    await deny({**credentials, "Authorization": "Bearer wrong"}, 401)
+                    await deny({**credentials, "X-Client-ID": "unknown"}, 401)
+                    item = policy["fixture"]
+                    saved = item.copy()
+                    item["expires_at"] = time.time() - 1
+                    await deny(credentials, 403)
+                    item.update(saved)
+                    item["capabilities"] = []
+                    await deny(credentials, 403)
+                    item.update(saved)
+                    item.pop("expires_at")
+                    await deny(credentials, 403)
+                    item.update(saved)
+                    policy.pop("fixture")
+                    await deny(credentials, 401)
+                    policy["fixture"] = item
+
+                    # Oversized bodies must be denied before JSON-RPC dispatch,
+                    # regardless of whether length was announced in advance.
+                    large = b"x" * (max_body + 1)
+                    response = await raw.post(endpoint, headers=bounded_client, content=large)
+                    require(response.status_code == 413, "Oversized declared body was not denied")
+
+                    async def oversized_chunks():
+                        yield b"x" * 9000
+                        yield b"x" * 9000
+
+                    response = await raw.post(endpoint, headers=bounded_client, content=oversized_chunks())
+                    require(response.status_code == 413, "Oversized streamed body was not denied")
+
+                    async def partial_request():
+                        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                        headers = (
+                            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                            + "".join(f"{key}: {value}\r\n" for key, value in bounded_client.items())
+                            + "Content-Type: application/json\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"
+                        )
+                        writer.write(headers.encode("ascii") + b"{")
+                        await writer.drain()
+                        return reader, writer
+
+                    reader, writer = await partial_request()
+                    try:
+                        async with asyncio.timeout(5):
+                            status = (await reader.readline()).split()
+                            require(len(status) >= 2 and status[1] == b"408", "Slow body not timed out")
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+
+                    held = []
+                    try:
+                        async with asyncio.timeout(2):
+                            for i in range(max_active):
+                                held.append(await partial_request())
+                                while active.get("bounded", 0) != i + 1:
+                                    await asyncio.sleep(0.01)
+                            await deny(bounded_client, 429)
+                    finally:
+                        for _, writer in held:
+                            writer.close()
+                        for _, writer in held:
+                            await writer.wait_closed()
+                    async with asyncio.timeout(3):
+                        while active.get("bounded", 0):
+                            await asyncio.sleep(0.01)
+                    response = await raw.post(endpoint, headers=bounded_client, content=large)
+                    require(response.status_code == 413, "Concurrency reservation did not recover")
+
+                    # A dedicated principal consumes its complete fixture quota.
+                    # No private execution or actual objective is submitted.
+                    for _ in range(max_requests):
+                        response = await raw.post(endpoint, headers=rate_client, content=large)
+                        require(response.status_code == 413, "Quota rejected a request prematurely")
+                    await deny(rate_client, 429)
+                    require(not active, "Ingress reservation leaked")
+                async with httpx2.AsyncClient(headers=credentials, trust_env=False, timeout=10) as http:
+                    observations = await qualify_execution(
+                        lambda: streamable_http_client(endpoint, http_client=http)
+                    )
+                policy.clear()
+                async with httpx2.AsyncClient(trust_env=False, timeout=5) as raw:
+                    await deny(credentials, 401)
+            else:
+                observations = await qualify_execution(endpoint)
         finally:
             server.should_exit = True
             await asyncio.wait_for(task, timeout=5)
         require(task.done() and not task.cancelled(), "HTTP shutdown incomplete")
     print(json.dumps({"scope": "ISOLATED_LOOPBACK_HTTP_ONLY", "sdk": SDK,
                       "untrusted_host_denied": True, "untrusted_origin_denied": True,
-                      "listener_closed": True, "observations": observations}))
+                      "listener_closed": True, "observations": observations,
+                      "fixture_authentication": authenticated,
+                      "missing_wrong_unknown_expired_unscoped_revoked_denied": authenticated,
+                      "fixture_ingress_limits": ({"body_bytes": max_body, "active_per_client": max_active,
+                          "requests_per_window": max_requests, "window_seconds": window_seconds,
+                          "declared_and_streamed_oversize_denied": True, "slow_body_timeout": True,
+                          "concurrency_denial_and_recovery": True, "quota_exhaustion_denied": True,
+                          "separate_principal_execution": True} if authenticated else None)}))
+
+
+async def qualify_raw_stdio():
+    """Legacy JSON-RPC wire client using only stdlib transport, not MCP Client."""
+    _, validate_receipt = execution_imports()
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-I", str(Path(__file__).resolve()), "--execution-fixture",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        limit=262144,
+    )
+    sequence = 0
+
+    async def send(message):
+        process.stdin.write((json.dumps(message, allow_nan=False) + "\n").encode("utf-8"))
+        await process.stdin.drain()
+
+    async def request(method, params):
+        nonlocal sequence
+        sequence += 1
+        await send({"jsonrpc": "2.0", "id": sequence, "method": method, "params": params})
+        raw = await process.stdout.readline()
+        require(raw and len(raw) <= 262144, "Missing or oversized wire response")
+        response = json.loads(raw)
+        require(response.get("jsonrpc") == "2.0" and response.get("id") == sequence,
+                "Unexpected JSON-RPC response identity")
+        require(("result" in response) != ("error" in response), "Ambiguous response")
+        return response
+
+    def result(response):
+        require("result" in response and isinstance(response["result"], dict),
+                "Expected successful result")
+        return response["result"]
+
+    async def invoke(quantity, units):
+        response = result(await request("tools/call", {
+            "name": "calculate_batch_capacity",
+            "arguments": {"quantity": str(quantity), "units_per_batch": str(units)},
+        }))
+        require(not response.get("isError", False), "Execution tool returned error")
+        data = response["structuredContent"]
+        batches = -(-quantity // units)
+        expected = {"quantity": quantity, "units_per_batch": units,
+                    "batches": batches, "unused_capacity": batches * units - quantity}
+        require(data["result"] == expected, "Incorrect wire result")
+        receipt = data["receipt"]
+        require(validate_receipt(receipt)["verdict"] == "VALID", "Invalid receipt")
+        envelope = receipt["envelope"]
+        require(envelope["verification"]["state"] == "PARTIAL" and receipt["signature"] is None,
+                "Unexpected verification authority")
+        require(len(envelope["observations"]) == 1
+                and envelope["observations"][0]["value"] == expected, "Receipt/result mismatch")
+        changed = copy.deepcopy(receipt)
+        changed["envelope"]["observations"][0]["value"]["batches"] += 1
+        require(validate_receipt(changed)["verdict"] == "INVALID", "Tampering not detected")
+        return envelope["action_id"]
+
+    try:
+        async with asyncio.timeout(20):
+            initialized = result(await request("initialize", {
+                "protocolVersion": "2025-11-25", "capabilities": {},
+                "clientInfo": {"name": "orqevia-stdlib-wire-probe", "version": "1"},
+            }))
+            require(initialized["protocolVersion"] == "2025-11-25", "Wrong wire protocol")
+            await send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            listing = result(await request("tools/list", {}))
+            require([tool["name"] for tool in listing["tools"]] == ["calculate_batch_capacity"]
+                    and not listing.get("nextCursor"), "Unexpected tool inventory")
+            first = await invoke(800, 70)
+            for name, arguments in (
+                ("calculate_batch_capacity", {"quantity": "0", "units_per_batch": "70"}),
+                ("not_registered", {}),
+            ):
+                denied = await request("tools/call", {"name": name, "arguments": arguments})
+                if "error" in denied:
+                    require(denied["error"]["code"] == -32602, "Unexpected denial code")
+                else:
+                    require(result(denied).get("isError") is True, "Invalid call succeeded")
+            second = await invoke(1, 100000)
+            require(first != second, "Action identity reused")
+    finally:
+        process.stdin.close()
+        try:
+            await asyncio.wait_for(process.wait(), timeout=3)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            raise RuntimeError("Wire fixture failed to close")
+    require(process.returncode == 0, "Wire fixture exited unsuccessfully")
+    print(json.dumps({"scope": "ISOLATED_STDLIB_LEGACY_WIRE_ONLY",
+                      "protocol": "2025-11-25", "successful_calls": 2,
+                      "invalid_and_unknown_denied": True, "tampering_denied": True,
+                      "recovery": True, "client_sdk_used": False}))
 
 
 async def qualify_stdio_execution():
     observations = await qualify_execution()
+    await qualify_raw_stdio()
     print(json.dumps({"scope": "ISOLATED_ORQEVIA_SYNTHETIC_EXECUTION_MCP_ONLY",
                       "sdk": SDK, "observations": observations}))
 
@@ -237,6 +549,8 @@ if __name__ == "__main__":
         asyncio.run(qualify_stdio_execution())
     elif sys.argv[1:] == ["--http-probe"]:
         asyncio.run(qualify_http())
+    elif sys.argv[1:] == ["--authenticated-http-probe"]:
+        asyncio.run(qualify_http(authenticated=True))
     elif len(sys.argv) == 1:
         asyncio.run(qualify())
     else:
