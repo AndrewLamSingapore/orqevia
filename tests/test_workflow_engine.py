@@ -279,3 +279,69 @@ def test_legacy_tasks_do_not_sample_result_deadline_clock(monkeypatch):
     monkeypatch.setattr(workflow_engine, "monotonic_ns", lambda: pytest.fail("Unexpected deadline clock"))
     result = execute((Task("legacy", (), "a17", "run"),), {"run": lambda *args: "ok"}, {})
     assert result["tasks"]["legacy"]["result"] == "ok"
+
+
+def test_atomic_workflow_does_not_copy_unreferenced_inputs():
+    class Unused:
+        def __deepcopy__(self, memo):
+            pytest.fail("Unreferenced input must not be copied")
+
+    tasks = (Task("first", (), "a17", "read", input_keys=("left",)),
+             Task("second", (), "a18", "read", input_keys=("right",)),
+             Task("join", ("first", "second"), "a09", "join", input_keys=()))
+    original = {"left": {"value": 3}, "right": {"value": 7}, "unrelated": Unused()}
+
+    def read(task, values, deps):
+        assert set(values) == set(task.input_keys)
+        value = values[task.input_keys[0]]
+        value["value"] += 1
+        return value
+
+    def join(task, values, deps):
+        assert values == {}
+        return sum(row["result"]["value"] for row in deps.values())
+
+    result = execute(tasks, {"read": read, "join": join}, original)
+    assert result["tasks"]["join"]["result"] == 12
+    assert original["left"] == {"value": 3}
+    assert original["right"] == {"value": 7}
+
+
+def test_mixed_legacy_and_projected_workflow_retains_full_snapshot():
+    tasks = (Task("projected", (), "a17", "read", input_keys=("left",)),
+             Task("legacy", ("projected",), "a18", "read"))
+    original = {"left": {"value": 3}, "right": {"value": 7}}
+    result = execute(tasks, {"read": lambda task, values, deps: values}, original)
+    assert result["tasks"]["projected"]["result"] == {"left": {"value": 3}}
+    assert result["tasks"]["legacy"]["result"] == original
+
+
+def test_unconsumed_handoff_is_still_validated_before_dispatch(monkeypatch):
+    from app import handoff
+
+    def invalid(_):
+        raise ValueError("invalid fixture handoff")
+
+    monkeypatch.setattr(handoff, "validate_handoff", invalid)
+    calls = []
+    with pytest.raises(ValueError, match="invalid fixture handoff"):
+        execute((Task("first", (), "a17", "read", input_keys=()),),
+                {"read": lambda *args: calls.append(args)}, {"handoff": {}})
+    assert calls == []
+
+
+def test_static_priority_order_preserves_dependencies_and_id_ties():
+    calls = []
+    tasks = (
+        Task("child", ("parent",), "a17", "run", priority=100),
+        Task("zeta", (), "a18", "run", priority=80),
+        Task("parent", (), "a09", "run", priority=10),
+        Task("alpha", (), "a18", "run", priority=80),
+    )
+    def run(task, values, deps):
+        calls.append(task.id)
+        return task.id
+
+    result = execute(tasks, {"run": run}, {}, workers=1)
+    assert result["status"] == "COMPLETED"
+    assert calls == ["alpha", "zeta", "parent", "child"]
