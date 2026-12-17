@@ -311,6 +311,36 @@ def plan(body: PlanRequest, request: Request, authorization: str | None = Header
     _authorize(authorization)
     if not body.objective.strip():
         raise HTTPException(422, "An objective is required")
+    if body.task_class == "auto":
+        from .operational_workflows import workflow_tasks
+        try:
+            named_tasks = workflow_tasks(body.objective)
+        except HTTPException as exc:
+            if exc.status_code != 422:
+                raise
+        else:
+            registry = {agent["agent_id"]: agent for agent in load_agent_registry()["agents"]}
+            purposes = {
+                "normalize": "Validate supplied row fields and normalize valid decimal amounts.",
+                "total": "Calculate the exact total of valid rows.",
+                "quality": "Identify invalid rows and duplicate items.",
+                "deliver": "Independently reconcile original rows, then create and verify the report artifact.",
+            }
+            return Plan(
+                correlation_id=_correlation(request),
+                created_at=datetime.now(timezone.utc).isoformat(),
+                reasoning_tier=task_tier(body.objective, body.task_class).name,
+                steps=[
+                    PlanStep(id=task.id, purpose=purposes[task.operation],
+                             depends_on=list(task.dependencies),
+                             capabilities=list(registry[task.agent]["capability_requirements"]))
+                    for task in named_tasks
+                ],
+                disclosure="Conditional preview of the registered deterministic workflow, not execution. "
+                           "Requires valid structured rows and the existing authenticated objective flow; "
+                           "without eligible context the ordinary objective route applies. "
+                           "Listed capabilities identify responsible roles, not new permissions.",
+            )
     capabilities = select_capabilities(body.objective)
     registered = {cap for agent in load_agent_registry()["agents"] for cap in agent["capability_requirements"]}
     if not capabilities or any(cap not in registered for cap in capabilities):
