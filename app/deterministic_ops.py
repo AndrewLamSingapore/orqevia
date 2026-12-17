@@ -99,9 +99,18 @@ class DeterministicOps:
         self.max_entries = max_entries
         self._cache = OrderedDict()
         self._lock = RLock()
-        self.metrics = {'hits': 0, 'misses': 0, 'operations': 0, 'model_calls': 0}
+        self.metrics = {'hits': 0, 'misses': 0, 'bypasses': 0, 'operations': 0, 'model_calls': 0}
 
     def execute(self, operation, content: bytes | str):
+        if isinstance(operation, str) and operation == 'sha256':
+            # SHA-256 already computes the cache key; retaining its output
+            # cannot avoid any digest work. Hash outside the cache lock.
+            raw = _validate_exact_input(operation, content)
+            result = hashlib.sha256(raw).hexdigest()
+            with self._lock:
+                self.metrics['operations'] += 1
+                self.metrics['bypasses'] += 1
+            return result
         with self._lock:
             return self._execute(operation, content)
 
@@ -116,10 +125,7 @@ class DeterministicOps:
             self._cache.move_to_end(key)
             return self._cache[key]
         self.metrics['misses'] += 1
-        if operation == 'sha256':
-            result = key[-1]
-        else:
-            result = _compute_exact(operation, content)
+        result = _compute_exact(operation, content)
         # Large results remain valid outputs, but do not occupy the shared cache.
         # getsizeof bounds retained result objects, not total process RSS.
         if sys.getsizeof(result) <= self.MAX_CACHED_RESULT_BYTES:
