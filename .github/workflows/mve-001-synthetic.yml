@@ -10,6 +10,8 @@ on:
       - 'tests/test_portfolio_connection_lifecycle.py'
       - 'app/memory.py'
       - 'app/hybrid_memory.py'
+      - 'app/context_pack.py'
+      - 'tests/test_context_pack.py'
       - 'app/agent_notebooks.py'
       - 'benchmarks/benchmark_notebook_retrieval.py'
       - 'tests/test_agent_notebooks.py'
@@ -306,6 +308,73 @@ jobs:
           git fetch --no-tags origin "$parallel"
           git show "$parallel:app/deterministic_ops.py" > "$RUNNER_TEMP/deterministic-cache-parallel.py"
           python -B -m benchmarks.benchmark_deterministic_cache --before "$RUNNER_TEMP/deterministic-cache-before.py" --parallel "$RUNNER_TEMP/deterministic-cache-parallel.py" | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/deterministic-cache.json"
+
+      - name: Compare exact context deduplication source revisions
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- app/context_pack.py; then
+            exit 0
+          fi
+          git show "$BASE_SHA:app/context_pack.py" > "$RUNNER_TEMP/context-before.py"
+          python -B - "$RUNNER_TEMP/context-before.py" app/context_pack.py <<'PY' | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/context-dedup.json"
+          import hashlib, importlib.util, json, statistics, sys, time
+          from pathlib import Path
+
+          paths = [Path(p).resolve() for p in sys.argv[1:]]
+          modules = []
+          for i, path in enumerate(paths):
+              spec = importlib.util.spec_from_file_location(f"app._context_bench_{i}", path)
+              module = importlib.util.module_from_spec(spec)
+              sys.modules[spec.name] = module
+              spec.loader.exec_module(module)
+              modules.append(module)
+          results = []
+          for case in ("duplicate", "unique", "small_budget"):
+              rows = []
+              for i in range(128):
+                  text = ("café \\ quoted evidence 🦀\n" * 256) + str(i if case == "unique" else i % 8)
+                  receipt = i % 4 == 0
+                  rows.append(dict(source_id=f"source-{i:03}", provenance=f"fixture:{i}",
+                                   content=text, observed_at=None if receipt else 990 - i,
+                                   max_age_seconds=None if receipt else 200,
+                                   receipt_only=receipt, priority=i % 3))
+              candidates = [[m.ContextCandidate(**row) for row in rows] for m in modules]
+              budget = 14000 if case == "small_budget" else 2000000
+
+              def invoke(side):
+                  return modules[side].build_context_pack(
+                      task_id="fixture", agent_id="a17", task_tags=("coding",),
+                      constraints=("No deployment.",), candidates=candidates[side],
+                      now=1000, max_bytes=budget)
+
+              expected = invoke(0)
+              assert invoke(1) == expected
+              encoded = json.dumps(expected, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+              assert len(encoded) <= budget
+              samples = [{"cpu_ns": [], "wall_ns": []} for _ in modules]
+              for i in range(8):
+                  for side in (0, 1) if i % 2 == 0 else (1, 0):
+                      cpu, wall = time.process_time_ns(), time.perf_counter_ns()
+                      observed = invoke(side)
+                      samples[side]["cpu_ns"].append(time.process_time_ns() - cpu)
+                      samples[side]["wall_ns"].append(time.perf_counter_ns() - wall)
+                      assert observed == expected
+              for sample in samples:
+                  sample["median_cpu_ms"] = statistics.median(sample["cpu_ns"]) / 1e6
+                  sample["median_wall_ms"] = statistics.median(sample["wall_ns"]) / 1e6
+              results.append(dict(case=case, before=samples[0], after=samples[1],
+                                  records=len(expected["context"]), omitted=expected["omitted"],
+                                  output_sha256=hashlib.sha256(encoded).hexdigest()))
+          print(json.dumps(dict(scope="paired pure context construction, synthetic evidence only",
+                                source_sha256=[hashlib.sha256(p.read_bytes()).hexdigest() for p in paths],
+                                candidates=128, repetitions=8, results=results,
+                                real_model_calls=0, production_verified=False), sort_keys=True))
+          PY
 
       - name: Retain SQLite benchmark evidence
         if: always()

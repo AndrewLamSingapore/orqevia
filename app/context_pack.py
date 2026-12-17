@@ -142,11 +142,12 @@ def build_context_pack(
     counts["conflict"] = sum(item.claim_key in conflicting_keys for item in eligible)
     eligible = [item for item in eligible if item.claim_key not in conflicting_keys]
 
-    # Dedupe exact bytes only. Different text must not be silently conflated.
+    # Exact text equality implies exact UTF-8 bytes. Group on the existing text
+    # reference, not its digest, and hash only the first record of each group.
+    # Receipt-only and observed evidence must remain separate.
     grouped: dict[tuple[str, bool], dict] = {}
     for item in sorted(eligible, key=lambda x: (-x.priority, x.source_id)):
-        digest = hashlib.sha256(item.content.encode("utf-8")).hexdigest()
-        group_key = (digest, item.receipt_only)
+        group_key = (item.content, item.receipt_only)
         if group_key in grouped:
             grouped[group_key]["sources"].append({"source_id": item.source_id, "provenance": item.provenance})
             if not item.receipt_only:
@@ -156,7 +157,7 @@ def build_context_pack(
         else:
             grouped[group_key] = {
                 "content": item.content,
-                "content_sha256": digest,
+                "content_sha256": hashlib.sha256(item.content.encode("utf-8")).hexdigest(),
                 "observed_at": None if item.receipt_only else item.observed_at,
                 "fresh_until": None if item.receipt_only else item.observed_at + item.max_age_seconds,
                 "source_freshness": "UNKNOWN_RECEIPT_ONLY" if item.receipt_only else "SOURCE_OBSERVED",
