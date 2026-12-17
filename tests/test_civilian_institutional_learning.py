@@ -183,3 +183,71 @@ def test_causal_learning_rejects_invalid_fixtures(values):
     from scripts.civilian_institutional_learning import causal_learning_report
     with pytest.raises(ValueError):
         causal_learning_report(values)
+
+
+def test_causal_learning_exhaustive_binary_increment_stress():
+    """Retain losses on a fixed symmetric distribution, not only easy regimes."""
+    from itertools import product
+
+    from scripts.civilian_institutional_learning import causal_learning_report
+
+    aggregate = {"adaptive_error": 0, "trend_error": 0, "persistence_error": 0}
+    better = worse = mixed = 0
+    evaluated = 0
+    for increments in product((-10, 10), repeat=9):
+        values = [2500]
+        for increment in increments:
+            values.append(values[-1] + increment)
+
+        report = causal_learning_report(values)
+        totals = report["totals"]
+        assert totals["count"] == 4
+        assert report["scope"] == "synthetic_only"
+        assert report["action_authorized"] is False
+        assert report["publication_authorized"] is False
+        # Independent fixed-strategy oracle on the actual chronological targets.
+        assert totals["persistence_error"] == sum(abs(i) for i in increments[5:])
+        assert totals["trend_error"] == sum(
+            abs(increments[i] - increments[i - 1]) for i in range(5, 9)
+        )
+        assert totals["adaptive_error"] == sum(
+            abs(case["prediction"] - case["actual"]) for case in report["cases"]
+        )
+        adaptive = totals["adaptive_error"]
+        fixed = (totals["trend_error"], totals["persistence_error"])
+        assert report["improved_over_trend"] == (adaptive < fixed[0])
+        assert report["improved_over_persistence"] == (adaptive < fixed[1])
+        if adaptive < min(fixed):
+            better += 1
+        elif adaptive > max(fixed):
+            worse += 1
+        else:
+            mixed += 1
+        for key in aggregate:
+            aggregate[key] += totals[key]
+        evaluated += totals["count"]
+
+    assert evaluated == 2048
+    assert aggregate == {
+        "adaptive_error": 20480,
+        "trend_error": 20480,
+        "persistence_error": 20480,
+    }
+    assert (better, worse, mixed) == (2, 86, 424)
+
+
+def test_causal_learning_counterexample_loses_to_both_fixed_strategies():
+    from scripts.civilian_institutional_learning import causal_learning_report
+
+    values = [2500, 2490, 2480, 2470, 2460, 2470, 2460, 2450, 2440, 2430]
+    result = causal_learning_report(values)
+    assert result["totals"] == {
+        "count": 4,
+        "adaptive_error": 50,
+        "trend_error": 20,
+        "persistence_error": 40,
+    }
+    assert result["improved_over_trend"] is False
+    assert result["improved_over_persistence"] is False
+    assert result["action_authorized"] is False
+    assert result["publication_authorized"] is False
