@@ -59,6 +59,7 @@ def velyqua(module):
         "nitrite": "needs_attention",
         "nitrate": "needs_attention",
     }
+    observations = []
     for scenario, state in cases.items():
         out = module.laboratory(scenario, 50, 10)
         require(
@@ -69,12 +70,18 @@ def velyqua(module):
         require(out["preview"]["estimatedNitrate"] == (35 if scenario == "nitrate" else 20), "Arithmetic mismatch")
         if scenario in {"missing", "stale"}:
             require(out["recommendation"]["confidence"] == "limited", "Missing evidence promoted")
+        observations.append({
+            "scenario": scenario, "fictional_volume": 50, "fictional_input": 10,
+            "state": out["recommendation"]["state"], "confidence": out["recommendation"]["confidence"],
+            "estimatedNitrate": out["preview"]["estimatedNitrate"], "actuation_allowed": False,
+        })
     rejects(lambda: module.laboratory("baseline", float("nan"), 10))
     rejects(lambda: module.laboratory("real-tank", 50, 10))
-    return {"fixtures": 5, "negative_controls": 2, "scope": "fictional teaching rules only"}
+    return {"fixtures": 5, "negative_controls": 2, "scope": "fictional teaching rules only", "observations": observations}
 
 
 def portal(module):
+    observations = []
     for entry, language in (("How can cities reduce water waste?", "en"), ("如何减少城市水资源浪费？", "zh-CN")):
         out = module.artifact(entry, language)
         require(
@@ -89,9 +96,13 @@ def portal(module):
             and all(h["performed"] is False and h["falsifier"] and h["experiment"] for h in out["hypotheses"]),
             "Hypothesis controls",
         )
+        observations.append({
+            "entry": entry, "language": language, "evidence_level": out["evidence_level"],
+            "hypotheses": out["hypotheses"], "sources": out["sources"], "model_calls": out["model_calls"],
+        })
     rejects(lambda: module.artifact("x", "en"))
     rejects(lambda: module.artifact("synthetic question", "unsupported"))
-    return {"fixtures": 2, "negative_controls": 2, "scope": "untested conceptual drafts"}
+    return {"fixtures": 2, "negative_controls": 2, "scope": "untested conceptual drafts", "observations": observations}
 
 
 def living(module):
@@ -108,10 +119,15 @@ def living(module):
     require(out == module.replay(journal), "Nondeterministic replay")
     rejects(lambda: module.replay({"version": 1, "actions": [{"type": "MOVE", "destination": "old-archive"}]}))
     rejects(lambda: module.replay({"version": 1, "actions": [], "state": {"health": 99}}))
-    return {"fixtures": 1, "negative_controls": 2, "scope": "local synthetic practice only"}
+    return {
+        "fixtures": 1, "negative_controls": 2, "scope": "local synthetic practice only",
+        "observations": [{"journal": journal, "location": state["location"], "revision": state["revision"],
+                          "actionPoints": state["actionPoints"], "seed": state["seed"]}],
+    }
 
 
 def genesis(module):
+    observations = []
     for height, side, scale in ((146.5, 230.3, 43200), (100, 200, 1000)):
         out = module.experiment(height, side, scale)
         require(
@@ -120,6 +136,11 @@ def genesis(module):
             "Geometry mismatch",
         )
         require("no inference of intention" in out["interpretation"], "Research claim promoted")
+        observations.append({
+            "height": height, "side": side, "scale": scale,
+            "scaled_height_km": out["scaled_height_km"], "scaled_perimeter_km": out["scaled_perimeter_km"],
+            "interpretation": out["interpretation"],
+        })
     rejects(lambda: module.experiment(float("nan"), 200, 1000))
     rejects(lambda: module.experiment(0, 200, 1000))
     with sqlite3.connect(":memory:") as db:
@@ -133,7 +154,10 @@ def genesis(module):
             pass
         else:
             raise ValueError("Unlinked claim accepted")
-    return {"fixtures": 2, "negative_controls": 3, "scope": "exploratory geometry and registry constraints"}
+    return {
+        "fixtures": 2, "negative_controls": 3, "scope": "exploratory geometry and registry constraints",
+        "observations": observations,
+    }
 
 
 CHECKS = {"velyqua": velyqua, "portal": portal, "living-worlds": living, "genesis": genesis}
@@ -186,13 +210,115 @@ def qualify(roots):
     return {"status": "SYNTHETIC_ONLY", "domains": results, "execution_authorized": False, "model_invoked": False}
 
 
+def verify_signed_domains(result):
+    """Verify signed projections of executed offline fixtures, not live domain authority."""
+    import hashlib
+    import subprocess
+    from copy import deepcopy
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    from app.evidence_product import canonical_bytes
+    from app.trust_fabric_v1 import DOMAIN, canonical, verify_wire
+
+    issued = "2026-12-18T00:00:00Z"
+    now = "2026-12-18T00:01:00Z"
+    expires = "2026-12-18T00:05:00Z"
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+    pins = {
+        ("domain-fixture", "fixture-key"): {
+            "key": public, "not_before": issued, "not_after": expires, "revoked": False,
+        }
+    }
+    grants = {}
+    artifacts = {}
+    records = {}
+    request_keys = {
+        "velyqua": ("scenario", "fictional_volume", "fictional_input"),
+        "portal": ("entry", "language"),
+        "living-worlds": ("journal",),
+        "genesis": ("height", "side", "scale"),
+    }
+    require(result["execution_authorized"] is False and result["model_invoked"] is False, "Authority boundary")
+    require(set(result["domains"]) == set(DOMAINS), "Unexpected signed domain set")
+    for domain, item in result["domains"].items():
+        receipt = item["receipt"]
+        require(validate_receipt(receipt)["verdict"] == "VALID", "Invalid underlying receipt")
+        require(receipt["envelope"]["verification"]["state"] == "PARTIAL", "Inner receipt overstated")
+        require(item["revision"] == DOMAINS[domain][0], "Unexpected source revision")
+        request = [{name: row[name] for name in request_keys[domain]} for row in item["observations"]]
+        request_digest = hashlib.sha256(canonical_bytes(request)).hexdigest()
+        artifact = canonical_bytes({"product": domain, "scope": "SYNTHETIC_ONLY", "result": item})
+        action_id, grant_id = "qualification-" + domain, "grant-" + domain
+        grants[grant_id] = {
+            "product": domain, "issuer": "domain-fixture", "key_id": "fixture-key",
+            "action": action_id, "scope": "synthetic-read-only", "request_sha256": request_digest,
+            "expires": expires, "revoked": False,
+        }
+        fields = [
+            DOMAIN, domain, action_id, "domain-fixture", "fixture-key", grant_id,
+            "synthetic-read-only", "SYNTHETIC_ONLY", item["revision"], issued, expires,
+            request_digest, hashlib.sha256(artifact).hexdigest(),
+        ]
+        records[domain] = {"fields": fields, "signature": key.sign(canonical(fields)).hex()}
+        artifacts[domain] = artifact
+
+    cases, expected = [], []
+
+    def check(label, record, artifact, verdict, pinset=pins, grantset=grants, clock=now):
+        wire = canonical(record)
+        require(verify_wire(wire, artifact, pinset, grantset, clock) == verdict, label)
+        cases.append(deepcopy({
+            "name": label, "wire": wire.hex(), "artifact": artifact.hex(),
+            "pins": {":".join(k): v for k, v in pinset.items()}, "grants": grantset, "now": clock,
+        }))
+        expected.append(verdict)
+
+    for domain in DOMAINS:
+        record, artifact = records[domain], artifacts[domain]
+        check(domain + " original", record, artifact, "VALID")
+        check(domain + " altered bytes", record, artifact + b" ", "INVALID")
+        check(domain + " missing pin", record, artifact, "UNKNOWN", pinset={})
+        check(domain + " expired", record, artifact, "INVALID", clock=expires)
+        revoked = deepcopy(grants)
+        revoked["grant-" + domain]["revoked"] = True
+        check(domain + " revoked grant", record, artifact, "INVALID", grantset=revoked)
+        for other in DOMAINS:
+            if other != domain:
+                check(domain + " substituted " + other, record, artifacts[other], "INVALID")
+
+    runner = Path(__file__).with_name("trust_fabric_v1_fixture_runner.mjs")
+    output = subprocess.run(
+        ["node", str(runner)], input=json.dumps(cases), text=True, capture_output=True, check=True, timeout=30
+    )
+    require(json.loads(output.stdout) == expected, "Node verification disagrees")
+    return {
+        "scope": "FOUR_DOMAIN_SIGNED_SYNTHETIC_OBSERVATIONS",
+        "domains": sorted(DOMAINS),
+        "positive_fixtures": sum(item["fixtures"] for item in result["domains"].values()),
+        "domain_negative_controls": sum(item["negative_controls"] for item in result["domains"].values()),
+        "python_node_cases": len(cases),
+        "all_expected": True,
+        "external_issuer_trust": False,
+        "production": False,
+        "execution_authorized": False,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for domain in DOMAINS:
         parser.add_argument("--" + domain, type=Path, required=True)
+    parser.add_argument("--signed", action="store_true")
     args = vars(parser.parse_args())
     roots = {domain: args[domain.replace("-", "_")] for domain in DOMAINS}
-    print(json.dumps(qualify(roots), indent=2, allow_nan=False))
+    result = qualify(roots)
+    if args["signed"]:
+        print(json.dumps(verify_signed_domains(result), allow_nan=False))
+    else:
+        print(json.dumps(result, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":
