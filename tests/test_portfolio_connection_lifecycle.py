@@ -78,6 +78,8 @@ def test_completed_replay_uses_one_owned_connection(tmp_path, monkeypatch):
     assert len(opened) == 1
     reads = [sql for sql in statements if sql.lower().startswith("select") and "event_projections" in sql.lower()]
     assert len(reads) == 1
+    commit = next(index for index, sql in enumerate(statements) if sql.upper() == "COMMIT")
+    assert commit < statements.index(reads[0])
     with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
         opened[0].execute("SELECT 1")
     with pytest.raises(ValueError, match="different canonical event"):
