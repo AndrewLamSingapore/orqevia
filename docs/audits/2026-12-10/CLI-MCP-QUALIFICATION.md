@@ -166,3 +166,7 @@ The additional removal is outside `scripts/`; the expected candidate count
 within `scripts/` remains 142. Five executable files are retired in total.
 No production mutation or runtime deletion is implied. Current test and
 deployment acceptance remain pending.
+
+## Inbound ORQEVIA synthetic execution candidate
+
+Use the same pinned disposable SDK environment and run `python -I docs/audits/2026-12-10/qualify_mcp_stdio.py --execution-probe`. The sole exposed tool wraps `scripts.public_execution_lab.execute`; the client independently verifies the returned receipt, checks its observation against the expected calculation, rejects tampering, and tests invalid inputs, unknown tool denial and subsequent recovery in both negotiated modes. The server ledger check is reported by the server. The receipt remains unsigned and PARTIAL. CI evidence is required before any pass claim. This is a local stdio fixture, not an authenticated remote service, private mission dispatcher, ChatGPT connection, or Skydive integration. No runtime dependencies or permissions change.
