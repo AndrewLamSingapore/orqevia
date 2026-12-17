@@ -19,6 +19,41 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+def validate_request_shape(request):
+    """Reject invalid queue argument shapes before a durable reservation exists."""
+    from inspect import signature
+
+    from .job_queue import JobQueue
+
+    try:
+        signature(JobQueue.submit).bind(None, **request)
+    except TypeError as exc:
+        raise ValueError("Invalid single-flight request arguments") from exc
+    if not all(isinstance(request.get(k), str) and request[k].strip() for k in ("agent", "model", "prompt")):
+        raise ValueError("Invalid single-flight request identity")
+    for key in ("model_role", "classification", "data_classification", "task_class", "response_format", "response_schema_order"):
+        if key in request and not isinstance(request[key], str):
+            raise ValueError("Invalid single-flight request field: " + key)
+    for key in ("ram_mb", "vram_mb", "timeout_seconds", "max_retries"):
+        if key in request and (type(request[key]) is not int or not -(2**63) <= request[key] < 2**63):
+            raise ValueError("Invalid single-flight request field: " + key)
+    if "priority" in request and type(request["priority"]) not in (str, int):
+        raise ValueError("Invalid single-flight request field: priority")
+    if "max_cost_usd" in request:
+        value = request["max_cost_usd"]
+        try:
+            valid = type(value) in (int, float) and math.isfinite(value)
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ValueError("Invalid single-flight request field: max_cost_usd")
+    for key in ("harness_envelope", "response_schema"):
+        if key in request and request[key] is not None and not isinstance(request[key], dict):
+            raise ValueError("Invalid single-flight request field: " + key)
+    if request.get("preferred_provider") is not None and not isinstance(request["preferred_provider"], str):
+        raise ValueError("Invalid single-flight request field: preferred_provider")
+
+
 def pending_contract_matches(request, raw_contract, fingerprint):
     """Check stored request consistency; not an authorization or runtime proof."""
     try:
@@ -168,6 +203,7 @@ class SingleFlightQueue:
                     raise ValueError("Consumer identity conflicts with original request")
                 consumer_id, flight_id = prior["id"], prior["flight_id"]
             else:
+                validate_request_shape(request)
                 if db.execute("SELECT count(*) FROM compute_flight_consumers").fetchone()[0] >= self.max_consumers:
                     raise ValueError("SINGLE_FLIGHT_CONSUMER_CAPACITY")
                 flight = db.execute(
@@ -242,6 +278,7 @@ class SingleFlightQueue:
             # The queue repeats this check inside its write transaction.
             if not pending_contract_matches(request, row["expected_contract_json"], row["fingerprint"]):
                 raise ValueError("SINGLE_FLIGHT_REQUEST_CONTRACT_CONFLICT")
+            validate_request_shape(request)
             self.queue.submit(**request, idempotency_key="sf-" + flight_id,
                               _single_flight_id=flight_id)
         except ValueError as exc:

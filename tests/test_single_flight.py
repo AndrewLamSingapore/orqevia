@@ -626,3 +626,71 @@ def test_corrupt_pending_shape_does_not_block_later_reservation(flight, monkeypa
         assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 1
         assert db.execute("SELECT request_json FROM compute_single_flights WHERE id=?", (row["id"],)).fetchone()[0] is None
     assert restarted.metrics()["eligible_duplicate_calls_avoided"] == 0
+
+
+@pytest.mark.parametrize("extra", [
+    {"unexpected": 1}, {"self": None}, {"priority": []},
+    {"model_role": None}, {"response_format": []}, {"ram_mb": None},
+    {"vram_mb": []}, {"timeout_seconds": {}}, {"max_retries": False},
+    {"ram_mb": 2**63}, {"max_cost_usd": []}, {"max_cost_usd": 10**400},
+    {"classification": {}}, {"task_class": None}, {"preferred_provider": []},
+    {"response_schema": []}, {"harness_envelope": []}, {"agent": None},
+])
+def test_invalid_caller_shape_never_reserves(flight, extra):
+    request = {"agent": "a02", "model": "fixture", "prompt": "synthetic", **extra}
+    with pytest.raises(ValueError):
+        submit(flight, request=request)
+    with flight.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_single_flights").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM compute_flight_consumers").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("extra", [
+    {"unexpected": 1}, {"priority": []}, {"model_role": None}, {"ram_mb": 2**63},
+])
+def test_matching_digest_invalid_shape_is_contained_on_restart(flight, monkeypatch, extra):
+    from app.single_flight import canonical
+
+    with monkeypatch.context() as patch:
+        patch.setattr(flight, "_ensure_source", lambda _: None)
+        first = submit(flight)
+        second = submit(flight, "second", work_key="next")
+    with flight.queue.connect() as db:
+        row = db.execute(
+            "SELECT f.id,f.request_json,f.expected_contract_json FROM compute_single_flights f "
+            "JOIN compute_flight_consumers c ON c.flight_id=f.id WHERE c.id=?",
+            (first["consumer_id"],),
+        ).fetchone()
+        request = {**json.loads(row["request_json"]), **extra}
+        raw = canonical(request)
+        contract = json.loads(row["expected_contract_json"])
+        contract["request_sha256"] = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        db.execute(
+            "UPDATE compute_single_flights SET request_json=?,expected_contract_json=?,created_epoch=0 WHERE id=?",
+            (raw, canonical(contract), row["id"]),
+        )
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+    assert restarted.reconcile() == 2
+    rejected = restarted.get(first["consumer_id"], scope="owner-fixture")
+    admitted = restarted.get(second["consumer_id"], scope="owner-fixture")
+    assert rejected["status"] == "failed" and rejected["error"] == "REQUEST_REJECTED"
+    assert rejected["source_job_id"] is None and rejected["result"] is None
+    assert admitted["status"] == "queued" and admitted["source_job_id"]
+    with restarted.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 1
+        assert db.execute("SELECT request_json FROM compute_single_flights WHERE id=?", (row["id"],)).fetchone()[0] is None
+    assert restarted.metrics()["eligible_duplicate_calls_avoided"] == 0
+
+
+@pytest.mark.parametrize("extra", [
+    {}, {"priority": 50, "ram_mb": 1024, "max_cost_usd": 0},
+    {"priority": "critical", "response_format": "strict_json", "response_schema": {"type": "object"}},
+])
+def test_supported_argument_shapes_preserve_reservation(flight, extra):
+    request = {"agent": "a02", "model": "fixture", "prompt": "synthetic", **extra}
+    result = submit(flight, request=request)
+    assert result["status"] == "queued" and result["source_job_id"]
+    assert submit(flight, request=request) == result
