@@ -26,9 +26,12 @@ def _check_json_depth(value, depth=0):
                 _check_json_depth(child, depth + 1)
 
 
-def parse_strict_json(content: bytes):
-    """Parse bounded JSON once, without caching mutable parsed values."""
-    if not isinstance(content, bytes) or len(content) > 2_000_000:
+def parse_strict_json(content: bytes | str):
+    """Preserve text decoding semantics and the existing bounded binary JSON contract."""
+    if isinstance(content, str):
+        if len(content) > 2_000_000 or len(content.encode("utf-8")) > 2_000_000:
+            raise ValueError('Bounded text required')
+    elif not isinstance(content, bytes) or len(content) > 2_000_000:
         raise ValueError('Bounded bytes required')
     def invalid_constant(value):
         raise ValueError('Non-finite JSON constant')
