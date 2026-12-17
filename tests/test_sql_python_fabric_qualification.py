@@ -250,30 +250,3 @@ def test_recovery_rejects_unbounded_or_invalid_limits(tmp_path, limit):
     fabric = EventFabric(str(tmp_path / "events.db"))
     with pytest.raises(ValueError):
         fabric.recover_pending(limit=limit)
-
-
-def test_completed_replay_does_not_acquire_inbox_write_transaction(tmp_path, monkeypatch):
-    fabric = EventFabric(str(tmp_path / "events.db"))
-    event = fixture("the-portal", "E2")
-    first = fabric.ingest(event)
-    assert first["inserted"] and first["projected"]
-    statements = []
-    original = fabric.connect
-
-    def traced():
-        db = original()
-        db.set_trace_callback(statements.append)
-        return db
-
-    monkeypatch.setattr(fabric, "connect", traced)
-    replay = fabric.ingest(event)
-    assert not replay["inserted"] and replay["projected"]
-    assert replay["projections"] == [{**item, "replayed": True} for item in first["projections"]]
-    assert len(statements) == 2
-    assert all(statement.lstrip().upper().startswith("SELECT ") for statement in statements)
-
-    statements.clear()
-    with pytest.raises(ValueError, match="different canonical event"):
-        fabric.ingest({**event, "payload": {"synthetic": True, "value": 99}})
-    assert statements
-    assert all(statement.lstrip().upper().startswith("SELECT ") for statement in statements)

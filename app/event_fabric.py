@@ -90,45 +90,74 @@ class EventFabric:
         with closing(self.connect()) as db, db:db.execute("insert or ignore into event_evaluations(event_id,evidence_level,provenance_count,payload_fields,review_required,created_at) values(?,?,?,?,?,?)",(event["event_id"],event["evidence_level"],count,len(event["payload"]),int(required),now()))
         return {"evidence_level":event["evidence_level"],"provenance_count":count,"review_required":required}
     def project(self,event:Mapping[str,Any])->list[dict[str,Any]]:
-        event_id=event["event_id"]
-        return [self._once(event_id,"governed_memory_candidate",lambda:self._memory(event)),self._once(event_id,"semantic_graph",lambda:self._graph(event)),self._once(event_id,"bounded_cognitive_review",lambda:self._review(event)),self._once(event_id,"evaluation_record",lambda:self._evaluation(event))]
-    def _completed_projections(self, db, event_id):
-        """Read immutable successful receipts in one snapshot; incomplete work uses normal recovery."""
-        names = ("governed_memory_candidate", "semantic_graph", "bounded_cognitive_review", "evaluation_record")
-        rows = db.execute(
-            "select projector,details_json from event_projections where event_id=? and status='projected' "
-            "and projector in (?,?,?,?)", (event_id, *names)
-        ).fetchall()
-        if len(rows) != len(names):
-            return None
-        details = {row["projector"]: row["details_json"] for row in rows}
-        return [{"projector": name, "status": "projected", "details": json.loads(details[name]), "replayed": True}
-                for name in names]
+        return self._project_remaining(event, {})
 
+    def _project_remaining(self, event: Mapping[str, Any], completed: dict[str, sqlite3.Row]) -> list[dict[str, Any]]:
+        # Successful receipts cannot be overwritten by _once. Only missing or
+        # failed receipts need a fresh race-checked projector attempt.
+        results = []
+        for name, action in (
+            ("governed_memory_candidate", self._memory),
+            ("semantic_graph", self._graph),
+            ("bounded_cognitive_review", self._review),
+            ("evaluation_record", self._evaluation),
+        ):
+            if name in completed:
+                item = completed[name]
+                results.append(
+                    {
+                        "projector": name,
+                        "status": item["status"],
+                        "details": json.loads(item["details_json"]),
+                        "replayed": True,
+                    }
+                )
+            else:
+                results.append(self._once(event["event_id"], name, lambda: action(event)))
+        return results
     def ingest(self,event:Mapping[str,Any])->dict[str,Any]:
         value=dict(assert_contract("portfolio-event-v1",dict(event)))
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
-        with closing(self.connect()) as db, db:
+        completed = {}
+        with closing(self.connect()) as db:
             lookup = ("select schema_version,event_type,source,occurred_at,evidence_level,"
                       "correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?")
             identity = (value["event_id"],)
             existing = db.execute(lookup, identity).fetchone()
             inserted = False
             if existing is None:
-                inserted = db.execute(
-                    "insert or ignore into portfolio_events(event_id,schema_version,event_type,source,"
-                    "occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,"
-                    "received_at) values(?,?,?,?,?,?,?,?,?,?,?)", row
-                ).rowcount == 1
-                if inserted:
-                    db.execute("insert into portfolio_recovery_v1(event_id) values(?)", identity)
-                else:
-                    # Another connection may have admitted the event since the read.
-                    existing = db.execute(lookup, identity).fetchone()
+                with db:
+                    inserted = db.execute(
+                        "insert or ignore into portfolio_events(event_id,schema_version,event_type,source,"
+                        "occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,"
+                        "received_at) values(?,?,?,?,?,?,?,?,?,?,?)", row
+                    ).rowcount == 1
+                    if inserted:
+                        db.execute("insert into portfolio_recovery_v1(event_id) values(?)", identity)
+                    else:
+                        # A concurrent connection may have admitted this event.
+                        existing = db.execute(lookup, identity).fetchone()
             if not inserted and (existing is None or tuple(existing) != row[1:-1]):
                 raise ValueError("event_id already exists with a different canonical event")
-            projections = self._completed_projections(db, value["event_id"]) if not inserted else None
-        if projections is None:
+            if not inserted:
+                # The write transaction has ended; do not extend its lock while
+                # reading immutable successful receipts. Reuse those receipts
+                # even for incomplete events; retry only unfinished projectors.
+                projectors = (
+                    "governed_memory_candidate", "semantic_graph",
+                    "bounded_cognitive_review", "evaluation_record",
+                )
+                completed = {
+                    item["projector"]: item
+                    for item in db.execute(
+                        "SELECT projector,status,details_json FROM event_projections "
+                        "WHERE event_id=? AND status='projected' AND projector IN (?,?,?,?)",
+                        (value["event_id"], *projectors),
+                    )
+                }
+        if completed:
+            projections = self._project_remaining(value, completed)
+        else:
             projections = self.project(value)
         return {"accepted":True,"inserted":inserted,"event_id":value["event_id"],"projections":projections,"projected":all(item["status"]=="projected" for item in projections)}
     def recover_pending(self, *, limit: int = 20, after_event_id: str = "") -> dict[str, Any]:
