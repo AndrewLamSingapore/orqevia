@@ -589,3 +589,40 @@ def test_reordered_pending_json_preserves_admission_identity(flight, monkeypatch
     result = restarted.get(consumer["consumer_id"], scope="owner-fixture")
     assert result["status"] == "queued" and result["source_job_id"]
     assert submit(restarted) == result
+
+
+@pytest.mark.parametrize("defect", ["unknown_field", "missing_agent", "null_agent", "invalid_priority"])
+def test_corrupt_pending_shape_does_not_block_later_reservation(flight, monkeypatch, defect):
+    with monkeypatch.context() as patch:
+        patch.setattr(flight, "_ensure_source", lambda _: None)
+        first = submit(flight)
+        second = submit(flight, "second", work_key="next")
+    with flight.queue.connect() as db:
+        row = db.execute(
+            "SELECT f.id,f.request_json FROM compute_single_flights f "
+            "JOIN compute_flight_consumers c ON c.flight_id=f.id WHERE c.id=?",
+            (first["consumer_id"],),
+        ).fetchone()
+        request = json.loads(row["request_json"])
+        if defect == "unknown_field":
+            request["unexpected"] = 1
+        elif defect == "missing_agent":
+            del request["agent"]
+        elif defect == "null_agent":
+            request["agent"] = None
+        else:
+            request["priority"] = []
+        db.execute("UPDATE compute_single_flights SET request_json=?,created_epoch=0 WHERE id=?",
+                   (json.dumps(request), row["id"]))
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+    assert restarted.reconcile() == 2
+    rejected = restarted.get(first["consumer_id"], scope="owner-fixture")
+    admitted = restarted.get(second["consumer_id"], scope="owner-fixture")
+    assert rejected["status"] == "failed" and rejected["error"] == "REQUEST_REJECTED"
+    assert rejected["source_job_id"] is None and rejected["result"] is None
+    assert admitted["status"] == "queued" and admitted["source_job_id"]
+    with restarted.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 1
+        assert db.execute("SELECT request_json FROM compute_single_flights WHERE id=?", (row["id"],)).fetchone()[0] is None
+    assert restarted.metrics()["eligible_duplicate_calls_avoided"] == 0

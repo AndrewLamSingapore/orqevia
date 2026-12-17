@@ -19,6 +19,21 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+def pending_contract_matches(request, raw_contract, fingerprint):
+    """Check stored request consistency; not an authorization or runtime proof."""
+    try:
+        contract = json.loads(raw_contract)
+        return (
+            isinstance(request, dict)
+            and isinstance(contract, dict)
+            and contract.get("schema") == "orqevia.single-flight-expected.v1"
+            and contract.get("fingerprint") == fingerprint
+            and contract.get("request_sha256") == hashlib.sha256(canonical(request).encode("utf-8")).hexdigest()
+        )
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
 def fingerprint(request, *, scope, work_key, model_digest, prompt_version, options, independent_key=None):
     if not isinstance(request, dict):
         raise ValueError("Explicit request object required")
@@ -222,6 +237,11 @@ class SingleFlightQueue:
                 )
             ):
                 raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT")
+            # Check before Python binds the persisted arguments. A malformed
+            # mapping could otherwise raise before the atomic admission gate.
+            # The queue repeats this check inside its write transaction.
+            if not pending_contract_matches(request, row["expected_contract_json"], row["fingerprint"]):
+                raise ValueError("SINGLE_FLIGHT_REQUEST_CONTRACT_CONFLICT")
             self.queue.submit(**request, idempotency_key="sf-" + flight_id,
                               _single_flight_id=flight_id)
         except ValueError as exc:

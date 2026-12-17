@@ -477,20 +477,11 @@ class JobQueue:
                         # A changed pending payload must not inherit the original
                         # reservation's expected request identity. Legacy pending
                         # rows lack that evidence and must not be reconstructed.
-                        from .single_flight import canonical
+                        from .single_flight import pending_contract_matches
 
-                        try:
-                            contract = json.loads(flight["expected_contract_json"])
-                            matches_contract = (
-                                isinstance(contract, dict)
-                                and contract.get("schema") == "orqevia.single-flight-expected.v1"
-                                and contract.get("fingerprint") == flight["fingerprint"]
-                                and contract.get("request_sha256")
-                                == hashlib.sha256(canonical(pending).encode("utf-8")).hexdigest()
-                            )
-                        except (TypeError, ValueError, RecursionError):
-                            matches_contract = False
-                        if not matches_contract:
+                        if not pending_contract_matches(
+                            pending, flight["expected_contract_json"], flight["fingerprint"]
+                        ):
                             raise ValueError("SINGLE_FLIGHT_REQUEST_CONTRACT_CONFLICT")
                         # Bind omitted fields to the queue's actual defaults.
                         # Subset matching would allow a caller to inject a
