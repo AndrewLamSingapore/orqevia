@@ -19,7 +19,6 @@ ORQEVIA（奥启维亚）用于协调经授权的任务，并查看结果背后�
 
 ### 本地智能、实用工具与可恢复任务
 
-[公开演示](https://authority-engine-app.vercel.app/orqevia) ·
 [当前架构与源码状态](ORQEVIA-CURRENT-STATE.md) ·
 [问题](https://github.com/AndrewLamSingapore/orqevia/issues) ·
 [讨论](https://github.com/AndrewLamSingapore/orqevia/discussions) ·
@@ -65,6 +64,8 @@ python -m scripts.public_execution_lab --serve
 python -m unittest discover -s tests -p test_public_execution_lab.py -v
 ```
 
+第一条命令的预期结果为 12 批、剩余容量 40 个单位。实验室校验回执完整性并拒绝被篡改的回执。外部审查者无需 AI 账户即可复现此基线；这不代表外部 AI 互操作已获验证。
+
 打开 `http://127.0.0.1:8765/` 可查看可选的本地浏览器界面。它运行一个有界的合成批量计算，在全新的临时 SQLite 账本中调用实际的可移植证据 SDK，校验回执与链，并拒绝被篡改的回执。计算在本地进行，回执未签名，验证为“部分验证（PARTIAL）”。不访问任何私有工作区、主机任务、生产记录或可信签名者。回环服务器并非公开部署，不得暴露到网络。该演示仅证明有界的本地计算与完整性校验，并不证明 ORQEVIA 全部能力的独立运行。
 
 ## 公开验证路径
@@ -97,13 +98,7 @@ Authority Engine 的在线浏览器证据流水线使用 Chromium 与 WebKit 捕
 
 ## 从这里开始
 
-| 你想…… | 前往 |
-| --- | --- |
-| 了解产品 | [公开演示](https://authority-engine-app.vercel.app/orqevia)；运营工作区需要认证访问 |
-| 理解源码 | [系统图](#system-map)、[架构](ORQEVIA-CURRENT-STATE.md) 与 [PWA 指南](clients/pwa/README.md) |
-| 查看证据 | [源码状态与状态指针](STATUS.md) 与[本地验证](#local-verification)；源码与 CI 不确立当前部署 |
-
-[浏览项目与源码目录](https://github.com/AndrewLamSingapore/AndrewLamSingapore#selected-work) · [关于 Andrew](https://authority-engine-app.vercel.app/about)
+[系统图](#系统图) · [本地验证](#本地验证) · [PWA 指南](clients/pwa/README.md) · [项目目录](https://github.com/AndrewLamSingapore/AndrewLamSingapore#selected-work) · [关于 Andrew](https://authority-engine-app.vercel.app/about)
 
 ## 有何不同
 
@@ -177,13 +172,7 @@ MIT。见 [LICENSE](LICENSE)。
 用[公开演示](https://authority-engine-app.vercel.app/orqevia)进行视觉说明，用官方品牌符号确立身份，用可观察的决策证据建立信任。更丰富的公开插图是一个机会，而非已实现的能力。受保护工作区、认证、运行时权限与运营证据均保持不变；避免在执行控件中加入装饰性动效。
 
 <!-- portfolio-cinematic-alignment-20261202 -->
-## 更广阔的旅程 —— 从经验到可能
-
-主动编排与可问责智能；已退役的 JARVIS PRIME 仅为历史。这是 Andrew Lam 更广泛工作中的一章，连接运营经验、应用 AI、科学好奇心与持续的云工程学习。
-
-[关注电影级旅程](https://authority-engine-app.vercel.app/cinematic) · [查看运营证据](https://authority-engine-app.vercel.app/evidence) · [浏览完整 GitHub 作品集](https://github.com/AndrewLamSingapore) · [在领英上联系](https://www.linkedin.com/in/lam-teck-sing-andrew-79886719/)
-
-Sky Tablet 的 Project Genesis 与 Authority Engine 更新后的电影级旅程已在源码中合并；部署与独立验收仍是分开的。每个产品都保留其源码、数据、运行时与发布关卡的所有权。这一叙事对齐并不暗示任何新的私有集成、商业可用性或已验证成果。
+[电影级旅程](https://authority-engine-app.vercel.app/cinematic) · [运营证据](https://authority-engine-app.vercel.app/evidence) · [领英](https://www.linkedin.com/in/lam-teck-sing-andrew-79886719/)。作品集链接不代表部署或集成已获验证。
 <!-- /portfolio-cinematic-alignment-20261202 -->
 
 ## 独立可移植证据实验室
