@@ -10,7 +10,6 @@ import sys
 import time
 import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
-from itertools import permutations
 from pathlib import Path
 
 from app import deterministic_ops as ops
@@ -75,11 +74,12 @@ def trial(module, requests, workers, cached, trace=False):
     }
 
 
-def compare(baseline, name, workers, requests):
+def compare(baseline, parallel, name, workers, requests):
     expected = [ops.execute_native(*request) for request in requests]
-    implementations = [(ops, False), (baseline, True), (ops, True)]
-    rows = [[], [], []]
-    for order in permutations(range(3)):
+    implementations = [(ops, False), (baseline, True), (parallel, True), (ops, True)]
+    rows = [[], [], [], []]
+    orders = [tuple((offset + i) % 4 for i in range(4)) for offset in range(4)]
+    for order in orders + [tuple(reversed(order)) for order in orders]:
         for side in order:
             module, cached = implementations[side]
             result, evidence = trial(module, requests, workers, cached=cached)
@@ -110,35 +110,43 @@ def compare(baseline, name, workers, requests):
         "output_sha256": hashlib.sha256(json.dumps(expected, ensure_ascii=False).encode()).hexdigest(),
         "stateless": summaries[0],
         "baseline_cache": summaries[1],
-        "cached": summaries[2],
+        "parallel_bypass": summaries[2],
+        "cached": summaries[3],
     }
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load comparison source")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before", required=True, type=Path)
+    parser.add_argument("--parallel", required=True, type=Path)
     args = parser.parse_args()
-    spec = importlib.util.spec_from_file_location("app._cache_baseline", args.before)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("Cannot load baseline source")
-    baseline = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(baseline)
+    baseline = load(args.before, "app._cache_baseline")
+    parallel = load(args.parallel, "app._cache_parallel")
     print(
         json.dumps(
             {
                 "scope": "synthetic exact operations; fresh cache each trial; allocation tracing is not RSS",
                 "source_sha256": [
                     hashlib.sha256(path.read_bytes()).hexdigest()
-                    for path in (args.before, Path(ops.__file__))
+                    for path in (args.before, args.parallel, Path(ops.__file__))
                 ],
                 "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                 "python": platform.python_version(),
                 "platform": platform.platform(),
                 "capacity": CAPACITY,
-                "repetitions": 6,
+                "repetitions": 8,
                 "real_model_calls": 0,
                 "production_verified": False,
-                "results": [compare(baseline, *case) for case in fixtures()],
+                "results": [compare(baseline, parallel, *case) for case in fixtures()],
             },
             sort_keys=True,
             allow_nan=False,
