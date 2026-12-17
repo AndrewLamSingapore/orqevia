@@ -1,6 +1,7 @@
 """Durable, idempotent portfolio inbox plus governed ORQEVIA projectors."""
 from __future__ import annotations
 import json, os, sqlite3, uuid
+from threading import Lock
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +15,7 @@ def now()->str:return datetime.now(timezone.utc).isoformat()
 class EventFabric:
     def __init__(self,path:str|None=None,memory:MemoryStore|None=None):
         data=os.getenv("ORQEVIA_DATA_DIR","/data").strip() or "/data";self.path=path or str(Path(data)/"portfolio-events.db");self.memory=memory or MemoryStore(str(Path(self.path).with_name("orqevia-memory.db")));Path(self.path).parent.mkdir(parents=True,exist_ok=True)
+        self._admission_lock = Lock()
         with closing(self.connect()) as db, db:
             db.executescript("""
         create table if not exists portfolio_events(event_id text primary key,schema_version text not null,event_type text not null,source text not null,occurred_at text not null,evidence_level text not null,correlation_id text not null,subject_id text,provenance_json text not null,payload_json text not null,received_at text not null);
@@ -119,7 +121,9 @@ class EventFabric:
         value=dict(assert_contract("portfolio-event-v1",dict(event)))
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
         completed = {}
-        with closing(self.connect()) as db:
+        # Bound connection and statement contention within one fabric instance.
+        # SQLite still arbitrates admission across instances; never lock projectors.
+        with self._admission_lock, closing(self.connect()) as db:
             lookup = ("select schema_version,event_type,source,occurred_at,evidence_level,"
                       "correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?")
             identity = (value["event_id"],)

@@ -245,15 +245,17 @@ def paired_replay(baseline):
     """Compare the same harness and fixtures against two verified source trees."""
     roots = {"before": baseline.resolve(), "after": Path(__file__).resolve().parents[1]}
     trials = []
-    for profile_sql in (False, True):
+    # Compare fresh and mixed admission as well as replay, without profiler overhead.
+    # Preserve the original separate profiled replay trials for diagnostics.
+    for workload, profile_sql in (("replay", False), ("replay", True), ("mixed", False), ("fresh", False)):
         for repetition, order in enumerate(permutations(WORKERS), start=1):
             sides = ("before", "after") if repetition % 2 else ("after", "before")
             for workers in order:
                 for side in sides:
-                    result = isolated_trial(workers, "replay", profile_sql, roots[side])
+                    result = isolated_trial(workers, workload, profile_sql, roots[side])
                     trials.append({"repetition": repetition, "side": side, **result})
     return {
-        "scope": "paired synthetic replay, separate profiled and unprofiled trials",
+        "scope": "paired synthetic replay, mixed and fresh; separate profiled replay trials",
         "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "source_commits": {
             side: subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
