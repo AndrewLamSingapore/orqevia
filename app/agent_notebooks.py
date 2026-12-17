@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -22,7 +23,7 @@ from typing import Any, Callable, Iterable, Mapping
 from urllib.request import urlopen
 
 from .agent_registry import RegistryError, canonical_agent_id, load_agent_registry, registered_agent_ids, orchestrator_id
-from .memory import embedding_cosine, validate_embedding_vector
+from .memory import validate_embedding_vector
 
 SCHEMA_VERSION = 1
 PENDING_INDEX_PREDICATE = "embedding_json IS NULL AND deleted_at IS NULL AND superseded_by IS NULL"
@@ -1357,15 +1358,14 @@ class AgentNotebookStore:
             return db.execute(sql, tuple(args)).fetchall()
 
         def compatible_vectors(rows, identity):
-            vectors = {}
             for row in rows:
                 if row["embedding_model"] != identity or not row["embedding_json"]:
                     continue
                 try:
-                    vectors[row["memory_id"]] = self._embedding_dimensions(json.loads(row["embedding_json"]))
+                    vector = self._embedding_dimensions(json.loads(row["embedding_json"]))
                 except (ValueError, TypeError, OverflowError, RecursionError):
                     continue
-            return vectors
+                yield row["memory_id"], vector
 
         # Authorize a bounded snapshot first; release both the SQLite write
         # reservation and the process lock before invoking the model.
@@ -1376,7 +1376,9 @@ class AgentNotebookStore:
         identity = self._embedding_identity()
         query_vector = []
         embedding_error = "NO_COMPATIBLE_INDEXED_VECTORS"
-        if compatible_vectors(initial_rows, identity):
+        # Preflight only needs one valid vector. Revalidate every current vector
+        # after inference, using the newly authorized snapshot below.
+        if next(compatible_vectors(initial_rows, identity), None) is not None:
             try:
                 query_vector = self._embedding_dimensions(self._embedder(query))
                 if self._embedding_identity() != identity:
@@ -1395,7 +1397,7 @@ class AgentNotebookStore:
             if self._embedding_identity() != identity:
                 query_vector = []
                 embedding_error = "EMBEDDING_MODEL_IDENTITY_CHANGED"
-            vectors = compatible_vectors(rows, identity)
+            vectors = dict(compatible_vectors(rows, identity))
             fts_ids: set[str] = set()
             terms = sorted(_tokens(query))
             if self._fts and terms:
@@ -1413,6 +1415,8 @@ class AgentNotebookStore:
             query_tokens = set(terms)
             compatible_count = sum(len(vector) == len(query_vector) for vector in vectors.values()) if query_vector else 0
             semantic_enabled = compatible_count > 0
+            qnorm = math.hypot(*query_vector) if semantic_enabled else 1.0
+            normalized_query = [value / qnorm for value in query_vector] if semantic_enabled else []
             if query_vector and not semantic_enabled:
                 embedding_error = "EMBEDDING_DIMENSION_MISMATCH"
             ranked: list[tuple[float, dict[str, Any]]] = []
@@ -1426,8 +1430,11 @@ class AgentNotebookStore:
                     lexical = max(lexical, 0.25)
                 semantic = 0.0
                 vector = vectors.get(row["memory_id"])
-                if query_vector and vector:
-                    semantic = embedding_cosine(query_vector, vector)
+                if query_vector and vector and len(vector) == len(query_vector):
+                    vnorm = math.hypot(*vector)
+                    semantic = max(-1.0, min(1.0, math.fsum(
+                        a * (b / vnorm) for a, b in zip(normalized_query, vector)
+                    )))
                 confidence = float(item["confidence"])
                 score = 0.60 * semantic + 0.25 * lexical + 0.15 * confidence
                 if lexical or semantic >= 0.2:

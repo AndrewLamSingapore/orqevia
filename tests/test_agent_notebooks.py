@@ -194,6 +194,39 @@ def test_invalid_notebook_embeddings_remain_pending(tmp_path, invalid):
     assert result["results"][0]["memory_id"] == record["memory_id"]
 
 
+def test_notebook_search_preflight_validates_only_one_usable_vector(tmp_path, monkeypatch):
+    store = AgentNotebookStore(tmp_path / "memory.db", embedder=lambda _: [1.0, 2.0, 3.0])
+    a01 = NotebookPrincipal("a01", "AGENT", "a01")
+    expected = set()
+    for index in range(6):
+        record = store.add_record(
+            a01, agent_id="a01", section="lessons_learned",
+            content={"lesson": f"Unique cobalt fixture {index}"}, source="test",
+            verification_status="verified_execution", confidence=1.0,
+        )
+        expected.add(record["memory_id"])
+    validations = []
+    original = store._embedding_dimensions
+
+    def counted(vector):
+        validations.append(vector)
+        return original(vector)
+
+    def query_embed(text):
+        assert text == "cobalt"
+        assert len(validations) == 1
+        return [1.0, 2.0, 3.0]
+
+    monkeypatch.setattr(store, "_embedding_dimensions", counted)
+    monkeypatch.setattr(store, "_embedder", query_embed)
+    result = store.search(a01, "cobalt", agent_id="a01", sections=["lessons_learned"], limit=50)
+    assert result["retrieval"]["compatible_vector_count"] >= len(expected)
+    assert expected <= {item["memory_id"] for item in result["results"]}
+    assert all(item["semantic_score"] == 1.0 for item in result["results"] if item["memory_id"] in expected)
+    # One preflight vector, one query vector, then all current compatible vectors.
+    assert len(validations) == result["retrieval"]["compatible_vector_count"] + 2
+
+
 def test_notebook_search_rechecks_revoked_project_access_after_inference(tmp_path, monkeypatch):
     path = tmp_path / "memory.db"
     store = AgentNotebookStore(path, embedder=embedder)
