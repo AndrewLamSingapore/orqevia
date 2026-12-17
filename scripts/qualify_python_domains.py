@@ -210,7 +210,88 @@ def qualify(roots):
     return {"status": "SYNTHETIC_ONLY", "domains": results, "execution_authorized": False, "model_invoked": False}
 
 
-def qualify_collective_board(manifest, contributions, admit):
+def qualify_claim_discovery(manifest, contributions, admit):
+    """Compare bounded structured proposals with exact signed fixture observations."""
+    from app.evidence_product import canonical_bytes
+
+    fields = {
+        "genesis": "scaled_height_km",
+        "living-worlds": "location",
+        "maxwell": "planned_hours_per_worker",
+        "portal": "evidence_level",
+        "velyqua": "state",
+    }
+    wrong = {
+        "genesis": 0.0,
+        "living-worlds": "old-archive",
+        "maxwell": "0",
+        "portal": "VERIFIED",
+        "velyqua": "needs_attention",
+    }
+
+    def inspect(proposal, submitted=contributions):
+        # Do not compare semantic content before admission; unknown is not false.
+        if admit(submitted) != manifest or not isinstance(proposal, dict):
+            return "ABSTAIN", None
+        if set(proposal) != {"domain", "artifact_sha256", "field", "value"}:
+            return "ABSTAIN", None
+        domain = proposal["domain"]
+        if not isinstance(domain, str) or domain not in fields:
+            return "ABSTAIN", None
+        if (
+            proposal["field"] != fields[domain]
+            or proposal["artifact_sha256"] != manifest["contributions"][domain]["artifact_sha256"]
+        ):
+            return "ABSTAIN", None
+        raw = next(artifact for record, artifact in submitted if record["fields"][1] == domain)
+        item = json.loads(raw)["result"]
+        observed = item["observations"][0][fields[domain]]
+        if type(proposal["value"]) is not type(observed):
+            return "ABSTAIN", None
+        if canonical_bytes(proposal["value"]) == canonical_bytes(observed):
+            return "MATCH", observed
+        return "CONTRADICTION", observed
+
+    proposals = {}
+    for record, artifact in contributions:
+        domain = record["fields"][1]
+        observed = json.loads(artifact)["result"]["observations"][0][fields[domain]]
+        proposal = {
+            "domain": domain,
+            "artifact_sha256": manifest["contributions"][domain]["artifact_sha256"],
+            "field": fields[domain],
+            "value": observed,
+        }
+        require(inspect(proposal) == ("MATCH", observed), "Matching claim rejected")
+        # Preserve exact numeric type even if the pinned engine emits an integer.
+        bad = type(observed)(wrong[domain])
+        proposed = {**proposal, "value": bad}
+        verdict, correction = inspect(proposed)
+        require(verdict == "CONTRADICTION" and correction == observed, "Wrong claim not detected")
+        require(inspect({**proposed, "value": correction}) == ("MATCH", observed), "Correction failed")
+        require(inspect({**proposal, "artifact_sha256": "0" * 64}) == ("ABSTAIN", None), "Wrong binding accepted")
+        require(inspect({**proposal, "field": "unqualified-field"}) == ("ABSTAIN", None), "Unknown field accepted")
+        require(inspect({**proposal, "value": None}) == ("ABSTAIN", None), "Missing value accepted")
+        proposals[domain] = (proposed, {**proposal, "value": correction})
+
+    require(inspect(proposals["maxwell"][0], contributions[:-1]) == ("ABSTAIN", None), "Partial evidence accepted")
+    record, artifact = contributions[0]
+    require(
+        inspect(proposals["maxwell"][0], [(record, artifact + b" ")] + contributions[1:]) == ("ABSTAIN", None),
+        "Modified evidence accepted",
+    )
+    return {
+        "matching_claims": 5,
+        "detected_mismatches": 5,
+        "corrected_matches": 5,
+        "abstention_controls": 17,
+        "scope": "ONE_TYPED_FIELD_PER_DOMAIN_FIRST_FIXTURE_ROW",
+        "model_reasoning_qualified": False,
+        "execution_authorized": False,
+    }, proposals["maxwell"]
+
+
+def qualify_collective_board(manifest, contributions, admit, correction_pair):
     """Exercise the real board with synthetic service principals and admitted digests."""
     import hashlib
     import uuid
@@ -220,6 +301,7 @@ def qualify_collective_board(manifest, contributions, admit):
         CollectiveDenied,
         CollectivePrincipal,
         CollectiveStore,
+        digest,
     )
     from app.evidence_product import canonical_bytes
 
@@ -353,13 +435,83 @@ def qualify_collective_board(manifest, contributions, admit):
             reason="Investigate unresolved synthetic discrepancy", evidence_ids=[counter["id"]],
         )
         deny(CollectiveConflict, lambda: complete(verifier, reopened, good), "Unresolved contradiction accepted")
+        # Separately exercise the owner-governed correction lifecycle for the
+        # detected Maxwell field mismatch, not resolution of the earlier link.
+        wrong, corrected_proposal = correction_pair
+        original_statement = canonical_bytes(wrong).decode("utf-8")
+        corrected_statement = canonical_bytes(corrected_proposal).decode("utf-8")
+        observed = source(owner, {"manifest_sha256": manifest_sha, "checked_proposal": corrected_proposal})
+        claim = command(
+            owner, "claim.contribute", title="Structured Maxwell fixture proposal",
+            statement=original_statement, classification="HYPOTHESIS", evidence_ids=[observed["id"]],
+        )
+        challenge = command(
+            owner, "challenge.open", target_id=claim["id"],
+            question="Does the proposed workload field match the signed evidence?",
+            reason="Typed fixture comparator detected a mismatch", severity="HIGH",
+            evidence_ids=[observed["id"]],
+        )
+        for state in ("INVESTIGATING", "EVIDENCE_GATHERING", "REVIEWING"):
+            challenge = command(
+                owner, "challenge.transition", id=challenge["id"], expected_version=challenge["version"],
+                state=state, reason="Recheck admitted evidence", evidence_ids=[observed["id"]],
+            )
+
+        def correction_proof(target, **binding):
+            return command(
+                verifier, "evidence.record", kind="VERIFICATION", environment="TEST",
+                source="fixture:typed-claim-checker", subject_id=target["id"],
+                content={
+                    "plan_id": challenge["id"], "execution_id": "fixture-claim-check",
+                    "candidate_revision": manifest_sha,
+                    "execution_sha256": digest(corrected_proposal),
+                    "target_id": target["id"], "target_version": target["version"],
+                    "checks": {"outcome": True, "regression": True, "security": True},
+                    **binding,
+                },
+            )
+
+        require(admit(contributions) == manifest, "Correction evidence invalid")
+        checked = correction_proof(claim, proposed_statement_sha256=digest(corrected_statement))
+
+        def correct(principal, statement):
+            return command(
+                principal, "claim.correct", id=claim["id"], expected_version=claim["version"],
+                challenge_id=challenge["id"], statement=statement,
+                reason="Fixture owner approves verified correction", evidence_ids=[checked["id"]],
+            )
+
+        deny(CollectiveDenied, lambda: correct(verifier, corrected_statement), "Verifier edited owner claim")
+        deny(CollectiveDenied, lambda: correct(owner, original_statement), "Unchecked correction accepted")
+        corrected_claim = correct(owner, corrected_statement)
+        require(
+            corrected_claim["data"]["revision"] == 2
+            and corrected_claim["data"]["prior_statement_sha256"] == digest(original_statement)
+            and corrected_claim["data"]["statement"] == corrected_statement,
+            "Correction provenance lost",
+        )
+
+        def resolve(evidence):
+            return command(
+                owner, "challenge.resolve", id=challenge["id"], expected_version=challenge["version"],
+                outcome="CORRECTED", reason="Verified exact corrected version",
+                evidence_ids=[evidence["id"]],
+            )
+
+        deny(CollectiveDenied, lambda: resolve(checked), "Pre-correction proof closed challenge")
+        require(admit(contributions) == manifest, "Fresh verification evidence invalid")
+        fresh = correction_proof(corrected_claim, challenge_outcome="CORRECTED")
+        resolution = resolve(fresh)
+        require(resolution["state"] == "RESOLVED", "Correction review did not resolve")
         require(store.integrity(owner)["pass"] is True, "Board integrity failed")
         return {
             "board_contributions": 5,
             "fixture_completion": completed["state"],
             "contradiction_state": invalidated["state"],
             "unresolved_decision": "ABSTAIN",
-            "negative_controls": 4,
+            "negative_controls": 7,
+            "correction_state": resolution["data"]["outcome"],
+            "correction_revision": corrected_claim["data"]["revision"],
             "synthetic_principals": True,
             "model_reasoning_qualified": False,
             "execution_authorized": False,
@@ -536,13 +688,15 @@ def verify_signed_domains(result, maxwell_root=None):
                 "Alternate fixture signature invalid")
         require(admit([(other, artifact)] + contributions[1:], grantset=alternate_grants) is None,
                 "Foreign mission contribution accepted")
+        discovery, correction_pair = qualify_claim_discovery(manifest, contributions, admit)
         collective = {
+            "claim_discovery": discovery,
             "manifest_sha256": hashlib.sha256(canonical_bytes(manifest)).hexdigest(),
             "contributions": len(manifest["contributions"]),
             "order_independent": True,
             "negative_controls": 8,
             "collective_reasoning_qualified": False,
-            "board_assembly": qualify_collective_board(manifest, contributions, admit),
+            "board_assembly": qualify_collective_board(manifest, contributions, admit, correction_pair),
         }
     return {
         "scope": "FIVE_DOMAIN_SIGNED_EVIDENCE_ADMISSION" if collective else "FOUR_DOMAIN_SIGNED_SYNTHETIC_OBSERVATIONS",
