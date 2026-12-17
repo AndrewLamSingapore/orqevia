@@ -1114,3 +1114,36 @@ def test_selected_execution_still_rejects_duplicate_unrelated_operations(tmp_pat
     with pytest.raises(RuntimeError, match="Duplicate or empty fabric operations: f19"):
         run(tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("parameters", [
+    {},
+    {"b": [None, True, False, -0.0, 1.25], "a": {"text": "星\n\\\""}},
+    {"text": "x" * 8000},
+    {"text": "星" * 1000},
+    {"items": [{"id": i, "score": i / 7} for i in range(100)]},
+])
+def test_reused_input_bytes_preserve_original_canonical_fingerprint(parameters):
+    expected = runtime._hash({"fabric_id": "f30", "operation": "parse-document", "parameters": parameters})
+    assert runtime._input_fingerprint("f30", "parse-document", runtime._json(parameters).encode("utf-8")) == expected
+
+
+def test_fabric_admission_serializes_parameters_once_and_replays_existing_fingerprint(tmp_path, monkeypatch):
+    parameters = {"a": [0, 0], "b": [0, 1]}
+    expected = runtime._hash({"fabric_id": "f04", "operation": "distance_km", "parameters": parameters})
+    original = runtime._json
+    calls = []
+
+    def observed(value):
+        if value is parameters:
+            calls.append(1)
+        if isinstance(value, dict) and set(value) == {"fabric_id", "operation", "parameters"}:
+            pytest.fail("Parameter tree must not be serialized a second time")
+        return original(value)
+
+    monkeypatch.setattr(runtime, "_json", observed)
+    receipt = run(tmp_path, parameters=parameters)
+    assert calls == [1]
+    assert receipt["input_sha256"] == expected
+    assert run(tmp_path, parameters=parameters, execution_id=receipt["execution_id"]) == receipt
+    assert calls == [1, 1]
