@@ -281,6 +281,26 @@ class JobQueue:
             self._event(c,job_id,'local_dispatch_protocol_entered',{'attempt':expected_attempt,'provider':provider})
             return True
 
+    @staticmethod
+    def _single_flight_deadline_valid(deadline):
+        return (type(deadline) in (int, float) and math.isfinite(deadline)
+                and deadline > time.time())
+
+    @staticmethod
+    def _single_flight_table_present(c):
+        return bool(c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_single_flights'"
+        ).fetchone())
+
+    def _single_flight_source_fresh(self, c, job_id):
+        # Called within an existing claim or dispatch transaction.
+        row = c.execute(
+            "SELECT expires_epoch,state FROM compute_single_flights WHERE source_job_id=?",
+            (job_id,),
+        ).fetchone()
+        return row is None or (row["state"] == "ACTIVE"
+                               and self._single_flight_deadline_valid(row["expires_epoch"]))
+
     def record_local_request_dispatch(self, job_id, provider, receipt, *, expected_attempt):
         """Commit an exclusive dispatch intent before any backend network request."""
         self._validate_local_request_binding(receipt, expected_attempt)
@@ -296,6 +316,14 @@ class JobQueue:
                 if not row['local_inflight'] or (row['priority'] < PRIORITIES['normal'] and background_paused(c)):
                     return False
             if self._local_request_evidence(c, job_id, expected_attempt, 'local_request_dispatched') is not None:
+                return False
+            # Single-flight is a qualification-only contract until the actual
+            # model identity and effective payload are bound by trusted runtime
+            # evidence. A fresh reservation alone is not wire authorization.
+            if self._single_flight_table_present(c) and c.execute(
+                "SELECT 1 FROM compute_single_flights WHERE source_job_id=?",
+                (job_id,),
+            ).fetchone():
                 return False
             self._event(c, job_id, 'local_request_dispatched', {**receipt, 'attempt': expected_attempt, 'provider': provider})
             return True
@@ -344,13 +372,28 @@ class JobQueue:
                model_role: str = "auto", model: str = "", ram_mb: int = 1024,
                vram_mb: int = 0, timeout_seconds: int = 300, max_retries: int = 2,
                max_cost_usd: float = 0.0, allow_cloud: bool = False,
-               external_execution: bool = False, harness_envelope: dict | None = None, classification: str = "R0", preferred_provider: str | None = None, data_classification: str = 'LOCAL_ONLY', task_class: str = 'auto', response_format: str = 'text', response_schema: dict | None = None, response_schema_order: str = 'canonical', idempotency_key: str | None = None, request_digest: str | None = None, reservation_seconds: int = 0, before_admission=None) -> dict:
+               external_execution: bool = False, harness_envelope: dict | None = None, classification: str = "R0", preferred_provider: str | None = None, data_classification: str = 'LOCAL_ONLY', task_class: str = 'auto', response_format: str = 'text', response_schema: dict | None = None, response_schema_order: str = 'canonical', idempotency_key: str | None = None, request_digest: str | None = None, reservation_seconds: int = 0, before_admission=None, _single_flight_id: str | None = None) -> dict:
+        # The generated internal namespace is not an ordinary submission key.
+        if (_single_flight_id is None and isinstance(idempotency_key, str)
+                and re.fullmatch(r"sf-[0-9a-f]{32}", idempotency_key)):
+            raise ValueError("Single-flight submission keys are reserved")
+        # Internal single-flight admission uses this same transaction, never a
+        # caller-provided digest, external callback or held-job bypass.
+        if _single_flight_id is not None and (
+            not isinstance(_single_flight_id, str)
+            or not re.fullmatch(r"[0-9a-f]{32}", _single_flight_id)
+            or idempotency_key != "sf-" + _single_flight_id
+            or request_digest is not None or before_admission is not None
+            or reservation_seconds != 0 or allow_cloud is not False
+            or external_execution is not False
+        ):
+            raise ValueError("Invalid internal single-flight binding")
         # Bind the complete submitted request before local normalization. Reusing
         # a key with a changed request must never disclose or dispatch a new job.
         if idempotency_key is not None:
             if not isinstance(idempotency_key,str) or not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}',idempotency_key):
                 raise ValueError('invalid idempotency_key')
-            submitted={key:value for key,value in locals().items() if key not in {'self','idempotency_key','request_digest','before_admission'}
+            submitted={key:value for key,value in locals().items() if key not in {'self','idempotency_key','request_digest','before_admission','_single_flight_id'}
                        and not (key == 'response_schema' and value is None)
                        and not (key == 'response_schema_order' and value == 'canonical')
                        and not (key == 'reservation_seconds' and value == 0)}
@@ -398,6 +441,57 @@ class JobQueue:
                 if not c.in_transaction:
                     c.execute('BEGIN IMMEDIATE')
                 prior=c.execute('SELECT request_sha256,job_id FROM compute_submission_keys WHERE agent=? AND key_sha256=?',(canonical_agent,key_hash)).fetchone()
+                if _single_flight_id is not None:
+                    flight = c.execute(
+                        "SELECT state,source_job_id,request_json,expires_epoch FROM compute_single_flights WHERE id=?",
+                        (_single_flight_id,),
+                    ).fetchone()
+                    if prior:
+                        if (not flight or flight["state"] != "ACTIVE"
+                                or flight["source_job_id"] != prior["job_id"]):
+                            raise ValueError("SINGLE_FLIGHT_SOURCE_BINDING_CONFLICT")
+                    else:
+                        if (not flight or flight["state"] != "PENDING" or flight["source_job_id"]
+                                or not c.execute(
+                                    "SELECT 1 FROM compute_flight_consumers WHERE flight_id=? AND cancelled=0 LIMIT 1",
+                                    (_single_flight_id,),
+                                ).fetchone()):
+                            raise ValueError("SINGLE_FLIGHT_NOT_PENDING")
+                        if not self._single_flight_deadline_valid(flight["expires_epoch"]):
+                            raise ValueError("SINGLE_FLIGHT_EXPIRED")
+                        # The persisted request must match the exact admitted input.
+                        from inspect import signature
+
+                        pending = json.loads(flight["request_json"])
+                        if not isinstance(pending, dict) or any(
+                            key in pending for key in (
+                                "self", "idempotency_key", "request_digest", "before_admission",
+                                "_single_flight_id", "reservation_seconds",
+                            )
+                        ):
+                            raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT")
+                        # Bind omitted fields to the queue's actual defaults.
+                        # Subset matching would allow a caller to inject a
+                        # different priority, cost cap or other omitted option.
+                        try:
+                            expected = signature(JobQueue.submit).bind(self, **pending)
+                            expected.apply_defaults()
+                            actual = dict(submitted)
+                            actual.setdefault("response_schema", None)
+                            actual.setdefault("response_schema_order", "canonical")
+                            actual.setdefault("reservation_seconds", 0)
+                            expected_args = {
+                                k: v for k, v in expected.arguments.items()
+                                if k not in {"self", "idempotency_key", "request_digest", "before_admission", "_single_flight_id"}
+                            }
+                            matches = (
+                                json.dumps(expected_args, sort_keys=True, allow_nan=False, separators=(",", ":"))
+                                == json.dumps(actual, sort_keys=True, allow_nan=False, separators=(",", ":"))
+                            )
+                        except (TypeError, ValueError):
+                            matches = False
+                        if not matches:
+                            raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT")
                 if prior:
                     if prior['request_sha256']!=request_hash:raise ValueError('idempotency_key conflicts with an existing request')
                     return dict(c.execute('SELECT * FROM compute_jobs WHERE id=?',(prior['job_id'],)).fetchone())
@@ -439,6 +533,17 @@ class JobQueue:
                           (json.dumps(harness_envelope,sort_keys=True),jid))
             if idempotency_key is not None:
                 c.execute('INSERT INTO compute_submission_keys VALUES(?,?,?,?)',(canonical_agent,key_hash,request_hash,jid))
+            if _single_flight_id is not None:
+                # The job, idempotency key and flight binding become visible
+                # together. Cancellation and claims serialize with this commit.
+                changed = c.execute(
+                    "UPDATE compute_single_flights SET source_job_id=?,state='ACTIVE',request_json=NULL "
+                    "WHERE id=? AND state='PENDING' AND source_job_id IS NULL",
+                    (jid, _single_flight_id),
+                )
+                if changed.rowcount != 1:
+                    raise ValueError("SINGLE_FLIGHT_SOURCE_BINDING_CONFLICT")
+                self._event(c, jid, "single_flight_source_bound", {"flight_id": _single_flight_id})
         self.wake.set()
         return self.get(jid)
 
@@ -820,7 +925,12 @@ class JobQueue:
             def candidates():
                 while rows := cursor.fetchmany(1000):
                     yield from rows
+            flight_table = self._single_flight_table_present(c)
             for row in candidates():
+                if flight_table and not self._single_flight_source_fresh(c, row['id']):
+                    self.cancel_in_connection(c, row['id'])
+                    self._event(c, row['id'], 'single_flight_expired_before_claim', {})
+                    continue
                 if row['status'] == 'held' and row['lease_until'] <= claim_time:
                     continue
                 # Revalidate persisted identities under the current registry before
@@ -890,6 +1000,11 @@ class JobQueue:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT * FROM compute_jobs WHERE id=? AND status='queued' AND local_inflight=0 AND cloud_inflight=0", (job_id,)).fetchone()
             if row is None:
+                return None
+            if (self._single_flight_table_present(c)
+                    and not self._single_flight_source_fresh(c, job_id)):
+                self.cancel_in_connection(c, job_id)
+                self._event(c, job_id, "single_flight_expired_before_claim", {})
                 return None
             try:
                 canonical = canonical_agent_id(row["agent"])
