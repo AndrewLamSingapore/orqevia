@@ -331,6 +331,8 @@ class CoachingController:
                 return 'STORAGE_LIMIT'
             if row['source_revision']!=self.source:
                 return self.supersede_source(db,row)
+            if row['phase'] not in PHASES:
+                raise ValueError('invalid persisted coaching phase')
             request,prompt = effective_prompt(row['agent'],row['phase'],row['seed'],json.loads(row['feedback_json']),row['program_id'])
             request_hash,prompt_hash = digest(request),hashlib.sha256(prompt.encode()).hexdigest()
             if waiting:
@@ -395,8 +397,12 @@ class CoachingController:
                                    'assessment_event_id=excluded.assessment_event_id,assessment_job_id=excluded.assessment_job_id,'
                                    'source_revision=excluded.source_revision,retained_epoch=excluded.retained_epoch',
                                    (row['agent'],topic,probability_version,method,event_id,job['id'],self.source,self.clock()))
-                column = row['phase']+'_pass'
-                db.execute('UPDATE coaching_sessions SET '+column+'=? WHERE id=?',(int(passed),row['id']))
+                grade_update = {
+                    'baseline': 'UPDATE coaching_sessions SET baseline_pass=? WHERE id=?',
+                    'practice': 'UPDATE coaching_sessions SET practice_pass=? WHERE id=?',
+                    'acceptance': 'UPDATE coaching_sessions SET acceptance_pass=? WHERE id=?',
+                }[row['phase']]
+                db.execute(grade_update,(int(passed),row['id']))
                 if row['phase']=='practice' and not passed and row['attempt']<self.attempts:
                     next_phase,next_attempt,state = 'practice',row['attempt']+1,'READY'
                 elif row['phase']=='acceptance':
