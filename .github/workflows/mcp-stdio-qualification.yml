@@ -22,6 +22,7 @@ on:
       - 'app/interface_node.py'
       - 'app/interface_contract.py'
       - 'docs/audits/2026-12-10/qualify_mcp_mission.py'
+      - 'scripts/qualify_maxwell_cognitive_adapter.py'
 
 permissions:
   contents: read
@@ -124,6 +125,13 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
             timeout --kill-after=5s 75s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_stdio.py --authenticated-http-probe
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        if: github.event_name == 'pull_request'
+        with:
+          repository: AndrewLamSingapore/maxwell-operations-toolkit
+          ref: e096aef5232240dc96f6da90c7ae2557fc1c439e
+          path: .qualification-maxwell
+          persist-credentials: false
       - name: Qualify real deterministic mission through isolated MCP and canonical interface
         if: github.event_name == 'pull_request'
         shell: bash
@@ -135,6 +143,15 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
             timeout --kill-after=5s 120s "$BACKEND" -I \
             docs/audits/2026-12-10/qualify_mcp_mission.py --probe "$RUNNER_TEMP/mcp-probe/bin/python"
+      - name: Qualify isolated MCP Maxwell workload planning brief
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 120s "$RUNNER_TEMP/mcp-backend/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_mission.py --maxwell-probe "$RUNNER_TEMP/mcp-probe/bin/python" .qualification-maxwell
+
       - name: Qualify one fixed public MCP documentation search
         if: github.event_name == 'push'
         shell: bash
