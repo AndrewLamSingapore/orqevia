@@ -90,6 +90,27 @@ jobs:
           path: ${{ runner.temp }}/direct-stream-evidence/
           if-no-files-found: ignore
           retention-days: 14
+      - name: Compare lexical memory retrieval on source changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA" HEAD -- app/memory.py benchmarks/benchmark_memory_search.py; then
+            exit 0
+          fi
+          git show "$BASE_SHA:app/memory.py" > "$RUNNER_TEMP/memory-search-before.py"
+          mkdir -p "$RUNNER_TEMP/memory-search-evidence"
+          python benchmarks/benchmark_memory_search.py --before "$RUNNER_TEMP/memory-search-before.py" --after app/memory.py | tee "$RUNNER_TEMP/memory-search-evidence/comparison.json"
+          printf 'baseline=%s\ncandidate=%s\n' "$BASE_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/memory-search-evidence/revisions.txt"
+      - name: Retain lexical memory comparison evidence
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: memory-search-comparison
+          path: ${{ runner.temp }}/memory-search-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Grouped ultra-small calibration research and deterministic controls
         run: python -B -m scripts.benchmark_tiny_calibration
       - name: Prospective multi-seed atomic calibration and tuned lookup controls
