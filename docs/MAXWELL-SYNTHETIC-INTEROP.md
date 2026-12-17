@@ -7,3 +7,84 @@ Python creates a versioned, domain-separated receipt containing the exact source
 [Workflow history](https://github.com/AndrewLamSingapore/orqevia/actions/workflows/maxwell-synthetic-interop.yml). Run artifacts contain the synthetic artifact, receipt, public key and report only. Retention: 14 days. Verify each dated run before asserting success.
 
 Next gates: reviewed runtime dispatch adapter, separate trust-root provisioning, revocation and replay policy, independent authorization evidence, and a separately tested public browser import. The existing Authority Engine fixed synthetic receipt is a different demo schema/key and does not yet verify this new receipt. No live systems, wallets, network actions, customer information, or financial authority are involved.
+
+## Results as a Service — first qualification candidate (17 December 2026)
+
+The proposed outcome is a reviewable **container workload planning brief**, not
+a quote, crew assignment, guaranteed completion time or measured cost saving.
+Reuse Maxwell's owning deterministic estimator and ORQEVIA's evidence SDK; do
+not create another estimator or production dispatch authority.
+
+### Established baseline
+
+[Python domain qualification PR #630](https://github.com/AndrewLamSingapore/orqevia/pull/630)
+passed the [cognitive fabric qualification workflow](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48563474099).
+The existing [pinned Maxwell qualification](../scripts/qualify_maxwell_cognitive_adapter.py)
+compares four synthetic workload cases against independently implemented exact
+rational arithmetic. It records a disposable receipt and ledger check. This
+is source/test evidence only; its unsigned receipt has PARTIAL verification.
+The pinned estimator revision is `e096aef5232240dc96f6da90c7ae2557fc1c439e`.
+It does not authorize execution in a private runtime. The independent MCP
+mission qualification [run 50049406100](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50049406100)
+demonstrates governed deterministic execution separately, not an end-to-end
+Maxwell MCP workflow.
+
+### Proposed outcome contract and release gates
+
+| Gate | Required evidence | Current disposition |
+| --- | --- | --- |
+| Objective | Explicit operation, container size, carton count, SKU count, crew options, handling assumptions, requested time window | Synthetic inputs supported; operational scope requires review |
+| Calculation | Exact parity with owning pinned estimator; reviewed input bounds; independent arithmetic; no price or customer records in public artifacts | Four synthetic parity cases qualified at the dated revision |
+| Governance | Approved read-only local tool, explicit scope, caller identity, bounded request, stable task/idempotency key, denial before dispatch | Maxwell-specific MCP dispatch not qualified |
+| Delivery | Inspectable planning brief with assumptions, candidate crew options, elapsed and worker-hour estimates, source revision and limitations | End-to-end delivery not qualified |
+| Verification | Independent recalculation; artifact digest; replay and tamper rejection; missing evidence produces abstention; no unverified success promotion | Separate receipt and MCP proofs exist; integrated gate outstanding |
+| Real operational value | Human-approved anonymised job observations, predeclared holdout, baseline comparison, decision usefulness and uncertainty | No measured outcome |
+| Acceptance | Named authorised reviewer approves result against agreed criteria; rejected or incomplete results are not accepted outcomes | No commercial acceptance |
+
+### Evaluation method
+
+Freeze the baseline estimator and a comparison protocol before examining
+holdout jobs. Obtain explicit authority for access to anonymised operational
+records; keep customer identities, rates, raw records and credentials out of
+public evidence. Record crew size, actual worker-hours, elapsed hours, handling
+and site conditions, and the reason for any exclusion. Evaluate absolute
+worker-hour error, signed bias and elapsed-time error on identical holdouts;
+report sample counts, exclusions, uncertainty and cases where the system
+abstains. Compare preparation time using equivalent tasks and consistent timing
+rules. Record reviewer acceptance separately from prediction accuracy.
+Set minimum sample size and tolerances with the operational reviewer before
+testing; there is no evidence-based numerical threshold yet. Do not imply
+savings, safety, operational readiness or revenue from synthetic tests.
+
+### Next implementation gate
+
+Compose a restricted MCP-to-Maxwell fixture using the existing canonical
+mission interface, exact reviewed estimator bytes and disposable evidence
+storage. Independently verify the result and artifact digest and require
+same-task replay, modified-request denial, foreign-access denial and revoked
+authority denial. Keep customer data, actual commercial rates, external
+requests, private runtimes and crew dispatch out of scope. Publish the dated
+test evidence only after the exact candidate passes CI. A real pilot requires
+a separate authorized agreement and measurement plan.
+
+### Integrated candidate — pending CI
+
+The opt-in `qualify_mcp_mission.py --maxwell-probe SDK_PYTHON PINNED_CHECKOUT`
+uses actual MCP stdio, a disposable scope-bound backend and the existing pinned
+four-case Maxwell parity qualification. The tool accepts only two fixed case
+identifiers; its backend computes the qualification once after scope checks
+and submits a selected planning brief plus its unsigned receipt through the
+canonical JSON-format mission and artifact interface. It does not add a new
+production deterministic operation or MCP route. The expected synthetic first
+case is 800 cartons, 20 SKUs, four workers, special handling: 17.75 estimated
+worker-hours, 4.5 planned hours per worker, 18 billable worker-hours. These are
+teaching assumptions, not measured productivity or an actual quote.
+
+The test must independently recalculate and bind the selected result to its
+receipt, verify artifact integrity, deny tampering, modified replay, invalid
+input, cross-client reads and revoked replay, and preserve one task on SDK
+subprocess restart. The in-memory qualification cache and synthetic principal
+are fixture-only; backend process restart, arbitrary workload inputs, live
+Maxwell runtime dispatch, production signing, real customer value and RaaS
+commercial acceptance remain unqualified. The SHA-256 probe remains separately
+required. CI success is necessary before reporting an integrated pass.
