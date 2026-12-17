@@ -501,3 +501,24 @@ def test_interrupted_recovery_records_confirmed_receipt_without_replay(tmp_path)
     assert "access_token" not in survival.get(operation.id).receipt
     with pytest.raises(OperationRejected):
         survival.reconcile_interrupted(operation.id, now=501.0, **args)
+
+@pytest.mark.parametrize("field", ["authorization_ref", "payload_digest", "idempotency_key",
+                                   "objective_id", "unknown_column", "reason = ?"])
+def test_deferred_update_rejects_non_reconciliation_columns(tmp_path, field):
+    survival = build(tmp_path)
+    operation = queue_one(survival)
+    with pytest.raises(ValueError, match="unsupported deferred operation update field"):
+        survival._update(operation.id, **{"state": QueueState.FAILED.value, field: "changed"})
+    assert survival.get(operation.id) == operation
+
+
+def test_deferred_update_binds_reconciliation_values(tmp_path):
+    survival = build(tmp_path)
+    operation = queue_one(survival)
+    reason = "Remote operator's receipt; awaiting verification"
+    survival._update(operation.id, reason=reason)
+    stored = survival.get(operation.id)
+    assert stored.reason == reason
+    assert stored.authorization_ref == operation.authorization_ref
+    assert stored.payload_digest == operation.payload_digest
+    assert stored.idempotency_key == operation.idempotency_key

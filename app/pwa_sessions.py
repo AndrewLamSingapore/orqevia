@@ -68,8 +68,11 @@ def client_policy(client):
             **({'owner_account_id':row[2]} if row[2] else {})}
 
 def session_state(request):
-    cookie=request.cookies.get(COOKIE,'') or request.cookies.get(ORQEVIA_COOKIE,'')
-    if not cookie:return 'MISSING',None
+    # Legacy and current names may coexist only for the same credential.
+    present={request.cookies.get(name,'') for name in (COOKIE,ORQEVIA_COOKIE)}-{''}
+    if not present:return 'MISSING',None
+    if len(present)>1:return 'INVALID',None
+    cookie=present.pop()
     if not re.fullmatch(r'[A-Za-z0-9_-]{43}',cookie):return 'INVALID',None
     with database() as db:row=db.execute('SELECT client_id,expires,revoked,role,owner_account_id FROM sessions WHERE session_hash=?',(digest(cookie),)).fetchone()
     if not row:return 'INVALID',None

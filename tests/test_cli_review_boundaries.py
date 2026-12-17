@@ -36,6 +36,36 @@ def dry_run(repo, path):
     )
 
 
+@pytest.mark.parametrize("args", [[], ["-Path", "review.md"], ["-ApproveExternalReview"]])
+def test_external_review_requires_explicit_scope_and_approval(tmp_path, args):
+    if not SHELL:
+        pytest.skip("PowerShell runtime not installed")
+    (tmp_path / "review.md").write_text("synthetic review", encoding="utf-8")
+    result = subprocess.run(
+        [
+            SHELL,
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(SCRIPT),
+            "-RepoPath",
+            str(tmp_path),
+            "-Question",
+            "Synthetic review",
+            "-ConfigPath",
+            str(tmp_path / "missing-config.toml"),
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "External review requires explicit" in result.stderr
+    assert "Codex config not found" not in result.stderr
+
+
 def test_operations_default_is_observation():
     source = (ROOT / "scripts" / "orqevia.ps1").read_text(encoding="utf-8")
     assert '[string]$Action = "status"' in source

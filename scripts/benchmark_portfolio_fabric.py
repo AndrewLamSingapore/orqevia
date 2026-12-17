@@ -1,5 +1,6 @@
 """Bounded, disposable portfolio fabric performance baseline; never uses live databases."""
 
+import hashlib
 import json
 import math
 import platform
@@ -10,6 +11,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from app import event_fabric
 from app.event_fabric import EventFabric
 
 SOURCES = ("orqevia", "the-portal", "velyqua", "game-platform", "authority-engine")
@@ -44,6 +46,7 @@ def summarize(samples):
 
 def measure(fabric, values, *, inserted):
     samples = []
+    cpu_started = time.process_time_ns()
     for value in values:
         start = time.perf_counter_ns()
         receipt = fabric.ingest(value)
@@ -55,7 +58,7 @@ def measure(fabric, values, *, inserted):
             or len(receipt["projections"]) != 4
         ):
             raise AssertionError("Incorrect ingestion or replay receipt")
-    return summarize(samples)
+    return {**summarize(samples), "cpu_ms": (time.process_time_ns() - cpu_started) / 1e6}
 
 
 def benchmark():
@@ -81,9 +84,11 @@ def benchmark():
             fabric._memory = original
 
         reopened = EventFabric(path)
+        cpu_started = time.process_time_ns()
         start = time.perf_counter_ns()
         recovered = reopened.recover_pending(limit=RECOVERY_COUNT)
         recovery_ms = (time.perf_counter_ns() - start) / 1e6
+        recovery_cpu_ms = (time.process_time_ns() - cpu_started) / 1e6
         if recovered["attempted"] != RECOVERY_COUNT or recovered["projected"] != RECOVERY_COUNT:
             raise AssertionError("Recovery count mismatch")
         if reopened.recover_pending()["attempted"] != 0:
@@ -111,13 +116,14 @@ def benchmark():
 
         return {
             "scope": "disposable sequential synthetic SQLite baseline; not live throughput",
+            "event_fabric_sha256": hashlib.sha256(Path(event_fabric.__file__).read_bytes()).hexdigest(),
             "python": platform.python_version(),
             "sqlite": sqlite3.sqlite_version,
             "platform": platform.system(),
             "machine": platform.machine(),
             "fresh": fresh,
             "replay": replay,
-            "recovery": {"operations": RECOVERY_COUNT, "batch_ms": round(recovery_ms, 6)},
+            "recovery": {"operations": RECOVERY_COUNT, "batch_ms": round(recovery_ms, 6), "cpu_ms": round(recovery_cpu_ms, 6)},
             "unique_events": total,
             "projection_rows": total * 4,
             "memory_episodes": total,

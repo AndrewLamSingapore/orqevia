@@ -11,6 +11,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import sqlite3
+import re
 
 
 SCHEMA = """
@@ -169,12 +170,12 @@ class BackgroundAdmission:
                 if state["status"] != "PAUSED":
                     raise ValueError("Verification requires an explicit paused state")
                 columns = [r["name"] for r in db.execute("PRAGMA table_info(compute_jobs)")]
-                if not columns or any(not name.replace("_", "").isalnum() for name in columns):
+                if not columns or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) for name in columns):
                     raise ValueError("Unexpected compute schema")
                 replacements = {"id": "?", "status": "'queued'", "priority": "10", "attempts": "0"}
-                expressions = ",".join(replacements.get(c, c) for c in columns)
+                expressions = ",".join(replacements.get(c, '"'+c+'"') for c in columns)
                 changed = db.execute(
-                    "INSERT INTO compute_jobs (" + ",".join(columns) + ") "
+                    "INSERT INTO compute_jobs (" + ",".join('"'+c+'"' for c in columns) + ") "
                     "SELECT " + expressions + " FROM compute_jobs LIMIT 1",
                     (probe,),
                 )

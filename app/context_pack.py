@@ -177,16 +177,17 @@ def build_context_pack(
     # Reserve the widest possible decimal count before packing so the final
     # omitted tally cannot make an otherwise fitting payload exceed max_bytes.
     counts["budget"] = len(grouped)
-    if _encoded_size(pack) > max_bytes:
+    encoded_size = _encoded_size(pack)
+    if encoded_size > max_bytes:
         raise ContextPackError("mandatory constraints and envelope exceed byte budget")
     counts["budget"] = 0
     for record in grouped.values():
-        pack["context"].append(record)
-        actual_budget_count = counts["budget"]
-        counts["budget"] = len(grouped)
-        fits = _encoded_size(pack) <= max_bytes
-        counts["budget"] = actual_budget_count
-        if not fits:
-            pack["context"].pop()
+        # Compact JSON array elements add exactly their UTF-8 byte size plus
+        # one comma after the first element. Keep the reserved count width.
+        added_size = _encoded_size(record) + bool(pack["context"])
+        if encoded_size + added_size <= max_bytes:
+            pack["context"].append(record)
+            encoded_size += added_size
+        else:
             counts["budget"] += 1
     return pack

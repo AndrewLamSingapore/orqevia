@@ -35,6 +35,7 @@ class OperationalWorkflowTests(unittest.TestCase):
         assert result.status_code==201,result.text
         body=result.json();assert body['status']=='COMPLETED' and body['validation']=='PASS'
         assert set(body['tasks'])=={'normalize','total','quality','deliver'}
+        assert set(body['tasks']) == {task.id for task in workflows.workflow_tasks(self.body['objective'])}
         assert body['metrics']['model_calls']==0 and body['metrics']['artifact_creations']==1
         receipt=body['artifacts'][0]
         metadata,raw=ArtifactFactory(self.root/'artifacts').retrieve(receipt['artifact_id'])
@@ -43,6 +44,23 @@ class OperationalWorkflowTests(unittest.TestCase):
         assert len(set(report['agents'].values()))>=3
         assert hashlib.sha256(raw).hexdigest()==receipt['sha256']
         assert metadata['task_id']==body['workflow_run_id']
+
+    def test_named_task_contracts_project_only_needed_shared_inputs(self):
+        original = workflows.execute
+        def inspect(tasks, handlers, inputs, **kwargs):
+            assert tasks == workflows.workflow_tasks(self.body['objective'])
+            assert set(inputs) == {'rows'}
+            def wrap(handler):
+                def observed(task, selected, deps):
+                    assert set(selected) == set(task.input_keys)
+                    assert set(deps) == set(task.dependencies)
+                    return handler(task, selected, deps)
+                return observed
+            return original(tasks, {key: wrap(handler) for key, handler in handlers.items()}, inputs, **kwargs)
+        with patch.object(workflows, 'execute', side_effect=inspect):
+            response = self.submit()
+        assert response.status_code == 201
+        assert response.json()['validation'] == 'PASS'
 
     def test_production_shell_mount_precedes_root_app_without_starting_workers(self):
         from app.production_entry import app

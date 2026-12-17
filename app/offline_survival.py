@@ -402,6 +402,12 @@ class OfflineSurvival:
     def _update(self, operation_id: str, **fields: Any) -> None:
         if not fields:
             return
+        # Only reconciliation state may change through this helper.
+        # Identity, authorization and payload bindings remain immutable here.
+        allowed = {"state", "reason", "next_retry_at", "receipt_json",
+                   "reconciled_at", "attempt_count", "last_error"}
+        if fields.keys() - allowed:
+            raise ValueError("unsupported deferred operation update field")
         columns = ", ".join(f"{name}=?" for name in fields)
         with closing(self.connect()) as db, db:
             db.execute(f"UPDATE deferred_operations SET {columns} WHERE id=?", (*fields.values(), operation_id))

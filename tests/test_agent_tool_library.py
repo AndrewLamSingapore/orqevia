@@ -150,3 +150,51 @@ def test_open_access_execution_retains_catalog_fingerprint(library, monkeypatch)
         assert row['parameters_summary']['tool_id'] == 'provided_context.read'
         assert row['parameters_summary']['tool_version'] == '1.0.0'
         assert row['parameters_summary']['catalog_sha256'] == discovery['catalog_sha256']
+
+
+def test_registered_agent_tools_cannot_bypass_eligibility_by_direct_dispatch(library, monkeypatch):
+    monkeypatch.delenv('ORQEVIA_OPEN_ACCESS', raising=False)
+    catalog, ledger, _ = library
+    calls = []
+    catalog.register_tool('artifact.create', '1.0.0',
+        Sink('artifact-factory', 'artifact.create', 'R1', 'fixture artifact',
+             True, 'LOCAL_ONLY', 'artifact.create'), lambda payload: calls.append(payload) or {'ok': True})
+    for actor in ('a01', 'a09'):
+        with pytest.raises(PermissionError, match='execute_for_agent'):
+            catalog.execute('artifact-factory', 'artifact.create', {}, task_id='direct', agent_id=actor)
+    with pytest.raises(TypeError):
+        catalog.execute('artifact-factory', 'artifact.create', {}, task_id='forged', agent_id='a01',
+                        _tool_binding={'tool_id': 'artifact.create'})
+    with pytest.raises(PermissionError):
+        catalog.execute_for_agent('artifact.create', '1.0.0', {}, task_id='denied', agent_id='a01')
+    assert calls == []
+    assert catalog.execute_for_agent('artifact.create', '1.0.0', {}, task_id='allowed', agent_id='a09') == {'ok': True}
+    assert calls == [{}]
+    assert rows(ledger)[-1]['parameters_summary']['tool_id'] == 'artifact.create'
+
+
+@pytest.mark.parametrize("actor", ["a01", "a09", "a17", "a18"])
+def test_dispatch_catalog_uses_one_eligibility_lookup(library, monkeypatch, actor):
+    monkeypatch.delenv("ORQEVIA_OPEN_ACCESS", raising=False)
+    catalog, ledger, content = library
+    catalog.register_tool("artifact.create", "1.0.0",
+        Sink("fixture-artifacts", "create", "R1", "fixture", True,
+             "LOCAL_ONLY", "artifact.create"), lambda payload: {"ok": True})
+    expected = catalog.discover_for_agent(actor)
+    lookup = catalog._registered_agent
+    calls = []
+
+    def observed(agent_id):
+        calls.append(agent_id)
+        assert len(calls) == 1
+        return lookup(agent_id)
+
+    monkeypatch.setattr(catalog, "_registered_agent", observed)
+    result = catalog.execute_for_agent("provided_context.read", "1.0.0",
+        {"relative": "input.json"}, task_id="catalog-snapshot", agent_id=actor)
+    assert result == {"sha256": hashlib.sha256(content).hexdigest(), "length": len(content)}
+    assert calls == [actor]
+    original = rows(ledger)
+    assert len(original) == 2
+    assert all(row["parameters_summary"]["catalog_sha256"] == expected["catalog_sha256"]
+               for row in original)

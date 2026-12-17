@@ -172,3 +172,123 @@ def test_independent_verifier_executes_negative_boundaries():
     assert result["status"] == "PASS"
     assert result["checks_passed"] == 5
     assert result["production_touched"] is False
+
+
+@pytest.mark.parametrize("context", [
+    OWNER, MEMBER, APP, SYSTEM,
+    AccessContext("owner", "lam", "household-1"),
+    AccessContext("OWNER", "different", None),
+    AccessContext("MEMBER", "guest", "other-household"),
+    AccessContext("APPLICATION", "other-app", "household-1"),
+    AccessContext("UNKNOWN", "lam", "household-1"),
+    AccessContext("OWNER", "x' OR 1=1 --", "household-1"),
+])
+def test_sql_scope_filter_matches_independent_authorization(tmp_path, context):
+    db = store(tmp_path)
+    with closing(db.connect()) as connection, connection:
+        connection.execute("create temporary table scope_cases(scope text, scope_id text)")
+        cases = [(scope.value, scope_id) for scope in Scope for scope_id in
+                 ("lam", "wife", "prime", "velyqua", "household-1", "other-household", "x' OR 1=1 --", "")]
+        connection.executemany("insert into scope_cases values(?,?)", cases)
+        predicate, bindings = db._read_scope_filter(context)
+        rows = connection.execute(f"select scope,scope_id from scope_cases where {predicate}", bindings).fetchall()
+    assert {tuple(row) for row in rows} == {
+        (scope, scope_id) for scope, scope_id in cases if db._can_access(context, Scope(scope), scope_id)
+    }
+
+
+def test_unrelated_records_cannot_exhaust_authorized_retrieval_window(tmp_path):
+    db = store(tmp_path)
+    visible = write_memory(db, OWNER, Scope.OWNER_PRIVATE, "lam", key="visible")
+    content = "verified local evidence"
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    document = db.ingest_document(context=OWNER, scope=Scope.OWNER_PRIVATE, scope_id="lam",
+                                  source="fixture", source_version="1", authority_class="UNTRUSTED",
+                                  content=content, content_sha256=digest)
+    with closing(db.connect()) as connection, connection:
+        # Create valid, newer records in another scope in one synthetic transaction.
+        base = dict(connection.execute("select * from governed_memory where record_id=?",
+                                       (visible["record_id"],)).fetchone())
+        rows = []
+        for index in range(2001):
+            row = {**base, "record_id": f"unrelated-{index}", "memory_key": f"unrelated-{index}",
+                   "scope": Scope.MEMBER_PRIVATE.value, "scope_id": "wife",
+                   "created_at": base["created_at"] + index + 1}
+            row["record_sha256"] = db._memory_digest(row)
+            rows.append(row)
+        connection.executemany(
+            "insert into governed_memory values(:record_id,:memory_key,:memory_class,:scope,:scope_id,"
+            ":temporal_state,:value_json,:source,:source_version,:source_authority,:verification_ref,"
+            ":created_at,:supersedes_id,:record_sha256,:write_request_id)", rows)
+        created = connection.execute("select created_at from rag_documents where document_id=?",
+                                     (document,)).fetchone()[0]
+        connection.executemany("insert into rag_documents values(?,?,?,?,?,?,?,?,?)",
+                               [(f"other-doc-{i}", Scope.MEMBER_PRIVATE.value, "wife", "fixture", "1",
+                                 "UNTRUSTED", content, digest, created + i + 1) for i in range(2001)])
+    assert [row["record_id"] for row in db.search("verified evidence", context=OWNER)] == [visible["record_id"]]
+    assert [row["document_id"] for row in db.retrieve_documents("verified evidence", context=OWNER)] == [document]
+    assert all(row["scope_id"] == "wife" for row in db.search("verified evidence", context=MEMBER))
+    assert all(row["scope_id"] == "wife" for row in db.retrieve_documents("verified evidence", context=MEMBER))
+    with closing(db.connect()) as connection, connection:
+        connection.execute("update governed_memory set record_sha256=? where record_id=?",
+                           ("0" * 64, visible["record_id"]))
+        connection.execute("update rag_documents set content_sha256=? where document_id=?",
+                           ("0" * 64, document))
+    with pytest.raises(ValueError, match="integrity"):
+        db.search("verified evidence", context=OWNER)
+    with pytest.raises(ValueError, match="integrity"):
+        db.retrieve_documents("verified evidence", context=OWNER)
+
+
+def test_retired_records_cannot_exhaust_current_memory_window(tmp_path):
+    db = store(tmp_path)
+    visible = write_memory(db, OWNER, Scope.OWNER_PRIVATE, "lam", key="visible")
+    with closing(db.connect()) as connection, connection:
+        base = dict(connection.execute("select * from governed_memory where record_id=?",
+                                       (visible["record_id"],)).fetchone())
+        rows = []
+        for index in range(2001):
+            row = {**base, "record_id": f"retired-{index}", "memory_key": f"retired-{index}",
+                   "temporal_state": "HISTORICAL" if index % 2 else "SUPERSEDED",
+                   "created_at": base["created_at"] + index + 1}
+            row["record_sha256"] = db._memory_digest(row)
+            rows.append(row)
+        connection.executemany(
+            "insert into governed_memory values(:record_id,:memory_key,:memory_class,:scope,:scope_id,"
+            ":temporal_state,:value_json,:source,:source_version,:source_authority,:verification_ref,"
+            ":created_at,:supersedes_id,:record_sha256,:write_request_id)", rows)
+    assert [row["record_id"] for row in db.search("verified evidence", context=OWNER)] == [visible["record_id"]]
+    history = db.search("verified evidence", context=OWNER, include_history=True)
+    assert history and all(row["temporal_state"] in {"HISTORICAL", "SUPERSEDED"} for row in history)
+    with closing(db.connect()) as connection, connection:
+        connection.execute("update governed_memory set temporal_state=? where record_id=?",
+                           ("INVALID", visible["record_id"]))
+    with pytest.raises(ValueError, match="corrupted"):
+        db.search("verified evidence", context=OWNER)
+
+
+def test_memory_reuses_verified_decoding_without_second_parse(tmp_path, monkeypatch):
+    from app import governed_knowledge
+
+    db = store(tmp_path)
+    row = write_memory(db, OWNER, Scope.OWNER_PRIVATE, "lam")
+    original = governed_knowledge.json.loads
+    calls = []
+
+    def observed(text, *args, **kwargs):
+        calls.append(text)
+        return original(text, *args, **kwargs)
+
+    monkeypatch.setattr(governed_knowledge.json, "loads", observed)
+    assert db.get(row["record_id"], context=OWNER)["value"] == row["value"]
+    assert len(calls) == 1
+    calls.clear()
+    assert db.search("verified evidence", context=OWNER)[0]["value"] == row["value"]
+    assert len(calls) == 1
+    with closing(db.connect()) as connection, connection:
+        connection.execute("update governed_memory set record_sha256=? where record_id=?",
+                           ("0" * 64, row["record_id"]))
+    with pytest.raises(ValueError, match="integrity"):
+        db.get(row["record_id"], context=OWNER)
+    with pytest.raises(ValueError, match="integrity"):
+        db.search("verified evidence", context=OWNER)

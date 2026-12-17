@@ -63,6 +63,19 @@ class CoachingTests(unittest.TestCase):
         with self.controller.connect() as db:
             self.assertEqual(db.execute('select count(*) from coaching_sessions').fetchone()[0],21)
 
+    def test_invalid_persisted_phase_fails_before_queue_submission(self):
+        self.controller.ensure_cohort()
+        with self.controller.connect() as db:
+            db.execute("UPDATE coaching_sessions SET state='DONE' WHERE agent!='a06'")
+            db.execute("UPDATE coaching_sessions SET phase=? WHERE agent='a06'",('unexpected',))
+        with self.assertRaisesRegex(ValueError, 'invalid persisted coaching phase'):
+            self.controller.tick()
+        self.assertEqual(len(self.queue.list()),0)
+        with self.controller.connect() as db:
+            row=db.execute("SELECT phase,state,baseline_pass,practice_pass,acceptance_pass FROM coaching_sessions WHERE agent='a06'").fetchone()
+            self.assertEqual(tuple(row),('unexpected','READY',None,None,None))
+            self.assertEqual(db.execute("SELECT count(*) FROM coaching_events WHERE outcome IN ('PASS','FAIL')").fetchone()[0],0)
+
     def test_only_one_shared_queue_job_and_restart_continues_it(self):
         self.controller.ensure_cohort()
         self.assertEqual(self.controller.tick(),'SUBMITTED')
