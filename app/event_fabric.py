@@ -96,17 +96,19 @@ class EventFabric:
         value=dict(assert_contract("portfolio-event-v1",dict(event)))
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
         completed = None
-        with closing(self.connect()) as db, db:
-            inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
-            if inserted:
-                db.execute("insert into portfolio_recovery_v1(event_id) values(?)",(value["event_id"],))
-            else:
-                existing=db.execute("select schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?",(value["event_id"],)).fetchone()
-                incoming=row[1:-1]
-                if not existing or tuple(existing)!=incoming:raise ValueError("event_id already exists with a different canonical event")
-                # Completed receipts are immutable through _once. Read them together
-                # after canonical replay validation; partial or failed work still
-                # takes the normal projector path with its existing race checks.
+        with closing(self.connect()) as db:
+            with db:
+                inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
+                if inserted:
+                    db.execute("insert into portfolio_recovery_v1(event_id) values(?)",(value["event_id"],))
+                else:
+                    existing=db.execute("select schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?",(value["event_id"],)).fetchone()
+                    incoming=row[1:-1]
+                    if not existing or tuple(existing)!=incoming:raise ValueError("event_id already exists with a different canonical event")
+            if not inserted:
+                # The write transaction has ended; do not extend its lock while
+                # reading immutable successful receipts. Incomplete work takes
+                # the normal projector path with its existing race checks.
                 projectors = (
                     "governed_memory_candidate", "semantic_graph",
                     "bounded_cognitive_review", "evaluation_record",
