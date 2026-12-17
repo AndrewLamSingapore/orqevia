@@ -241,22 +241,19 @@ def benchmark(workload="mixed", profile_sql=False):
     }
 
 
-def paired_replay(baseline, locked=None):
-    """Compare the same harness and fixtures against verified source trees."""
+def paired_replay(baseline):
+    """Compare the same harness and fixtures against two verified source trees."""
     roots = {"before": baseline.resolve(), "after": Path(__file__).resolve().parents[1]}
-    if locked is not None:
-        roots["locked"] = locked.resolve()
     trials = []
     # Compare fresh and mixed admission as well as replay, without profiler overhead.
     # Compare SQL write timing on both revisions for all workloads, separately
     # from the uninstrumented throughput and latency trials.
-    for workload, profile_sql in (("replay", False), ("mixed", False), ("fresh", False),
-                                  ("replay", True), ("mixed", True), ("fresh", True)):
+    for workload, profile_sql in (
+        ("replay", False), ("mixed", False), ("fresh", False),
+        ("replay", True), ("mixed", True), ("fresh", True),
+    ):
         for repetition, order in enumerate(permutations(WORKERS), start=1):
-            if locked is not None and not profile_sql:
-                sides = tuple(permutations(roots))[repetition - 1]
-            else:
-                sides = ("before", "after") if repetition % 2 else ("after", "before")
+            sides = ("before", "after") if repetition % 2 else ("after", "before")
             for workers in order:
                 for side in sides:
                     result = isolated_trial(workers, workload, profile_sql, roots[side])
@@ -279,14 +276,11 @@ if __name__ == "__main__":
     parser.add_argument("--profile-sql", action="store_true")
     parser.add_argument("--diagnostics", action="store_true")
     parser.add_argument("--compare-replay-root", type=Path)
-    parser.add_argument("--compare-locked-root", type=Path)
     args = parser.parse_args()
-    if args.compare_locked_root is not None and args.compare_replay_root is None:
-        parser.error("--compare-locked-root requires --compare-replay-root")
     if args.compare_replay_root is not None:
         if args.trial_workers is not None or args.diagnostics:
             parser.error("--compare-replay-root requires standalone comparison mode")
-        result = paired_replay(args.compare_replay_root, args.compare_locked_root)
+        result = paired_replay(args.compare_replay_root)
     elif args.diagnostics:
         if args.trial_workers is not None:
             parser.error("--diagnostics cannot be combined with --trial-workers")
