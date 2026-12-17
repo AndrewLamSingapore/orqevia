@@ -60,6 +60,28 @@ jobs:
           python -m pip freeze > "$RUNNER_TEMP/direct-stream-evidence/dependencies.txt"
           python benchmarks/benchmark_direct_stream.py --source-root "$RUNNER_TEMP/direct-stream-before" | tee "$RUNNER_TEMP/direct-stream-evidence/before.json"
           python benchmarks/benchmark_direct_stream.py --source-root "$RUNNER_TEMP/direct-stream-after" | tee "$RUNNER_TEMP/direct-stream-evidence/after.json"
+          python - "$RUNNER_TEMP/direct-stream-evidence" <<'PY'
+          import json, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          before = json.loads((root / "before.json").read_text())
+          after = json.loads((root / "after.json").read_text())
+          for key in ("schema", "harness_sha256", "python", "httpx", "platform", "repetitions"):
+              if before[key] != after[key]:
+                  raise SystemExit(f"Comparison environment mismatch: {key}")
+          for receipt, revision in (
+              (before, "62367ef7cd5994fb65273bc6344ff94a1d5df319"),
+              (after, "8cf4ce71e9c2ede9c1f917d8cd26bac7d0fe737b"),
+          ):
+              if receipt["source_commit"] != revision or receipt["real_model_calls"] != 0 or receipt["production_verified"]:
+                  raise SystemExit("Unexpected source or scope")
+          keys = ("chunks", "characters_per_nonblank_chunk", "output_characters", "progress_snapshots", "output_sha256")
+          rows = [[tuple(row[key] for key in keys) for row in receipt["results"]] for receipt in (before, after)]
+          expected = {(count, width) for count in (256, 1024, 4096) for width in (1, 16)}
+          if rows[0] != rows[1] or len(rows[0]) != 6 or {row[:2] for row in rows[0]} != expected:
+              raise SystemExit("Output parity or fixture coverage mismatch")
+          print("PASS: six paired fixtures, source and environment parity")
+          PY
       - name: Retain direct-stream comparison evidence
         if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
