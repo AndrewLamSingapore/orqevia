@@ -144,3 +144,32 @@ def test_agent_admission_missing_database_cannot_create_one(tmp_path):
     with pytest.raises(sqlite3.OperationalError):
         AgentAdmission(path).agent_state("a17")
     assert not path.exists()
+
+def test_verification_probe_rejects_non_ascii_schema_identifier(tmp_path):
+    _, queue, control, _ = setup(tmp_path)
+    job = submit(queue)
+    control.install_paused(actor="owner", reason="Explicit pause")
+    with control.connect() as db:
+        db.execute('ALTER TABLE compute_jobs ADD COLUMN "café" TEXT')
+    before = queue.get(job["id"])
+    with pytest.raises(ValueError, match="Unexpected compute schema"):
+        control.verify_transaction()
+    assert queue.get(job["id"]) == before
+    assert len(queue.list()) == 1
+    assert control.state()["holds"] == []
+
+
+def test_verification_probe_quotes_valid_ascii_schema_identifier(tmp_path):
+    _, queue, control, _ = setup(tmp_path)
+    job = submit(queue)
+    control.install_paused(actor="owner", reason="Explicit pause")
+    with control.connect() as db:
+        db.execute('ALTER TABLE compute_jobs ADD COLUMN "select" TEXT DEFAULT \'fixture\'')
+    before = queue.get(job["id"])
+    result = control.verify_transaction()
+    assert result["background_transition_blocked"]
+    assert result["interactive_transition_allowed"]
+    assert result["probe_transaction_rolled_back"]
+    assert queue.get(job["id"]) == before
+    assert len(queue.list()) == 1
+    assert control.state()["holds"] == []
