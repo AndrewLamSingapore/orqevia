@@ -37,3 +37,10 @@ def test_canonical_backend_and_interface_explicitly_disable_unrestricted_access(
         block = re.search(rf"^  {name}:\\s*\\n(.*?)(?=^  \\S|\\Z)", compose, re.M | re.S)
         assert block is not None
         assert re.findall(r"^      ORQEVIA_OPEN_ACCESS: (.*)$", block.group(1), re.M) == ['"0"']
+        assert re.findall(r"^      ORQEVIA_PWA_ACCESS_MODE: (.*)$", block.group(1), re.M) == ['"pairing"']
+
+
+def test_isolated_qualification_explicitly_requires_pairing():
+    compose = (ROOT / "deploy/compose.isolated-qualification.yml").read_text(encoding="utf-8")
+    assert '      ORQEVIA_OPEN_ACCESS: "0"' in compose
+    assert '      ORQEVIA_PWA_ACCESS_MODE: "pairing"' in compose
