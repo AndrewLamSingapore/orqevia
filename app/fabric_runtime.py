@@ -314,6 +314,18 @@ def _hash(value):
     return hashlib.sha256(_json(value).encode()).hexdigest()
 
 
+def _input_fingerprint(identifier, operation, raw_parameters):
+    """Hash the original sorted canonical envelope without reserializing parameters."""
+    # The fixed keys are in the same order as _json's sort_keys=True envelope.
+    digest = hashlib.sha256(
+        b'{"fabric_id":' + _json(identifier).encode("utf-8")
+        + b',"operation":' + _json(operation).encode("utf-8") + b',"parameters":'
+    )
+    digest.update(raw_parameters)
+    digest.update(b"}")
+    return digest.hexdigest()
+
+
 def _namespace(principal):
     return _hash([principal.tenant_id, principal.owner_id])
 
@@ -1697,7 +1709,8 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
     selected = next((op for op in contract["operations"] if op["operation"] == operation), None)
     if selected is None:
         raise ValueError("Unsupported operation")
-    if len(_json(parameters).encode()) > 800_000:
+    raw_parameters = _json(parameters).encode("utf-8")
+    if len(raw_parameters) > 800_000:
         raise ValueError("Parameters exceed bound")
     _validate(parameters, selected["input_schema"])
     if identifier == "f09":
@@ -1708,7 +1721,7 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
         if fabric == "f09" and tool_operation in {"sha256_text", "validate_json"}:
             # Reject non-UTF-8 scalar data before binding a journal entry.
             parameters["arguments"]["text"].encode("utf-8")
-    fingerprint = _hash({"fabric_id": identifier, "operation": operation, "parameters": parameters})
+    fingerprint = _input_fingerprint(identifier, operation, raw_parameters)
     acquired = False
     try:
         with closing(_connect(data_root)) as db, db:
