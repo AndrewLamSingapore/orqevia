@@ -181,7 +181,7 @@ jobs:
           test "$(docker inspect "$cid" --format '{{.State.Status}} {{.State.ExitCode}}')" = "exited 0"
           original_volume="$ORQEVIA_QUALIFICATION_VOLUME"
           test "$(docker volume inspect "$original_volume" --format '{{index .Labels "com.orqevia.qualification-run"}}')" = "$ORQEVIA_QUALIFICATION_RUN"
-          docker run --rm --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --mount "type=volume,source=$original_volume,target=/data,readonly,volume-nocopy" --entrypoint tar "$(cat evidence/image-id.txt)" -C /data -cf - . > "$backup"
+          docker run --rm --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --mount "type=volume,source=$original_volume,target=/data,readonly,volume-nocopy" --entrypoint python "$(cat evidence/image-id.txt)" -c 'import sys,tarfile; archive=tarfile.open(fileobj=sys.stdout.buffer,mode="w|"); archive.add("/data",arcname="."); archive.close()' > "$backup"
           test -s "$backup"
           digest="$(sha256sum "$backup" | cut -d ' ' -f 1)"
           printf '%s  %s\n' "$digest" "$backup" | sha256sum -c -
@@ -199,7 +199,7 @@ jobs:
           test "$(docker volume inspect orqevia-lp-restored --format '{{index .Labels "com.orqevia.qualification-run"}}')" = "$ORQEVIA_QUALIFICATION_RUN"
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-lp-restored,target=/data,volume-nocopy --entrypoint chown "$(cat evidence/image-id.txt)" 10001:10001 /data
           printf '%s  %s\n' "$digest" "$backup" | sha256sum -c -
-          docker run --rm -i --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --mount type=volume,source=orqevia-lp-restored,target=/data,volume-nocopy --entrypoint sh "$(cat evidence/image-id.txt)" -c 'test -z "$(ls -A /data)" && tar --no-same-owner -C /data -xf -' < "$backup"
+          docker run --rm -i --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --mount type=volume,source=orqevia-lp-restored,target=/data,volume-nocopy --entrypoint python "$(cat evidence/image-id.txt)" -c 'import os,sys,tarfile; assert not os.listdir("/data"), "Restore volume is not empty"; archive=tarfile.open(fileobj=sys.stdin.buffer,mode="r|*"); archive.extractall("/data",filter="data"); archive.close()' < "$backup"
           old_cid="$cid"
           compose rm --force backend
           export ORQEVIA_QUALIFICATION_VOLUME=orqevia-lp-restored
