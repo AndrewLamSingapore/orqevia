@@ -1,5 +1,8 @@
 """Offline contract tests; no provider, model invocation or production admission."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 
 from app.job_queue import JobQueue, QueuePolicy
@@ -299,3 +302,64 @@ def test_fresh_single_flight_cannot_dispatch_without_trusted_runtime_binding(fli
     assert flight.queue.record_local_request_dispatch(
         claimed["id"], provider.name, receipt, expected_attempt=claimed["attempts"]
     )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"request": {"agent": "a03", "model": "fixture", "prompt": "synthetic"}},
+        {"request": {"agent": "a02", "model": "fixture", "prompt": "different"}},
+        {"model_digest": "sha256:" + "b" * 64},
+        {"prompt_version": "v2"},
+        {"options": {"temperature": 1}},
+        {"freshness_seconds": 120},
+        {"work_key": "different-work"},
+        {"independent": True},
+    ],
+)
+def test_distinct_execution_contracts_never_share_source(flight, overrides):
+    original = submit(flight)
+    with pytest.raises(ValueError, match="Consumer identity conflicts"):
+        submit(flight, **overrides)
+    separate = submit(flight, "second", **overrides)
+    assert separate["source_job_id"] != original["source_job_id"]
+    assert separate["consumer_id"] != original["consumer_id"]
+    assert submit(flight) == original
+    assert submit(flight, "second", **overrides) == separate
+    assert flight.metrics()["eligible_duplicate_calls_avoided"] == 0
+    with flight.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 2
+        assert db.execute("SELECT count(*) FROM compute_single_flights").fetchone()[0] == 2
+
+
+def test_concurrent_equivalent_reservations_across_queue_instances(flight):
+    instances = [
+        SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+        for _ in range(4)
+    ]
+    start = Barrier(len(instances), timeout=10)
+
+    def reserve(index, instance):
+        start.wait()
+        return submit(instance, f"consumer-{index}")
+
+    with ThreadPoolExecutor(max_workers=len(instances)) as pool:
+        futures = [pool.submit(reserve, index, instance) for index, instance in enumerate(instances)]
+        receipts = [future.result(timeout=30) for future in futures]
+    assert len({receipt["consumer_id"] for receipt in receipts}) == len(instances)
+    sources = {receipt["source_job_id"] for receipt in receipts}
+    assert len(sources) == 1 and None not in sources
+    assert all(receipt["status"] == "queued" and receipt["result"] is None for receipt in receipts)
+    assert all(
+        submit(instance, f"consumer-{index}") == receipts[index]
+        for index, instance in enumerate(instances)
+    )
+    with flight.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM compute_single_flights").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM compute_flight_consumers").fetchone()[0] == len(instances)
+        assert db.execute(
+            "SELECT count(*) FROM compute_events WHERE event_type='local_request_dispatched'"
+        ).fetchone()[0] == 0
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert flight.metrics()["eligible_duplicate_calls_avoided"] == 0
