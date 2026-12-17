@@ -18,7 +18,7 @@ not create another estimator or production dispatch authority.
 ### Established baseline
 
 [Python domain qualification PR #630](https://github.com/AndrewLamSingapore/orqevia/pull/630)
-passed the [domain qualification workflow](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48563474246).
+passed the [cognitive fabric qualification workflow](https://github.com/AndrewLamSingapore/orqevia/actions/runs/48563474099).
 The existing [pinned Maxwell qualification](../scripts/qualify_maxwell_cognitive_adapter.py)
 compares four synthetic workload cases against independently implemented exact
 rational arithmetic. It records a disposable receipt and ledger check. This
@@ -66,3 +66,25 @@ authority denial. Keep customer data, actual commercial rates, external
 requests, private runtimes and crew dispatch out of scope. Publish the dated
 test evidence only after the exact candidate passes CI. A real pilot requires
 a separate authorized agreement and measurement plan.
+
+### Integrated candidate — pending CI
+
+The opt-in `qualify_mcp_mission.py --maxwell-probe SDK_PYTHON PINNED_CHECKOUT`
+uses actual MCP stdio, a disposable scope-bound backend and the existing pinned
+four-case Maxwell parity qualification. The tool accepts only two fixed case
+identifiers; its backend computes the qualification once after scope checks
+and submits a selected planning brief plus its unsigned receipt through the
+canonical JSON-format mission and artifact interface. It does not add a new
+production deterministic operation or MCP route. The expected synthetic first
+case is 800 cartons, 20 SKUs, four workers, special handling: 17.75 estimated
+worker-hours, 4.5 planned hours per worker, 18 billable worker-hours. These are
+teaching assumptions, not measured productivity or an actual quote.
+
+The test must independently recalculate and bind the selected result to its
+receipt, verify artifact integrity, deny tampering, modified replay, invalid
+input, cross-client reads and revoked replay, and preserve one task on SDK
+subprocess restart. The in-memory qualification cache and synthetic principal
+are fixture-only; backend process restart, arbitrary workload inputs, live
+Maxwell runtime dispatch, production signing, real customer value and RaaS
+commercial acceptance remain unqualified. The SHA-256 probe remains separately
+required. CI success is necessary before reporting an integrated pass.
