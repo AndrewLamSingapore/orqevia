@@ -10,6 +10,15 @@ on:
       - 'docs/audits/2026-12-10/qualify_mcp_provider_preflight.py'
       - 'docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md'
 
+  pull_request:
+    paths:
+      - 'docs/audits/2026-12-10/qualify_mcp_stdio.py'
+      - '.github/workflows/mcp-stdio-qualification.yml'
+      - 'docs/audits/2026-12-10/mcp-probe-linux-py312.lock'
+      - 'scripts/public_execution_lab.py'
+      - 'app/evidence_product.py'
+      - 'tests/test_public_execution_lab.py'
+
 permissions:
   contents: read
 
@@ -90,7 +99,15 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
             timeout --kill-after=5s 60s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_stdio.py
+      - name: Qualify ORQEVIA disposable execution through MCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 60s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_stdio.py --execution-probe
       - name: Qualify one fixed public MCP documentation search
+        if: github.event_name == 'push'
         shell: bash
         run: |
           set -euo pipefail
@@ -98,6 +115,7 @@ jobs:
             timeout --kill-after=5s 45s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_remote.py
       - name: Inspect priority external provider boundaries without credentials
+        if: github.event_name == 'push'
         shell: bash
         run: |
           set -euo pipefail
