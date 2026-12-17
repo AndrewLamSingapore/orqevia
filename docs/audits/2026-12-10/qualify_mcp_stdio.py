@@ -221,8 +221,101 @@ async def qualify_http():
                       "listener_closed": True, "observations": observations}))
 
 
+async def qualify_raw_stdio():
+    """Legacy JSON-RPC wire client using only stdlib transport, not MCP Client."""
+    _, validate_receipt = execution_imports()
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-I", str(Path(__file__).resolve()), "--execution-fixture",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        limit=262144,
+    )
+    sequence = 0
+
+    async def send(message):
+        process.stdin.write((json.dumps(message, allow_nan=False) + "\n").encode("utf-8"))
+        await process.stdin.drain()
+
+    async def request(method, params):
+        nonlocal sequence
+        sequence += 1
+        await send({"jsonrpc": "2.0", "id": sequence, "method": method, "params": params})
+        raw = await process.stdout.readline()
+        require(raw and len(raw) <= 262144, "Missing or oversized wire response")
+        response = json.loads(raw)
+        require(response.get("jsonrpc") == "2.0" and response.get("id") == sequence,
+                "Unexpected JSON-RPC response identity")
+        require(("result" in response) != ("error" in response), "Ambiguous response")
+        return response
+
+    def result(response):
+        require("result" in response and isinstance(response["result"], dict),
+                "Expected successful result")
+        return response["result"]
+
+    async def invoke(quantity, units):
+        response = result(await request("tools/call", {
+            "name": "calculate_batch_capacity",
+            "arguments": {"quantity": str(quantity), "units_per_batch": str(units)},
+        }))
+        require(not response.get("isError", False), "Execution tool returned error")
+        data = response["structuredContent"]
+        batches = -(-quantity // units)
+        expected = {"quantity": quantity, "units_per_batch": units,
+                    "batches": batches, "unused_capacity": batches * units - quantity}
+        require(data["result"] == expected, "Incorrect wire result")
+        receipt = data["receipt"]
+        require(validate_receipt(receipt)["verdict"] == "VALID", "Invalid receipt")
+        envelope = receipt["envelope"]
+        require(envelope["verification"]["state"] == "PARTIAL" and receipt["signature"] is None,
+                "Unexpected verification authority")
+        require(len(envelope["observations"]) == 1
+                and envelope["observations"][0]["value"] == expected, "Receipt/result mismatch")
+        changed = copy.deepcopy(receipt)
+        changed["envelope"]["observations"][0]["value"]["batches"] += 1
+        require(validate_receipt(changed)["verdict"] == "INVALID", "Tampering not detected")
+        return envelope["action_id"]
+
+    try:
+        async with asyncio.timeout(20):
+            initialized = result(await request("initialize", {
+                "protocolVersion": "2025-11-25", "capabilities": {},
+                "clientInfo": {"name": "orqevia-stdlib-wire-probe", "version": "1"},
+            }))
+            require(initialized["protocolVersion"] == "2025-11-25", "Wrong wire protocol")
+            await send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            listing = result(await request("tools/list", {}))
+            require([tool["name"] for tool in listing["tools"]] == ["calculate_batch_capacity"]
+                    and not listing.get("nextCursor"), "Unexpected tool inventory")
+            first = await invoke(800, 70)
+            for name, arguments in (
+                ("calculate_batch_capacity", {"quantity": "0", "units_per_batch": "70"}),
+                ("not_registered", {}),
+            ):
+                denied = await request("tools/call", {"name": name, "arguments": arguments})
+                if "error" in denied:
+                    require(denied["error"]["code"] == -32602, "Unexpected denial code")
+                else:
+                    require(result(denied).get("isError") is True, "Invalid call succeeded")
+            second = await invoke(1, 100000)
+            require(first != second, "Action identity reused")
+    finally:
+        process.stdin.close()
+        try:
+            await asyncio.wait_for(process.wait(), timeout=3)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            raise RuntimeError("Wire fixture failed to close")
+    require(process.returncode == 0, "Wire fixture exited unsuccessfully")
+    print(json.dumps({"scope": "ISOLATED_STDLIB_LEGACY_WIRE_ONLY",
+                      "protocol": "2025-11-25", "successful_calls": 2,
+                      "invalid_and_unknown_denied": True, "tampering_denied": True,
+                      "recovery": True, "client_sdk_used": False}))
+
+
 async def qualify_stdio_execution():
     observations = await qualify_execution()
+    await qualify_raw_stdio()
     print(json.dumps({"scope": "ISOLATED_ORQEVIA_SYNTHETIC_EXECUTION_MCP_ONLY",
                       "sdk": SDK, "observations": observations}))
 
