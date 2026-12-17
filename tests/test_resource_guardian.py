@@ -987,3 +987,47 @@ def test_offqueue_settlement_failure_preserves_reservation(tmp_path, monkeypatch
         with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
             pytest.fail("failed settlement must not release the reservation")
 
+
+
+def test_shared_accounting_reads_active_queue_once_and_preserves_permit_budgets(tmp_path):
+    from app.resource_guardian import shared_inference_accounting
+
+    g = guardian()
+    queue = JobQueue(tmp_path / "jobs.db", guardian=g)
+    provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
+    job = queue.submit(agent="a17", prompt="fixture", model_role="deep", priority="high", ram_mb=64)
+    assert queue.claim_direct(job["id"], [provider])
+    queue.submit(agent="a17", prompt="waiting fixture", model_role="deep", ram_mb=64)
+    now = time.time()
+    with queue.connect() as db:
+        db.executemany(
+            "INSERT INTO compute_resource_permits VALUES(?,?,?,?,?,?,?,?,?)",
+            [
+                ("fixture-inference", "inference", 32 * MIB, 1, None, None, "RESERVED", now + 60, now),
+                ("fixture-tool", "tools", 16 * MIB, 1, None, None, "RUNNING", now + 60, now),
+                ("fixture-ended", "build", GIB, 1, None, None, "COMPLETED", now, now),
+            ],
+        )
+        statements = []
+        db.set_trace_callback(statements.append)
+        try:
+            assert shared_inference_accounting(db, {"gemma3:12b": 64 * MIB}) == (2, 176 * MIB)
+        finally:
+            db.set_trace_callback(None)
+        assert len([sql for sql in statements if "FROM compute_jobs" in sql]) == 1
+        assert not any("sqlite_master" in sql for sql in statements)
+        assert shared_inference_accounting(db, {"gemma3:12b": 256 * MIB}) == (2, 304 * MIB)
+    queue.finish(job["id"], result="fixture complete")
+    with queue.connect() as db:
+        assert shared_inference_accounting(db, g.profile.data["model_memory_bytes"]) == (1, 48 * MIB)
+
+
+def test_shared_accounting_missing_queue_schema_fails_closed():
+    import sqlite3
+    from contextlib import closing
+    from app.resource_guardian import active_queue_reservations, shared_inference_accounting
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        assert active_queue_reservations(db, {}) == []
+        with pytest.raises(sqlite3.OperationalError, match="no such table"):
+            shared_inference_accounting(db, {})
