@@ -210,7 +210,7 @@ def qualify(roots):
     return {"status": "SYNTHETIC_ONLY", "domains": results, "execution_authorized": False, "model_invoked": False}
 
 
-def verify_signed_domains(result):
+def verify_signed_domains(result, maxwell_root=None):
     """Verify signed projections of executed offline fixtures, not live domain authority."""
     import hashlib
     import subprocess
@@ -225,12 +225,32 @@ def verify_signed_domains(result):
     issued = "2026-12-18T00:00:00Z"
     now = "2026-12-18T00:01:00Z"
     expires = "2026-12-18T00:05:00Z"
-    key = Ed25519PrivateKey.generate()
-    public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
-    pins = {
-        ("domain-fixture", "fixture-key"): {
-            "key": public, "not_before": issued, "not_after": expires, "revoked": False,
+    from scripts.qualify_maxwell_cognitive_adapter import REVISION, qualify as qualify_maxwell
+
+    revisions = {domain: item[0] for domain, item in DOMAINS.items()}
+    items = deepcopy(result["domains"])
+    if maxwell_root is not None:
+        workload = qualify_maxwell(maxwell_root, ((735, 14, 4, True),), operation="unstuff", container_size="40ft")
+        require(workload["execution_authorized"] is False and workload["model_invoked"] is False, "Maxwell authority")
+        revisions["maxwell"] = REVISION
+        items["maxwell"] = {
+            "revision": workload["revision"],
+            "fixtures": 1,
+            "negative_controls": 0,
+            "scope": "synthetic workload only",
+            "observations": [
+                {"operation": "unstuff", "container_size": "40ft", **row} for row in workload["rows"]
+            ],
+            "receipt": workload["receipt"],
         }
+    mission = "five-domain-fixture" if maxwell_root is not None else "four-domain-fixture"
+    keys = {domain: Ed25519PrivateKey.generate() for domain in revisions}
+    pins = {
+        (domain + "-fixture", "fixture-key"): {
+            "key": key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex(),
+            "not_before": issued, "not_after": expires, "revoked": False,
+        }
+        for domain, key in keys.items()
     }
     grants = {}
     artifacts = {}
@@ -240,29 +260,31 @@ def verify_signed_domains(result):
         "portal": ("entry", "language"),
         "living-worlds": ("journal",),
         "genesis": ("height", "side", "scale"),
+        "maxwell": ("operation", "container_size", "cartons", "skus", "crew", "special_handling"),
     }
     require(result["execution_authorized"] is False and result["model_invoked"] is False, "Authority boundary")
     require(set(result["domains"]) == set(DOMAINS), "Unexpected signed domain set")
-    for domain, item in result["domains"].items():
+    for domain, item in items.items():
         receipt = item["receipt"]
         require(validate_receipt(receipt)["verdict"] == "VALID", "Invalid underlying receipt")
         require(receipt["envelope"]["verification"]["state"] == "PARTIAL", "Inner receipt overstated")
-        require(item["revision"] == DOMAINS[domain][0], "Unexpected source revision")
+        require(item["revision"] == revisions[domain], "Unexpected source revision")
         request = [{name: row[name] for name in request_keys[domain]} for row in item["observations"]]
         request_digest = hashlib.sha256(canonical_bytes(request)).hexdigest()
         artifact = canonical_bytes({"product": domain, "scope": "SYNTHETIC_ONLY", "result": item})
-        action_id, grant_id = "qualification-" + domain, "grant-" + domain
+        action_id, grant_id = mission + "-" + domain, "grant-" + domain
+        issuer = domain + "-fixture"
         grants[grant_id] = {
-            "product": domain, "issuer": "domain-fixture", "key_id": "fixture-key",
+            "product": domain, "issuer": issuer, "key_id": "fixture-key",
             "action": action_id, "scope": "synthetic-read-only", "request_sha256": request_digest,
             "expires": expires, "revoked": False,
         }
         fields = [
-            DOMAIN, domain, action_id, "domain-fixture", "fixture-key", grant_id,
+            DOMAIN, domain, action_id, issuer, "fixture-key", grant_id,
             "synthetic-read-only", "SYNTHETIC_ONLY", item["revision"], issued, expires,
             request_digest, hashlib.sha256(artifact).hexdigest(),
         ]
-        records[domain] = {"fields": fields, "signature": key.sign(canonical(fields)).hex()}
+        records[domain] = {"fields": fields, "signature": keys[domain].sign(canonical(fields)).hex()}
         artifacts[domain] = artifact
 
     cases, expected = [], []
@@ -276,7 +298,7 @@ def verify_signed_domains(result):
         }))
         expected.append(verdict)
 
-    for domain in DOMAINS:
+    for domain in revisions:
         record, artifact = records[domain], artifacts[domain]
         check(domain + " original", record, artifact, "VALID")
         check(domain + " altered bytes", record, artifact + b" ", "INVALID")
@@ -285,7 +307,7 @@ def verify_signed_domains(result):
         revoked = deepcopy(grants)
         revoked["grant-" + domain]["revoked"] = True
         check(domain + " revoked grant", record, artifact, "INVALID", grantset=revoked)
-        for other in DOMAINS:
+        for other in revisions:
             if other != domain:
                 check(domain + " substituted " + other, record, artifacts[other], "INVALID")
 
@@ -294,11 +316,83 @@ def verify_signed_domains(result):
         ["node", str(runner)], input=json.dumps(cases), text=True, capture_output=True, check=True, timeout=30
     )
     require(json.loads(output.stdout) == expected, "Node verification disagrees")
+    collective = None
+    if maxwell_root is not None:
+        # The admission oracle uses the expected mission and source revisions
+        # independently of the submitted contribution set.
+        def admit(contributions, pinset=pins, grantset=grants, clock=now):
+            if len(contributions) != len(revisions):
+                return None
+            accepted = {}
+            for record, artifact in contributions:
+                if verify_wire(canonical(record), artifact, pinset, grantset, clock) != "VALID":
+                    return None
+                fields = record["fields"]
+                domain = fields[1]
+                if (
+                    domain not in revisions
+                    or domain in accepted
+                    or fields[2] != mission + "-" + domain
+                    or fields[3] != domain + "-fixture"
+                    or fields[8] != revisions[domain]
+                ):
+                    return None
+                accepted[domain] = {
+                    "source_revision": fields[8],
+                    "request_sha256": fields[11],
+                    "artifact_sha256": fields[12],
+                    "signed_receipt_sha256": hashlib.sha256(canonical(record)).hexdigest(),
+                }
+            if set(accepted) != set(revisions):
+                return None
+            return {
+                "mission": mission,
+                "scope": "SYNTHETIC_ONLY",
+                "contributions": accepted,
+                "execution_authorized": False,
+            }
+
+        contributions = [(records[domain], artifacts[domain]) for domain in revisions]
+        manifest = admit(contributions)
+        require(manifest is not None, "Complete collective evidence rejected")
+        require(admit(list(reversed(contributions))) == manifest, "Contribution ordering changed manifest")
+        require(admit(contributions[:-1]) is None, "Incomplete mission accepted")
+        require(admit(contributions[:-1] + contributions[:1]) is None, "Duplicate product accepted")
+        require(admit(contributions + contributions[:1]) is None, "Extra contribution accepted")
+        record, artifact = contributions[0]
+        require(admit([(record, artifact + b" ")] + contributions[1:]) is None, "Tampered contribution accepted")
+        require(admit(contributions, pinset={}) is None, "Missing trust policy accepted")
+        require(admit(contributions, clock=expires) is None, "Expired collective evidence accepted")
+        revoked = deepcopy(grants)
+        revoked[record["fields"][5]]["revoked"] = True
+        require(admit(contributions, grantset=revoked) is None, "Revoked collective evidence accepted")
+        # A correctly signed contribution under a separate fixture mission
+        # must not be accepted merely because its signature is valid.
+        other = deepcopy(record)
+        other["fields"][2] = "different-mission-" + other["fields"][1]
+        other["fields"][5] = "different-grant"
+        other["signature"] = keys[other["fields"][1]].sign(canonical(other["fields"])).hex()
+        alternate_grants = deepcopy(grants)
+        alternate_grants["different-grant"] = {
+            **grants[record["fields"][5]], "action": other["fields"][2],
+        }
+        require(verify_wire(canonical(other), artifact, pins, alternate_grants, now) == "VALID",
+                "Alternate fixture signature invalid")
+        require(admit([(other, artifact)] + contributions[1:], grantset=alternate_grants) is None,
+                "Foreign mission contribution accepted")
+        collective = {
+            "manifest_sha256": hashlib.sha256(canonical_bytes(manifest)).hexdigest(),
+            "contributions": len(manifest["contributions"]),
+            "order_independent": True,
+            "negative_controls": 8,
+            "collective_reasoning_qualified": False,
+        }
     return {
-        "scope": "FOUR_DOMAIN_SIGNED_SYNTHETIC_OBSERVATIONS",
-        "domains": sorted(DOMAINS),
-        "positive_fixtures": sum(item["fixtures"] for item in result["domains"].values()),
-        "domain_negative_controls": sum(item["negative_controls"] for item in result["domains"].values()),
+        "scope": "FIVE_DOMAIN_SIGNED_EVIDENCE_ADMISSION" if collective else "FOUR_DOMAIN_SIGNED_SYNTHETIC_OBSERVATIONS",
+        "collective": collective,
+        "domains": sorted(revisions),
+        "positive_fixtures": sum(item["fixtures"] for item in items.values()),
+        "domain_negative_controls": sum(item["negative_controls"] for item in items.values()),
         "python_node_cases": len(cases),
         "all_expected": True,
         "external_issuer_trust": False,
@@ -312,11 +406,14 @@ def main():
     for domain in DOMAINS:
         parser.add_argument("--" + domain, type=Path, required=True)
     parser.add_argument("--signed", action="store_true")
+    parser.add_argument("--maxwell", type=Path)
     args = vars(parser.parse_args())
     roots = {domain: args[domain.replace("-", "_")] for domain in DOMAINS}
     result = qualify(roots)
+    if args["maxwell"] is not None and not args["signed"]:
+        parser.error("--maxwell requires --signed")
     if args["signed"]:
-        print(json.dumps(verify_signed_domains(result), allow_nan=False))
+        print(json.dumps(verify_signed_domains(result, args["maxwell"]), allow_nan=False))
     else:
         print(json.dumps(result, indent=2, allow_nan=False))
 
