@@ -56,6 +56,9 @@ jobs:
       - name: Exercise cloud candidate model-free startup and restart on Linux
         if: matrix.arch == 'amd64'
         run: bash scripts/qualify_cloud_candidate.sh
+      - name: Exercise candidate model mount on native ARM64
+        if: matrix.arch == 'arm64'
+        run: bash scripts/qualify_cloud_candidate.sh --model-mount-only
       - name: Verify non-root model-free gateway and persistence
         shell: bash
         run: |

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # GitHub-hosted synthetic runner only; never attach owner data or start models.
 set -euo pipefail
+if [[ "$#" -gt 1 || ("${1:-}" != "" && "${1:-}" != "--model-mount-only") ]]; then
+  echo "Unsupported qualification scope" >&2
+  exit 2
+fi
 test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 : "${ORQEVIA_QUALIFICATION_RUN:?missing fixture run identity}"
@@ -113,6 +117,11 @@ print(json.dumps({"scope": "SYNTHETIC_COMPOSE_MOUNT_ONLY", "sha256": before,
                   "actual_ollama_identity": "UNVERIFIED"}))
 PY
 test -z "$(docker ps -aq --filter "volume=$ORQEVIA_CLOUD_MODEL_VOLUME")"
+# ARM64 already exercises native gateway recovery in the enclosing workflow.
+# Reuse this mount probe without repeating the full cloud recovery workload.
+if [[ "${1:-}" == "--model-mount-only" ]]; then
+  exit 0
+fi
 launch() {
   compose up -d --no-deps --no-build --pull never backend
   cid="$(compose ps -q backend)"
