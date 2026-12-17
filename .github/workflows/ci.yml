@@ -90,6 +90,27 @@ jobs:
           path: ${{ runner.temp }}/direct-stream-evidence/
           if-no-files-found: ignore
           retention-days: 14
+      - name: Compare lexical memory retrieval on source changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA" HEAD -- app/memory.py benchmarks/benchmark_memory_search.py; then
+            exit 0
+          fi
+          git show "$BASE_SHA:app/memory.py" > "$RUNNER_TEMP/memory-search-before.py"
+          mkdir -p "$RUNNER_TEMP/memory-search-evidence"
+          python benchmarks/benchmark_memory_search.py --before "$RUNNER_TEMP/memory-search-before.py" --after app/memory.py | tee "$RUNNER_TEMP/memory-search-evidence/comparison.json"
+          printf 'baseline=%s\ncandidate=%s\n' "$BASE_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/memory-search-evidence/revisions.txt"
+      - name: Retain lexical memory comparison evidence
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: memory-search-comparison
+          path: ${{ runner.temp }}/memory-search-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Grouped ultra-small calibration research and deterministic controls
         run: python -B -m scripts.benchmark_tiny_calibration
       - name: Prospective multi-seed atomic calibration and tuned lookup controls
@@ -174,6 +195,46 @@ jobs:
         run: python scripts/prepare_historical_source.py
       - name: Install pinned uv distribution
         run: python -m pip install --disable-pip-version-check uv==0.13.1
+      - name: Qualify changed Windows local intelligence lock without installation
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = pull_request ] && git diff --quiet origin/main...HEAD -- requirements-local-intelligence.txt requirements-local-intelligence.lock; then
+            exit 0
+          fi
+          uv pip compile requirements-local-intelligence.txt --constraint requirements-local-intelligence.lock --python-version 3.13 --python-platform windows --only-binary :all: --output-file "$RUNNER_TEMP/local-intelligence-resolved.lock"
+          python - "$RUNNER_TEMP/local-intelligence-resolved.lock" <<'PY'
+          import json, re, sys, urllib.request
+          from pathlib import Path
+          def pairs(path):
+              entries = set()
+              for line in Path(path).read_text().splitlines():
+                  line = line.split('#', 1)[0].strip()
+                  if line:
+                      match = re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)", line)
+                      if not match:
+                          raise SystemExit("Unrecognized resolved requirement")
+                      name, version = match.groups()
+                      entries.add((re.sub(r"[-_.]+", "-", name).lower(), version))
+              return entries
+          expected = pairs("requirements-local-intelligence.lock")
+          observed = pairs(sys.argv[1])
+          if expected != observed:
+              raise SystemExit("Resolved Windows dependency graph differs from reviewed lock")
+          for offset in range(0, len(expected), 50):
+              batch = sorted(expected)[offset:offset+50]
+              request = urllib.request.Request("https://api.osv.dev/v1/querybatch", data=json.dumps({"queries":[{"package":{"name":n,"ecosystem":"PyPI"},"version":v} for n,v in batch]}).encode(), headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(request, timeout=45) as response:
+                  results = json.load(response)["results"]
+              if len(results) != len(batch) or any(not isinstance(row, dict) or set(row)-{"vulns"} for row in results):
+                  raise SystemExit("Incomplete advisory response")
+              findings = [(n, v, item["id"]) for (n,v), row in zip(batch,results,strict=True) for item in row.get("vulns",[])]
+              if findings:
+                  raise SystemExit(json.dumps(findings))
+          print(f"PASS: {len(expected)} exact Windows lock pairs resolved and no known advisory matches")
+          PY
       - name: Create clean locked Python environment
         run: uv sync --frozen --python 3.12 --all-groups
       - name: Verify locked tool versions
