@@ -31,27 +31,77 @@ def test_failure_isolation_unknown_operation_and_cycle():
         validate((Task('a',('b',),'a17','x'),Task('b',('a',),'a18','x')))
 
 
-def test_all_registered_agents_receive_only_declared_atomic_inputs():
-    from app.agent_registry import registered_agent_ids
+@pytest.mark.parametrize("mode", ["valid", "input_overflow", "output_overflow"])
+def test_all_registered_responsibilities_obey_atomic_contracts(mode, monkeypatch):
+    from app import compute_profile
+    from app.agent_registry import load_agent_registry, registered_agent_ids, responsibility_owner
 
-    actors = sorted(registered_agent_ids(include_orchestrator=False))
+    # Synthetic direct handlers, not model or live agent certification.
+    monkeypatch.setattr(compute_profile, "runtime_compute_profile", lambda: None)
+    actors = registered_agent_ids(include_orchestrator=False)
+    owners = {capability: agent["id"]
+              for agent in load_agent_registry()["agents"]
+              for capability in agent["capability_requirements"]}
     assert len(actors) == 21
-    inputs = {actor: {"value": index} for index, actor in enumerate(actors)}
+    assert set(owners) == {f"responsibility.a{index:02d}" for index in range(1, 30)}
+    assert set(owners.values()) == actors
+    assert all(responsibility_owner(capability) == actor for capability, actor in owners.items())
+
+    inputs = {capability: {"value": index}
+              for index, capability in enumerate(sorted(owners))}
     inputs["unrelated"] = {"value": "not part of any task"}
-    tasks = tuple(Task(actor, (), actor, "read", input_keys=(actor,), output_keys=("value",)) for actor in actors)
+    tasks = tuple(
+        Task(capability, (), actor, "read", input_keys=(capability,), output_keys=("value",),
+             max_input_bytes=1 if mode == "input_overflow" else 256,
+             max_output_bytes=1 if mode == "output_overflow" else 64)
+        for capability, actor in owners.items()
+    )
+    dependents = tuple(
+        Task("verify:" + capability, (capability,), actor, "verify", input_keys=(),
+             output_keys=("value",), max_input_bytes=512, max_output_bytes=64)
+        for capability, actor in owners.items()
+    )
+    independent = Task("independent", (), "a26", "safe", input_keys=(), output_keys=(),
+                       max_input_bytes=64, max_output_bytes=2)
+    observed = set()
+    lock = threading.Lock()
 
     def read(task, values, dependencies):
-        assert set(values) == {task.agent}
+        assert owners[task.id] == task.agent
+        assert set(values) == {task.id}
         assert dependencies == {}
-        value = values[task.agent]["value"]
-        values[task.agent]["value"] = -1
+        value = values[task.id]["value"]
+        values[task.id]["value"] = -1
+        with lock:
+            observed.add(task.id)
         return {"value": value}
 
-    result = execute(tasks, {"read": read}, inputs, workers=3)
-    assert result["status"] == "COMPLETED"
-    assert {actor: row["result"]["value"] for actor, row in result["tasks"].items()} == {
-        actor: index for index, actor in enumerate(actors)}
-    assert all(inputs[actor]["value"] == index for index, actor in enumerate(actors))
+    def verify(task, values, dependencies):
+        capability = task.dependencies[0]
+        assert values == {}
+        assert set(dependencies) == {capability}
+        assert dependencies[capability]["status"] == "COMPLETED"
+        return dependencies[capability]["result"]
+
+    result = execute(tasks + dependents + (independent,),
+                     {"read": read, "verify": verify, "safe": lambda *args: {}},
+                     inputs, workers=3)
+    rows = result["tasks"]
+    assert rows["independent"]["status"] == "COMPLETED"
+    assert observed == (set() if mode == "input_overflow" else set(owners))
+    if mode == "valid":
+        assert result["status"] == "COMPLETED"
+        for capability in owners:
+            assert rows[capability]["result"] == inputs[capability]
+            assert rows["verify:" + capability]["result"] == inputs[capability]
+    else:
+        assert result["status"] == "COMPLETED_WITH_FAILURES"
+        for capability in owners:
+            assert rows[capability]["status"] == "FAILED"
+            assert "result" not in rows[capability]
+            assert rows["verify:" + capability]["status"] == "BLOCKED"
+    assert all(inputs[capability]["value"] == index
+               for index, capability in enumerate(sorted(owners)))
 
 
 def test_atomic_input_projection_preserves_dependency_and_mutation_isolation(tmp_path):
