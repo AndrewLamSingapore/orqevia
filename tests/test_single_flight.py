@@ -1,0 +1,301 @@
+"""Offline contract tests; no provider, model invocation or production admission."""
+
+import pytest
+
+from app.job_queue import JobQueue, QueuePolicy
+from app.single_flight import SingleFlightQueue
+
+
+def submit(flight, consumer="first", **overrides):
+    args = {
+        "request": {"agent": "a02", "model": "fixture", "prompt": "synthetic"},
+        "scope": "owner-fixture",
+        "work_key": "work",
+        "consumer_key": consumer,
+        "model_digest": "sha256:" + "a" * 64,
+        "prompt_version": "v1",
+        "options": {"temperature": 0},
+        "freshness_seconds": 60,
+    }
+    args.update(overrides)
+    return flight.submit(**args)
+
+
+@pytest.fixture
+def flight(tmp_path):
+    return SingleFlightQueue(JobQueue(tmp_path / "queue.db", QueuePolicy()))
+
+
+def test_equivalent_consumers_share_one_queued_source(flight):
+    a = submit(flight)
+    b = submit(flight, "second")
+    assert a["source_job_id"] == b["source_job_id"]
+    assert a["consumer_id"] != b["consumer_id"]
+    assert submit(flight) == a
+    with flight.queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 1
+    assert flight.metrics()["eligible_duplicate_calls_avoided"] == 0
+
+
+def test_scope_independence_and_cancellation_are_distinct(flight):
+    a = submit(flight)
+    b = submit(flight, "second")
+    isolated = submit(flight, "third", scope="another-owner")
+    independent = submit(flight, "fourth", independent=True)
+    assert len({a["source_job_id"], isolated["source_job_id"], independent["source_job_id"]}) == 3
+    with pytest.raises(KeyError):
+        flight.get(a["consumer_id"], scope="another-owner")
+    with pytest.raises(KeyError):
+        flight.cancel(a["consumer_id"], scope="another-owner")
+    assert flight.cancel(a["consumer_id"], scope="owner-fixture")["status"] == "cancelled"
+    assert flight.get(b["consumer_id"], scope="owner-fixture")["status"] == "queued"
+    assert flight.cancel(b["consumer_id"], scope="owner-fixture")["status"] == "cancelled"
+    assert flight.queue.get(a["source_job_id"])["status"] == "cancelled"
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"allow_cloud": True},
+        {"allow_cloud": 0},
+        {"external_execution": True},
+        {"response_schema_order": "declared"},
+        {"reservation_seconds": 30},
+        {"before_admission": None},
+        {"prompt": " "},
+    ],
+)
+def test_unsupported_request_rejected_before_reservation(flight, patch):
+    request = {"agent": "a02", "model": "fixture", "prompt": "synthetic", **patch}
+    with pytest.raises(ValueError):
+        submit(flight, request=request)
+    assert flight.metrics()["accepted_consumers"] == 0
+
+
+@pytest.mark.parametrize("options", [None, [], "temperature"])
+def test_invalid_options_rejected_before_reservation(flight, options):
+    with pytest.raises(ValueError, match="Actual inference options required"):
+        submit(flight, options=options)
+    assert flight.metrics()["accepted_consumers"] == 0
+
+
+@pytest.mark.parametrize("now", [float("nan"), float("inf"), True, 10**400])
+def test_invalid_clock_rejected_before_reservation(flight, now):
+    flight.clock = lambda: now
+    with pytest.raises(ValueError, match="Finite flight clock required"):
+        submit(flight)
+    assert flight.metrics()["accepted_consumers"] == 0
+
+
+def test_cancelled_pending_flight_cannot_absorb_new_consumer(flight, monkeypatch):
+    monkeypatch.setattr(flight, "_ensure_source", lambda _: None)
+    a = submit(flight)
+    flight.cancel(a["consumer_id"], scope="owner-fixture")
+    b = submit(flight, "second")
+    assert a["consumer_id"] != b["consumer_id"]
+    assert flight.metrics()["physical_flights"] == 2
+
+
+def test_rejected_source_drops_pending_payload(flight, monkeypatch):
+    def reject(**kwargs):
+        raise ValueError("invalid fixture")
+
+    monkeypatch.setattr(flight.queue, "submit", reject)
+    with pytest.raises(ValueError, match="invalid fixture"):
+        submit(flight)
+    with flight.queue.connect() as db:
+        row = db.execute("SELECT state,request_json FROM compute_single_flights").fetchone()
+        assert row["state"] == "FAILED"
+        assert row["request_json"] is None
+
+
+def test_last_consumer_cancellation_before_admission_inserts_no_job(flight, monkeypatch):
+    original = flight.queue.submit
+
+    def cancel_before_submit(**kwargs):
+        with flight.queue.connect() as db:
+            consumer = db.execute("SELECT id FROM compute_flight_consumers").fetchone()[0]
+        flight.cancel(consumer, scope="owner-fixture")
+        return original(**kwargs)
+
+    monkeypatch.setattr(flight.queue, "submit", cancel_before_submit)
+    result = submit(flight)
+    assert result["status"] == "cancelled" and result["source_job_id"] is None
+    with flight.queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT state,request_json FROM compute_single_flights").fetchone()[:] == ("CANCELLED", None)
+
+
+def test_worker_sees_bound_source_at_first_visible_commit(flight, monkeypatch):
+    from app.job_queue import Provider
+
+    original = flight.queue.submit
+    worker = JobQueue(flight.queue.db_path, flight.queue.policy)
+
+    def claim_after_submit(**kwargs):
+        job = original(**kwargs)
+        with worker.connect() as db:
+            bound = db.execute("SELECT source_job_id,state FROM compute_single_flights").fetchone()
+            assert tuple(bound) == (job["id"], "ACTIVE")
+        claimed = worker.claim("competing-worker", [Provider("fixture-local", "local", "fixture", 8192, 0, 1)])
+        assert claimed["id"] == job["id"]
+        return job
+
+    monkeypatch.setattr(flight.queue, "submit", claim_after_submit)
+    assert submit(flight)["status"] == "running"
+
+
+def test_failure_before_binding_commit_rolls_back_and_reconciles(flight, monkeypatch):
+    original = flight.queue._event
+
+    def fail_binding(db, job_id, event, details):
+        if event == "single_flight_source_bound":
+            raise RuntimeError("synthetic transaction interruption")
+        return original(db, job_id, event, details)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(flight.queue, "_event", fail_binding)
+        with pytest.raises(RuntimeError, match="synthetic transaction interruption"):
+            submit(flight)
+    with flight.queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 0
+        assert db.execute("SELECT state FROM compute_single_flights").fetchone()[0] == "PENDING"
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+    assert restarted.reconcile() == 1
+    first = submit(restarted)
+    assert first["status"] == "queued" and first["source_job_id"]
+    assert submit(restarted) == first
+    with restarted.queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"priority": "critical"},
+        {"max_cost_usd": 1.0},
+        {"max_retries": False},
+        {"timeout_seconds": 86400},
+        {"response_schema_order": "declared", "response_format": "strict_json", "response_schema": {"type": "object"}},
+    ],
+)
+def test_atomic_admission_rejects_changed_omitted_defaults(flight, monkeypatch, extra):
+    ensure_source = flight._ensure_source
+    monkeypatch.setattr(flight, "_ensure_source", lambda _: None)
+    result = submit(flight)
+    assert result["status"] == "pending"
+    with flight.queue.connect(read_only=True) as db:
+        flight_id = db.execute("SELECT id FROM compute_single_flights").fetchone()[0]
+    request = {"agent": "a02", "model": "fixture", "prompt": "synthetic", "max_retries": 0}
+    request.update(extra)
+    with pytest.raises(ValueError):
+        flight.queue.submit(**request, idempotency_key="sf-" + flight_id, _single_flight_id=flight_id)
+    with flight.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 0
+    monkeypatch.setattr(flight, "_ensure_source", ensure_source)
+    admitted = submit(flight)
+    assert admitted["status"] == "queued"
+    assert flight.queue.get(admitted["source_job_id"])["priority"] == 50
+
+
+def expire_flight(flight):
+    with flight.queue.connect() as db:
+        db.execute("UPDATE compute_single_flights SET expires_epoch=0")
+
+
+def test_expired_pending_cannot_admit_after_restart(flight, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(flight, "_ensure_source", lambda _: None)
+        pending = submit(flight)
+    expire_flight(flight)
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+    assert restarted.reconcile() == 1
+    result = restarted.get(pending["consumer_id"], scope="owner-fixture")
+    assert result["status"] == "failed"
+    assert result["error"] == "SINGLE_FLIGHT_EXPIRED"
+    with restarted.queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT request_json FROM compute_single_flights").fetchone()[0] is None
+
+
+def test_expired_queued_source_is_not_claimable(flight):
+    from app.job_queue import Provider
+
+    result = submit(flight)
+    expire_flight(flight)
+    provider = Provider("fixture-local", "local", "fixture", 8192, 0, 1)
+    assert flight.queue.claim("fixture-worker", [provider]) is None
+    job = flight.queue.get(result["source_job_id"])
+    assert job["status"] == "cancelled" and job["attempts"] == 0
+
+
+def test_expiry_between_claim_and_dispatch_denies_wire_intent(flight):
+    from app.job_queue import Provider
+
+    result = submit(flight)
+    provider = Provider("fixture-local", "local", "fixture", 8192, 0, 1)
+    job = flight.queue.claim("fixture-worker", [provider])
+    assert job["id"] == result["source_job_id"]
+    expire_flight(flight)
+    assert not flight.queue.record_local_request_dispatch(
+        job["id"],
+        provider.name,
+        {"route": "/api/chat", "request_payload_sha256": "a" * 64},
+        expected_attempt=job["attempts"],
+    )
+    with flight.queue.connect() as db:
+        assert not db.execute(
+            "SELECT 1 FROM compute_events WHERE job_id=? AND event_type='local_request_dispatched'", (job["id"],)
+        ).fetchone()
+
+
+def test_ordinary_submission_cannot_claim_single_flight_key(flight, monkeypatch):
+    ensure_source = flight._ensure_source
+    monkeypatch.setattr(flight, "_ensure_source", lambda _: None)
+    pending = submit(flight)
+    with flight.queue.connect(read_only=True) as db:
+        flight_id = db.execute("SELECT id FROM compute_single_flights").fetchone()[0]
+    with pytest.raises(ValueError, match="Single-flight submission keys are reserved"):
+        flight.queue.submit(
+            agent="a02", model="fixture", prompt="synthetic", max_retries=0, idempotency_key="sf-" + flight_id
+        )
+    with flight.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 0
+    monkeypatch.setattr(flight, "_ensure_source", ensure_source)
+    admitted = submit(flight)
+    assert admitted["consumer_id"] == pending["consumer_id"]
+    assert admitted["status"] == "queued"
+
+
+def test_fresh_single_flight_cannot_dispatch_without_trusted_runtime_binding(flight):
+    from app.job_queue import Provider
+
+    result = submit(flight)
+    second = submit(flight, "second")
+    assert second["source_job_id"] == result["source_job_id"]
+    provider = Provider("fixture-local", "local", "fixture", 8192, 0, 1)
+    job = flight.queue.claim("fixture-worker", [provider])
+    assert job["id"] == result["source_job_id"]
+    assert job["attempts"] > 0
+    assert flight.metrics()["eligible_duplicate_calls_avoided"] == 0
+    with flight.queue.connect(read_only=True) as db:
+        assert flight.queue._single_flight_source_fresh(db, job["id"])
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    assert not flight.queue.record_local_request_dispatch(
+        job["id"], provider.name, receipt, expected_attempt=job["attempts"]
+    )
+    with flight.queue.connect(read_only=True) as db:
+        assert not db.execute(
+            "SELECT 1 FROM compute_events WHERE job_id=? AND event_type='local_request_dispatched'",
+            (job["id"],),
+        ).fetchone()
+    flight.queue.cancel(job["id"])
+    ordinary = flight.queue.submit(agent="a02", model="fixture", prompt="ordinary fixture")
+    claimed = flight.queue.claim("fixture-worker", [provider])
+    assert claimed["id"] == ordinary["id"]
+    assert flight.queue.record_local_request_dispatch(
+        claimed["id"], provider.name, receipt, expected_attempt=claimed["attempts"]
+    )
