@@ -21,6 +21,18 @@ ORQEVIA（奥启维亚）用于协调经授权的任务，并查看结果背后�
 [浏览完整作品集](https://github.com/AndrewLamSingapore/AndrewLamSingapore/blob/main/README.zh-CN.md#精选项目)。
 
 
+## 体验 MCP 执行与验证
+
+在可独立复现的隔离测试中，MCP 客户端连接 ORQEVIA，执行真实计算并验证回执。
+
+**示例：** 800 个单位，每批 70 个。MCP 工具返回 **12 批，剩余容量 40 个单位**。客户端验证回执、拒绝被篡改的回执，并确认无效输入与未知工具被拒绝。两种受测协议模式及本地回环 HTTP 均已通过。
+
+另一项测试通过真实 MCP stdio 向受控任务接口提交有界文本目标。ORQEVIA 执行一个确定性 SHA-256 任务并生成产物，不调用模型。验证器独立核对结果与产物摘要。MCP 子进程重启后重复请求返回同一任务；修改后的重复请求、越权访问与已撤销凭据均被拒绝。
+
+[查看 2026 年 12 月 17 日通过的 CI 记录](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50049406100) · [复现实验](docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md) · [任务源码](docs/audits/2026-12-10/qualify_mcp_mission.py)。
+
+这些是隔离环境中的测试，不是公开托管 MCP 服务。批次回执未签名，验证状态为 PARTIAL；生产认证传输、实体主机运行与商业验收仍需分别验证。
+
 ### 本地智能、实用工具与可恢复任务
 
 [公开演示](https://authority-engine-app.vercel.app/orqevia) ·
