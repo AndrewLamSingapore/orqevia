@@ -203,7 +203,7 @@ def test_agent_eligibility_is_rechecked_after_started_event(library, monkeypatch
 
 
 @pytest.mark.parametrize("actor", ["a01", "a09", "a17", "a18"])
-def test_dispatch_catalog_uses_one_eligibility_lookup(library, monkeypatch, actor):
+def test_dispatch_catalog_rechecks_eligibility_before_handler(library, monkeypatch, actor):
     monkeypatch.delenv("ORQEVIA_OPEN_ACCESS", raising=False)
     catalog, ledger, content = library
     catalog.register_tool("artifact.create", "1.0.0",
@@ -215,14 +215,14 @@ def test_dispatch_catalog_uses_one_eligibility_lookup(library, monkeypatch, acto
 
     def observed(agent_id):
         calls.append(agent_id)
-        assert len(calls) == 1
+        assert len(calls) <= 2
         return lookup(agent_id)
 
     monkeypatch.setattr(catalog, "_registered_agent", observed)
     result = catalog.execute_for_agent("provided_context.read", "1.0.0",
         {"relative": "input.json"}, task_id="catalog-snapshot", agent_id=actor)
     assert result == {"sha256": hashlib.sha256(content).hexdigest(), "length": len(content)}
-    assert calls == [actor]
+    assert calls == [actor, actor]
     original = rows(ledger)
     assert len(original) == 2
     assert all(row["parameters_summary"]["catalog_sha256"] == expected["catalog_sha256"]
