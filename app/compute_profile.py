@@ -50,14 +50,31 @@ def runtime_compute_profile():
         return None
 
 
+MAX_IDENTITY_RESPONSE_BYTES = 131072
+
+
+def _read_runtime_identity_object(endpoint, path, *, timeout):
+    """Read a complete bounded identity response, never a truncated valid prefix."""
+    import urllib.request
+    from .deterministic_ops import parse_strict_json
+
+    with urllib.request.urlopen(endpoint.rstrip('/') + path, timeout=timeout) as response:
+        raw = response.read(MAX_IDENTITY_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_IDENTITY_RESPONSE_BYTES:
+        raise ValueError('Runtime identity response exceeds byte budget')
+    value = parse_strict_json(raw)
+    if not isinstance(value, dict):
+        raise ValueError('Runtime identity response must be an object')
+    return value
+
+
 def verify_runtime_identity(profile, endpoint, *, timeout=10):
     """Bind a measured admission to the live Ollama version and model bytes."""
-    import urllib.request
     try:
-        with urllib.request.urlopen(endpoint.rstrip('/')+'/api/version',timeout=timeout) as r:
-            version=json.load(r)['version']
-        with urllib.request.urlopen(endpoint.rstrip('/')+'/api/tags',timeout=timeout) as r:
-            models=json.load(r)['models']
+        version = _read_runtime_identity_object(endpoint, '/api/version', timeout=timeout)['version']
+        if version != profile['runtime_version']:
+            raise RuntimeError('Model runtime differs from measured envelope')
+        models = _read_runtime_identity_object(endpoint, '/api/tags', timeout=timeout)['models']
         if not isinstance(models,list):
             raise ValueError('Invalid installed model inventory')
         installed={}
@@ -69,8 +86,6 @@ def verify_runtime_identity(profile, endpoint, *, timeout=10):
             installed[name]=digest
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise RuntimeError('Model runtime identity unavailable') from exc
-    if version!=profile['runtime_version']:
-        raise RuntimeError('Model runtime differs from measured envelope')
     if any(installed.get(name)!=details['digest'] for name,details in profile['models'].items()):
         raise RuntimeError('Model digest differs from measured envelope')
 

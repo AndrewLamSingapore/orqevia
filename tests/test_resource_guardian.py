@@ -1031,3 +1031,34 @@ def test_shared_accounting_missing_queue_schema_fails_closed():
         assert active_queue_reservations(db, {}) == []
         with pytest.raises(sqlite3.OperationalError, match="no such table"):
             shared_inference_accounting(db, {})
+
+
+@pytest.mark.parametrize("kind", ["duplicate", "oversized"])
+def test_guardian_identity_rejects_ambiguous_or_truncated_response(monkeypatch, kind):
+    import io
+    from app.compute_profile import MAX_IDENTITY_RESPONSE_BYTES
+    from app.resource_guardian import capture_runtime_identity
+
+    data = copy.deepcopy(profile().data)
+    data.update(
+        require_runtime_identity=True,
+        qualified_runtime_version="measured",
+        qualified_context_tokens=131072,
+        qualified_output_tokens=32768,
+        model_digests={"gemma3:12b": "a" * 64},
+    )
+    policy = Profile(data)
+    version = b'{"version":"measured"}'
+    if kind == "duplicate":
+        payload = b'{"version":"wrong","version":"measured"}'
+    else:
+        payload = version.ljust(MAX_IDENTITY_RESPONSE_BYTES, b' ') + b'x'
+    calls = []
+
+    def response(url, timeout):
+        calls.append(url)
+        return io.BytesIO(payload)
+
+    monkeypatch.setattr("urllib.request.urlopen", response)
+    assert capture_runtime_identity(policy) is False
+    assert len(calls) == 1 and calls[0].endswith("/api/version")
