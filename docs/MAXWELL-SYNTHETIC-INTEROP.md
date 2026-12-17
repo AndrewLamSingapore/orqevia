@@ -56,7 +56,7 @@ Set minimum sample size and tolerances with the operational reviewer before
 testing; there is no evidence-based numerical threshold yet. Do not imply
 savings, safety, operational readiness or revenue from synthetic tests.
 
-### Next implementation gate
+### Integrated implementation gate — passed in isolation
 
 Compose a restricted MCP-to-Maxwell fixture using the existing canonical
 mission interface, exact reviewed estimator bytes and disposable evidence
@@ -67,7 +67,7 @@ requests, private runtimes and crew dispatch out of scope. Publish the dated
 test evidence only after the exact candidate passes CI. A real pilot requires
 a separate authorized agreement and measurement plan.
 
-### Integrated candidate — pending CI
+### Integrated qualification — passed 17 December 2026
 
 The opt-in `qualify_mcp_mission.py --maxwell-probe SDK_PYTHON PINNED_CHECKOUT`
 uses actual MCP stdio, a disposable scope-bound backend and the existing pinned
@@ -75,16 +75,16 @@ four-case Maxwell parity qualification. The tool accepts only two fixed case
 identifiers; its backend computes the qualification once after scope checks
 and submits a selected planning brief plus its unsigned receipt through the
 canonical JSON-format mission and artifact interface. It does not add a new
-production deterministic operation or MCP route. The expected synthetic first
+production deterministic operation or MCP route. The observed synthetic first
 case is 800 cartons, 20 SKUs, four workers, special handling: 17.75 estimated
 worker-hours, 4.5 planned hours per worker, 18 billable worker-hours. These are
 teaching assumptions, not measured productivity or an actual quote.
 
-The test must independently recalculate and bind the selected result to its
-receipt, verify artifact integrity, deny tampering, modified replay, invalid
-input, cross-client reads and revoked replay, and preserve one task on SDK
+The test independently recalculated and bound the selected result to its
+receipt, verified artifact integrity, denied tampering, modified replay, invalid
+input, cross-client reads and revoked replay, and preserved one task on SDK
 subprocess restart. The in-memory qualification cache and synthetic principal
 are fixture-only; backend process restart, arbitrary workload inputs, live
 Maxwell runtime dispatch, production signing, real customer value and RaaS
 commercial acceptance remain unqualified. The SHA-256 probe remains separately
-required. CI success is necessary before reporting an integrated pass.
+required. The exact reviewed head `8944920d571ce04be433b5f1915bf12a44c6d607` passed all four pre-merge workflows and was merged in [PR #987](https://github.com/AndrewLamSingapore/orqevia/pull/987) at `82d11035678451474ea4d13c781537ec3f0da9e2`. [Observed isolated MCP run 50080154989](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50080154989) emitted `ISOLATED_MCP_MAXWELL_PLANNING_BRIEF`, protocol 2025-11-25, one mission, one fixture computation, zero model calls, VALID receipt integrity, PARTIAL_UNSIGNED receipt verification, production=false and commercial_acceptance=false. These are controlled synthetic results, not measured customer value. Post-merge workflows are separate evidence.
