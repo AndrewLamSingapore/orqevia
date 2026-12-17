@@ -510,3 +510,82 @@ def test_single_flight_cannot_complete_without_authorized_dispatch(flight, error
     assert flight.queue.finish(
         claimed["id"], result="ordinary fixture output", expected_attempt=claimed["attempts"]
     )["status"] == "completed"
+
+
+@pytest.mark.parametrize("defect", [
+    "prompt", "agent", "digest", "fingerprint", "schema", "legacy",
+    "malformed_contract", "non_object_contract",
+])
+def test_pending_admission_rejects_contract_divergence(flight, monkeypatch, defect):
+    from app.single_flight import canonical
+
+    with monkeypatch.context() as patch:
+        patch.setattr(flight, "_ensure_source", lambda _: None)
+        consumer = submit(flight)
+    with flight.queue.connect() as db:
+        row = db.execute("SELECT id,request_json,expected_contract_json FROM compute_single_flights").fetchone()
+        request = json.loads(row["request_json"])
+        contract = json.loads(row["expected_contract_json"])
+        if defect in ("prompt", "agent"):
+            request[defect] = "changed prompt" if defect == "prompt" else "a03"
+        elif defect == "digest":
+            contract["request_sha256"] = "0" * 64
+        elif defect == "fingerprint":
+            contract["fingerprint"] = "0" * 64
+        elif defect == "schema":
+            contract["schema"] = "unknown"
+        raw_contract = canonical(contract)
+        if defect == "legacy":
+            raw_contract = None
+        elif defect == "malformed_contract":
+            raw_contract = "{"
+        elif defect == "non_object_contract":
+            raw_contract = "[]"
+        db.execute(
+            "UPDATE compute_single_flights SET request_json=?,expected_contract_json=? WHERE id=?",
+            (canonical(request), raw_contract, row["id"]),
+        )
+    with pytest.raises(ValueError, match="SINGLE_FLIGHT_REQUEST_CONTRACT_CONFLICT"):
+        flight.queue.submit(**request, idempotency_key="sf-" + row["id"], _single_flight_id=row["id"])
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+    assert restarted.reconcile() == 1
+    result = restarted.get(consumer["consumer_id"], scope="owner-fixture")
+    assert result["status"] == "failed" and result["source_job_id"] is None
+    assert result["result"] is None and result["error"] == "REQUEST_REJECTED"
+    with restarted.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM compute_submission_keys").fetchone()[0] == 0
+        assert tuple(db.execute("SELECT state,request_json FROM compute_single_flights").fetchone()) == ("FAILED", None)
+    assert restarted.metrics()["eligible_duplicate_calls_avoided"] == 0
+
+
+@pytest.mark.parametrize("raw", ["{", "[]", "null"])
+def test_malformed_pending_payload_is_rejected_during_recovery(flight, monkeypatch, raw):
+    with monkeypatch.context() as patch:
+        patch.setattr(flight, "_ensure_source", lambda _: None)
+        consumer = submit(flight)
+    with flight.queue.connect() as db:
+        db.execute("UPDATE compute_single_flights SET request_json=?", (raw,))
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+    assert restarted.reconcile() == 1
+    result = restarted.get(consumer["consumer_id"], scope="owner-fixture")
+    assert result["status"] == "failed" and result["error"] == "REQUEST_REJECTED"
+    assert result["source_job_id"] is None
+    with restarted.queue.connect(read_only=True) as db:
+        assert db.execute("SELECT count(*) FROM compute_jobs").fetchone()[0] == 0
+        assert db.execute("SELECT request_json FROM compute_single_flights").fetchone()[0] is None
+
+
+def test_reordered_pending_json_preserves_admission_identity(flight, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(flight, "_ensure_source", lambda _: None)
+        consumer = submit(flight)
+    with flight.queue.connect() as db:
+        request = json.loads(db.execute("SELECT request_json FROM compute_single_flights").fetchone()[0])
+        db.execute("UPDATE compute_single_flights SET request_json=?",
+                   (json.dumps(dict(reversed(list(request.items()))), indent=2),))
+    restarted = SingleFlightQueue(JobQueue(flight.queue.db_path, flight.queue.policy))
+    assert restarted.reconcile() == 1
+    result = restarted.get(consumer["consumer_id"], scope="owner-fixture")
+    assert result["status"] == "queued" and result["source_job_id"]
+    assert submit(restarted) == result

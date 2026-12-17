@@ -209,8 +209,19 @@ class SingleFlightQueue:
                     "UPDATE compute_single_flights SET state='CANCELLED',request_json=NULL WHERE id=?", (flight_id,)
                 )
                 return
-            request = json.loads(row["request_json"])
+            raw_request = row["request_json"]
         try:
+            try:
+                request = json.loads(raw_request)
+            except (TypeError, ValueError, RecursionError) as exc:
+                raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT") from exc
+            if not isinstance(request, dict) or any(
+                key in request for key in (
+                    "self", "idempotency_key", "request_digest", "before_admission",
+                    "_single_flight_id", "reservation_seconds",
+                )
+            ):
+                raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT")
             self.queue.submit(**request, idempotency_key="sf-" + flight_id,
                               _single_flight_id=flight_id)
         except ValueError as exc:

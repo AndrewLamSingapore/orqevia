@@ -443,7 +443,8 @@ class JobQueue:
                 prior=c.execute('SELECT request_sha256,job_id FROM compute_submission_keys WHERE agent=? AND key_sha256=?',(canonical_agent,key_hash)).fetchone()
                 if _single_flight_id is not None:
                     flight = c.execute(
-                        "SELECT state,source_job_id,request_json,expires_epoch FROM compute_single_flights WHERE id=?",
+                        "SELECT state,source_job_id,request_json,expires_epoch,fingerprint,expected_contract_json "
+                        "FROM compute_single_flights WHERE id=?",
                         (_single_flight_id,),
                     ).fetchone()
                     if prior:
@@ -462,7 +463,10 @@ class JobQueue:
                         # The persisted request must match the exact admitted input.
                         from inspect import signature
 
-                        pending = json.loads(flight["request_json"])
+                        try:
+                            pending = json.loads(flight["request_json"])
+                        except (TypeError, ValueError, RecursionError) as exc:
+                            raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT") from exc
                         if not isinstance(pending, dict) or any(
                             key in pending for key in (
                                 "self", "idempotency_key", "request_digest", "before_admission",
@@ -470,6 +474,24 @@ class JobQueue:
                             )
                         ):
                             raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT")
+                        # A changed pending payload must not inherit the original
+                        # reservation's expected request identity. Legacy pending
+                        # rows lack that evidence and must not be reconstructed.
+                        from .single_flight import canonical
+
+                        try:
+                            contract = json.loads(flight["expected_contract_json"])
+                            matches_contract = (
+                                isinstance(contract, dict)
+                                and contract.get("schema") == "orqevia.single-flight-expected.v1"
+                                and contract.get("fingerprint") == flight["fingerprint"]
+                                and contract.get("request_sha256")
+                                == hashlib.sha256(canonical(pending).encode("utf-8")).hexdigest()
+                            )
+                        except (TypeError, ValueError, RecursionError):
+                            matches_contract = False
+                        if not matches_contract:
+                            raise ValueError("SINGLE_FLIGHT_REQUEST_CONTRACT_CONFLICT")
                         # Bind omitted fields to the queue's actual defaults.
                         # Subset matching would allow a caller to inject a
                         # different priority, cost cap or other omitted option.
