@@ -182,13 +182,26 @@ async def qualify_http(authenticated=False):
         from app.interface_client_checks import bearer_matches, scope_is_current
         from starlette.responses import JSONResponse
 
-        token = secrets.token_urlsafe(32)
-        credentials = {"Authorization": "Bearer " + token, "X-Client-ID": "fixture"}
-        policy["fixture"] = {
-            "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
-            "expires_at": time.time() + 120,
-            "capabilities": ["synthetic.calculate"],
-        }
+        # Fixed qualification limits, not production capacity estimates.
+        max_body = 16384
+        max_active = 4
+        max_requests = 64
+        window_seconds = 60
+        active = {}
+        windows = {}
+
+        def issue_fixture_client(client_id):
+            token = secrets.token_urlsafe(32)
+            policy[client_id] = {
+                "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+                "expires_at": time.time() + 120,
+                "capabilities": ["synthetic.calculate"],
+            }
+            return {"Authorization": "Bearer " + token, "X-Client-ID": client_id}
+
+        credentials = issue_fixture_client("fixture")
+        bounded_client = issue_fixture_client("bounded")
+        rate_client = issue_fixture_client("rate")
         downstream = app
 
         async def app(scope, receive, send):
@@ -204,12 +217,76 @@ async def qualify_http(authenticated=False):
                 status = 401
             elif not scope_is_current(item, "synthetic.calculate"):
                 status = 403
-            if status:
-                response = JSONResponse({"error": "Access denied"}, status_code=status,
+            async def reject(code):
+                response = JSONResponse({"error": "Request denied"}, status_code=code,
                                         headers={"Cache-Control": "no-store"})
                 await response(scope, receive, send)
+
+            if status:
+                await reject(status)
                 return
-            await downstream(scope, receive, send)
+            client_id = ids[0]
+            # Check and reserve synchronously, before the first await; this
+            # fixture uses one event loop and a finite, server-issued catalog.
+            now = time.monotonic()
+            started, count = windows.get(client_id, (now, 0))
+            if now - started >= window_seconds:
+                started, count = now, 0
+            if count >= max_requests or active.get(client_id, 0) >= max_active:
+                await reject(429)
+                return
+            windows[client_id] = (started, count + 1)
+            active[client_id] = active.get(client_id, 0) + 1
+            try:
+                lengths = [v for k, v in headers if k.lower() == b"content-length"]
+                if lengths and (len(lengths) != 1 or len(lengths[0]) > 10 or not lengths[0].isdigit()):
+                    await reject(400)
+                    return
+                if lengths and int(lengths[0]) > max_body:
+                    await reject(413)
+                    return
+                body = bytearray()
+                try:
+                    async with asyncio.timeout(3):
+                        while True:
+                            message = await receive()
+                            if message["type"] == "http.disconnect":
+                                return
+                            chunk = message.get("body", b"")
+                            if len(chunk) > max_body - len(body):
+                                await reject(413)
+                                return
+                            body.extend(chunk)
+                            if not message.get("more_body", False):
+                                break
+                except TimeoutError:
+                    await reject(408)
+                    return
+                if lengths and int(lengths[0]) != len(body):
+                    await reject(400)
+                    return
+                # Recheck authorization after the potentially slow body read.
+                item = policy.get(client_id, {})
+                if not bearer_matches(auth[0], item):
+                    await reject(401)
+                    return
+                if not scope_is_current(item, "synthetic.calculate"):
+                    await reject(403)
+                    return
+                delivered = False
+
+                async def bounded_receive():
+                    nonlocal delivered
+                    if not delivered:
+                        delivered = True
+                        return {"type": "http.request", "body": bytes(body), "more_body": False}
+                    return await receive()
+
+                await downstream(scope, bounded_receive, send)
+            finally:
+                active[client_id] -= 1
+                if not active[client_id]:
+                    del active[client_id]
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(16)
@@ -278,6 +355,66 @@ async def qualify_http(authenticated=False):
                     policy.pop("fixture")
                     await deny(credentials, 401)
                     policy["fixture"] = item
+
+                    # Oversized bodies must be denied before JSON-RPC dispatch,
+                    # regardless of whether length was announced in advance.
+                    large = b"x" * (max_body + 1)
+                    response = await raw.post(endpoint, headers=bounded_client, content=large)
+                    require(response.status_code == 413, "Oversized declared body was not denied")
+
+                    async def oversized_chunks():
+                        yield b"x" * 9000
+                        yield b"x" * 9000
+
+                    response = await raw.post(endpoint, headers=bounded_client, content=oversized_chunks())
+                    require(response.status_code == 413, "Oversized streamed body was not denied")
+
+                    async def partial_request():
+                        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                        headers = (
+                            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                            + "".join(f"{key}: {value}\r\n" for key, value in bounded_client.items())
+                            + "Content-Type: application/json\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"
+                        )
+                        writer.write(headers.encode("ascii") + b"{")
+                        await writer.drain()
+                        return reader, writer
+
+                    reader, writer = await partial_request()
+                    try:
+                        async with asyncio.timeout(5):
+                            status = (await reader.readline()).split()
+                            require(len(status) >= 2 and status[1] == b"408", "Slow body not timed out")
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+
+                    held = []
+                    try:
+                        async with asyncio.timeout(2):
+                            for i in range(max_active):
+                                held.append(await partial_request())
+                                while active.get("bounded", 0) != i + 1:
+                                    await asyncio.sleep(0.01)
+                            await deny(bounded_client, 429)
+                    finally:
+                        for _, writer in held:
+                            writer.close()
+                        for _, writer in held:
+                            await writer.wait_closed()
+                    async with asyncio.timeout(3):
+                        while active.get("bounded", 0):
+                            await asyncio.sleep(0.01)
+                    response = await raw.post(endpoint, headers=bounded_client, content=large)
+                    require(response.status_code == 413, "Concurrency reservation did not recover")
+
+                    # A dedicated principal consumes its complete fixture quota.
+                    # No private execution or actual objective is submitted.
+                    for _ in range(max_requests):
+                        response = await raw.post(endpoint, headers=rate_client, content=large)
+                        require(response.status_code == 413, "Quota rejected a request prematurely")
+                    await deny(rate_client, 429)
+                    require(not active, "Ingress reservation leaked")
                 async with httpx2.AsyncClient(headers=credentials, trust_env=False, timeout=10) as http:
                     observations = await qualify_execution(
                         lambda: streamable_http_client(endpoint, http_client=http)
@@ -295,7 +432,12 @@ async def qualify_http(authenticated=False):
                       "untrusted_host_denied": True, "untrusted_origin_denied": True,
                       "listener_closed": True, "observations": observations,
                       "fixture_authentication": authenticated,
-                      "missing_wrong_unknown_expired_unscoped_revoked_denied": authenticated}))
+                      "missing_wrong_unknown_expired_unscoped_revoked_denied": authenticated,
+                      "fixture_ingress_limits": ({"body_bytes": max_body, "active_per_client": max_active,
+                          "requests_per_window": max_requests, "window_seconds": window_seconds,
+                          "declared_and_streamed_oversize_denied": True, "slow_body_timeout": True,
+                          "concurrency_denial_and_recovery": True, "quota_exhaustion_denied": True,
+                          "separate_principal_execution": True} if authenticated else None)}))
 
 
 async def qualify_raw_stdio():
