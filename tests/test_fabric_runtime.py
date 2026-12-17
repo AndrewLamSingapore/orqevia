@@ -1074,3 +1074,54 @@ def test_journal_does_not_reserialize_handler_owned_result_after_validation(tmp_
     assert receipt["status"] == "COMPLETED"
     assert receipt["result"]["method"] == "SPHERICAL_HAVERSINE"
     assert receipt["result"]["distance_km"] == pytest.approx(111.195, abs=0.001)
+
+
+def test_terminal_replay_reuses_one_verified_database_read(tmp_path, monkeypatch):
+    receipt = run(tmp_path)
+    original = runtime._connect
+    connections = []
+
+    def observed(*args, **kwargs):
+        connections.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "_connect", observed)
+    assert run(tmp_path, execution_id=receipt["execution_id"]) == receipt
+    assert connections == [1]
+    assert runtime.read_execution(tmp_path, receipt["execution_id"], principal()) == receipt
+    assert connections == [1, 1]
+
+
+def test_terminal_replay_rejects_corrupted_result_without_execution(tmp_path, monkeypatch):
+    receipt = run(tmp_path)
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        db.execute("UPDATE executions SET result_json='{}' WHERE execution_id=?", (receipt["execution_id"],))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Corrupt replay must not invoke the adapter")
+
+    monkeypatch.setattr(runtime, "_builtin", forbidden)
+    with pytest.raises(runtime.FabricUnavailable, match="integrity"):
+        run(tmp_path, execution_id=receipt["execution_id"])
+
+
+def test_running_replay_retains_fresh_readback(tmp_path, monkeypatch):
+    receipt = run(tmp_path)
+    identifier = receipt["execution_id"]
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        db.execute(
+            "UPDATE executions SET status='RUNNING',result_json=NULL,result_sha256=NULL,duration_ms=NULL "
+            "WHERE execution_id=?", (identifier,)
+        )
+    original = runtime.read_execution
+    calls = []
+
+    def observed(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "read_execution", observed)
+    result = run(tmp_path, execution_id=identifier)
+    assert result["status"] == "RUNNING"
+    assert result["result"] is None
+    assert calls == [1]
