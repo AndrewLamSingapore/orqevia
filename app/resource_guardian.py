@@ -425,7 +425,7 @@ def capture_runtime_identity(profile):
     if not data.get("require_runtime_identity"):
         return None
     try:
-        import urllib.request
+        from .compute_profile import _read_runtime_identity_object
         from .settings import SETTINGS
 
         if (
@@ -435,8 +435,7 @@ def capture_runtime_identity(profile):
             return False
 
         def read(path):
-            with urllib.request.urlopen(SETTINGS.ollama_base_url.rstrip("/") + path, timeout=0.5) as response:
-                return json.loads(response.read(131072))
+            return _read_runtime_identity_object(SETTINGS.ollama_base_url, path, timeout=0.5)
 
         if read("/api/version").get("version") != data["qualified_runtime_version"]:
             return False
