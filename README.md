@@ -8,6 +8,14 @@
 
 ## First-time visitor
 
+**Beyond agentic AI: building an interconnected intelligence ecosystem.**
+
+ORQEVIA is a Python framework and authenticated workspace designed to turn a human objective into an accountable result. It coordinates AI models, authorised tools and independent applications, with evidence of the work. Model Context Protocol (MCP) provides a standard way to connect AI to tools and resources; command-line interfaces (CLI) support explicit engineering tasks. Neither grants authority by itself. The existing F09 tool contract and bounded MCP qualification are distinct from general production MCP connectivity.
+
+The architecture identifies ORQEVIA Core, 21 registered agent identities, 36 Fabric contracts, Academy, Library, God’s Eye, Trust Fabric, DOT and ORQEVIA Studio. Results as a Service (RaaS) is the proposed commercial direction: agree on the outcome and acceptance criteria, verify delivery, and charge for accepted outcomes rather than model calls. Commercial operation is not established.
+
+[Strategic mission](docs/STRATEGIC-MISSION.md) · [MCP and CLI qualification](docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md).
+
 ORQEVIA helps coordinate authorised work and inspect the evidence behind a result. Start with the public walkthrough to plan a task, review a decision or create a local sample application; developers can run the Python execution lab without API keys. Private execution requires authorised access.
 
 [See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](ORQEVIA-CURRENT-STATE.md)
