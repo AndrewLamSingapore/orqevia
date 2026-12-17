@@ -451,7 +451,8 @@ def qualify_collective_board(manifest, contributions, admit, correction_pair):
             reason="Typed fixture comparator detected a mismatch", severity="HIGH",
             evidence_ids=[observed["id"]],
         )
-        for state in ("INVESTIGATING", "EVIDENCE_GATHERING", "REVIEWING"):
+        require(challenge["state"] == "INVESTIGATING", "Challenge did not receive investigation ownership")
+        for state in ("EVIDENCE_GATHERING", "REVIEWING"):
             challenge = command(
                 owner, "challenge.transition", id=challenge["id"], expected_version=challenge["version"],
                 state=state, reason="Recheck admitted evidence", evidence_ids=[observed["id"]],
