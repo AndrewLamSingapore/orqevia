@@ -450,8 +450,8 @@ class Factory:
         try:
             workflow = execute(
                 (
-                    Task(run_id + ":retrieve", (), manifest.agent_ids[0], "provided_context.read"),
-                    Task(run_id + ":extract", (run_id + ":retrieve",), manifest.agent_ids[-1], "structured.extract"),
+                    Task(run_id + ":retrieve", (), manifest.agent_ids[0], "provided_context.read", input_keys=()),
+                    Task(run_id + ":extract", (run_id + ":retrieve",), manifest.agent_ids[-1], "structured.extract", input_keys=()),
                 ),
                 {"provided_context.read": read_task, "structured.extract": parse_task},
                 {},

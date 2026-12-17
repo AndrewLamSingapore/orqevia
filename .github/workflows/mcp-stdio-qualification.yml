@@ -1,0 +1,106 @@
+name: Isolated MCP stdio qualification
+on:
+  push:
+    branches: [test/mcp-stdio-qualification]
+    paths:
+      - 'docs/audits/2026-12-10/qualify_mcp_stdio.py'
+      - '.github/workflows/mcp-stdio-qualification.yml'
+      - 'docs/audits/2026-12-10/mcp-probe-linux-py312.lock'
+      - 'docs/audits/2026-12-10/qualify_mcp_remote.py'
+      - 'docs/audits/2026-12-10/qualify_mcp_provider_preflight.py'
+      - 'docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-stdio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Audit exact SDK lock against OSV advisories
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          import urllib.request
+          from pathlib import Path
+
+          lock = Path("docs/audits/2026-12-10/mcp-probe-linux-py312.lock")
+          packages = []
+          for line in lock.read_text().splitlines():
+              if not line.strip() or line.startswith("#"):
+                  continue
+              match = re.fullmatch(r"([a-z0-9-]+)==([^ ]+) --hash=sha256:[a-f0-9]{64}", line)
+              if not match:
+                  raise RuntimeError("Malformed package lock")
+              packages.append(match.groups())
+          if len(packages) != 28 or len({name for name, _ in packages}) != len(packages):
+              raise RuntimeError("Unexpected package closure")
+          queries = [{"package": {"name": name, "ecosystem": "PyPI"}, "version": version}
+                     for name, version in packages]
+          request = urllib.request.Request(
+              "https://api.osv.dev/v1/querybatch",
+              data=json.dumps({"queries": queries}).encode(),
+              headers={"Content-Type": "application/json"},
+          )
+          with urllib.request.urlopen(request, timeout=20) as response:
+              payload = response.read(2097153)
+          if len(payload) > 2097152:
+              raise RuntimeError("Advisory response exceeds bound")
+          results = json.loads(payload)["results"]
+          if len(results) != len(packages) or any(not isinstance(row, dict) for row in results):
+              raise RuntimeError("Incomplete advisory evidence")
+          findings = [
+              {"package": name, "version": version,
+               "advisories": [v["id"] for v in row.get("vulns", [])]}
+              for (name, version), row in zip(packages, results)
+              if row.get("vulns")
+          ]
+          print(json.dumps({"scope": "OSV_KNOWN_ADVISORIES_ONLY", "packages": len(packages),
+                            "findings": findings}))
+          if findings:
+              raise SystemExit("Known advisories require review before execution")
+          PY
+      - name: Resolve disposable wheel-only SDK environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/mcp-probe"
+          PY="$RUNNER_TEMP/mcp-probe/bin/python"
+          WHEELS="$RUNNER_TEMP/mcp-wheels"
+          mkdir -p "$WHEELS"
+          "$PY" -m pip --isolated download --index-url https://pypi.org/simple --only-binary=:all: --dest "$WHEELS" --require-hashes -r docs/audits/2026-12-10/mcp-probe-linux-py312.lock
+          sha256sum "$WHEELS"/*.whl
+          "$PY" -m pip --isolated install --no-index --only-binary=:all: --find-links "$WHEELS" --require-hashes -r docs/audits/2026-12-10/mcp-probe-linux-py312.lock
+          "$PY" -m pip check
+          "$PY" -m pip freeze --all
+      - name: Run synthetic probe without inherited credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mcp-empty-home"
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 60s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_stdio.py
+      - name: Qualify one fixed public MCP documentation search
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 45s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_remote.py
+      - name: Inspect priority external provider boundaries without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 60s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_provider_preflight.py

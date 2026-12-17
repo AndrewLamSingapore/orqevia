@@ -50,11 +50,17 @@ def runtime_compute_profile():
         return None
 
 
+MAX_IDENTITY_RESPONSE_BYTES = 131072
+
+
 def verify_runtime_identity(profile, endpoint, *, timeout=10):
     """Bind a measured admission to the live Ollama version and model bytes."""
     from .settings import read_runtime_identity
     try:
-        version, installed = read_runtime_identity(endpoint, timeout=timeout, limit=1048576)
+        version, installed = read_runtime_identity(
+            endpoint, timeout=timeout, limit=MAX_IDENTITY_RESPONSE_BYTES,
+            expected_version=profile['runtime_version'],
+        )
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as exc:
         raise RuntimeError('Model runtime identity unavailable') from exc
     if version!=profile['runtime_version']:

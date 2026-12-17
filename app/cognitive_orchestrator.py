@@ -201,7 +201,7 @@ Rules:
 
     def _execute_exact(self, *, intent: str, department: str, context: str, operation: str) -> dict[str, Any]:
         """Explicit bounded read/compute contract; data is never interpreted as instructions."""
-        from .deterministic_ops import DeterministicOps
+        from .deterministic_ops import execute_native, parse_strict_json
 
         if operation not in {"sha256", "json_format", "json_validate", "memory_get"} or intent.strip() != operation:
             raise ValueError("Exact execution requires a matching operation and intent")
@@ -220,11 +220,10 @@ Rules:
                                      status="started", consequential=False)
         provider = "sqlite" if operation == "memory_get" else "python"
         try:
-            ops = DeterministicOps(source_version="cognitive-exact-v1", max_entries=1)
             if operation == "memory_get":
                 if len(raw) > 4096:
                     raise ValueError("Exact memory selector exceeds byte budget")
-                selector = json.loads(ops.execute("json_format", raw))
+                selector = parse_strict_json(context)
                 if (not isinstance(selector, dict) or set(selector) != {"kind", "key"}
                         or selector["kind"] not in ("semantic", "procedural", "protected")
                         or not isinstance(selector["key"], str) or not selector["key"].strip()
@@ -233,12 +232,8 @@ Rules:
                 record = self.memory.get(selector["kind"], selector["key"])
                 data = {"status": "found" if record is not None else "not_found", "record": record,
                         "evidence_scope": "stored_record_not_independently_verified_fact"}
-            elif operation == "json_validate":
-                # Formatting also rejects non-finite numbers produced by exponent overflow.
-                ops.execute("json_format", raw)
-                data = True
             else:
-                data = ops.execute(operation, raw)
+                data = execute_native(operation, raw if operation == 'sha256' else context)
             text = json.dumps(data, ensure_ascii=True, allow_nan=False)
             if len(text.encode("utf-8")) > 4_000_000:
                 raise ValueError("Exact operation result exceeds byte budget")

@@ -621,3 +621,54 @@ def test_terminal_fenced_pre_dispatch_releases_capacity_without_replay(tmp_path,
     assert json.loads(rows[0][0]) == {
         "attempt": 1, "scope": "NO_AUTHORIZED_REQUEST", "replay_authorized": False,
     }
+
+
+def test_stream_progress_preserves_size_time_and_whitespace_thresholds(monkeypatch):
+    import app.direct_stream as stream
+
+    clock = [0.0]
+    observed = []
+    chunks = [
+        (0.0, "  "),
+        (0.1, "a"),
+        (0.2, "x" * 119),
+        (0.3, "y"),
+        (0.4, ""),
+        (0.8, "z"),
+        (0.9, " "),
+    ]
+
+    class Response:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def raise_for_status(self):
+            pass
+
+        async def aiter_lines(self):
+            for instant, content in chunks:
+                clock[0] = instant
+                yield json.dumps({"message": {"content": content}})
+            yield json.dumps({"message": {"content": ""}, "done": True})
+
+    class Client(Response):
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def stream(self, *args, **kwargs):
+            return Response()
+
+    monkeypatch.setattr(stream, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(stream.httpx, "AsyncClient", Client)
+    settings = SimpleNamespace(
+        ollama_base_url="http://isolated-fixture", keep_alive="2m", context_tokens=8192, max_output_tokens=4096
+    )
+    job = {"prompt": "fixture", "timeout_seconds": 1800, "priority": 10, "lifecycle_state": "ADMITTED"}
+    result = asyncio.run(
+        stream.infer(job, MODEL, settings=settings, capacity=lambda _: None, options=lambda: {}, progress=observed.append)
+    )
+    assert observed == ["  a", "  a" + "x" * 119 + "y", "  a" + "x" * 119 + "yz"]
+    assert result["result"] == "".join(content for _, content in chunks)

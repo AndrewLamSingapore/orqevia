@@ -290,6 +290,8 @@ async def infer(
                 final = None
                 last_published_at = None
                 last_progress_size = 0
+                output_size = 0
+                has_nonblank_output = False
                 async for line in response.aiter_lines():
                     if not line:
                         continue
@@ -316,23 +318,26 @@ async def infer(
                             if coordinated:
                                 stage("INFERENCING")
                     parts.append(content)
-                    combined = "".join(parts)
+                    output_size += len(content)
+                    if not has_nonblank_output and content.strip():
+                        has_nonblank_output = True
                     now = time.monotonic()
-                    if combined.strip() and (
+                    if has_nonblank_output and (
                         last_published_at is None
                         or now - last_published_at >= 0.4
-                        or len(combined) - last_progress_size >= 120
+                        or output_size - last_progress_size >= 120
                     ):
                         try:
-                            progress(combined)
+                            progress("".join(parts))
                         except Exception:
                             pass
                         last_published_at = now
-                        last_progress_size = len(combined)
+                        last_progress_size = output_size
                     if item.get("done") is True:
                         final = item
-                if final is None or not "".join(parts).strip():
+                if final is None or not has_nonblank_output:
                     raise RuntimeError("Incomplete or empty model response")
+                combined = "".join(parts)
                 if coordinated:
                     stage("POSTPROCESSING")
                 contract_error = ""
@@ -340,7 +345,7 @@ async def infer(
                     from .structured_output import parse_json, StructuredOutputError
 
                     try:
-                        value, normalized = parse_json("".join(parts), allow_fence_normalization=False)
+                        value, normalized = parse_json(combined, allow_fence_normalization=False)
                         if not isinstance(value, dict) or normalized:
                             raise ValueError("JSON object required")
                         json.dumps(value, allow_nan=False)
@@ -349,7 +354,7 @@ async def infer(
                     except (StructuredOutputError, ValueError, OverflowError, RecursionError):
                         contract_error = "STRICT_JSON_CONTRACT_FAILED"
                 result = {
-                    "result": "".join(parts),
+                    "result": combined,
                     "input_tokens": int(final.get("prompt_eval_count", 0)),
                     "output_tokens": int(final.get("eval_count", 0)),
                     "actual_cost_usd": 0,

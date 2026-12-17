@@ -49,10 +49,11 @@ def test_invalid_deterministic_input_is_blocked_not_completed(tmp_path,monkeypat
     monkeypatch.setenv('ORQEVIA_DATA_DIR',str(tmp_path))
     monkeypatch.setenv('ORQEVIA_REGISTRY_V1_ENABLED','1')
     monkeypatch.setenv('ORQEVIA_SPINE_TOKEN','fixture-owner')
-    result=submit(ObjectiveRequest(objective='Validate supplied JSON',context='{"a":1,"a":2}',deterministic_operation='json_validate'),'Bearer fixture-owner')
-    status=get(result['id'],'Bearer fixture-owner')
-    assert status['state']=='COMPLETED_WITH_FAILURES'
-    assert status['steps'][0]['state']=='blocked'
+    for context in ('{"a":1,"a":2}', '[\x001\x00]\x00', '\ufeff{"a":1}'):
+        result=submit(ObjectiveRequest(objective='Validate supplied JSON',context=context,deterministic_operation='json_validate'),'Bearer fixture-owner')
+        status=get(result['id'],'Bearer fixture-owner')
+        assert status['state']=='COMPLETED_WITH_FAILURES'
+        assert status['steps'][0]['state']=='blocked'
     assert not (tmp_path/'artifacts').exists()
 
 

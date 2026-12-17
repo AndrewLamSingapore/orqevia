@@ -40,6 +40,98 @@ jobs:
           export ORQEVIA_COMPUTE_QUEUE_DB="$ORQEVIA_DATA_DIR/queue.db"
           python scripts/check_canonical_state.py
           python scripts/run_canonical_ci.py
+      - name: Reproduce historical direct-stream comparison on benchmark changes
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = pull_request ] && git diff --quiet origin/main...HEAD -- benchmarks/benchmark_direct_stream.py; then
+            exit 0
+          fi
+          baseline=62367ef7cd5994fb65273bc6344ff94a1d5df319
+          candidate=8cf4ce71e9c2ede9c1f917d8cd26bac7d0fe737b
+          git worktree add --detach "$RUNNER_TEMP/direct-stream-before" "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/direct-stream-after" "$candidate"
+          test "$(git rev-parse "$baseline:app/direct_stream.py")" = 66e7c69090b486dc7eadedd1931a9f11b1db239c
+          test "$(git rev-parse "$candidate:app/direct_stream.py")" = bd23dd85b49816cb610a01740a11602ee0f899d4
+          mkdir -p "$RUNNER_TEMP/direct-stream-evidence"
+          lscpu > "$RUNNER_TEMP/direct-stream-evidence/cpu.txt"
+          python -m pip freeze > "$RUNNER_TEMP/direct-stream-evidence/dependencies.txt"
+          python benchmarks/benchmark_direct_stream.py --source-root "$RUNNER_TEMP/direct-stream-before" | tee "$RUNNER_TEMP/direct-stream-evidence/before.json"
+          python benchmarks/benchmark_direct_stream.py --source-root "$RUNNER_TEMP/direct-stream-after" | tee "$RUNNER_TEMP/direct-stream-evidence/after.json"
+          python - "$RUNNER_TEMP/direct-stream-evidence" <<'PY'
+          import json, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          before = json.loads((root / "before.json").read_text())
+          after = json.loads((root / "after.json").read_text())
+          for key in ("schema", "harness_sha256", "python", "httpx", "platform", "repetitions"):
+              if before[key] != after[key]:
+                  raise SystemExit(f"Comparison environment mismatch: {key}")
+          for receipt, revision in (
+              (before, "62367ef7cd5994fb65273bc6344ff94a1d5df319"),
+              (after, "8cf4ce71e9c2ede9c1f917d8cd26bac7d0fe737b"),
+          ):
+              if receipt["source_commit"] != revision or receipt["real_model_calls"] != 0 or receipt["production_verified"]:
+                  raise SystemExit("Unexpected source or scope")
+          keys = ("chunks", "characters_per_nonblank_chunk", "output_characters", "progress_snapshots", "output_sha256")
+          rows = [[tuple(row[key] for key in keys) for row in receipt["results"]] for receipt in (before, after)]
+          expected = {(count, width) for count in (256, 1024, 4096) for width in (1, 16)}
+          if rows[0] != rows[1] or len(rows[0]) != 6 or {row[:2] for row in rows[0]} != expected:
+              raise SystemExit("Output parity or fixture coverage mismatch")
+          print("PASS: six paired fixtures, source and environment parity")
+          PY
+      - name: Retain direct-stream comparison evidence
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: direct-stream-comparison
+          path: ${{ runner.temp }}/direct-stream-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Compare lexical memory retrieval on source changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA" HEAD -- app/memory.py benchmarks/benchmark_memory_search.py; then
+            exit 0
+          fi
+          git show "$BASE_SHA:app/memory.py" > "$RUNNER_TEMP/memory-search-before.py"
+          mkdir -p "$RUNNER_TEMP/memory-search-evidence"
+          python benchmarks/benchmark_memory_search.py --before "$RUNNER_TEMP/memory-search-before.py" --after app/memory.py | tee "$RUNNER_TEMP/memory-search-evidence/comparison.json"
+          printf 'baseline=%s\ncandidate=%s\n' "$BASE_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/memory-search-evidence/revisions.txt"
+      - name: Retain lexical memory comparison evidence
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: memory-search-comparison
+          path: ${{ runner.temp }}/memory-search-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Compare context pack source revisions
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA" HEAD -- app/context_pack.py benchmarks/benchmark_context_pack.py; then
+            exit 0
+          fi
+          git show "$BASE_SHA:app/context_pack.py" > "$RUNNER_TEMP/context-pack-before.py"
+          mkdir -p "$RUNNER_TEMP/context-pack-evidence"
+          python -B -m benchmarks.benchmark_context_pack --before "$RUNNER_TEMP/context-pack-before.py" --after app/context_pack.py | tee "$RUNNER_TEMP/context-pack-evidence/comparison.json"
+          printf 'baseline=%s\ncandidate=%s\n' "$BASE_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/context-pack-evidence/revisions.txt"
+      - name: Retain context pack comparison evidence
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: context-pack-comparison
+          path: ${{ runner.temp }}/context-pack-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Grouped ultra-small calibration research and deterministic controls
         run: python -B -m scripts.benchmark_tiny_calibration
       - name: Prospective multi-seed atomic calibration and tuned lookup controls
@@ -132,6 +224,46 @@ jobs:
         run: python scripts/prepare_historical_source.py
       - name: Install pinned uv distribution
         run: python -m pip install --disable-pip-version-check uv==0.13.1
+      - name: Qualify changed Windows local intelligence lock without installation
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = pull_request ] && git diff --quiet origin/main...HEAD -- requirements-local-intelligence.txt requirements-local-intelligence.lock; then
+            exit 0
+          fi
+          uv pip compile requirements-local-intelligence.txt --constraint requirements-local-intelligence.lock --python-version 3.13 --python-platform windows --only-binary :all: --output-file "$RUNNER_TEMP/local-intelligence-resolved.lock"
+          python - "$RUNNER_TEMP/local-intelligence-resolved.lock" <<'PY'
+          import json, re, sys, urllib.request
+          from pathlib import Path
+          def pairs(path):
+              entries = set()
+              for line in Path(path).read_text().splitlines():
+                  line = line.split('#', 1)[0].strip()
+                  if line:
+                      match = re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)", line)
+                      if not match:
+                          raise SystemExit("Unrecognized resolved requirement")
+                      name, version = match.groups()
+                      entries.add((re.sub(r"[-_.]+", "-", name).lower(), version))
+              return entries
+          expected = pairs("requirements-local-intelligence.lock")
+          observed = pairs(sys.argv[1])
+          if expected != observed:
+              raise SystemExit("Resolved Windows dependency graph differs from reviewed lock")
+          for offset in range(0, len(expected), 50):
+              batch = sorted(expected)[offset:offset+50]
+              request = urllib.request.Request("https://api.osv.dev/v1/querybatch", data=json.dumps({"queries":[{"package":{"name":n,"ecosystem":"PyPI"},"version":v} for n,v in batch]}).encode(), headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(request, timeout=45) as response:
+                  results = json.load(response)["results"]
+              if len(results) != len(batch) or any(not isinstance(row, dict) or set(row)-{"vulns"} for row in results):
+                  raise SystemExit("Incomplete advisory response")
+              findings = [(n, v, item["id"]) for (n,v), row in zip(batch,results,strict=True) for item in row.get("vulns",[])]
+              if findings:
+                  raise SystemExit(json.dumps(findings))
+          print(f"PASS: {len(expected)} exact Windows lock pairs resolved and no known advisory matches")
+          PY
       - name: Create clean locked Python environment
         run: uv sync --frozen --python 3.12 --all-groups
       - name: Verify locked tool versions

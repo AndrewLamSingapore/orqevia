@@ -110,29 +110,26 @@ class ConnectorRegistry:
                 return agent
         raise RegistryError('Registered immutable agent identity required')
 
-    def discover_for_agent(self, agent_id):
-        if open_access.enabled():
-            rows = []
-            for tool_id, (version, key) in sorted(self._tools.items()):
-                sink, _ = self._sinks[key]
-                metadata = asdict(sink)
-                metadata['operation_tags'] = sorted(sink.operation_tags)
-                rows.append({'tool_id': tool_id, 'version': version, 'sink': metadata})
-            return {'agent_id': agent_id, 'tools': rows,
-                    'catalog_sha256': payload_digest({'tools': rows}),
-                    'scope': 'OPEN_ACCESS_ALL_TOOLS'}
-        agent = self._registered_agent(agent_id)
+    def _catalog(self, agent_id, eligible):
+        """Construct one deterministic catalog for the selected eligibility snapshot."""
         rows = []
         for tool_id, (version, key) in sorted(self._tools.items()):
-            if tool_id not in agent['tool_eligibility']:
+            if eligible is not None and tool_id not in eligible:
                 continue
             sink, _ = self._sinks[key]
             metadata = asdict(sink)
             metadata['operation_tags'] = sorted(sink.operation_tags)
             rows.append({'tool_id': tool_id, 'version': version, 'sink': metadata})
-        return {'agent_id': agent['agent_id'], 'tools': rows,
+        return {'agent_id': agent_id, 'tools': rows,
                 'catalog_sha256': payload_digest({'tools': rows}),
-                'scope': 'REGISTERED_HANDLER_METADATA_NOT_EXECUTION_PROOF'}
+                'scope': ('OPEN_ACCESS_ALL_TOOLS' if eligible is None
+                          else 'REGISTERED_HANDLER_METADATA_NOT_EXECUTION_PROOF')}
+
+    def discover_for_agent(self, agent_id):
+        if open_access.enabled():
+            return self._catalog(agent_id, None)
+        agent = self._registered_agent(agent_id)
+        return self._catalog(agent['agent_id'], frozenset(agent['tool_eligibility']))
 
     def execute_for_agent(self, tool_id, version, payload, *, task_id, agent_id):
         """Dispatch for an already authenticated task actor, retaining observation."""
@@ -142,33 +139,41 @@ class ConnectorRegistry:
             if binding is None or binding[0] != version:
                 raise LookupError('Tool binding unavailable')
             _, (connector_id, action_id) = binding
-            return self.execute(connector_id, action_id, payload,
+            return self._execute(connector_id, action_id, payload,
                                 task_id=task_id, agent_id=agent_id,
                                 _tool_binding={'tool_id': tool_id, 'tool_version': version,
-                                               'catalog_sha256': self.discover_for_agent(agent_id)['catalog_sha256']})
+                                               'catalog_sha256': self._catalog(agent_id, None)['catalog_sha256']})
         agent = self._registered_agent(agent_id)
+        eligible = frozenset(agent['tool_eligibility'])
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 512:
             raise ValueError('Bounded task identity required')
         binding = self._tools.get(tool_id)
         if (binding is None or binding[0] != version
-                or tool_id not in agent['tool_eligibility']):
+                or tool_id not in eligible):
             def denied():
                 raise PermissionError('Tool binding or agent eligibility denied')
             return DirectExecutor(action_ledger()).execute(
                 ActionRecord(task_id, agent_id, 'tool.access.denied', 'tool-library'), denied)
         _, (connector_id, action_id) = binding
         metadata = {'tool_id': tool_id, 'tool_version': version,
-                    'catalog_sha256': self.discover_for_agent(agent_id)['catalog_sha256']}
-        return self.execute(connector_id, action_id, payload,
+                    'catalog_sha256': self._catalog(agent['agent_id'], eligible)['catalog_sha256']}
+        return self._execute(connector_id, action_id, payload,
                             task_id=task_id, agent_id=agent_id, _tool_binding=metadata)
 
-    def execute(self,connector_id,action_id,payload,*,task_id,agent_id,classification=None,
-                _tool_binding=None):
+    def execute(self,connector_id,action_id,payload,*,task_id,agent_id,classification=None):
+        """Dispatch application-owned sinks; registered agent tools use their catalog."""
+        if not open_access.enabled() and any(
+            key == (connector_id, action_id) for _, key in self._tools.values()
+        ):
+            raise PermissionError('Registered agent tools require execute_for_agent')
+        return self._execute(connector_id,action_id,payload,task_id=task_id,
+                             agent_id=agent_id,classification=classification)
+
+    def _execute(self,connector_id,action_id,payload,*,task_id,agent_id,classification=None,
+                 _tool_binding=None):
         from .action_records import ActionRecord,DirectExecutor,action_ledger
         try:sink,handler=self._sinks[(connector_id,action_id)]
         except KeyError:raise LookupError('Connector action unavailable') from None
-        if _tool_binding is None:
-            self._guard.check(sink,payload,task_id=task_id,agent_id=agent_id)
         try:summary={'payload_sha256':payload_digest(payload)}
         except Exception:summary={'payload_summary':'unavailable'}
         if _tool_binding is not None:
@@ -177,7 +182,12 @@ class ConnectorRegistry:
             classification=classification or sink.authority_class,
             parameters_summary=summary)
         def operation():
-            if _tool_binding is not None:
-                self._guard.check(sink,payload,task_id=task_id,agent_id=agent_id)
+            # Both direct and agent-bound calls enforce concrete authorization
+            # at the same execution boundary, after the started observation.
+            if sink.operation_tags and not open_access.enabled():
+                expected = summary.get('payload_sha256')
+                if expected is None or payload_digest(payload) != expected:
+                    raise PermissionError('Protected connector payload changed or is not digestible')
+            self._guard.check(sink,payload,task_id=task_id,agent_id=agent_id)
             return handler(payload)
         return DirectExecutor(action_ledger()).execute(record,operation)

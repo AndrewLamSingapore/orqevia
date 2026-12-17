@@ -441,6 +441,7 @@ def capture_runtime_identity(profile):
         return None
     try:
         from .settings import SETTINGS, read_runtime_identity
+        from .compute_profile import MAX_IDENTITY_RESPONSE_BYTES
 
         if (
             SETTINGS.context_tokens > data["qualified_context_tokens"]
@@ -448,7 +449,8 @@ def capture_runtime_identity(profile):
         ):
             return False
         version, installed = read_runtime_identity(
-            SETTINGS.ollama_base_url, timeout=0.5, limit=131072, lowercase_digest=True
+            SETTINGS.ollama_base_url, timeout=0.5, limit=MAX_IDENTITY_RESPONSE_BYTES,
+            lowercase_digest=True, expected_version=data["qualified_runtime_version"],
         )
         return version == data["qualified_runtime_version"] and all(
             installed.get(name) == digest for name, digest in data["model_digests"].items()
@@ -537,6 +539,11 @@ def active_queue_reservations(db, model_budgets):
     """Return admission-bound footprints for active attempts, with legacy fallback."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_jobs'").fetchone():
         return []
+    return _active_queue_reservations(db, model_budgets)
+
+
+def _active_queue_reservations(db, model_budgets):
+    """Read active attempts from the required queue schema exactly once."""
     maximum = max(model_budgets.values(), default=0)
     reservations = []
     for row in db.execute(
@@ -580,17 +587,16 @@ def reconcile_undispatched_inference(db, now):
 
 
 def shared_inference_accounting(db, model_budgets, *, now=None):
-    """One accounting view for queue admission and off-queue inference."""
-    reconcile_undispatched_inference(db, time.time() if now is None else now)
-    active = db.execute(
-        "SELECT count(*) FROM compute_jobs WHERE status='running' OR local_inflight=1 OR cloud_inflight=1"
-    ).fetchone()[0]
+    """One accounting view; only explicit admission transactions expire reservations."""
+    if now is not None:
+        reconcile_undispatched_inference(db, now)
+    reservations = _active_queue_reservations(db, model_budgets)
     slots, memory = db.execute(
         """SELECT coalesce(sum(CASE WHEN lane='inference' THEN 1 ELSE 0 END),0),
            coalesce(sum(memory_bytes),0) FROM compute_resource_permits
            WHERE state IN ('RESERVED','RUNNING')"""
     ).fetchone()
-    return active + slots, memory + active_queue_memory_bytes(db, model_budgets)
+    return len(reservations) + slots, memory + sum(row["memory_bytes"] for row in reservations)
 
 
 def background_paused(db):

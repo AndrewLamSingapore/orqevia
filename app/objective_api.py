@@ -294,6 +294,14 @@ def automatic_weighted_operation(body):
     return body.capability == 'auto' and not body.capabilities and weighted_intent(body.objective)
 
 
+def automatic_operational_workflow(body):
+    """Only automatically routed objectives may select the named workflow."""
+    if body.deterministic_operation is not None or body.capability != 'auto' or body.capabilities:
+        return None
+    from .operational_workflows import from_objective
+    return from_objective(body.objective, body.context)
+
+
 def metadata_contradictions(text,metadata):
     """Detect claims that resemble authoritative facts without promoting them."""
     if not text:return []
@@ -475,11 +483,11 @@ def submit_reserved(body: ObjectiveRequest, authorization: str | None, *, task_i
         raise ValueError('Invalid reserved objective identity')
     if automatic_weighted_operation(body):
         body=body.model_copy(update={'deterministic_operation':'weighted_decision'})
-    from .operational_workflows import from_objective, execute_workflow
+    from .operational_workflows import execute_workflow
     from .system_architecture import architecture_answer,is_architecture_question
     architecture=architecture_answer(body.objective) if (not body.deterministic_operation
         and body.capability=='auto' and not body.capabilities and is_architecture_question(body.objective)) else None
-    workflow_body=from_objective(body.objective,body.context) if architecture is None and not body.deterministic_operation and body.capability=='auto' and not body.capabilities else None
+    workflow_body=automatic_operational_workflow(body) if architecture is None else None
     capabilities=list(dict.fromkeys(body.capabilities or ([body.capability] if body.capability!='auto' else select_capabilities(body.objective))))
     if body.deterministic_operation == 'weighted_decision':
         capabilities=weighted_capabilities(body)
@@ -905,8 +913,8 @@ def continue_objective(task_id, body, expected_revision, idempotency_key, author
         db.execute('INSERT INTO objective_metadata VALUES(?,?,?,?)',(task_id,revision,created,created))
         store_runtime(db,task_id,revision)
         db.commit()
-        from .operational_workflows import from_objective, execute_workflow
-        workflow=from_objective(body.objective,body.context) if not body.deterministic_operation else None
+        from .operational_workflows import execute_workflow
+        workflow=automatic_operational_workflow(body)
         if workflow is not None:
             try:
                 outcome=execute_workflow(workflow,parent_task_id=task_id)

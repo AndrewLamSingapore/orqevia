@@ -145,18 +145,69 @@ def test_tool_allowlist_arguments_and_governance(tmp_path):
     assert denied["allowed"] is False
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments", "valid"),
+    [
+        ("geo.distance", {}, {"a": [0, 0], "b": [0, 1]}),
+        ("geo.distance", {"a": [91, 0], "b": [0, 1]}, {"a": [0, 0], "b": [0, 1]}),
+        ("geo.distance", {"a": [0, 0], "b": [0, 1], "shell": "ignored"}, {"a": [0, 0], "b": [0, 1]}),
+        ("mlp.reference", {"rows": []}, {"rows": [{"x": 0.5}]}),
+        ("mlp.reference", {"rows": [{"x": True}]}, {"rows": [{"x": 0.5}]}),
+        ("text.sha256", {}, {"text": "abc"}),
+        ("text.sha256", {"text": True}, {"text": "abc"}),
+        ("text.sha256", {"text": "\ud800"}, {"text": "abc"}),
+        ("text.sha256", {"text": "x" * 8001}, {"text": "abc"}),
+        ("text.sha256", {"text": "abc", "path": "/etc/passwd"}, {"text": "abc"}),
+        ("json.validate", {}, {"text": "{}"}),
+        ("json.validate", {"text": True}, {"text": "{}"}),
+        ("json.validate", {"text": "\ud800"}, {"text": "{}"}),
+        ("json.validate", {"text": "x" * 8001}, {"text": "{}"}),
+        ("json.validate", {"text": "{}", "path": "/etc/passwd"}, {"text": "{}"}),
+    ],
+)
+def test_invalid_nested_tool_input_does_not_bind_execution(tmp_path, tool, arguments, valid):
+    identifier = str(uuid.uuid4())
+    with patch.object(runtime, "_builtin") as dispatch:
+        with pytest.raises(ValueError):
+            run(tmp_path, "f09", "invoke_tool", {"tool": tool, "arguments": arguments}, execution_id=identifier)
+        dispatch.assert_not_called()
+    assert not (tmp_path / "fabric-runtime/executions.db").exists()
+    receipt = run(tmp_path, "f09", "invoke_tool", {"tool": tool, "arguments": valid}, execution_id=identifier)
+    assert receipt["status"] == "COMPLETED"
+    assert receipt["result"]["tool"] == tool
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        assert db.execute("SELECT COUNT(*) FROM executions").fetchone()[0] == 1
+
+
+def test_positional_coordinate_bounds_precede_journal_admission(tmp_path):
+    with pytest.raises(ValueError):
+        run(tmp_path, parameters={"a": [91, 0], "b": [0, 1]})
+    assert not (tmp_path / "fabric-runtime/executions.db").exists()
+    assert run(tmp_path, parameters={"a": [90, 180], "b": [-90, -180]})["status"] == "COMPLETED"
+
+
 def test_local_tool_contract_and_governance_agree(tmp_path):
     contracts = runtime.executable_contracts()
     invoke = contracts["f09"]["operations"][0]
-    expected = {"geo.distance": ("f04", "distance_km"), "mlp.reference": ("f06", "reference_infer")}
+    expected = {"geo.distance": ("f04", "distance_km"), "mlp.reference": ("f06", "reference_infer"),
+                "text.sha256": ("f09", "sha256_text"),
+                "json.validate": ("f09", "validate_json")}
     assert invoke["input_schema"]["properties"]["tool"]["enum"] == list(expected)
     inputs = {variant["properties"]["tool"]["const"]: variant for variant in invoke["input_schema"]["oneOf"]}
     outputs = {variant["properties"]["tool"]["const"]: variant for variant in invoke["output_schema"]["oneOf"]}
     assert inputs.keys() == outputs.keys() == expected.keys()
     for tool, (fabric, operation) in expected.items():
-        target = next(op for op in contracts[fabric]["operations"] if op["operation"] == operation)
-        assert inputs[tool]["properties"]["arguments"] == target["input_schema"]
-        assert outputs[tool]["properties"]["result"] == target["output_schema"]
+        if tool in {"text.sha256", "json.validate"}:
+            assert inputs[tool]["properties"]["arguments"] == {"type": "object", "additionalProperties": False,
+                "required": ["text"], "properties": {"text": {"type": "string", "maxLength": 8000}}}
+            if tool == "text.sha256":
+                assert outputs[tool]["properties"]["result"]["properties"]["sha256"]["pattern"] == "^[a-f0-9]{64}$"
+            else:
+                assert outputs[tool]["properties"]["result"]["properties"] == {"valid": {"type": "boolean"}}
+        else:
+            target = next(op for op in contracts[fabric]["operations"] if op["operation"] == operation)
+            assert inputs[tool]["properties"]["arguments"] == target["input_schema"]
+            assert outputs[tool]["properties"]["result"] == target["output_schema"]
     for tool in (*expected, "shell", "mcp.unapproved"):
         for consequential in (False, True):
             decision = run(
@@ -737,3 +788,413 @@ def test_unknown_empty_receipt_status_fails_closed(tmp_path):
         )
     with pytest.raises(runtime.FabricUnavailable, match="integrity"):
         runtime.read_execution(tmp_path, receipt["execution_id"], principal())
+
+
+@pytest.mark.parametrize("text", ["", "abc", "中文🌱", "x" * 8000])
+def test_atomic_text_digest_receipt_and_replay(tmp_path, text):
+    arguments = {"tool": "text.sha256", "arguments": {"text": text}}
+    receipt = run(tmp_path, "f09", "invoke_tool", arguments)
+    assert receipt["version"] == "1.2.0"
+    assert receipt["result"] == {"tool": "text.sha256", "result": {
+        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}, "credential_disclosed": False}
+    assert runtime.read_execution(tmp_path, receipt["execution_id"], principal()) == receipt
+    assert run(tmp_path, "f09", "invoke_tool", arguments, execution_id=receipt["execution_id"]) == receipt
+    with pytest.raises(ValueError, match="Unsupported operation"):
+        run(tmp_path, "f09", "sha256_text", {"text": text})
+
+
+@pytest.mark.parametrize(
+    ("text", "valid"),
+    [
+        ('{"nested":[true,null,42],"name":"中文"}', True),
+        ("null", True),
+        ("0", True),
+        ('"' + "x" * 7998 + '"', True),
+        ("", False),
+        ('{"a":1,"a":2}', False),
+        ('{"n":1e999}', False),
+        ("NaN", False),
+        ("{}{}", False),
+        ("[" * 64 + "0" + "]" * 64, True),
+        ('[\x001\x00]\x00', False),
+        ('\ufeff{"a":1}', False),
+        (r'"\u0000"', True),
+        ("[" * 65 + "0" + "]" * 65, False),
+        ("[" * 4000 + "]" * 4000, False),
+    ],
+)
+def test_atomic_json_validation_receipt_and_replay(tmp_path, text, valid, monkeypatch):
+    from app import deterministic_ops
+
+    parse = deterministic_ops.parse_strict_json
+    calls = []
+
+    def observed(content):
+        calls.append(content)
+        return parse(content)
+
+    monkeypatch.setattr(deterministic_ops, "parse_strict_json", observed)
+
+    def forbid_cache(*args, **kwargs):
+        pytest.fail("One-shot JSON validation must not create a cache")
+
+    monkeypatch.setattr(deterministic_ops.DeterministicOps, "__init__", forbid_cache)
+    arguments = {"tool": "json.validate", "arguments": {"text": text}}
+    receipt = run(tmp_path, "f09", "invoke_tool", arguments)
+    assert receipt["version"] == "1.2.0"
+    assert receipt["result"] == {"tool": "json.validate", "result": {"valid": valid}, "credential_disclosed": False}
+    assert calls == [text]
+    assert runtime.read_execution(tmp_path, receipt["execution_id"], principal()) == receipt
+    assert run(tmp_path, "f09", "invoke_tool", arguments, execution_id=receipt["execution_id"]) == receipt
+    assert len(calls) == 1
+    with pytest.raises(ValueError, match="Unsupported operation"):
+        run(tmp_path, "f09", "validate_json", {"text": text})
+
+
+@pytest.mark.parametrize("value,schema", [
+    (False, {"const": True}),
+    (1, {"const": True}),
+    (True, {"enum": [1]}),
+    ({}, {"type": "object", "minProperties": 1}),
+    ({"a": 1, "b": 2}, {"type": "object", "maxProperties": 1}),
+    ({"a": "not numeric"}, {"type": "object", "additionalProperties": {"type": "number"}}),
+    ({"a": True}, {"type": "object", "additionalProperties": {"type": "integer"}}),
+])
+def test_input_contract_rejects_constants_object_bounds_and_typed_map_values(value, schema):
+    with pytest.raises(ValueError):
+        runtime._validate(value, schema)
+
+
+def test_input_contract_accepts_named_properties_and_typed_map_boundaries():
+    schema = {"type": "object", "minProperties": 2, "maxProperties": 2,
+              "properties": {"label": {"type": "string"}}, "required": ["label"],
+              "additionalProperties": {"type": "number", "minimum": 0}}
+    runtime._validate({"label": "fixture", "score": 0}, schema)
+    runtime._validate(True, {"const": True})
+    runtime._validate(1.0, {"enum": [1]})
+
+
+@pytest.mark.parametrize("fabric,operation,parameters", [
+    ("f22", "rank_alternatives", {
+        "criteria": [{"id": "cost", "weight": 1, "direction": "minimize"}],
+        "alternatives": [{"id": "a", "values": {"cost": "not numeric"}}],
+    }),
+    ("f22", "rank_alternatives", {
+        "criteria": [{"id": "cost", "weight": 1, "direction": "minimize"}],
+        "alternatives": [{"id": "a", "values": {str(i): i for i in range(33)}}],
+    }),
+    ("f25", "linear_counterfactual", {
+        "variables": [{"name": "x", "intercept": 0, "parents": {}, "noise": 0}],
+        "interventions": {},
+    }),
+])
+def test_invalid_fabric_map_contract_does_not_reserve_execution(tmp_path, monkeypatch,
+                                                               fabric, operation, parameters):
+    def forbid_connection(*args, **kwargs):
+        pytest.fail("Invalid parameters must not reach journal admission")
+
+    monkeypatch.setattr(runtime, "_connect", forbid_connection)
+    with pytest.raises(ValueError):
+        run(tmp_path, fabric, operation, parameters)
+    assert not list(tmp_path.iterdir())
+
+
+def test_metrics_receipt_is_scoped_and_does_not_claim_unmeasured_cost(tmp_path):
+    run(tmp_path)
+    run(tmp_path, identity=principal(owner="different-owner"))
+    result = run(tmp_path, "f15", "execution_metrics", {})["result"]
+    counts = {row["status"]: row["count"] for row in result["execution_counts"]}
+    assert counts == {"COMPLETED": 1, "RUNNING": 1}
+    assert result["source"] == "PERSISTED_EXECUTION_JOURNAL"
+    assert result["total_operating_cost_usd"] is None
+    assert result["cost_scope"] == "NOT_MEASURED"
+
+
+def test_release_identity_receipt_matches_actual_local_source(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_RUNTIME_REVISION", "fixture-revision")
+    result = run(tmp_path, "f16", "release_identity", {})["result"]
+    assert result["runtime_revision"] == "fixture-revision"
+    assert result["deployment_executed"] is False
+    assert result["source_files"] == {
+        name: hashlib.sha256((runtime.ROOT / "app" / name).read_bytes()).hexdigest()
+        for name in ("fabric_runtime.py", "collective_api.py", "production_entry.py")
+    }
+
+
+def test_storyboard_receipt_preserves_timeline_and_draft_authority(tmp_path):
+    parameters = {
+        "brief": "Fixture storyboard",
+        "scenes": [
+            {"description": "Capture", "seconds": 3, "source_kind": "product_capture"},
+            {"description": "Illustration", "seconds": 5, "source_kind": "illustration"},
+        ],
+    }
+    receipt = run(tmp_path, "f18", "prepare_storyboard", parameters)
+    result = receipt["result"]
+    assert result["duration_seconds"] == 8
+    assert [(row["start_seconds"], row["end_seconds"]) for row in result["scenes"]] == [(0, 3), (3, 8)]
+    assert [row["requires_reconstruction_label"] for row in result["scenes"]] == [False, True]
+    assert result["review_state"] == "DRAFT"
+    assert result["publication_authorized"] is False and result["provider_called"] is False
+    assert run(tmp_path, "f18", "prepare_storyboard", parameters, execution_id=receipt["execution_id"]) == receipt
+
+
+def test_digest_workflow_receipt_matches_independent_digest_and_summary(tmp_path, monkeypatch):
+    from app import compute_profile, workflow_engine
+
+    monkeypatch.setattr(compute_profile, "runtime_compute_profile", lambda: None)
+    text = "Hello world 星"
+    parameters = {"text": text}
+    original = workflow_engine.execute
+    calls = []
+
+    def observed(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(workflow_engine, "execute", observed)
+    receipt = run(tmp_path, "f23", "run_digest_workflow", parameters)
+    result = receipt["result"]
+    assert result["status"] == "COMPLETED"
+    identifier = receipt["execution_id"]
+    assert result["tasks"][identifier + ":digest"]["result"] == {"sha256": hashlib.sha256(text.encode()).hexdigest()}
+    assert result["tasks"][identifier + ":summary"]["result"] == {
+        "characters": len(text), "words": 3, "dependency_count": 1,
+    }
+    assert run(tmp_path, "f23", "run_digest_workflow", parameters, execution_id=identifier) == receipt
+    assert calls == [1]
+
+
+def test_identity_receipt_reports_only_bound_principal(tmp_path):
+    identity = principal(tenant="fixture-tenant", owner="fixture-owner")
+    receipt = run(tmp_path, "f29", "bound_identity", {}, identity=identity)
+    assert receipt["result"] == {
+        "tenant": identity.tenant_id, "bound_owner": identity.owner_id, "actor": identity.actor_id,
+        "credential_disclosed": False, "hardware_attested": False,
+    }
+    assert runtime.read_execution(tmp_path, receipt["execution_id"], identity) == receipt
+    with pytest.raises(KeyError):
+        runtime.read_execution(tmp_path, receipt["execution_id"], principal(tenant="other"))
+
+
+@pytest.mark.parametrize("fabric,operation,parameters,target,method,body", [
+    ("f03", "assess", {"premise": "A fixture.", "claim": "A fixture."},
+     "http://knowledge:8150/semantic/assess", "POST", {"premise": "A fixture.", "claim": "A fixture."}),
+    ("f11", "inspect_workbench", {}, "http://knowledge:8150/browser/inspect", "POST", {}),
+    ("f19", "retrieve_observations", {}, "http://intelligence:8100/api/orqevia/intelligence/geo/events?limit=5",
+     "GET", None),
+    ("f31", "synthesize_speech", {"text": "Fixture"},
+     "http://knowledge:8150/speech/synthesize", "POST", {"text": "Fixture"}),
+])
+def test_service_boundary_rejects_failed_wire_responses_without_retry(
+    tmp_path, monkeypatch, fabric, operation, parameters, target, method, body
+):
+    """Mock only transport; exercise real fixed routing, journal and wire guard."""
+    import httpx
+
+    token = "synthetic-local-service-credential"
+    monkeypatch.setenv("ORQEVIA_SPINE_TOKEN", token)
+    monkeypatch.setenv("ORQEVIA_LOCAL_INTELLIGENCE_URL", "http://knowledge:8150")
+    identity = principal()
+    client = httpx.Client
+    calls = []
+    response = [503, b'{"error":"synthetic-private-diagnostic"}']
+
+    def handle(request):
+        calls.append(str(request.url))
+        assert str(request.url) == target
+        assert request.method == method
+        assert request.headers["Authorization"] == "Bearer " + token
+        assert request.headers["X-ORQEVIA-Owner"] == identity.owner_id
+        assert (json.loads(request.content) if request.content else None) == body
+        return httpx.Response(response[0], content=response[1])
+
+    def configured(**kwargs):
+        assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+        return client(transport=httpx.MockTransport(handle), **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", configured)
+    for status, content in (
+        (503, b'{"error":"synthetic-private-diagnostic"}'),
+        (302, b'{}'),
+        (200, b'{"x":1,"x":2}'),
+        (200, b'{"x":NaN}'),
+        (200, b'[]'),
+        (200, b'{"unexpected":"synthetic-private-diagnostic"}'),
+    ):
+        response[:] = [status, content]
+        identifier = str(uuid.uuid4())
+        count = len(calls)
+        with pytest.raises(runtime.FabricUnavailable):
+            run(tmp_path, fabric, operation, parameters, identity=identity, execution_id=identifier)
+        stored = runtime.read_execution(tmp_path, identifier, identity)
+        assert stored["status"] == "FAILED"
+        assert stored["result"] is None and stored["result_sha256"] is None
+        assert "synthetic-private-diagnostic" not in json.dumps(stored)
+        assert token not in json.dumps(stored)
+        assert run(tmp_path, fabric, operation, parameters, identity=identity, execution_id=identifier) == stored
+        assert len(calls) == count + 1
+
+
+def test_journal_reuses_validated_canonical_output_and_independently_reads_back(tmp_path, monkeypatch):
+    original = runtime._json
+    serializations = []
+
+    def observed(value):
+        raw = original(value)
+        if isinstance(value, dict) and set(value) == {"distance_km", "method"}:
+            serializations.append(raw)
+        return raw
+
+    monkeypatch.setattr(runtime, "_json", observed)
+    receipt = run(tmp_path)
+    # One canonical serialization at validation and one at independent readback.
+    assert len(serializations) == 2
+    assert serializations[0] == serializations[1]
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        raw, digest = db.execute(
+            "SELECT result_json,result_sha256 FROM executions WHERE execution_id=?",
+            (receipt["execution_id"],),
+        ).fetchone()
+    assert raw == serializations[0]
+    assert digest == hashlib.sha256(raw.encode("utf-8")).hexdigest() == receipt["result_sha256"]
+
+
+def test_journal_does_not_reserialize_handler_owned_result_after_validation(tmp_path, monkeypatch):
+    original = runtime._validate_output
+
+    def observed(value, schema):
+        raw = original(value, schema)
+        # Simulate a change to the adapter-owned object after the guard returns.
+        value["method"] = "invalid-after-validation"
+        return raw
+
+    monkeypatch.setattr(runtime, "_validate_output", observed)
+    receipt = run(tmp_path)
+    assert receipt["status"] == "COMPLETED"
+    assert receipt["result"]["method"] == "SPHERICAL_HAVERSINE"
+    assert receipt["result"]["distance_km"] == pytest.approx(111.195, abs=0.001)
+
+
+def test_execution_contract_matches_catalog_and_is_independently_mutable():
+    catalog = runtime.executable_contracts()
+    for identifier, expected in catalog.items():
+        selected = runtime._execution_contract(identifier)
+        assert selected == expected
+        selected["operations"].clear()
+        assert runtime._execution_contract(identifier) == expected
+    catalog["f19"]["operations"].clear()
+    assert len(runtime.executable_contracts()["f19"]["operations"]) == 2
+
+
+def test_execution_does_not_copy_unrelated_contract_schema(tmp_path, monkeypatch):
+    class Uncopyable:
+        def __deepcopy__(self, memo):
+            pytest.fail("Unrelated contract must not be copied during execution")
+
+    monkeypatch.setitem(runtime.BUILTINS["f10"], "limitations", [Uncopyable()])
+    receipt = run(tmp_path)
+    assert receipt["status"] == "COMPLETED"
+
+
+def test_selected_execution_still_rejects_incomplete_unrelated_inventory(tmp_path, monkeypatch):
+    from app import fabric_multimodal
+
+    monkeypatch.delitem(fabric_multimodal.CONTRACTS, "f32")
+    with pytest.raises(RuntimeError, match="Incomplete or unexpected fabric contract inventory"):
+        run(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_selected_execution_still_rejects_duplicate_unrelated_operations(tmp_path, monkeypatch):
+    from app import fabric_research
+
+    operations = fabric_research.CONTRACTS["f19"]["operations"]
+    monkeypatch.setitem(fabric_research.CONTRACTS["f19"], "operations", [*operations, *operations])
+    with pytest.raises(RuntimeError, match="Duplicate or empty fabric operations: f19"):
+        run(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("parameters", [
+    {},
+    {"b": [None, True, False, -0.0, 1.25], "a": {"text": "星\n\\\""}},
+    {"text": "x" * 8000},
+    {"text": "星" * 1000},
+    {"items": [{"id": i, "score": i / 7} for i in range(100)]},
+])
+def test_reused_input_bytes_preserve_original_canonical_fingerprint(parameters):
+    expected = runtime._hash({"fabric_id": "f30", "operation": "parse-document", "parameters": parameters})
+    assert runtime._input_fingerprint("f30", "parse-document", runtime._json(parameters).encode("utf-8")) == expected
+
+
+def test_fabric_admission_serializes_parameters_once_and_replays_existing_fingerprint(tmp_path, monkeypatch):
+    parameters = {"a": [0, 0], "b": [0, 1]}
+    expected = runtime._hash({"fabric_id": "f04", "operation": "distance_km", "parameters": parameters})
+    original = runtime._json
+    calls = []
+
+    def observed(value):
+        if value is parameters:
+            calls.append(1)
+        if isinstance(value, dict) and set(value) == {"fabric_id", "operation", "parameters"}:
+            pytest.fail("Parameter tree must not be serialized a second time")
+        return original(value)
+
+    monkeypatch.setattr(runtime, "_json", observed)
+    receipt = run(tmp_path, parameters=parameters)
+    assert calls == [1]
+    assert receipt["input_sha256"] == expected
+    assert run(tmp_path, parameters=parameters, execution_id=receipt["execution_id"]) == receipt
+    assert calls == [1, 1]
+
+
+def test_terminal_replay_reuses_one_verified_database_read(tmp_path, monkeypatch):
+    receipt = run(tmp_path)
+    original = runtime._connect
+    connections = []
+
+    def observed(*args, **kwargs):
+        connections.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "_connect", observed)
+    assert run(tmp_path, execution_id=receipt["execution_id"]) == receipt
+    assert connections == [1]
+    assert runtime.read_execution(tmp_path, receipt["execution_id"], principal()) == receipt
+    assert connections == [1, 1]
+
+
+def test_terminal_replay_rejects_corrupted_result_without_execution(tmp_path, monkeypatch):
+    receipt = run(tmp_path)
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        db.execute("UPDATE executions SET result_json='{}' WHERE execution_id=?", (receipt["execution_id"],))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Corrupt replay must not invoke the adapter")
+
+    monkeypatch.setattr(runtime, "_builtin", forbidden)
+    with pytest.raises(runtime.FabricUnavailable, match="integrity"):
+        run(tmp_path, execution_id=receipt["execution_id"])
+
+
+def test_running_replay_retains_fresh_readback(tmp_path, monkeypatch):
+    receipt = run(tmp_path)
+    identifier = receipt["execution_id"]
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        db.execute(
+            "UPDATE executions SET status='RUNNING',result_json=NULL,result_sha256=NULL,duration_ms=NULL "
+            "WHERE execution_id=?", (identifier,)
+        )
+    original = runtime.read_execution
+    calls = []
+
+    def observed(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "read_execution", observed)
+    result = run(tmp_path, execution_id=identifier)
+    assert result["status"] == "RUNNING"
+    assert result["result"] is None
+    assert calls == [1]

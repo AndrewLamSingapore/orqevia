@@ -210,9 +210,50 @@ def test_measured_request_revalidates_explicit_endpoint(measured, monkeypatch):
 @pytest.mark.parametrize("raw", [
     b'{"version":"fixture-ollama","version":"fixture-ollama"}',
     b'{"version":"fixture-ollama","extra":NaN}',
-    b' ' * 1048577,
+    b' ' * (cp.MAX_IDENTITY_RESPONSE_BYTES + 1),
 ])
 def test_measured_runtime_wire_rejects_invalid_or_oversized_response(measured, monkeypatch, raw):
     mock_runtime_opener(monkeypatch, lambda url, timeout: io.BytesIO(raw))
+    with pytest.raises(RuntimeError, match="identity unavailable"):
+        cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
+
+
+@pytest.mark.parametrize("payload", [
+    b'{"version":"fixture-ollama","version":"fixture-ollama"}',
+    b'{"version":"fixture-ollama"}' + b' ' * cp.MAX_IDENTITY_RESPONSE_BYTES,
+    b'[]',
+])
+def test_invalid_version_response_is_bounded_and_never_requests_inventory(measured, monkeypatch, payload):
+    calls = []
+
+    def response(url, timeout):
+        calls.append((url, timeout))
+        return io.BytesIO(payload)
+
+    mock_runtime_opener(monkeypatch, response)
+    with pytest.raises(RuntimeError, match="identity unavailable"):
+        cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
+    assert calls == [("http://fixture/api/version", 1)]
+
+
+def test_mismatched_version_never_requests_model_inventory(measured, monkeypatch):
+    calls = []
+
+    def response(url, timeout):
+        calls.append(url)
+        return io.BytesIO(b'{"version":"wrong"}')
+
+    mock_runtime_opener(monkeypatch, response)
+    with pytest.raises(RuntimeError, match="runtime differs"):
+        cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
+    assert calls == ["http://fixture/api/version"]
+
+
+def test_identity_inventory_rejects_valid_prefix_with_oversized_suffix(measured, monkeypatch):
+    version = b'{"version":"fixture-ollama"}'
+    models = json.dumps({"models": [{"name": "gemma3:1b", "digest": "a" * 64}]}).encode()
+    payload = models.ljust(cp.MAX_IDENTITY_RESPONSE_BYTES, b' ') + b'x'
+    mock_runtime_opener(monkeypatch,
+                        lambda url, timeout: io.BytesIO(version if url.endswith("/api/version") else payload))
     with pytest.raises(RuntimeError, match="identity unavailable"):
         cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)

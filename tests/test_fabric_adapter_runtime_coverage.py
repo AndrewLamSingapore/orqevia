@@ -95,11 +95,14 @@ def assert_receipt(tmp_path, identifier, operation, value, *, identity=None):
     assert fabric_runtime.read_execution(tmp_path, receipt["execution_id"], identity) == receipt
     replay = run(tmp_path, identifier, operation, value, identity=identity, execution_id=receipt["execution_id"])
     assert replay == receipt
+    for outsider in (principal(owner="receipt-outsider"), principal(tenant="receipt-outsider")):
+        with pytest.raises(KeyError):
+            fabric_runtime.read_execution(tmp_path, receipt["execution_id"], outsider)
     return receipt["result"]
 
 
 @pytest.mark.parametrize("identifier,operation,value", ANALYTICS + FOUNDATIONS + MULTIMODAL)
-def test_deterministic_adapter_dispatch_and_receipt_parity(tmp_path, identifier, operation, value):
+def test_deterministic_adapter_dispatch_and_receipt_parity(tmp_path, monkeypatch, identifier, operation, value):
     # The separate adapter tests provide independent arithmetic and domain
     # oracles; here we check the real central execution and durable receipt.
     if identifier in fabric_analytics.CONTRACTS:
@@ -108,7 +111,18 @@ def test_deterministic_adapter_dispatch_and_receipt_parity(tmp_path, identifier,
         expected = fabric_foundations.execute(identifier, operation, deepcopy(value), data_root=tmp_path / "oracle")
     else:
         expected = fabric_multimodal.execute(identifier, operation, deepcopy(value))
+    adapter = (fabric_analytics if identifier in fabric_analytics.CONTRACTS else
+               fabric_foundations if identifier in fabric_foundations.CONTRACTS else fabric_multimodal)
+    original = adapter.execute
+    calls = []
+
+    def observed(*args, **kwargs):
+        calls.append(args[:2])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(adapter, "execute", observed)
     assert assert_receipt(tmp_path / "runtime", identifier, operation, value) == expected
+    assert calls == [(identifier, operation)]
 
 
 def test_financial_fabric_delivers_without_full_team_or_queue(tmp_path, monkeypatch):
@@ -134,7 +148,15 @@ def test_financial_fabric_delivers_without_full_team_or_queue(tmp_path, monkeypa
     assert result["baseline"]["monthly_profit"] == 8.9
 
 
-def test_graph_runtime_persistence_and_owner_tenant_isolation(tmp_path):
+def test_graph_runtime_persistence_and_owner_tenant_isolation(tmp_path, monkeypatch):
+    original = fabric_foundations.execute
+    calls = []
+
+    def observed(*args, **kwargs):
+        calls.append(args[:2])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(fabric_foundations, "execute", observed)
     first = entity("fixture:first", "First")
     second = entity("fixture:second", "Second")
     inserted = assert_receipt(tmp_path, "f20", "upsert-entities", {"entities": [first, second]})
@@ -153,3 +175,5 @@ def test_graph_runtime_persistence_and_owner_tenant_isolation(tmp_path):
     for identity in (principal(owner="other"), principal(tenant="other")):
         isolated = assert_receipt(tmp_path, "f20", "query", {}, identity=identity)
         assert isolated["entities"] == [] and isolated["relationships"] == []
+    assert calls == [("f20", "upsert-entities"), ("f20", "add-relationships"),
+                     ("f20", "query"), ("f20", "query"), ("f20", "query")]

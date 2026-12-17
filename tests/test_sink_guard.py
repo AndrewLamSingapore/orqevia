@@ -40,3 +40,41 @@ def test_direct_ordinary_dispatch_does_not_restore_tap(monkeypatch):
     registry.register(sink(), lambda payload: calls.append(payload) or {'ok': True})
     assert registry.execute('fixture', 'effect', {'value': 42}, task_id='t', agent_id='a') == {'ok': True}
     assert calls == [{'value': 42}]
+
+
+@pytest.mark.parametrize("change", ["revoked", "payload_changed", "unchanged"])
+def test_direct_consequence_checks_authority_at_dispatch(monkeypatch, change):
+    from app import action_records
+
+    monkeypatch.delenv("ORQEVIA_OPEN_ACCESS", raising=False)
+    payload = {"target": "fixture"}
+    state = {"authorized": True}
+    calls = []
+    events = []
+
+    class Ledger:
+        def emit(self, record, phase, **details):
+            events.append((phase, details))
+            if phase == "started":
+                if change == "revoked":
+                    state["authorized"] = False
+                elif change == "payload_changed":
+                    payload["target"] = "other"
+
+    monkeypatch.setattr(action_records, "action_ledger", lambda: Ledger())
+    guard = SinkGuard(lambda intent, value: state["authorized"] and value == {"target": "fixture"})
+    registry = ConnectorRegistry(sink_guard=guard)
+    registry.register(
+        sink(frozenset({"external_message"})),
+        lambda value: calls.append(dict(value)) or {"ok": True},
+    )
+
+    if change == "unchanged":
+        assert registry.execute("fixture", "effect", payload, task_id="t", agent_id="a01") == {"ok": True}
+        assert calls == [{"target": "fixture"}]
+    else:
+        with pytest.raises(PermissionError):
+            registry.execute("fixture", "effect", payload, task_id="t", agent_id="a01")
+        assert calls == []
+    assert [phase for phase, _ in events] == ["started", "completed"]
+    assert events[-1][1]["success"] is (change == "unchanged")

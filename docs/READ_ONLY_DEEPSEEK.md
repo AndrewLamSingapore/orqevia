@@ -4,14 +4,14 @@
 
 One small helper, no service and no daemon: `scripts/read-only-deepseek.ps1`.
 It asks the DeepSeek API to read repository content and answer questions, while
-being unable to change anything.
+leaving repository files unchanged. A live call transfers data externally and may incur provider usage.
 
 ## What it does
 
 - reads only files inside the repository you point it at;
 - refuses secret-like paths (`.env*`, `*.key`, `*.pem`, `id_rsa*`, `*credential*`,
   `*secret*`, `auth.json`, `hosts.yml`, `config.toml`);
-- sends the selected text to the DeepSeek API as a read-only review question;
+- sends the selected text and question to the configured DeepSeek API only with explicit `-Path` and `-ApproveExternalReview`;
 - prints DeepSeek's answer as advisory text.
 
 ## What it cannot do
@@ -19,8 +19,8 @@ being unable to change anything.
 - modify, create, move or delete files;
 - commit, push, merge or rewrite Git history;
 - run shell commands, including any command suggested by the model;
-- read or reveal API keys, tokens or credentials (the key is read from the
-  existing Codex config and is never printed);
+- intentionally include the configured API key in the review content (the key is
+  read from the existing Codex config for authentication and is never printed);
 - change operating-system state.
 
 The system prompt states these limits explicitly, and nothing in the script turns
@@ -28,22 +28,22 @@ model output into an action.
 
 ## How Lam invokes it
 
-From the verified ORQEVIA checkout root (local directory names may differ):
+From the verified ORQEVIA checkout root, first inspect the actual selected file contents and question for sensitive material. Dry-run only lists selected files and prompt length; it does not display the entire payload. Filename exclusions are not data-loss prevention. Only approve a live call if the content, destination and potential provider usage are authorized.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\read-only-deepseek.ps1 -RepoPath . -Question "Explain what scripts/check_canonical_state.py enforces."
+powershell -NoProfile -File .\scripts\read-only-deepseek.ps1 -RepoPath . -Path scripts/check_canonical_state.py -Question "Explain what scripts/check_canonical_state.py enforces." -DryRun
 ```
 
 Review specific files (comma-separated, relative to `-RepoPath`):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\read-only-deepseek.ps1 -RepoPath . -Path STATUS.md,docs/ARCHITECTURE_V1.md -Question "Do these contradict each other? Propose a patch as text only."
+powershell -NoProfile -File .\scripts\read-only-deepseek.ps1 -RepoPath . -Path STATUS.md,docs/ARCHITECTURE_V1.md -Question "Do these contradict each other? Propose a patch as text only." -ApproveExternalReview
 ```
 
-Preview exactly what would be sent, without calling the API:
+Inspect the file list and prompt length without calling the API:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\User\Documents\JARVIS\repos\prime\scripts\read-only-deepseek.ps1 -Question "review" -DryRun
+powershell -NoProfile -File .\scripts\read-only-deepseek.ps1 -Question "review" -DryRun
 ```
 
 Useful optional parameters: `-Model` (default `deepseek-flash`), `-MaxFiles`

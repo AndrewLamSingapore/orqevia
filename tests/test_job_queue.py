@@ -471,3 +471,18 @@ def test_direct_recovery_scan_excludes_occupied_jobs_before_limit(tmp_path):
     q.settle_local(local["id"], expected_attempt=0)
     assert q.dispatchable_ids(limit=1) == [local["id"]]
     assert q.dispatchable_ids() == [local["id"], ready["id"]]
+
+def test_coordinated_claim_binds_due_time_and_preserves_eligibility(tmp_path, monkeypatch):
+    from app import home_eco
+    monkeypatch.setattr(home_eco, 'resource_observation', lambda: {'admission': 'READY'})
+    q = JobQueue(tmp_path / 'coordinated.db', QueuePolicy(
+        coordinated=True, global_concurrency=2, local_ram_mb=8192, local_vram_mb=4096))
+    future = q.submit(agent='a01', prompt='deferred', priority='critical')
+    due = q.submit(agent='a02', prompt='due', priority='normal')
+    with q.connect() as db:
+        db.execute('UPDATE compute_jobs SET not_before=? WHERE id=?', (time.time()+3600, future['id']))
+    assert q.claim('worker', [LOCAL])['id'] == due['id']
+    assert q.get(future['id'])['status'] == 'queued'
+    with q.connect() as db:
+        db.execute('UPDATE compute_jobs SET not_before=? WHERE id=?', (time.time()-1, future['id']))
+    assert q.claim('worker-2', [LOCAL])['id'] == future['id']
