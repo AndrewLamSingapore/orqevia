@@ -1498,7 +1498,7 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
             from .deterministic_ops import parse_strict_json
 
             try:
-                parse_strict_json(value["text"].encode("utf-8"))
+                parse_strict_json(value["text"])
             except ValueError:
                 return {"valid": False}
             return {"valid": True}

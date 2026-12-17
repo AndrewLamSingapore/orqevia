@@ -816,6 +816,9 @@ def test_atomic_text_digest_receipt_and_replay(tmp_path, text):
         ("NaN", False),
         ("{}{}", False),
         ("[" * 64 + "0" + "]" * 64, True),
+        ('[\x001\x00]\x00', False),
+        ('\ufeff{"a":1}', False),
+        (r'"\u0000"', True),
         ("[" * 65 + "0" + "]" * 65, False),
         ("[" * 4000 + "]" * 4000, False),
     ],
@@ -840,7 +843,7 @@ def test_atomic_json_validation_receipt_and_replay(tmp_path, text, valid, monkey
     receipt = run(tmp_path, "f09", "invoke_tool", arguments)
     assert receipt["version"] == "1.2.0"
     assert receipt["result"] == {"tool": "json.validate", "result": {"valid": valid}, "credential_disclosed": False}
-    assert calls == [text.encode("utf-8")]
+    assert calls == [text]
     assert runtime.read_execution(tmp_path, receipt["execution_id"], principal()) == receipt
     assert run(tmp_path, "f09", "invoke_tool", arguments, execution_id=receipt["execution_id"]) == receipt
     assert len(calls) == 1
