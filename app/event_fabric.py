@@ -95,7 +95,7 @@ class EventFabric:
     def ingest(self,event:Mapping[str,Any])->dict[str,Any]:
         value=dict(assert_contract("portfolio-event-v1",dict(event)))
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
-        projections = None
+        completed = None
         with closing(self.connect()) as db, db:
             inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
             if inserted:
@@ -120,13 +120,19 @@ class EventFabric:
                     )
                 }
                 if all(name in rows for name in projectors):
-                    projections = [
-                        {"projector": name, "status": rows[name]["status"],
-                         "details": json.loads(rows[name]["details_json"]), "replayed": True}
-                        for name in projectors
-                    ]
-        if projections is None:
+                    completed = [rows[name] for name in projectors]
+        if completed is None:
             projections = self.project(value)
+        else:
+            projections = [
+                {
+                    "projector": item["projector"],
+                    "status": item["status"],
+                    "details": json.loads(item["details_json"]),
+                    "replayed": True,
+                }
+                for item in completed
+            ]
         return {"accepted":True,"inserted":inserted,"event_id":value["event_id"],"projections":projections,"projected":all(item["status"]=="projected" for item in projections)}
     def recover_pending(self, *, limit: int = 20, after_event_id: str = "") -> dict[str, Any]:
         """Explicit, bounded local recovery of events admitted by this revision.
