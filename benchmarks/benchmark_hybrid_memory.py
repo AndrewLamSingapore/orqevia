@@ -43,8 +43,17 @@ def fixture(cls, path, case):
         rows.append(("semantic", key, json.dumps(value, sort_keys=True), 0.8, timestamp))
         if case == "current" or case == "stale" or (case == "sparse" and i % 100 == 0):
             digest = memory._hash(memory._text({"memory_kind": "semantic", "memory_key": key, "value": value}))
-            vectors.append(("semantic", key, "fixture", "stale" if case == "stale" else digest,
-                            json.dumps(VECTOR), len(VECTOR), timestamp))
+            vectors.append(
+                (
+                    "semantic",
+                    key,
+                    "fixture",
+                    "stale" if case == "stale" else digest,
+                    json.dumps(VECTOR),
+                    len(VECTOR),
+                    timestamp,
+                )
+            )
     with closing(store.connect()) as db, db:
         db.executemany(
             "INSERT INTO durable_memory(memory_kind,memory_key,value_json,confidence,updated_at) VALUES(?,?,?,?,?)",
@@ -128,20 +137,26 @@ def main():
         for case in CASES:
             memories = [fixture(cls, Path(directory) / f"{case}-{i}.db", case) for i, cls in enumerate(classes)]
             results.append(compare(memories, case))
-    print(json.dumps({
-        "scope": "synthetic SQL hybrid search; stub embeddings; traced allocations not RSS",
-        "records": COUNT,
-        "dimensions": len(VECTOR),
-        "repetitions": 6,
-        "source_sha256": [hashlib.sha256(path.read_bytes()).hexdigest() for path in sources],
-        "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        "python": platform.python_version(),
-        "sqlite": sqlite3.sqlite_version,
-        "platform": platform.platform(),
-        "real_model_calls": 0,
-        "production_verified": False,
-        "results": results,
-    }, sort_keys=True, allow_nan=False))
+    print(
+        json.dumps(
+            {
+                "scope": "synthetic SQL hybrid search; stub embeddings; traced allocations not RSS",
+                "records": COUNT,
+                "dimensions": len(VECTOR),
+                "repetitions": 6,
+                "source_sha256": [hashlib.sha256(path.read_bytes()).hexdigest() for path in sources],
+                "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                "python": platform.python_version(),
+                "sqlite": sqlite3.sqlite_version,
+                "platform": platform.platform(),
+                "real_model_calls": 0,
+                "production_verified": False,
+                "results": results,
+            },
+            sort_keys=True,
+            allow_nan=False,
+        )
+    )
 
 
 if __name__ == "__main__":
