@@ -103,3 +103,38 @@ def test_unknown_projection_cannot_substitute_for_missing_receipt(tmp_path):
     ]
     assert replay["projections"][-1]["replayed"] is False
     assert all(item["replayed"] for item in replay["projections"][:-1])
+
+
+def test_partial_replay_retries_only_unfinished_projection(tmp_path, monkeypatch):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    event = fixture("the-portal", "E2")
+    memory = fabric._memory
+
+    def fail(_event):
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(fabric, "_memory", fail)
+    first = fabric.ingest(event)
+    assert not first["projected"]
+    assert first["projections"][0]["status"] == "failed"
+    assert all(item["status"] == "projected" for item in first["projections"][1:])
+    monkeypatch.setattr(fabric, "_memory", memory)
+    calls = []
+    once = fabric._once
+
+    def tracked(event_id, projector, action):
+        calls.append(projector)
+        return once(event_id, projector, action)
+
+    monkeypatch.setattr(fabric, "_once", tracked)
+    assert fabric.recover_pending()["projected"] == 1
+    assert calls == ["governed_memory_candidate"]
+    assert fabric.recover_pending()["attempted"] == 0
+    replay = fabric.ingest(event)
+    assert replay["projected"] and not replay["inserted"]
+    assert replay["projections"][1:] == [
+        {**item, "replayed": True} for item in first["projections"][1:]
+    ]
+    assert calls == ["governed_memory_candidate"]
+    with closing(fabric.memory.connect()) as db:
+        assert db.execute("SELECT count(*) FROM episodic_memory").fetchone()[0] == 1
