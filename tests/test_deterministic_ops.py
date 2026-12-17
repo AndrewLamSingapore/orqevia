@@ -3,22 +3,36 @@ import pytest
 from app.deterministic_ops import DeterministicOps
 
 
-def test_content_and_source_version_invalidate(tmp_path):
+def test_file_digest_always_reads_current_bytes_without_cache(tmp_path):
     ops = DeterministicOps(source_version='a', max_entries=2)
     p = tmp_path/'evidence.json'
     p.write_bytes(b'{"a":1}')
     before = ops.retrieve_file(tmp_path, p.name)[1]
     assert ops.retrieve_file(tmp_path, p.name)[1] == before
-    assert ops.metrics['hits'] == 1
     p.write_bytes(b'{"a":2}')
     assert ops.retrieve_file(tmp_path, p.name)[1] != before
     with pytest.raises(ValueError):
         ops.retrieve_file(tmp_path, p.name, expected_sha256=before)
-    misses = ops.metrics['misses']
-    ops.source_version = 'b'
-    ops.retrieve_file(tmp_path, p.name)
-    assert ops.metrics['misses'] == misses + 1
+    assert ops.metrics['bypasses'] == 4
+    assert ops.metrics['operations'] == 4
+    assert ops.metrics['hits'] == ops.metrics['misses'] == 0
     assert ops.metrics['model_calls'] == 0
+    assert not ops._cache
+
+
+def test_json_cache_source_version_invalidation_and_sha_bypass():
+    ops = DeterministicOps(source_version='a', max_entries=1)
+    assert ops.execute('json_validate', b'{}') is True
+    for i in range(8):
+        assert ops.execute('sha256', str(i).encode()) == hashlib.sha256(str(i).encode()).hexdigest()
+    assert ops.execute('json_validate', b'{}') is True
+    assert ops.metrics['hits'] == 1
+    assert ops.metrics['bypasses'] == 8
+    assert len(ops._cache) == 1
+    ops.source_version = 'b'
+    assert ops.execute('json_validate', b'{}') is True
+    assert ops.metrics['misses'] == 2
+    assert ops.metrics['operations'] == 11
 
 
 def test_exact_ops_and_schema():
@@ -66,6 +80,8 @@ def test_sha256_uses_single_digest(monkeypatch):
     ops = DeterministicOps(source_version='fixture')
     assert ops.execute('sha256', b'abc') == original(b'abc').hexdigest()
     assert calls == [b'abc']
+    assert ops.metrics['bypasses'] == 1
+    assert not ops._cache
 
 
 def test_large_format_results_do_not_displace_small_cache_entries():
