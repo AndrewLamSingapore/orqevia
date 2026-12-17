@@ -53,7 +53,7 @@ jobs:
           if [ "$EXPECTED_ARCH" = arm64 ]; then limits=(--cpus=2 --memory=10g --memory-swap=10g); fi
           docker volume create orqevia-qualification-data
           launch() {
-            docker run -d "${limits[@]}" --name orqevia-qualification --network none               --mount type=volume,source=orqevia-qualification-data,target=/data               --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly"               -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1               -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0               -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only               -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0               -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0               orqevia:offhost
+            docker run -d "${limits[@]}" --name orqevia-qualification --network none --cgroupns private               --mount type=volume,source=orqevia-qualification-data,target=/data               --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly"               -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1               -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0               -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only               -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0               -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0               orqevia:offhost
             test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' orqevia-qualification)" = none
             docker exec -i orqevia-qualification python - <<'PY'
           import json, socket, time, urllib.request
@@ -69,8 +69,81 @@ jobs:
               raise SystemExit('gateway not ready')
           PY
           }
+          snapshot() {
+            docker exec -i orqevia-qualification python - "$1" <<'PY'
+          import json, sys, time
+          from pathlib import Path
+          root = Path("/sys/fs/cgroup")
+          assert Path("/proc/self/cgroup").read_text().splitlines() == ["0::/"]
+          assert any(
+              line.split()[4] == str(root) and line.split(" - ", 1)[1].split()[0] == "cgroup2"
+              for line in Path("/proc/self/mountinfo").read_text().splitlines()
+          )
+          def counters(name):
+              return {key: int(value) for key, value in
+                      (line.split() for line in (root / name).read_text().splitlines())}
+          current = int((root / "memory.current").read_text())
+          peak = int((root / "memory.peak").read_text())
+          cpu = counters("cpu.stat")
+          events = counters("memory.events")
+          assert 0 <= current <= peak and peak > 0 and cpu["usage_usec"] > 0
+          assert events["oom"] == events["oom_kill"] == 0
+          print(json.dumps({
+              "phase": sys.argv[1], "monotonic_ns": time.monotonic_ns(),
+              "cpu_usage_usec": cpu["usage_usec"], "cpu_user_usec": cpu["user_usec"],
+              "cpu_system_usec": cpu["system_usec"],
+              "cpu_max": (root / "cpu.max").read_text().strip(),
+              "memory_current_bytes": current, "memory_peak_bytes": peak,
+              "memory_max": (root / "memory.max").read_text().strip(),
+              "memory_events": events,
+          }, sort_keys=True))
+          PY
+          }
+          startup_started="$(date +%s%N)"
           launch
+          startup_finished="$(date +%s%N)"
+          printf '%s\n' "$((startup_finished-startup_started))" > evidence/startup-wall-ns.txt
+          snapshot ready | tee evidence/gateway-ready.json
+          sleep 20
+          snapshot idle | tee evidence/gateway-idle.json
           docker exec orqevia-qualification python /qualification/run_production_entrypoint.py --cases 50 | tee evidence/benchmark.json
+          snapshot workload | tee evidence/gateway-workload.json
+          python3 - <<'PY' | tee evidence/gateway-resource-summary.json
+          import json
+          from pathlib import Path
+          root = Path("evidence")
+          ready, idle, workload = [
+              json.loads((root / f"gateway-{phase}.json").read_text())
+              for phase in ("ready", "idle", "workload")
+          ]
+          benchmark = json.loads((root / "benchmark.json").read_text())
+          assert benchmark["cases"] == benchmark["passed"] == 50 and benchmark["model_calls"] == 0
+          def interval(before, after):
+              elapsed = (after["monotonic_ns"] - before["monotonic_ns"]) / 1e9
+              cpu = after["cpu_usage_usec"] - before["cpu_usage_usec"]
+              assert elapsed > 0 and cpu >= 0
+              assert after["memory_peak_bytes"] >= before["memory_peak_bytes"]
+              assert after["cpu_max"] == before["cpu_max"]
+              assert after["memory_max"] == before["memory_max"]
+              return {"wall_seconds": elapsed, "cpu_usage_usec": cpu,
+                      "average_cpu_cores": cpu / 1e6 / elapsed}
+          active = interval(idle, workload)
+          print(json.dumps({
+              "scope": "pinned reviewed model-free gateway container; snapshots include probe/client/background overhead; memory peak is cumulative, not phase-specific",
+              "runtime_revision": (root / "source.txt").read_text().splitlines()[0],
+              "startup_wall_ns": int((root / "startup-wall-ns.txt").read_text()),
+              "startup_cpu_usage_usec_at_ready": ready["cpu_usage_usec"],
+              "idle": interval(ready, idle), "workload": active,
+              "workload_cpu_usec_per_case": active["cpu_usage_usec"] / 50,
+              "cases": 50, "model_calls": 0,
+              "ready_memory_current_bytes": ready["memory_current_bytes"],
+              "idle_memory_current_bytes": idle["memory_current_bytes"],
+              "workload_memory_current_bytes": workload["memory_current_bytes"],
+              "container_peak_bytes_through_workload": workload["memory_peak_bytes"],
+              "cpu_max": workload["cpu_max"], "memory_max": workload["memory_max"],
+              "oom_events": workload["memory_events"]["oom"],
+          }, sort_keys=True))
+          PY
           docker exec -i orqevia-qualification python - <<'PY' > evidence/recovery-receipt.json
           import hashlib, json, urllib.error, urllib.request
           base = 'http://127.0.0.1:8000'
