@@ -75,3 +75,71 @@ def test_direct_stream_allows_model_without_admission_gate(monkeypatch,tmp_path)
                                                             context_tokens=128,max_output_tokens=8),
                                    capacity=lambda _:None,options=lambda:{}))
         assert result['result'] == 'ok'
+
+
+@pytest.mark.parametrize("embedding", [False, True])
+def test_transport_digest_binds_exact_bytes_before_dispatch_and_completion(embedding):
+    import hashlib
+    import json
+    from app.direct_stream import inference_request
+
+    settings = SimpleNamespace(
+        ollama_base_url="http://fixture", keep_alive=0, context_tokens=128, max_output_tokens=8
+    )
+    provider = SimpleNamespace(model="fixture", name="ollama-embedding" if embedding else "ollama-fast")
+    job = {"timeout_seconds": 5, "prompt": "武汉 fixture"}
+    if not embedding:
+        job.update(response_format="strict_json", response_schema_order="declared",
+                   response_schema={"type": "object", "properties": {"z": {"type": "string"}, "a": {"type": "string"}}})
+    payload, _, canonical_receipt = inference_request(job, provider, settings=settings, options=lambda: {})
+    route = "/api/embeddings" if embedding else "/api/chat"
+    legacy_body = httpx.Request("POST", settings.ollama_base_url + route, json=payload).content
+    expected = {
+        "route": route,
+        "request_payload_sha256": canonical_receipt["request_payload_sha256"],
+        "request_wire_sha256": hashlib.sha256(legacy_body).hexdigest(),
+    }
+    events = []
+
+    def dispatch(binding):
+        assert binding == expected
+        events.append("dispatch")
+        return True
+
+    def reply(request):
+        assert events == ["dispatch"]
+        assert request.url.path == route
+        assert request.content == legacy_body
+        assert request.headers["content-type"] == "application/json"
+        events.append("wire")
+        if embedding:
+            return httpx.Response(200, json={"embedding": [0.1, 0.2]})
+        assert list(json.loads(request.content)["format"]["properties"]) == ["z", "a"]
+        return httpx.Response(200, text=json.dumps({"done": True, "message": {"content": "{}"}}) + "\n")
+
+    def completion(binding):
+        assert binding == expected
+        events.append("completion")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+    with patch("app.direct_stream.httpx.AsyncClient", return_value=client):
+        result = asyncio.run(infer(job, provider, settings=settings, capacity=lambda _: None,
+                                   options=lambda: {}, dispatch=dispatch, completion=completion))
+    assert events == ["dispatch", "wire", "completion"]
+    assert result["inference_receipt"] == {**canonical_receipt, "request_wire_sha256": expected["request_wire_sha256"]}
+
+
+def test_declared_field_order_has_distinct_wire_identity():
+    import hashlib
+    from app.direct_stream import inference_request, _wire_body
+
+    settings = SimpleNamespace(keep_alive=0, context_tokens=128, max_output_tokens=8)
+    provider = SimpleNamespace(model="fixture", name="ollama-fast")
+    base = {"prompt": "fixture", "response_format": "strict_json", "response_schema_order": "declared"}
+    receipts = []
+    for names in (("z", "a"), ("a", "z")):
+        job = {**base, "response_schema": {"type": "object", "properties": {key: {"type": "string"} for key in names}}}
+        payload, _, receipt = inference_request(job, provider, settings=settings, options=lambda: {})
+        receipts.append((receipt["request_payload_sha256"], hashlib.sha256(_wire_body(payload)).hexdigest()))
+    assert receipts[0][0] == receipts[1][0]
+    assert receipts[0][1] != receipts[1][1]

@@ -208,10 +208,17 @@ class JobQueue:
     def _validate_local_request_binding(receipt, expected_attempt):
         if (type(expected_attempt) is not int or expected_attempt < 1
                 or not isinstance(receipt, dict)
-                or set(receipt) != {'route', 'request_payload_sha256'}
+                or set(receipt) not in (
+                    {'route', 'request_payload_sha256'},
+                    {'route', 'request_payload_sha256', 'request_wire_sha256'},
+                )
                 or receipt['route'] not in ('/api/chat', '/api/embeddings')
                 or not isinstance(receipt['request_payload_sha256'], str)
-                or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_payload_sha256'])):
+                or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_payload_sha256'])
+                or ('request_wire_sha256' in receipt and (
+                    not isinstance(receipt['request_wire_sha256'], str)
+                    or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_wire_sha256'])
+                ))):
             raise ValueError("invalid local request evidence")
 
     def _local_request_evidence(self, c, job_id, attempt, event):
@@ -241,6 +248,8 @@ class JobQueue:
         if not isinstance(dispatched, dict) or not isinstance(completed, dict):
             return 'UNCERTAIN'
         binding = {key: dispatched.get(key) for key in ('route','request_payload_sha256')}
+        if 'request_wire_sha256' in dispatched:
+            binding['request_wire_sha256'] = dispatched['request_wire_sha256']
         try:
             self._validate_local_request_binding(binding, row['attempts'])
         except ValueError:

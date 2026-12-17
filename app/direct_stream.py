@@ -158,6 +158,11 @@ def inference_request(job, provider, *, settings, options):
     return payload, schema, inference_receipt
 
 
+def _wire_body(payload):
+    """Encode once, preserving declared order and HTTPX's JSON body semantics."""
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
 def validate_owned_inference_request(actual, original, provider, *, settings, options):
     """Join a schema-bearing request to the canonical task and actual payload.
 
@@ -173,7 +178,7 @@ def validate_owned_inference_request(actual, original, provider, *, settings, op
 
     if actual.get("response_format") != original.response_format:
         raise ValueError("Owned response format changed")
-    _, observed_schema, expected_receipt = inference_request(actual, provider, settings=settings, options=options)
+    payload, observed_schema, expected_receipt = inference_request(actual, provider, settings=settings, options=options)
     expected_schema = (
         validated_wire_schema(original.response_schema)
         if original_order == "declared"
@@ -190,6 +195,9 @@ def validate_owned_inference_request(actual, original, provider, *, settings, op
     canonical = lambda item: json.dumps(
         item, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     ).encode("utf-8")
+    # Historical canonical-only receipts retain their exact prior semantics.
+    if isinstance(value, dict) and "request_wire_sha256" in value:
+        expected_receipt["request_wire_sha256"] = hashlib.sha256(_wire_body(payload)).hexdigest()
     if normalized or canonical(value) != canonical(expected_receipt):
         raise ValueError("Owned inference payload changed")
 
@@ -225,24 +233,28 @@ async def infer(
         from .response_schema import validate_response_value
 
         payload, schema, inference_receipt = inference_request(job, provider, settings=settings, options=options)
+        body = _wire_body(payload)
+        inference_receipt["request_wire_sha256"] = hashlib.sha256(body).hexdigest()
         capacity(provider.model)
         if cancelled():
             raise RuntimeError("Task cancelled before local dispatch")
         binding = {
             "route": inference_receipt.get("request_route", "/api/chat"),
             "request_payload_sha256": inference_receipt["request_payload_sha256"],
+            "request_wire_sha256": inference_receipt["request_wire_sha256"],
         }
         if dispatch(binding) is not True:
             raise PermissionError("Local dispatch evidence unavailable or attempt no longer authorized")
         network_timeout = budget.first_progress if coordinated else float(job["timeout_seconds"])
         if getattr(provider, "name", None) == "ollama-embedding":
             # Preserve the existing installed-runtime embedding endpoint.
-            # The same request object supplies the wire payload and receipt.
+            # The exact prepared bytes supply the wire payload and receipt.
             started_embed = time.monotonic()
             async with httpx.AsyncClient(timeout=network_timeout) as client:
                 response = await client.post(
                     settings.ollama_base_url + "/api/embeddings",
-                    json=payload,
+                    content=body,
+                    headers={"Content-Type": "application/json"},
                 )
                 response.raise_for_status()
                 data = response.json()
@@ -284,7 +296,10 @@ async def infer(
                     }
                 return result
         async with httpx.AsyncClient(timeout=network_timeout) as client:
-            async with client.stream("POST", settings.ollama_base_url + "/api/chat", json=payload) as response:
+            async with client.stream(
+                "POST", settings.ollama_base_url + "/api/chat", content=body,
+                headers={"Content-Type": "application/json"},
+            ) as response:
                 response.raise_for_status()
                 parts = []
                 final = None
@@ -402,6 +417,7 @@ async def infer(
             completion({
                 "route": receipt.get("request_route", "/api/chat"),
                 "request_payload_sha256": receipt["request_payload_sha256"],
+                "request_wire_sha256": receipt["request_wire_sha256"],
             })
             return result
     finally:

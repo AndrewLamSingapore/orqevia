@@ -412,17 +412,27 @@ def test_workflow_restart_does_not_requeue_live_local_owner(tmp_path):
     assert restarted.metrics()["actual_local_slot_owners"] == 1
 
 
-def test_request_completion_is_attempt_bound_and_does_not_settle_ownership(tmp_path):
+@pytest.mark.parametrize("wire_bound", [False, True])
+def test_request_completion_is_attempt_bound_and_does_not_settle_ownership(tmp_path, wire_bound):
     queue = queue_at(tmp_path / "jobs.db")
     active = submit(queue)
     submit(queue, "a18")
     claimed = queue.claim("worker", [MODEL])
     receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    if wire_bound:
+        receipt["request_wire_sha256"] = "c" * 64
     assert not queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=1)
     assert queue.record_local_request_dispatch(active["id"], MODEL.name, receipt, expected_attempt=1)
     assert not queue.record_local_request_dispatch(active["id"], MODEL.name, receipt, expected_attempt=1)
     assert not queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=2)
     assert not queue.record_local_request_completion(active["id"], "wrong-provider", receipt, expected_attempt=1)
+    if wire_bound:
+        assert not queue.record_local_request_completion(
+            active["id"], MODEL.name, {**receipt, "request_wire_sha256": "d" * 64}, expected_attempt=1
+        )
+        assert not queue.record_local_request_completion(
+            active["id"], MODEL.name, {"route": "/api/chat", "request_payload_sha256": "a" * 64}, expected_attempt=1
+        )
     assert queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=claimed["attempts"])
     assert queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=1)
     assert not queue.record_local_request_completion(

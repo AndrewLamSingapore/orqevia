@@ -433,7 +433,7 @@ def test_matching_expected_contract_still_blocks_real_transport_path(flight, mon
     settings = SimpleNamespace(
         ollama_base_url="http://fixture", keep_alive=0, context_tokens=128, max_output_tokens=8
     )
-    _, _, observed = direct_stream.inference_request(job, provider, settings=settings, options=lambda: options)
+    payload, _, observed = direct_stream.inference_request(job, provider, settings=settings, options=lambda: options)
     with flight.queue.connect(read_only=True) as db:
         raw = db.execute(
             "SELECT expected_contract_json FROM compute_single_flights WHERE source_job_id=?", (job["id"],)
@@ -457,7 +457,11 @@ def test_matching_expected_contract_still_blocks_real_transport_path(flight, mon
             job, provider, settings=settings, capacity=lambda _: None, options=lambda: options,
             dispatch=dispatch, completion=lambda _: pytest.fail("No response was observed"),
         ))
-    assert attempts == [{"route": "/api/chat", "request_payload_sha256": observed["request_payload_sha256"]}]
+    assert attempts == [{
+        "route": "/api/chat",
+        "request_payload_sha256": observed["request_payload_sha256"],
+        "request_wire_sha256": hashlib.sha256(direct_stream._wire_body(payload)).hexdigest(),
+    }]
     with flight.queue.connect(read_only=True) as db:
         assert not db.execute(
             "SELECT 1 FROM compute_events WHERE job_id=? AND event_type='local_request_dispatched'", (job["id"],)
