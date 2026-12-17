@@ -41,7 +41,8 @@ def test_deterministic_native_contract_roundtrip(tmp_path, monkeypatch):
             assert second.status_code==202 and second.json()['task_id']!=task
     after=agent_dispatch_api.deterministic_ops.metrics
     assert after['operations']-before['operations']==2
-    assert after['hits']-before['hits']>=1
+    assert after['bypasses']-before['bypasses']==2
+    assert after['hits']==before['hits']
 
 
 def test_invalid_deterministic_input_is_blocked_not_completed(tmp_path,monkeypatch):
