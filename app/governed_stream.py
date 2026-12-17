@@ -23,11 +23,15 @@ async def infer(job, provider, *, settings, harness, validate, capacity, options
         timer = loop.call_later(remaining,task.cancel)
         try:
             async with asyncio.timeout(float(job['timeout_seconds'])):
+                capacity(provider.model)
+                effective_options = dict(options())
+                effective_options.update(num_ctx=settings.context_tokens, num_predict=settings.max_output_tokens)
+                validate(job)
                 async with httpx.AsyncClient(timeout=float(job['timeout_seconds'])) as client:
                     async with client.stream('POST',settings.ollama_base_url+'/api/chat',json={
                         'model':provider.model,'messages':[{'role':'user','content':job['prompt']}],
                         'stream':True,'keep_alive':settings.keep_alive,
-                        'options':{'num_ctx':settings.context_tokens,'num_predict':settings.max_output_tokens,**options()}
+                        'options':effective_options
                     }) as response:
                         response.raise_for_status()
                         parts=[]

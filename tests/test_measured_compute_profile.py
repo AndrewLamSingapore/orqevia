@@ -197,3 +197,44 @@ def test_measured_request_revalidates_explicit_endpoint(measured, monkeypatch):
     version[0] = "drifted"
     with pytest.raises(RuntimeError, match="runtime differs"):
         cp.require_compute_capacity("gemma3:1b", "http://fixture", context_tokens=8192, output_tokens=512)
+
+
+@pytest.mark.parametrize("payload", [
+    b'{"version":"fixture-ollama","version":"fixture-ollama"}',
+    b'{"version":"fixture-ollama"}' + b' ' * cp.MAX_IDENTITY_RESPONSE_BYTES,
+    b'[]',
+])
+def test_invalid_version_response_is_bounded_and_never_requests_inventory(measured, monkeypatch, payload):
+    calls = []
+
+    def response(url, timeout):
+        calls.append((url, timeout))
+        return io.BytesIO(payload)
+
+    monkeypatch.setattr(urllib.request, "urlopen", response)
+    with pytest.raises(RuntimeError, match="identity unavailable"):
+        cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
+    assert calls == [("http://fixture/api/version", 1)]
+
+
+def test_mismatched_version_never_requests_model_inventory(measured, monkeypatch):
+    calls = []
+
+    def response(url, timeout):
+        calls.append(url)
+        return io.BytesIO(b'{"version":"wrong"}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", response)
+    with pytest.raises(RuntimeError, match="runtime differs"):
+        cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
+    assert calls == ["http://fixture/api/version"]
+
+
+def test_identity_inventory_rejects_valid_prefix_with_oversized_suffix(measured, monkeypatch):
+    version = b'{"version":"fixture-ollama"}'
+    models = json.dumps({"models": [{"name": "gemma3:1b", "digest": "a" * 64}]}).encode()
+    payload = models.ljust(cp.MAX_IDENTITY_RESPONSE_BYTES, b' ') + b'x'
+    monkeypatch.setattr(urllib.request, "urlopen",
+                        lambda url, timeout: io.BytesIO(version if url.endswith("/api/version") else payload))
+    with pytest.raises(RuntimeError, match="identity unavailable"):
+        cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
