@@ -13,6 +13,8 @@ on:
       - 'app/agent_notebooks.py'
       - 'benchmarks/benchmark_notebook_retrieval.py'
       - 'tests/test_agent_notebooks.py'
+      - 'app/deterministic_ops.py'
+      - 'benchmarks/benchmark_deterministic_cache.py'
       - 'benchmarks/benchmark_hybrid_memory.py'
       - 'tests/test_hybrid_memory_coherence.py'
       - 'tests/test_sql_python_fabric_qualification.py'
@@ -287,6 +289,23 @@ jobs:
           fi
           git show "$BASE_SHA:app/agent_notebooks.py" > "$RUNNER_TEMP/notebook-before.py"
           python -B -m benchmarks.benchmark_notebook_retrieval --before "$RUNNER_TEMP/notebook-before.py" --after app/agent_notebooks.py | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/notebook-retrieval.json"
+
+      - name: Measure deterministic cache workload baseline
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- app/deterministic_ops.py benchmarks/benchmark_deterministic_cache.py; then
+            exit 0
+          fi
+          git show "$BASE_SHA:app/deterministic_ops.py" > "$RUNNER_TEMP/deterministic-cache-before.py"
+          parallel="b95f0053f01840cb543a7aa0dd72dfee53d7aee0"
+          git fetch --no-tags origin "$parallel"
+          git show "$parallel:app/deterministic_ops.py" > "$RUNNER_TEMP/deterministic-cache-parallel.py"
+          python -B -m benchmarks.benchmark_deterministic_cache --before "$RUNNER_TEMP/deterministic-cache-before.py" --parallel "$RUNNER_TEMP/deterministic-cache-parallel.py" | tee "$RUNNER_TEMP/sqlite-benchmark-evidence/deterministic-cache.json"
 
       - name: Retain SQLite benchmark evidence
         if: always()

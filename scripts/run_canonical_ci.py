@@ -36,6 +36,8 @@ def main():
     names.append('governed_knowledge_durability')
     names.append('hybrid_memory_coherence')
     names.append('context_pack')
+    names.append('deterministic_ops')
+    names.append('next_integration')
     names.append('cognitive_exact_execution')
     names.append('memory_durability_verifier')
     names.append('canonical_secret_scan')
