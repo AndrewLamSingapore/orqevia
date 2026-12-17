@@ -316,6 +316,10 @@ class CollectiveStore:
         ).fetchone()
         if row is None or (kind is not None and row["kind"] != kind):
             raise CollectiveNotFound("record is unavailable in this scope")
+        return self._decode_record(row)
+
+    @staticmethod
+    def _decode_record(row: sqlite3.Row) -> dict:
         result = dict(row)
         result["data"] = json.loads(result.pop("body_json"))
         return result
@@ -667,13 +671,13 @@ class CollectiveStore:
         with self.connect() as db:
             db.execute("BEGIN")
             rows = db.execute(
-                """SELECT id FROM registry_records
+                """SELECT * FROM registry_records
                    WHERE tenant_id=? AND owner_id=? AND kind='knowledge_claims'
                    AND state IN ('HYPOTHESIS','OBSERVATION','EVIDENCE_BACKED_CLAIM',
                                  'VERIFIED_FACT','DISPUTED','REJECTED')
                    ORDER BY updated_at DESC,id LIMIT 201""", self._scope(p)
             ).fetchall()
-            return {"items": [self._get(db, p, row[0], "knowledge_claims") for row in rows[:200]],
+            return {"items": [self._decode_record(row) for row in rows[:200]],
                     "truncated": len(rows) > 200}
 
     def command(self, p: CollectivePrincipal, operation: str, payload: Mapping[str, Any], idempotency_key: str) -> dict:
