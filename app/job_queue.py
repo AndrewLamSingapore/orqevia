@@ -667,6 +667,11 @@ class JobQueue:
         if not isinstance(result, str) or len(result) > 128000:
             return False
         with self.lock, self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if self._single_flight_table_present(c) and c.execute(
+                "SELECT 1 FROM compute_single_flights WHERE source_job_id=?", (job_id,),
+            ).fetchone():
+                return False
             changed=c.execute(
                 "UPDATE compute_jobs SET result=?,updated_at=? WHERE id=? AND status='running' AND (? IS NULL OR attempts=?)",
                 (result,utcnow(),job_id,expected_attempt,expected_attempt),
@@ -1074,15 +1079,19 @@ class JobQueue:
                 self._event(c, job_id, 'terminal_cloud_execution_settled', {'cost_usd': cost})
                 return dict(c.execute('SELECT * FROM compute_jobs WHERE id=?', (job_id,)).fetchone())
             if row["status"]!="running": raise ValueError("job is not running")
-            # Qualification-only single-flight sources cannot dispatch. A
-            # successful finish must not manufacture a shared model contribution.
-            if not error and self._single_flight_table_present(c) and c.execute(
+            # Qualification-only single-flight sources cannot dispatch.
+            # Neither successful nor failed finishes may persist model output.
+            single_flight_source = self._single_flight_table_present(c) and c.execute(
                 "SELECT 1 FROM compute_single_flights WHERE source_job_id=?",
                 (job_id,),
-            ).fetchone():
-                error = "SINGLE_FLIGHT_RUNTIME_BINDING_REQUIRED"
+            ).fetchone() is not None
+            if single_flight_source:
+                error = error or "SINGLE_FLIGHT_RUNTIME_BINDING_REQUIRED"
                 retryable = False
+                result = None
                 inference_receipt = None
+                if row["inference_receipt"] is not None:
+                    c.execute("UPDATE compute_jobs SET inference_receipt=NULL WHERE id=?", (job_id,))
             if self.policy.coordinated:
                 timing = json.loads(row['timings_json'] or '{}')
                 timing.update(timing_metrics or {})
@@ -1100,7 +1109,7 @@ class JobQueue:
             else: status="completed"
             # Streamed progress is already durable. A terminal exception with
             # no replacement answer must not erase that accepted partial output.
-            if error and not result and row['result']:
+            if not single_flight_source and error and not result and row['result']:
                 result = row['result']
             c.execute("""UPDATE compute_jobs SET status=?,result=?,error=?,actual_cost_usd=?,input_tokens=?,output_tokens=?,
                          provider=CASE WHEN ?='queued' THEN NULL ELSE provider END,cloud_inflight=0,local_inflight=0,lease_until=NULL,updated_at=?,completed_at=? WHERE id=?""",

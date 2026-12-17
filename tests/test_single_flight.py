@@ -467,7 +467,8 @@ def test_matching_expected_contract_still_blocks_real_transport_path(flight, mon
                for receipt in (first, second))
 
 
-def test_single_flight_cannot_complete_without_authorized_dispatch(flight):
+@pytest.mark.parametrize("error", [None, "fixture execution rejected"])
+def test_single_flight_cannot_complete_without_authorized_dispatch(flight, error):
     from app.job_queue import Provider
 
     first = submit(flight)
@@ -475,13 +476,22 @@ def test_single_flight_cannot_complete_without_authorized_dispatch(flight):
     provider = Provider("fixture-local", "local", "fixture", 8192, 0, 1)
     job = flight.queue.claim("fixture-worker", [provider])
     assert job["id"] == first["source_job_id"] == second["source_job_id"]
+    assert not flight.queue.update_progress(job["id"], "unverified progress", expected_attempt=job["attempts"])
+    assert not flight.queue.get(job["id"])["result"]
+    # Simulate previously retained partial output to prove that failure cannot
+    # preserve it through the ordinary streaming-output fallback.
+    with flight.queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET result=? WHERE id=?", ("retained unverified output", job["id"]))
     rejected = flight.queue.finish(
         job["id"], result="unverified fixture output", expected_attempt=job["attempts"],
+        error=error,
         inference_receipt={"request_payload_sha256": "a" * 64},
     )
     assert rejected["status"] == "failed"
-    assert rejected["error"] == "SINGLE_FLIGHT_RUNTIME_BINDING_REQUIRED"
+    assert rejected["error"] == (error or "SINGLE_FLIGHT_RUNTIME_BINDING_REQUIRED")
     assert rejected["inference_receipt"] is None
+    assert rejected["result"] is None
+    assert flight.queue.get(job["id"])["result"] is None
     for receipt in (first, second):
         consumer = flight.get(receipt["consumer_id"], scope="owner-fixture")
         assert consumer["status"] == "failed" and consumer["result"] is None
@@ -495,6 +505,8 @@ def test_single_flight_cannot_complete_without_authorized_dispatch(flight):
     ordinary = flight.queue.submit(agent="a02", model="fixture", prompt="ordinary fixture")
     claimed = flight.queue.claim("fixture-worker", [provider])
     assert claimed["id"] == ordinary["id"]
+    assert flight.queue.update_progress(claimed["id"], "ordinary partial", expected_attempt=claimed["attempts"])
+    assert flight.queue.get(claimed["id"])["result"] == "ordinary partial"
     assert flight.queue.finish(
         claimed["id"], result="ordinary fixture output", expected_attempt=claimed["attempts"]
     )["status"] == "completed"
