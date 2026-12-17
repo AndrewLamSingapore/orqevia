@@ -33,7 +33,7 @@ def trial(workers):
             elapsed = time.perf_counter_ns() - started
             if receipt["event_id"] != value["event_id"] or not receipt["projected"]:
                 raise AssertionError("Incomplete or mismatched concurrent receipt")
-            return elapsed, receipt["inserted"], started - submitted
+            return elapsed, receipt["inserted"], started - submitted, time.perf_counter_ns() - submitted
 
         cpu_started = time.process_time_ns()
         started = time.perf_counter_ns()
@@ -42,7 +42,7 @@ def trial(workers):
             results = [future.result() for future in futures]
         elapsed = (time.perf_counter_ns() - started) / 1e9
         cpu_ns = time.process_time_ns() - cpu_started
-        if sum(inserted for _, inserted, _ in results) != UNIQUE:
+        if sum(inserted for _, inserted, _, _ in results) != UNIQUE:
             raise AssertionError("Concurrent inbox deduplication failed")
         if fabric.recover_pending()["attempted"]:
             raise AssertionError("Incomplete projections remain")
@@ -66,9 +66,9 @@ def trial(workers):
             assert db.execute("SELECT count(*) FROM durable_memory").fetchone()[0] == 0
         return {
             "workers": workers,
-            "latency": summarize([duration for duration, _, _ in results]),
-            "queue_wait": summarize([wait for _, _, wait in results]),
-            "submission_to_receipt_latency": summarize([duration + wait for duration, _, wait in results]),
+            "latency": summarize([duration for duration, _, _, _ in results]),
+            "queue_wait": summarize([wait for _, _, wait, _ in results]),
+            "submission_to_receipt_latency": summarize([total for _, _, _, total in results]),
             "deliveries_per_second": round(len(results) / elapsed, 3),
             "cpu_ms_per_delivery": round(cpu_ns / len(results) / 1e6, 6),
             "wall_seconds": elapsed,
@@ -118,7 +118,8 @@ def benchmark():
                 ),
                 "median_process_peak_rss_bytes": (
                     statistics.median(row["process_peak_rss_bytes"] for row in rows)
-                    if sys.platform == "linux" else None
+                    if sys.platform == "linux"
+                    else None
                 ),
                 "median_cpu_ms_per_delivery": statistics.median(row["cpu_ms_per_delivery"] for row in rows),
                 "median_database_bytes": statistics.median(row["database_bytes"] for row in rows),
