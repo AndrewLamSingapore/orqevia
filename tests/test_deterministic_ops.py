@@ -172,3 +172,34 @@ def test_strict_binary_json_preserves_existing_encoding_contract():
     from app.deterministic_ops import parse_strict_json
     for encoding in ("utf-8-sig", "utf-16", "utf-32"):
         assert parse_strict_json('[1]'.encode(encoding)) == [1]
+
+
+@pytest.mark.parametrize("operation", ["json_validate", "json_format"])
+@pytest.mark.parametrize("text", ['[\x001\x00]\x00', '\ufeff{"a":1}', '[\x00\x00\x001\x00\x00\x00]\x00\x00\x00'])
+def test_binary_cache_hits_cannot_authorize_malformed_unicode_json(operation, text):
+    from app.deterministic_ops import execute_native
+
+    ops = DeterministicOps(source_version="fixture")
+    raw = text.encode("utf-8")
+    expected = execute_native(operation, raw)
+    assert ops.execute(operation, raw) == expected
+    with pytest.raises(ValueError):
+        ops.execute(operation, text)
+    with pytest.raises(ValueError):
+        execute_native(operation, text)
+    assert len(ops._cache) == 1
+    assert ops.execute(operation, raw) == expected
+    assert ops.metrics["hits"] == 1
+
+
+def test_valid_unicode_json_reuses_only_matching_text_cache():
+    from app.deterministic_ops import execute_native
+
+    ops = DeterministicOps(source_version="fixture")
+    text = '{"text":"中文","escaped":"\\u0000"}'
+    expected = execute_native("json_format", text)
+    assert ops.execute("json_format", text) == expected
+    assert ops.execute("json_format", text.encode("utf-8")) == expected
+    assert ops.metrics["hits"] == 0
+    assert ops.execute("json_format", text) == expected
+    assert ops.metrics["hits"] == 1
