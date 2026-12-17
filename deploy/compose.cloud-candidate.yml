@@ -8,6 +8,7 @@ services:
     environment:
       ORQEVIA_SPINE_TOKEN: ${ORQEVIA_SPINE_TOKEN:?Set a private candidate token}
       ORQEVIA_OPEN_ACCESS: "0"
+      ORQEVIA_PWA_ACCESS_MODE: "pairing"
       ORQEVIA_LOCAL_ONLY: "1"
       ORQEVIA_CHINA_CLOUD: "0"
       ORQEVIA_LOCAL_INTELLIGENCE_URL: ""
@@ -59,6 +60,7 @@ services:
     environment:
       ORQEVIA_SPINE_TOKEN: ${ORQEVIA_SPINE_TOKEN:?Set a private candidate token}
       ORQEVIA_OPEN_ACCESS: "0"
+      ORQEVIA_PWA_ACCESS_MODE: "pairing"
       ORQEVIA_LOCAL_ONLY: "1"
       ORQEVIA_CHINA_CLOUD: "0"
       ORQEVIA_LOCAL_INTELLIGENCE_URL: ""
