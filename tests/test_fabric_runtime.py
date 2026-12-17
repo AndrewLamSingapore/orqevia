@@ -1034,3 +1034,43 @@ def test_service_boundary_rejects_failed_wire_responses_without_retry(
         assert token not in json.dumps(stored)
         assert run(tmp_path, fabric, operation, parameters, identity=identity, execution_id=identifier) == stored
         assert len(calls) == count + 1
+
+
+def test_journal_reuses_validated_canonical_output_and_independently_reads_back(tmp_path, monkeypatch):
+    original = runtime._json
+    serializations = []
+
+    def observed(value):
+        raw = original(value)
+        if isinstance(value, dict) and set(value) == {"distance_km", "method"}:
+            serializations.append(raw)
+        return raw
+
+    monkeypatch.setattr(runtime, "_json", observed)
+    receipt = run(tmp_path)
+    # One canonical serialization at validation and one at independent readback.
+    assert len(serializations) == 2
+    assert serializations[0] == serializations[1]
+    with sqlite3.connect(tmp_path / "fabric-runtime/executions.db") as db:
+        raw, digest = db.execute(
+            "SELECT result_json,result_sha256 FROM executions WHERE execution_id=?",
+            (receipt["execution_id"],),
+        ).fetchone()
+    assert raw == serializations[0]
+    assert digest == hashlib.sha256(raw.encode("utf-8")).hexdigest() == receipt["result_sha256"]
+
+
+def test_journal_does_not_reserialize_handler_owned_result_after_validation(tmp_path, monkeypatch):
+    original = runtime._validate_output
+
+    def observed(value, schema):
+        raw = original(value, schema)
+        # Simulate a change to the adapter-owned object after the guard returns.
+        value["method"] = "invalid-after-validation"
+        return raw
+
+    monkeypatch.setattr(runtime, "_validate_output", observed)
+    receipt = run(tmp_path)
+    assert receipt["status"] == "COMPLETED"
+    assert receipt["result"]["method"] == "SPHERICAL_HAVERSINE"
+    assert receipt["result"]["distance_km"] == pytest.approx(111.195, abs=0.001)

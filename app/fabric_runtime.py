@@ -1732,6 +1732,7 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
             SLOTS.release()
         raise
     tick, result, error = time.monotonic(), None, "INTERRUPTED"
+    result_json = result_sha256 = None
     try:
         from .observability import span
 
@@ -1767,7 +1768,9 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
                 result = execute(identifier, operation, parameters)
         if not isinstance(result, dict):
             raise OutputContractViolation("Operation must return an object")
-        _validate_output(result, selected["output_schema"])
+        # Persist the exact canonical representation returned by the guard.
+        result_json = _validate_output(result, selected["output_schema"])
+        result_sha256 = hashlib.sha256(result_json.encode("utf-8")).hexdigest()
         error = None
     except Exception as exception:
         error = type(exception).__name__
@@ -1779,8 +1782,8 @@ def execute_fabric(identifier, operation, parameters, *, principal, data_root, e
                     "UPDATE executions SET status=?,result_json=?,result_sha256=?,duration_ms=?,error_code=? WHERE execution_id=? AND status='RUNNING'",
                     (
                         "FAILED" if error else "COMPLETED",
-                        None if error else _json(result),
-                        None if error else _hash(result),
+                        None if error else result_json,
+                        None if error else result_sha256,
                         round((time.monotonic() - tick) * 1000, 3),
                         error,
                         execution_id,
