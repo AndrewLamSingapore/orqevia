@@ -134,3 +134,33 @@ test('historical summary exposes missing provenance and observation time',async(
  const f=await fixture();const original=globalThis.fetch;globalThis.fetch=(path,options)=>path.endsWith('/history/timeline')?Promise.resolve(new Response(JSON.stringify({record_count:3,ordering_ok:true,missing_observed_time:1,missing_provenance:2,timeline:[]}),{status:200})):original(path,options);
  f.session();await settle();await settle();assert.match(f.text(),/3 historical records returned/);assert.match(f.text(),/Missing observation time: 1/);assert.match(f.text(),/Missing provenance: 2/);
 });
+
+test('malformed secondary responses preserve raw evidence and independent panels',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ const payloads=new Map([['/alerts',null],['/history/timeline',17],['/sources',[]]]);
+ globalThis.fetch=(path,options)=>{for(const [suffix,payload] of payloads)if(path.endsWith(suffix))return Promise.resolve(new Response(JSON.stringify(payload),{status:200}));return original(path,options);};
+ f.session();await settle();await settle();
+ const root=f.nodes.get('intelligence-content');
+ for(const title of ['Alerts, exceptions and anomalies','Historical event feed','Providers and provenance']){
+  const p=root.children.find(n=>n.children[0]?.textContent===title);
+  assert.ok(p.children.some(n=>n.textContent==='Observation status unknown: invalid response shape.'));
+  assert.ok(p.children.some(n=>n.tag==='details'&&n.children[0]?.textContent==='Inspect underlying records'));
+ }
+ assert.match(f.text(),/Fixture only/);assert.match(f.text(),/Telemetry: OBSERVED/);assert.doesNotMatch(f.text(),/No alerts have fired/);
+ assert.match(f.nodes.get('intelligence-state').textContent,/3 unavailable service/);assert.doesNotMatch(f.nodes.get('intelligence-state').textContent,/Unable to load/);
+});
+test('mixed malformed alerts remain incomplete and retain valid and raw records',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ globalThis.fetch=(path,options)=>path.endsWith('/alerts')?Promise.resolve(new Response(JSON.stringify({alerts:[null,[],42,{severity:'HIGH',rule_id:'fixture-rule'},{severity:{bad:true},rule_id:7}]}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/2 recorded alerts/);assert.match(f.text(),/3 malformed alert entries/);assert.match(f.text(),/HIGH · fixture-rule/);assert.match(f.text(),/UNKNOWN · Unidentified rule/);
+ assert.match(f.text(),/"bad": true/);assert.doesNotMatch(f.text(),/No alerts have fired/);assert.match(f.text(),/Fixture only/);
+ assert.match(f.nodes.get('intelligence-state').textContent,/1 unavailable service/);
+});
+test('invalid history counters are unknown and never reported as zero',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ globalThis.fetch=(path,options)=>path.endsWith('/history/timeline')?Promise.resolve(new Response(JSON.stringify({record_count:-1,ordering_ok:'true',missing_observed_time:'0',missing_provenance:1.5}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/Historical record count unknown. Ordering: unknown/);
+ assert.match(f.text(),/Missing observation time: unknown/);assert.match(f.text(),/Missing provenance: unknown/);assert.match(f.text(),/Fixture only/);
+});
