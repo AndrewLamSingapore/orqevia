@@ -6,6 +6,7 @@ chart or baseline alone is not acceptance evidence.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -32,9 +33,13 @@ def evaluate_last_value_baseline(
     min_train: int = 5,
 ) -> Forecast:
     """Evaluate a one-step-persist baseline over held-out chronological pairs."""
+    if type(horizon) is not int or horizon < 1:
+        raise ValueError("horizon must be a positive integer")
+    if type(min_train) is not int or min_train < 1:
+        raise ValueError("min_train must be a positive integer")
     rows = _chronological([(str(t), float(v)) for t, v in series])
-    if horizon < 1:
-        raise ValueError("horizon must be positive")
+    if any(not math.isfinite(value) for _, value in rows):
+        raise ValueError("observations must be finite")
     if len(rows) < min_train + horizon:
         return Forecast(
             horizon=horizon,
@@ -53,8 +58,13 @@ def evaluate_last_value_baseline(
         target_time, target = rows[index + horizon - 1]
         predictions.append((target_time, baseline))
         actuals.append((target_time, target))
-        errors.append(abs(baseline - target))
-    mae = sum(errors) / len(errors) if errors else None
+        error = abs(baseline - target)
+        if not math.isfinite(error):
+            raise ValueError("forecast error exceeds finite numeric range")
+        errors.append(error)
+    mae = sum(error / len(errors) for error in errors) if errors else None
+    if mae is not None and not math.isfinite(mae):
+        raise ValueError("mean error exceeds finite numeric range")
     return Forecast(
         horizon=horizon,
         method="last_value_baseline",
