@@ -664,6 +664,128 @@ async def qualify_tls_replay(app, sdk_python, headers, foreign, content, key, ta
             require(task.done() and not task.cancelled(), "TLS listener shutdown incomplete")
 
 
+async def qualify_native_guarded_mission(sdk_python):
+    """Real native SDK Streamable HTTP to the existing guarded adapter via private IPC."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import interface_contract as contract, open_access
+
+    require(not open_access.enabled(), "Guarded mode required")
+    principals = ("fixture-mission-one", "fixture-mission-two")
+    credentials = {principal: secrets.token_urlsafe(32) for principal in principals}
+    policies = {principal: {"token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+                            "expires_at": time.time() + 180,
+                            "capabilities": ["mcp.mission.sha256", "objective.submit",
+                                             "task.read", "artifact.read"],
+                            "data_classification": "LOCAL_ONLY", "max_cost_usd": 0}
+                for principal, token in credentials.items()}
+    os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"] = json.dumps(policies)
+    headers = {principal: {"X-Client-ID": principal, "Authorization": "Bearer " + token}
+               for principal, token in credentials.items()}
+    app = FastAPI()
+    app.include_router(contract.router)
+    app.add_api_route("/fixture-mcp-sha256", contract.submit_sha256_mission,
+                      methods=["POST"], status_code=202)
+    records = {}
+    with TestClient(app, base_url="https://testserver") as client:
+        def forward(message):
+            if not isinstance(message, dict) or set(message) != {"principal", "content", "idempotency_key"}:
+                return {"status": 422}
+            principal = message["principal"]
+            if not isinstance(principal, str) or principal not in headers:
+                return {"status": 403}
+            # This channel is inherited only by the reviewed SDK test process.
+            # No tool argument or HTTP identity header can select this principal.
+            response = client.post("/fixture-mcp-sha256", headers=headers[principal],
+                                   json={"content": message["content"],
+                                         "idempotency_key": message["idempotency_key"]})
+            if response.status_code != 202:
+                return {"status": response.status_code}
+            value = response.json()
+            if not value["idempotent_replay"]:
+                require(principal not in records, "Duplicate new mission")
+                records[principal] = value["task_id"]
+            return {"status": 202, "task_id": value["task_id"], "state": value["state"],
+                    "idempotent_replay": value["idempotent_replay"]}
+
+        parent, child = socket.socketpair()
+        try:
+            process = await asyncio.create_subprocess_exec(
+                sdk_python, "-I", str(Path(__file__).with_name("qualify_mcp_stdio.py").resolve()),
+                "--native-guarded-mission-probe", str(child.fileno()),
+                pass_fds=(child.fileno(),),
+                env={"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], "LANG": "C.UTF-8"},
+                stdout=asyncio.subprocess.PIPE)
+        except BaseException:
+            parent.close()
+            raise
+        finally:
+            child.close()
+
+        async def bridge():
+            reader, writer = await asyncio.open_connection(sock=parent, limit=MAX_FRAME)
+            try:
+                while raw := await reader.readline():
+                    require(len(raw) <= MAX_FRAME, "Oversized native mission frame")
+                    result = await asyncio.to_thread(forward, json.loads(raw))
+                    writer.write(json.dumps(result).encode() + b"\n")
+                    await writer.drain()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        task = asyncio.create_task(bridge())
+        try:
+            output, _ = await asyncio.wait_for(process.communicate(), timeout=60)
+            await asyncio.wait_for(task, timeout=5)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        require(process.returncode == 0, "Native guarded mission SDK probe failed")
+        reports = [json.loads(line) for line in output.decode().splitlines() if line.startswith("{")]
+        require(len(reports) == 1 and reports[0].get("native_guarded_mission_wire") is True,
+                "Missing native guarded mission evidence")
+        require(set(records) == set(principals) and len(set(records.values())) == 2,
+                "Native mission identity isolation failed")
+        for principal, task_id in records.items():
+            stranger = next(item for item in principals if item != principal)
+            result = client.get(f"/interface/v1/tasks/{task_id}", headers=headers[principal])
+            require(result.status_code == 200 and result.json()["state"] == "COMPLETED",
+                    "Native mission did not complete")
+            steps = result.json()["steps"]
+            require(len(steps) == 1 and steps[0]["dispatch"]["model_calls"] == 0,
+                    "Unexpected native mission model execution")
+            artifact_id = steps[0]["dispatch"]["artifact"]["artifact_id"]
+            artifact = client.get(f"/interface/v1/artifacts/{artifact_id}", headers=headers[principal])
+            require(artifact.status_code == 200
+                    and hashlib.sha256(artifact.content).hexdigest() == artifact.headers["X-Artifact-SHA256"]
+                    and artifact.json() == hashlib.sha256(("native-" + principal).encode()).hexdigest(),
+                    "Native mission artifact mismatch")
+            require(client.get(f"/interface/v1/tasks/{task_id}", headers=headers[stranger]).status_code == 404
+                    and client.get(f"/interface/v1/artifacts/{artifact_id}",
+                                   headers=headers[stranger]).status_code == 404,
+                    "Native mission foreign ownership bypass")
+        policies.pop(principals[0])
+        os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"] = json.dumps(policies)
+        require(forward({"principal": principals[0], "content": "native-" + principals[0],
+                         "idempotency_key": "shared-key"}) == {"status": 401},
+                "Revoked canonical mission grant accepted")
+        for filename, table in (("interface.db", "requests"), ("objectives.db", "objectives")):
+            with sqlite3.connect(Path(os.environ["ORQEVIA_DATA_DIR"]) / filename) as db:
+                require(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 2,
+                        "Native mission duplicate durable execution")
+    print(json.dumps({"scope": "ISOLATED_NATIVE_GUARDED_MISSION", "mission_count": 2,
+                      "model_calls": 0, "native_guarded_mission_wire": True,
+                      "same_key_distinct_subjects": True, "replay_conflict_denial": True,
+                      "foreign_artifact_denied": True, "canonical_revocation_denied": True,
+                      "independent_result_verified": True, "sdk_authorization": reports[0],
+                      "external_issuer": False, "external_mcp_tls": False, "production": False}))
+
+
 async def probe(sdk_python, maxwell_checkout=None, variable=False):
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
@@ -1076,7 +1198,7 @@ if __name__ == "__main__":
         verify_fresh_backend()
     elif len(sys.argv) == 3 and sys.argv[1] in {"--serve", "--serve-maxwell", "--serve-variable"}:
         serve(int(sys.argv[2]), maxwell=sys.argv[1] == "--serve-maxwell", variable=sys.argv[1] == "--serve-variable")
-    elif ((len(sys.argv) == 3 and sys.argv[1] == "--probe")
+    elif ((len(sys.argv) == 3 and sys.argv[1] in {"--probe", "--native-guarded-probe"})
           or (len(sys.argv) == 4 and sys.argv[1] in {"--maxwell-probe", "--variable-probe"})):
         with tempfile.TemporaryDirectory(prefix="orqevia-mcp-mission-") as directory:
             os.environ.update(
@@ -1088,6 +1210,9 @@ if __name__ == "__main__":
                 }
             )
             sys.path.insert(0, str(ROOT))
-            asyncio.run(probe(sys.argv[2], Path(sys.argv[3]).resolve() if len(sys.argv) == 4 else None, variable=sys.argv[1] == "--variable-probe"))
+            if sys.argv[1] == "--native-guarded-probe":
+                asyncio.run(qualify_native_guarded_mission(sys.argv[2]))
+            else:
+                asyncio.run(probe(sys.argv[2], Path(sys.argv[3]).resolve() if len(sys.argv) == 4 else None, variable=sys.argv[1] == "--variable-probe"))
     else:
         raise SystemExit("Use the isolated qualification entrypoint only.")
