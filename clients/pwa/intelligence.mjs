@@ -64,7 +64,22 @@ if(typeof document!=='undefined'){
   const rows=Array.isArray(result.records)?result.records:[];
   const collected=rows.map(r=>Date.parse(r.ingested_at)).filter(Number.isFinite).sort((a,b)=>b-a)[0];p.append(node('p',`${rows.length} stored observations · collected ${Number.isFinite(collected)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(collected))+' SGT':'time unknown'} · public USGS data; not global live coverage.${Number.isFinite(collected)&&Date.now()-collected>86400000?' An authorized owner can sync the source collection.':''}`));drawMap(p,rows);
   if(!rows.length)p.append(node('p','No observations stored. Refresh after an authorized ingestion run.'));
-  for(const r of rows){const d=record(p,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);}
+  if(rows.length){
+   const list=node('div'),count=node('p'),more=node('button','Show more observations');more.type='button';
+   count.setAttribute('aria-live','polite');count.setAttribute('role','status');
+   let shown=0;const batchSize=20;
+   const appendBatch=()=>{
+    const end=Math.min(shown+batchSize,rows.length);
+    for(const r of rows.slice(shown,end)){
+     const d=record(list,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);
+    }
+    shown=end;count.textContent=`Showing ${shown} of ${rows.length} returned observations`;
+    more.hidden=shown>=rows.length;
+    // Keep focus on the control even when the last page is expanded.
+    if(more.hidden&&document.activeElement===more){count.tabIndex=-1;count.focus?.();}
+   };
+   more.addEventListener('click',appendBatch);p.append(count,list,more);appendBatch();
+  }
  }
  function retrieval(){
   const p=panel('Knowledge retrieval · cited public observations'),form=node('form'),label=node('label','Search stored knowledge'),input=node('input'),button=node('button','Retrieve'),out=node('div');
