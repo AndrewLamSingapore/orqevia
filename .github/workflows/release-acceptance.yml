@@ -2,7 +2,23 @@ name: Release Acceptance
 
 on:
   workflow_dispatch:
+    inputs:
+      candidate_amd64_digest:
+        description: Immutable AMD64 registry candidate digest (both or neither)
+        type: string
+        default: ''
+      candidate_arm64_digest:
+        description: Immutable ARM64 registry candidate digest (both or neither)
+        type: string
+        default: ''
   workflow_call:
+    inputs:
+      candidate_amd64_digest:
+        type: string
+        default: ''
+      candidate_arm64_digest:
+        type: string
+        default: ''
   pull_request:
     branches: [main]
     paths:
@@ -70,6 +86,9 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.huggingface.yml config --quiet
 
   docker-acceptance:
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -80,9 +99,54 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: Validate release qualification mode
+        shell: bash
+        env:
+          AMD64_DIGEST: ${{ inputs.candidate_amd64_digest }}
+          ARM64_DIGEST: ${{ inputs.candidate_arm64_digest }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$AMD64_DIGEST" && -z "$ARM64_DIGEST" ]]; then
+            exit 0
+          fi
+          [[ "$AMD64_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$ARM64_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$GITHUB_REF_PROTECTED" == true ]]
+      - name: Read-only GHCR access for registry qualification
+        if: inputs.candidate_amd64_digest != '' && inputs.candidate_arm64_digest != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull exact native registry candidate without rebuilding
+        if: inputs.candidate_amd64_digest != '' && inputs.candidate_arm64_digest != ''
+        shell: bash
+        env:
+          AMD64_DIGEST: ${{ inputs.candidate_amd64_digest }}
+          ARM64_DIGEST: ${{ inputs.candidate_arm64_digest }}
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64; digest="$AMD64_DIGEST" ;;
+            aarch64) arch=arm64; digest="$ARM64_DIGEST" ;;
+            *) exit 1 ;;
+          esac
+          reference="ghcr.io/andrewlamsingapore/orqevia@$digest"
+          docker pull --platform "linux/$arch" "$reference"
+          docker image inspect "$reference" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -Fx "$reference"
+          test "$(docker image inspect "$reference" --format '{{.Architecture}}')" = "$arch"
+          test "$(docker image inspect "$reference" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+          docker tag "$reference" orqevia:acceptance
+          printf '%s\n' "$digest" > "$RUNNER_TEMP/acceptance-registry-digest.txt"
       - name: Build canonical non-Debian runtime
+        if: inputs.candidate_amd64_digest == '' && inputs.candidate_arm64_digest == ''
         run: |
           docker build -t orqevia:acceptance --build-arg ORQEVIA_RUNTIME_REVISION="$GITHUB_SHA" .
+      - name: Bind qualification to the tested image identity
+        run: |
+          set -euo pipefail
           docker image inspect orqevia:acceptance --format 'size={{.Size}} user={{.Config.User}}'
           docker image inspect orqevia:acceptance --format '{{.Id}}' > "$RUNNER_TEMP/acceptance-image-id.txt"
       - name: Verify installed runtime and native-library compatibility
@@ -306,13 +370,15 @@ jobs:
           assert any(p.startswith("pkg:rpm/") for p in purls), "Missing RPM inventory"
           assert any(p.startswith("pkg:pypi/") for p in purls), "Missing Python inventory"
           archive_digest = Path("acceptance-image.sha256").read_text().split()[0]
-          evidence = {"scope": "DISPOSABLE_LOCAL_IMAGE_NOT_REGISTRY_MANIFEST",
+          registry_file = Path("acceptance-registry-digest.txt")
+          registry_digest = registry_file.read_text().strip() if registry_file.is_file() else None
+          evidence = {"scope": "REGISTRY_DIGEST_QUALIFICATION_NOT_PROMOTED" if registry_digest else "DISPOSABLE_LOCAL_IMAGE_NOT_REGISTRY_MANIFEST",
                       "source_revision": os.environ["GITHUB_SHA"], "architecture": image["architecture"],
                       "image_config_id": image_id, "saved_archive_sha256": archive_digest,
                       "scanner": "trivy-0.77.0", "sbom_components": len(components),
                       "sbom_sha256": hashlib.sha256(Path("acceptance-sbom.cdx.json").read_bytes()).hexdigest(),
                       "os_advisory_sha256": hashlib.sha256(Path("os-advisories.json").read_bytes()).hexdigest(),
-                      "registry_manifest_digest": None, "signature": None}
+                      "registry_manifest_digest": registry_digest, "signature": None}
           Path("acceptance-image-evidence.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
           print(json.dumps(evidence, sort_keys=True))
           family = report.get("Metadata", {}).get("OS", {}).get("Family")
@@ -345,6 +411,7 @@ jobs:
             ${{ runner.temp }}/acceptance-image-evidence.json
             ${{ runner.temp }}/acceptance-image-id.txt
             ${{ runner.temp }}/acceptance-image.sha256
+            ${{ runner.temp }}/acceptance-registry-digest.txt
           if-no-files-found: warn
           retention-days: 14
       - name: Container logs on failure
