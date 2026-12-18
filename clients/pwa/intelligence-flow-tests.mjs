@@ -91,6 +91,9 @@ test('operational telemetry appears while geographic observations are pending',a
  assert.doesNotMatch(f.text(),/Fixture only/);
  assert.match(f.text(),/No alerts have fired/);
  assert.match(f.text(),/Knowledge retrieval/);
+ const root=f.nodes.get('intelligence-content'),before=[...root.children];
+ assert.ok(before.some(p=>p.children[0]?.textContent==='Geographic filter'));
  release(new Response(JSON.stringify({records:[]}),{status:200}));await settle();await settle();
+ assert.deepEqual(root.children,before);
  assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
 });
