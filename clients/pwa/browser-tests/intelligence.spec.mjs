@@ -81,7 +81,7 @@ test("compact iPhone-sized God's Eye loads records without auto-starting WebGL",
   await waitForSession(page);
   await page.locator('.command-grid [data-view="intelligence"]').click();
 
-  await expect(page.locator("#intelligence-title")).toHaveText("Connected observations & geographic tools");
+  await expect(page.locator("#intelligence-title")).toHaveText("GOD’S EYE · Connected observations & geographic tools");
   await expect(page.locator("#intelligence-state")).toHaveAttribute("data-state", "ready");
   await expect(
     page.locator("#intelligence-content summary").filter({ hasText: "Compact fixture" }),
