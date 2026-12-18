@@ -81,3 +81,13 @@ test('operational visibility precedes geographic tools and retrieval',async()=>{
  assert.ok(headings.indexOf('Geographic filter')>operational);
  assert.ok(headings.findIndex(h=>h?.startsWith('Knowledge retrieval'))>operational);
 });
+
+test('operational telemetry appears while geographic observations are pending',async()=>{
+ const f=await fixture();const original=globalThis.fetch;let release;
+ globalThis.fetch=(path,options)=>path.includes('/geo/events')?new Promise(resolve=>{release=resolve;}):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/Telemetry: OBSERVED/);assert.equal(typeof release,'function');
+ assert.doesNotMatch(f.text(),/Fixture only/);
+ release(new Response(JSON.stringify({records:[]}),{status:200}));await settle();await settle();
+ assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
+});
