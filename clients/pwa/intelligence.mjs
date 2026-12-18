@@ -81,7 +81,15 @@ if(typeof document!=='undefined'){
    });
    const secondary=[['alerts','Alerts, exceptions and anomalies'],['history','Historical event feed'],['sources','Providers and provenance']].map(([key,title])=>{
     const p=panel(title);p.append(node('p','Loading observations…'));
-    return requests.get(key).then(r=>{if(epoch!==generation||controller.signal.aborted)return;p.replaceChildren(node('h3',title));if(r.status==='fulfilled'){if(key==='alerts'&&!r.value.alerts?.length)p.append(node('p','No alerts have fired. This does not assert that no hazards exist.'));record(p,'Inspect underlying records',r.value);}else{p.append(node('p',`Unavailable: ${r.reason.message}`));failures++;}});
+    return requests.get(key).then(r=>{if(epoch!==generation||controller.signal.aborted)return;p.replaceChildren(node('h3',title));if(r.status==='fulfilled'){if(key==='alerts'){
+      if(!Array.isArray(r.value.alerts))p.append(node('p','Alert status unknown: no valid alert list returned.'));
+      else if(!r.value.alerts.length)p.append(node('p','No alerts have fired. This does not assert that no hazards exist.'));
+      else{p.append(node('p',`${r.value.alerts.length} recorded alerts. Review evidence and timestamps; recorded alerts do not establish current hazards.`));for(const a of r.value.alerts){if(a&&typeof a==='object')record(p,`${a.severity||'UNKNOWN'} · ${a.rule_id||'Unidentified rule'}`,a);}}
+     }else if(key==='history'){
+      const h=r.value;if(Number.isSafeInteger(h.record_count)&&h.record_count>=0)p.append(node('p',`${h.record_count} historical records returned. Ordering: ${h.ordering_ok===true?'validated':h.ordering_ok===false?'check failed':'unknown'}.`));
+      for(const [field,label] of [['missing_observed_time','Missing observation time'],['missing_provenance','Missing provenance']])if(Number.isSafeInteger(h[field])&&h[field]>=0)p.append(node('p',`${label}: ${h[field]}`));
+     }else if(key==='sources'){p.append(node('p','Provider registration is not proof of live availability. Inspect the provider evidence below.'));}
+     record(p,'Inspect underlying records',r.value);}else{p.append(node('p',`Unavailable: ${r.reason.message}`));failures++;}});
    });
    retrieval();
    const filterPanel=panel('Geographic filter'),geoPanel=panel("God's Eye · Geospatial observations");filterPanel.append(node('p','Loading geographic tools…'));geoPanel.append(node('p','Loading observations…'));
