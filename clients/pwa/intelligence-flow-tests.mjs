@@ -72,3 +72,12 @@ test('late readiness metadata cannot recreate intelligence panels after sign-out
  release(new Response(JSON.stringify({agents:{}}),{status:200}));await settle();await settle();
  assert.equal(f.nodes.get('intelligence-content').children.length,0);
 });
+
+test('operational visibility precedes geographic tools and retrieval',async()=>{
+ const f=await fixture();f.session();await settle();await settle();
+ const headings=f.nodes.get('intelligence-content').children.map(p=>p.children[0]?.textContent);
+ const operational=headings.indexOf('Operational visibility · agents and tasks');
+ assert.ok(operational>=0);
+ assert.ok(headings.indexOf('Geographic filter')>operational);
+ assert.ok(headings.findIndex(h=>h?.startsWith('Knowledge retrieval'))>operational);
+});
