@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { mockSession, waitForSession } from "./fixtures.mjs";
 
-test("compact iPhone-sized God's Eye loads records without auto-starting WebGL", async ({
+for (const width of [390, 1440]) {
+test(`God’s Eye at ${width}px loads records without auto-starting WebGL`, async ({
   page,
 }) => {
   await mockSession(page);
@@ -76,7 +77,7 @@ test("compact iPhone-sized God's Eye loads records without auto-starting WebGL",
     }),
   );
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width, height: 844 });
   await page.goto("/pwa/");
   await waitForSession(page);
   await page.locator('.command-grid [data-view="intelligence"]').click();
@@ -87,7 +88,7 @@ test("compact iPhone-sized God's Eye loads records without auto-starting WebGL",
     page.locator("#intelligence-content summary").filter({ hasText: "Compact fixture" }),
   ).toBeVisible();
   await expect(
-    page.getByText("Interactive map startup is paused on this compact screen", {
+    page.getByText("Interactive map startup is paused until requested", {
       exact: false,
     }),
   ).toBeVisible();
@@ -97,3 +98,5 @@ test("compact iPhone-sized God's Eye loads records without auto-starting WebGL",
   await expect(page.getByText("Interactive map unavailable", { exact: false })).toBeVisible();
   await expect(page.locator("#intelligence-workspace")).toBeVisible();
 });
+
+}
