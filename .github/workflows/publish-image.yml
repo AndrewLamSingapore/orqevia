@@ -29,6 +29,7 @@ jobs:
   release-acceptance:
     permissions:
       contents: read
+      packages: read
     uses: ./.github/workflows/release-acceptance.yml
 
   stable-spine:
