@@ -22,6 +22,26 @@ ORQEVIA helps coordinate authorised work and inspect the evidence behind a resul
 
 **Source and deployment boundary:** The public walkthrough is illustrative; the local synthetic lab is independently runnable. Private execution requires authorization; independent cloud acceptance is not established.
 
+## The Greater Vision
+
+ORQEVIA's ambition is to move artificial intelligence beyond isolated applications into an interconnected ecosystem capable of reasoning, acting, remembering, collaborating and verifying outcomes.
+
+**Beyond conversation.  
+Beyond isolated agents.  
+Towards interconnected, accountable intelligence.**
+
+## See MCP execution in action
+
+An independently runnable, isolated test connects an MCP client to ORQEVIA and calculates a real result with an inspectable receipt.
+
+**Example:** Plan batches for 800 units, with 70 units per batch. The MCP tool returns **12 batches and 40 unused capacity units**. The client validates the receipt, rejects an altered receipt, and confirms that invalid inputs and unknown tools are denied. This passed using both tested protocol modes and loopback HTTP.
+
+A second test sends a bounded text objective through real MCP stdio to the canonical guarded mission interface. ORQEVIA creates one deterministic SHA-256 mission and artifact, using zero model calls. The verifier checks the artifact digest and independently computes the expected result. A repeated request after MCP subprocess restart returns the same task; changed requests, foreign access and revoked credentials are denied.
+
+[Inspect the passing CI run (17 December 2026)](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50049406100) · [Reproduce the isolated probes](docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md) · [Canonical mission source](docs/audits/2026-12-10/qualify_mcp_mission.py).
+
+These are off-host, disposable tests, not a publicly hosted MCP service. The batch receipt is unsigned and PARTIAL; authenticated production transport, physical-host operation and commercial acceptance remain separate.
+
 ### Local intelligence, useful tools and recoverable missions
 
 [Current architecture and source state](ORQEVIA-CURRENT-STATE.md) ·

@@ -50,7 +50,16 @@ def independent_workload(cartons: int, skus: int, crew: int, special: bool) -> d
     }
 
 
-def qualify(root: Path) -> dict:
+def qualify(root: Path, cases=FIXTURES, *, operation="unstuff", container_size="40ft") -> dict:
+    if not isinstance(cases, tuple) or not 1 <= len(cases) <= 64:
+        raise ValueError("Bounded qualification cases required")
+    if operation not in ("stuff", "unstuff") or container_size not in ("20ft", "40ft"):
+        raise ValueError("Unsupported job context")
+    for cartons, skus, crew, special in cases:
+        if (type(cartons) is not int or type(skus) is not int or type(crew) is not int
+                or type(special) is not bool or not 1 <= cartons <= 100000
+                or not 1 <= skus <= min(cartons, 1000) or not 1 <= crew <= 64):
+            raise ValueError("Workload exceeds synthetic qualification bounds")
     source = pinned_bytes(root / "maxwell_toolkit/estimator.py", ESTIMATOR_BLOB)
     policy_bytes = pinned_bytes(root / "config/demo_policy.json", POLICY_BLOB)
     name = "_orqevia_pinned_maxwell_qualification"
@@ -63,8 +72,8 @@ def qualify(root: Path) -> dict:
         exec(compile(source, "<pinned-maxwell-estimator>", "exec"), module.__dict__)
         policy = module.EstimatorPolicy.from_mapping(json.loads(policy_bytes))
         rows = []
-        for cartons, skus, crew, special in FIXTURES:
-            request = module.QuoteRequest("unstuff", "40ft", cartons, skus, crew, special)
+        for cartons, skus, crew, special in cases:
+            request = module.QuoteRequest(operation, container_size, cartons, skus, crew, special)
             estimate = module.estimate_quote(request, policy)
             expected = independent_workload(cartons, skus, crew, special)
             if any(getattr(estimate, k) != v for k, v in expected.items()):
@@ -92,7 +101,7 @@ def qualify(root: Path) -> dict:
         ) as item:
             item.invoke(tool_ref="pinned-maxwell-workload:v1", idempotency_key="maxwell:invoke")
             ref = item.observe(
-                "synthetic-parity", {"revision": REVISION, "rows": rows}, idempotency_key="maxwell:observation"
+                "synthetic-parity", {"revision": REVISION, "rows": rows, "operation": operation, "container_size": container_size}, idempotency_key="maxwell:observation"
             )
             item.claim(
                 "Pinned workload matches independent rational calculation",

@@ -13,6 +13,7 @@ import re
 import secrets
 import socket
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -38,7 +39,7 @@ def validate(content, idempotency_key):
     )
 
 
-def serve(fd):
+def serve(fd, maxwell=False, variable=False):
     from mcp.server import MCPServer
 
     require(version("mcp") == "2.3.0", "Unreviewed SDK version")
@@ -48,9 +49,7 @@ def serve(fd):
         with channel.makefile("rwb") as wire:
             server = MCPServer("orqevia-restricted-mission-fixture")
 
-            @server.tool()
-            def submit_sha256_mission(content: str, idempotency_key: str) -> dict[str, Any]:
-                """Submit bounded synthetic text for a local SHA-256 mission. No automatic retry."""
+            def submit(content: str, idempotency_key: str) -> dict[str, Any]:
                 if not validate(content, idempotency_key):
                     return {"status": 422}
                 wire.write(
@@ -62,23 +61,211 @@ def serve(fd):
                 require(raw and len(raw) <= MAX_FRAME, "Invalid mission bridge response")
                 return json.loads(raw)
 
+            if variable:
+                @server.tool()
+                def submit_maxwell_plan(content: str, idempotency_key: str) -> dict[str, Any]:
+                    """Bounded educational workload JSON; no quotes, customer records or dispatch."""
+                    return submit(content, idempotency_key)
+            elif maxwell:
+                @server.tool()
+                def submit_maxwell_workload(content: str, idempotency_key: str) -> dict[str, Any]:
+                    """Request one of two fixed educational workload cases. No quotes or crew dispatch."""
+                    return submit(content, idempotency_key)
+            else:
+                @server.tool()
+                def submit_sha256_mission(content: str, idempotency_key: str) -> dict[str, Any]:
+                    """Submit bounded synthetic text for a local SHA-256 mission. No automatic retry."""
+                    return submit(content, idempotency_key)
             server.run(transport="stdio")
 
 
-async def probe(sdk_python):
+def sign_recovery_artifact(raw, task_id, artifact_id, original_request, signer, grant_id):
+    """Sign exact delivered synthetic bytes in the parent test oracle only."""
+    from app.evidence_product import canonical_bytes
+    from app.trust_fabric_v1 import DOMAIN, canonical
+    from scripts.qualify_maxwell_cognitive_adapter import REVISION
+
+    action_id = "mission-" + hashlib.sha256(canonical_bytes([task_id, artifact_id])).hexdigest()
+    request_digest = hashlib.sha256(canonical_bytes(original_request)).hexdigest()
+    grant = {
+        "product": "maxwell", "issuer": "recovery-fixture", "key_id": "fixture-key",
+        "action": action_id, "scope": "synthetic-read-only", "request_sha256": request_digest,
+        "expires": "2026-12-17T00:05:00Z", "revoked": False,
+    }
+    fields = [
+        DOMAIN, "maxwell", action_id, "recovery-fixture", "fixture-key", grant_id,
+        "synthetic-read-only", "SYNTHETIC_ONLY", REVISION, "2026-12-17T00:00:00Z",
+        "2026-12-17T00:05:00Z", request_digest, hashlib.sha256(raw).hexdigest(),
+    ]
+    record = {"fields": fields, "signature": signer.sign(canonical(fields)).hex()}
+    return canonical(record).hex(), grant
+
+
+def verify_recovered_signature(mission, artifact, public_key, grants):
+    """Verify original signed bytes against separate test-oracle policy."""
+    from copy import deepcopy
+    from app.evidence_product import canonical_bytes
+    from app.trust_fabric_v1 import verify_wire
+    from scripts.qualify_maxwell_cognitive_adapter import REVISION
+
+    wire = bytes.fromhex(mission["signed_wire"])
+    pins = {("recovery-fixture", "fixture-key"): {
+        "key": public_key, "not_before": "2026-12-17T00:00:00Z",
+        "not_after": "2026-12-17T01:00:00Z", "revoked": False,
+    }}
+    clock = "2026-12-17T00:01:00Z"
+    fields = json.loads(wire)["fields"]
+    brief = json.loads(artifact.json())
+    require(fields[2] == "mission-" + hashlib.sha256(
+        canonical_bytes([mission["task_id"], mission["artifact_id"]])).hexdigest(),
+        "Signature not bound to recovered mission and artifact IDs")
+    require(fields[8] == REVISION == brief["source_revision"]
+            and fields[11] == hashlib.sha256(canonical_bytes(brief["request"])).hexdigest(),
+            "Signed request or source binding changed")
+    require(verify_wire(wire, artifact.content, pins, grants, clock) == "VALID",
+            "Original signature did not verify over recovered bytes")
+    require(verify_wire(wire, artifact.content + b" ", pins, grants, clock) == "INVALID",
+            "Altered recovered bytes accepted")
+    require(verify_wire(wire, artifact.content, {}, grants, clock) == "UNKNOWN",
+            "Missing trust pin accepted")
+    revoked = deepcopy(grants)
+    revoked[fields[5]]["revoked"] = True
+    require(verify_wire(wire, artifact.content, pins, revoked, clock) == "INVALID",
+            "Revoked recovery signature grant accepted")
+    require(verify_wire(wire, artifact.content, pins, grants, fields[10]) == "INVALID",
+            "Expired recovery signature accepted")
+
+
+def verify_fresh_backend():
+    """Reopen disposable canonical storage in a new Python interpreter.
+
+    This deliberately verifies canonical interface recovery, not recovery
+    of the MCP fixture's in-memory workload cache or a production service.
+    """
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import interface_contract as contract, open_access
+
+    require(not open_access.enabled(), "Guarded mode required")
+    request = json.load(sys.stdin)
+    require(os.getpid() != request["parent_pid"], "Not a fresh process")
+    headers, foreign = request["headers"], request["foreign"]
+    app = FastAPI()
+    app.include_router(contract.router)
+    with TestClient(app, base_url="https://testserver") as client:
+        for mission in request["missions"]:
+            task_id, artifact_id = mission["task_id"], mission["artifact_id"]
+            task = client.get(f"/interface/v1/tasks/{task_id}", headers=headers)
+            require(task.status_code == 200 and task.json()["state"] == "COMPLETED",
+                    "Persisted completed task not recovered")
+            steps = task.json()["steps"]
+            require(len(steps) == 1 and steps[0]["dispatch"]["model_calls"] == 0
+                    and steps[0]["dispatch"]["artifact"]["artifact_id"] == artifact_id,
+                    "Recovered task or artifact identity changed")
+            artifact = client.get(f"/interface/v1/artifacts/{artifact_id}", headers=headers)
+            require(artifact.status_code == 200
+                    and hashlib.sha256(artifact.content).hexdigest() == mission["digest"]
+                    and artifact.headers["X-Artifact-SHA256"] == mission["digest"],
+                    "Persisted artifact changed")
+            verify_recovered_signature(mission, artifact, request["public_key"], request["signature_grants"])
+            replay = client.post("/interface/v1/objectives", headers=headers, json=mission["body"])
+            require(replay.status_code == 202 and replay.json()["task_id"] == task_id
+                    and replay.json()["idempotent_replay"], "Canonical replay created or lost task")
+            changed = dict(mission["body"], context="modified recovery request")
+            require(client.post("/interface/v1/objectives", headers=headers, json=changed).status_code == 409,
+                    "Modified canonical replay accepted")
+            require(client.get(f"/interface/v1/tasks/{task_id}", headers=foreign).status_code == 404
+                    and client.get(f"/interface/v1/artifacts/{artifact_id}", headers=foreign).status_code == 404,
+                    "Foreign recovery disclosed data")
+        policies = json.loads(os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"])
+        policies.pop("mission")
+        os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"] = json.dumps(policies)
+        require(client.post("/interface/v1/objectives", headers=headers,
+                            json=request["missions"][0]["body"]).status_code == 401,
+                "Revoked canonical replay accepted")
+    for filename, table in (("interface.db", "requests"), ("objectives.db", "objectives")):
+        with sqlite3.connect(Path(os.environ["ORQEVIA_DATA_DIR"]) / filename) as db:
+            require(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == len(request["missions"]),
+                    "Fresh backend created duplicate mission")
+    print("CANONICAL_FRESH_PROCESS_RECOVERY_OK")
+    print("SIGNED_ORIGINAL_ARTIFACT_RECOVERY_OK")
+
+
+async def probe(sdk_python, maxwell_checkout=None, variable=False):
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
     from app import interface_contract as contract, open_access
     from app.interface_client_checks import scope_is_current
 
     require(not open_access.enabled(), "Guarded mode required")
+    maxwell = maxwell_checkout is not None
+    scope = ("mcp.mission.maxwell-variable-fixture" if variable else
+             "mcp.mission.maxwell-fixture" if maxwell else "mcp.mission.sha256")
+    tool_name = ("submit_maxwell_plan" if variable else
+                 "submit_maxwell_workload" if maxwell else "submit_sha256_mission")
+    qualification = None
+    qualification_count = 0
+    fixtures = {"maxwell-fixture-one": 0, "maxwell-fixture-two": 1}
+
+    def maxwell_brief(case):
+        nonlocal qualification, qualification_count
+        from scripts.qualify_maxwell_cognitive_adapter import qualify
+        if qualification is None:
+            qualification = qualify(maxwell_checkout)
+            qualification_count += 1
+        return {"scope": "SYNTHETIC_ONLY", "case": case, "source_revision": qualification["revision"],
+                "operation": "unstuff", "container_size": "40ft",
+                "estimate": qualification["rows"][fixtures[case]],
+                "receipt": qualification["receipt"],
+                "commercial_quote": False, "crew_dispatch": False}
+    variable_cache = {}
+
+    def variable_input(content):
+        from app.deterministic_ops import parse_strict_json
+        value = parse_strict_json(content)
+        keys = {"operation", "container_size", "cartons", "skus",
+                "special_handling", "max_crew", "target_half_hours"}
+        if not isinstance(value, dict) or set(value) != keys:
+            raise ValueError("Unexpected workload fields")
+        if (value["operation"] not in ("stuff", "unstuff")
+                or value["container_size"] not in ("20ft", "40ft")
+                or type(value["special_handling"]) is not bool
+                or any(type(value[k]) is not int for k in
+                       ("cartons", "skus", "max_crew", "target_half_hours"))
+                or not 1 <= value["cartons"] <= 100000
+                or not 1 <= value["skus"] <= min(value["cartons"], 1000)
+                or not 1 <= value["max_crew"] <= 16
+                or not 1 <= value["target_half_hours"] <= 336):
+            raise ValueError("Workload exceeds fixture bounds")
+        return value
+
+    def select_crew(rows, target_half_hours):
+        from decimal import Decimal
+        eligible = [row for row in rows
+                    if Decimal(row["planned_hours_per_worker"]) * 2 <= target_half_hours]
+        best = min(eligible, key=lambda row: (Decimal(row["billable_worker_hours"]), row["crew"]),
+                   default=None)
+        return best["crew"] if best else None
+
+    def variable_brief(request):
+        nonlocal qualification_count
+        from scripts.qualify_maxwell_cognitive_adapter import qualify
+        cases = tuple((request["cartons"], request["skus"], crew, request["special_handling"])
+                      for crew in range(1, request["max_crew"] + 1))
+        result = qualify(maxwell_checkout, cases, operation=request["operation"],
+                         container_size=request["container_size"])
+        qualification_count += 1
+        return {"scope": "SYNTHETIC_ONLY", "request": request, "source_revision": result["revision"],
+                "rows": result["rows"], "recommended_crew": select_crew(result["rows"], request["target_half_hours"]),
+                "receipt": result["receipt"], "commercial_quote": False, "crew_dispatch": False}
+
     token = secrets.token_urlsafe(32)
     other = secrets.token_urlsafe(32)
     policies = {
         name: {
             "token_sha256": hashlib.sha256(value.encode()).hexdigest(),
             "expires_at": time.time() + 120,
-            "capabilities": ["mcp.mission.sha256", "objective.submit", "task.read", "artifact.read"],
+            "capabilities": [scope, "objective.submit", "task.read", "artifact.read"],
             "data_classification": "LOCAL_ONLY",
             "max_cost_usd": 0,
         }
@@ -103,13 +290,15 @@ async def probe(sdk_python):
                 return {"status": 422}
             if not validate(message["content"], message["idempotency_key"]):
                 return {"status": 422}
+            if maxwell and not variable and message["content"] not in fixtures:
+                return {"status": 422}
             if open_access.enabled():
                 return {"status": 403}
             try:
-                principal = contract.node.client_identity("mission", headers["Authorization"], "mcp.mission.sha256")
+                principal = contract.node.client_identity("mission", headers["Authorization"], scope)
                 policy = contract.node.client_policy(principal)
                 if (
-                    not scope_is_current(policy, "mcp.mission.sha256")
+                    not scope_is_current(policy, scope)
                     or not scope_is_current(policy, "objective.submit")
                     or policy.get("data_classification") != "LOCAL_ONLY"
                     or policy.get("max_cost_usd") != 0
@@ -117,13 +306,32 @@ async def probe(sdk_python):
                     return {"status": 403}
             except HTTPException as exc:
                 return {"status": exc.status_code}
+            if variable:
+                try:
+                    request = variable_input(message["content"])
+                except ValueError:
+                    return {"status": 422}
+                key = message["idempotency_key"]
+                canonical = json.dumps(request, sort_keys=True, allow_nan=False)
+                if key in variable_cache:
+                    previous, payload = variable_cache[key]
+                    if canonical != previous:
+                        return {"status": 409}
+                else:
+                    if len(variable_cache) >= 2:
+                        return {"status": 429}
+                    payload = json.dumps(variable_brief(request), sort_keys=True, allow_nan=False)
+                    variable_cache[key] = (canonical, payload)
+            else:
+                payload = json.dumps(maxwell_brief(message["content"]), sort_keys=True, allow_nan=False) if maxwell else message["content"]
+            operation = "json_format" if maxwell else "sha256"
             response = client.post(
                 "/interface/v1/objectives",
                 headers=headers,
                 json={
-                    "objective": "sha256",
-                    "context": message["content"],
-                    "deterministic_operation": "sha256",
+                    "objective": operation,
+                    "context": payload,
+                    "deterministic_operation": operation,
                     "idempotency_key": message["idempotency_key"],
                 },
             )
@@ -144,7 +352,7 @@ async def probe(sdk_python):
                     sdk_python,
                     "-I",
                     str(Path(__file__).resolve()),
-                    "--serve",
+                    "--serve-variable" if variable else "--serve-maxwell" if maxwell else "--serve",
                     str(child.fileno()),
                     pass_fds=(child.fileno(),),
                     env={"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], "LANG": "C.UTF-8"},
@@ -208,14 +416,14 @@ async def probe(sdk_python):
                     await send({"jsonrpc": "2.0", "method": "notifications/initialized"})
                     listing = await call("tools/list", {})
                     require(
-                        [tool["name"] for tool in listing["tools"]] == ["submit_sha256_mission"],
+                        [tool["name"] for tool in listing["tools"]] == [tool_name],
                         "Unexpected mission authority",
                     )
                     for content, key, status in operations:
                         result = await call(
                             "tools/call",
                             {
-                                "name": "submit_sha256_mission",
+                                "name": tool_name,
                                 "arguments": {"content": content, "idempotency_key": key},
                             },
                         )
@@ -242,17 +450,26 @@ async def probe(sdk_python):
             require(process.returncode == 0, "MCP process failed")
             return values
 
-        content, key = "orqevia-mcp-canonical-mission", "fixture-one"
+        content, key = ("maxwell-fixture-one" if maxwell else "orqevia-mcp-canonical-mission"), "fixture-one"
+        modified = "maxwell-fixture-two" if maxwell else "modified"
+        if variable:
+            first_request = {"operation": "unstuff", "container_size": "40ft", "cartons": 735,
+                             "skus": 14, "special_handling": True, "max_crew": 8, "target_half_hours": 8}
+            second_request = {"operation": "stuff", "container_size": "20ft", "cartons": 200,
+                              "skus": 5, "special_handling": False, "max_crew": 3, "target_half_hours": 1}
+            content = json.dumps(first_request)
+            modified = json.dumps(second_request)
         first, changed, invalid = await run_client(
             [
                 (content, key, 202),
-                ("modified", key, 409),
+                (modified, key, 409),
                 ("", "invalid", 422),
             ]
         )
         require(not first["idempotent_replay"], "Initial mission was a replay")
         task_id = first["task_id"]
-        (repeated,) = await run_client([(content, key, 202)])
+        replay_content = json.dumps(first_request, sort_keys=True) if variable else content
+        (repeated,) = await run_client([(replay_content, key, 202)])
         require(
             repeated["task_id"] == task_id and repeated["idempotent_replay"],
             "Restarted MCP client did not recover original task",
@@ -271,7 +488,99 @@ async def probe(sdk_python):
             hashlib.sha256(downloaded.content).hexdigest() == downloaded.headers["X-Artifact-SHA256"],
             "Artifact integrity mismatch",
         )
-        require(downloaded.json() == hashlib.sha256(content.encode()).hexdigest(), "Wrong mission result")
+        if variable:
+            from copy import deepcopy
+            from decimal import Decimal
+            from app.evidence_product import validate_receipt
+            from scripts.qualify_maxwell_cognitive_adapter import REVISION, independent_workload
+
+            def check_variable(download, request):
+                require(download.status_code == 200, "Variable artifact unavailable")
+                require(hashlib.sha256(download.content).hexdigest() == download.headers["X-Artifact-SHA256"],
+                        "Variable artifact digest mismatch")
+                brief = json.loads(download.json())
+                rows = [{"cartons": request["cartons"], "skus": request["skus"], "crew": crew,
+                         "special_handling": request["special_handling"],
+                         **{k: str(v) for k, v in independent_workload(
+                             request["cartons"], request["skus"], crew, request["special_handling"]).items()}}
+                        for crew in range(1, request["max_crew"] + 1)]
+                require(brief["rows"] == rows and brief["request"] == request, "Variable parity mismatch")
+                eligible = [(Decimal(row["billable_worker_hours"]), row["crew"]) for row in rows
+                            if Decimal(row["planned_hours_per_worker"]) <= Decimal(request["target_half_hours"]) / 2]
+                require(brief["recommended_crew"] == (min(eligible)[1] if eligible else None),
+                        "Crew choice differs from independent oracle")
+                require(brief["source_revision"] == REVISION and brief["scope"] == "SYNTHETIC_ONLY"
+                        and brief["commercial_quote"] is False and brief["crew_dispatch"] is False,
+                        "Variable scope mismatch")
+                receipt = brief["receipt"]
+                require(validate_receipt(receipt)["verdict"] == "VALID"
+                        and receipt["envelope"]["verification"]["state"] == "PARTIAL", "Receipt invalid or overstated")
+                observation = {"revision": REVISION, "rows": rows, "operation": request["operation"],
+                               "container_size": request["container_size"]}
+                require(any(o.get("value") == observation for o in receipt["envelope"]["observations"]),
+                        "Receipt not bound to workload")
+                altered = deepcopy(receipt)
+                altered["envelope"]["observations"][0]["value"]["rows"][0]["crew"] += 1
+                require(validate_receipt(altered)["verdict"] == "INVALID", "Tampering accepted")
+                return brief
+
+            brief = check_variable(downloaded, first_request)
+            require(brief["recommended_crew"] is not None, "Expected feasible synthetic scenario")
+            invalid_requests = [
+                json.dumps(dict(first_request, cartons=True)),
+                json.dumps(dict(first_request, skus=736)),
+                json.dumps(dict(first_request, max_crew=17)),
+                json.dumps(dict(first_request, target_half_hours=0)),
+                json.dumps(dict(first_request, customer="not permitted")),
+                json.dumps(dict(first_request, special_handling="true")),
+                content[:-1] + ', "cartons": 1}',
+                "not JSON",
+            ]
+            negative = await run_client([(value, "invalid-variable", 422) for value in invalid_requests])
+            require(all(set(value) == {"status"} for value in negative), "Invalid request disclosed data")
+            require(qualification_count == 1, "Denied input computed")
+            (second,) = await run_client([(modified, "fixture-two", 202)])
+            require(second["task_id"] != task_id and not second["idempotent_replay"], "Second mission not distinct")
+            second_status = client.get(f"/interface/v1/tasks/{second['task_id']}", headers=headers)
+            require(second_status.status_code == 200 and second_status.json()["state"] == "COMPLETED",
+                    "Second mission not complete")
+            second_steps = second_status.json()["steps"]
+            require(len(second_steps) == 1 and second_steps[0]["dispatch"]["model_calls"] == 0,
+                    "Unexpected model execution")
+            second_id = second_steps[0]["dispatch"]["artifact"]["artifact_id"]
+            second_brief = check_variable(client.get(f"/interface/v1/artifacts/{second_id}", headers=headers),
+                                          second_request)
+            require(second_brief["recommended_crew"] is None, "Infeasible scenario did not abstain")
+            (excess,) = await run_client([(content, "fixture-three", 429)])
+            require(set(excess) == {"status"} and qualification_count == 2, "Fixture budget not enforced")
+            require(client.get(f"/interface/v1/tasks/{second['task_id']}", headers=foreign).status_code == 404
+                    and client.get(f"/interface/v1/artifacts/{second_id}", headers=foreign).status_code == 404,
+                    "Foreign second mission disclosed")
+        elif maxwell:
+            from copy import deepcopy
+            from app.evidence_product import validate_receipt
+            from scripts.qualify_maxwell_cognitive_adapter import REVISION, independent_workload
+            brief = json.loads(downloaded.json())
+            expected = {"cartons": 800, "skus": 20, "crew": 4, "special_handling": True,
+                        **{k: str(v) for k, v in independent_workload(800, 20, 4, True).items()}}
+            require(brief["estimate"] == expected, "Wrong independent Maxwell workload result")
+            require(brief["source_revision"] == REVISION and brief["case"] == content
+                    and brief["scope"] == "SYNTHETIC_ONLY" and brief["operation"] == "unstuff"
+                    and brief["container_size"] == "40ft" and brief["commercial_quote"] is False
+                    and brief["crew_dispatch"] is False, "Wrong Maxwell scope")
+            receipt = brief["receipt"]
+            require(validate_receipt(receipt)["verdict"] == "VALID", "Maxwell receipt invalid")
+            require(receipt["envelope"]["verification"]["state"] == "PARTIAL", "Receipt overstated")
+            observations = receipt["envelope"]["observations"]
+            require(any(o.get("value", {}).get("revision") == REVISION
+                        and expected in o.get("value", {}).get("rows", []) for o in observations),
+                    "Maxwell receipt not bound to the result")
+            altered = deepcopy(receipt)
+            altered["envelope"]["observations"][0]["value"]["rows"][0]["crew"] += 1
+            require(validate_receipt(altered)["verdict"] == "INVALID", "Receipt tampering accepted")
+            require(qualification_count == 1, "Duplicate fixture computation")
+        else:
+            require(downloaded.json() == hashlib.sha256(content.encode()).hexdigest(), "Wrong mission result")
         require(
             client.get(f"/interface/v1/tasks/{task_id}", headers=foreign).status_code == 404,
             "Cross-client task disclosed",
@@ -280,6 +589,34 @@ async def probe(sdk_python):
             client.get(f"/interface/v1/artifacts/{artifact_id}", headers=foreign).status_code == 404,
             "Cross-client artifact disclosed",
         )
+        if variable:
+            # Preserve only the exact already-submitted canonical bodies in
+            # the parent test oracle. No fixture cache is passed to the backend.
+            recovery_policies = os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"]
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+            signer = Ed25519PrivateKey.generate()
+            recovery_public_key = signer.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+            recovery_signature_grants = {}
+            recovery_missions = []
+            for mission_key, mission_task, mission_artifact, original_request in (
+                    (key, task_id, artifact_id, first_request),
+                    ("fixture-two", second["task_id"], second_id, second_request)):
+                raw = client.get(f"/interface/v1/artifacts/{mission_artifact}", headers=headers)
+                require(raw.status_code == 200, "Recovery oracle artifact missing")
+                grant_id = "recovery-" + mission_key
+                signed_wire, grant = sign_recovery_artifact(
+                    raw.content, mission_task, mission_artifact, original_request, signer, grant_id)
+                recovery_signature_grants[grant_id] = grant
+                recovery_missions.append({
+                    "signed_wire": signed_wire,
+                    "task_id": mission_task, "artifact_id": mission_artifact,
+                    "digest": hashlib.sha256(raw.content).hexdigest(),
+                    "body": {"objective": "json_format", "context": variable_cache[mission_key][1],
+                             "deterministic_operation": "json_format", "idempotency_key": mission_key},
+                })
+            del signer  # Only public verification material crosses the process boundary.
         policies.pop("mission")
         publish()
         (revoked,) = await run_client([(content, key, 401)])
@@ -288,13 +625,43 @@ async def probe(sdk_python):
         for filename, table in (("interface.db", "requests"), ("objectives.db", "objectives")):
             with sqlite3.connect(Path(os.environ["ORQEVIA_DATA_DIR"]) / filename) as db:
                 count = db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-            require(count == 1, "Duplicate durable mission")
+            require(count == (2 if variable else 1), "Duplicate durable mission")
+    if variable:
+        # The original TestClient is closed. A clean interpreter imports the
+        # canonical backend afresh and uses the same disposable on-disk data.
+        child_env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "ORQEVIA_DATA_DIR",
+                     "ORQEVIA_COMPUTE_QUEUE_DB", "ORQEVIA_SPINE_TOKEN", "ORQEVIA_OPEN_ACCESS")
+                     if k in os.environ}
+        child_env["ORQEVIA_INTERFACE_CLIENTS_JSON"] = recovery_policies
+        result = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--fresh-backend"],
+                                input=json.dumps({"parent_pid": os.getpid(), "headers": headers,
+                                                  "foreign": foreign, "missions": recovery_missions,
+                                                   "public_key": recovery_public_key,
+                                                   "signature_grants": recovery_signature_grants}),
+                                text=True, capture_output=True, env=child_env, timeout=30, check=False)
+        require(result.returncode == 0 and "CANONICAL_FRESH_PROCESS_RECOVERY_OK" in result.stdout,
+                "Fresh canonical backend process recovery failed")
+        require("SIGNED_ORIGINAL_ARTIFACT_RECOVERY_OK" in result.stdout,
+                "Recovered original signature qualification failed")
     print(
         json.dumps(
             {
-                "scope": "ISOLATED_MCP_WIRE_CANONICAL_DETERMINISTIC_MISSION",
+                "scope": ("ISOLATED_MCP_MAXWELL_VARIABLE_PLAN" if variable else "ISOLATED_MCP_MAXWELL_PLANNING_BRIEF" if maxwell else "ISOLATED_MCP_WIRE_CANONICAL_DETERMINISTIC_MISSION"),
+                **({"maxwell_revision": brief["source_revision"], "rows": brief["rows"],
+                    "recommended_crew": brief["recommended_crew"], "infeasible_abstention": True,
+                    "negative_inputs_denied": len(invalid_requests), "fixture_budget_denied": True,
+                    "receipt_integrity": "VALID", "receipt_verification": "PARTIAL_UNSIGNED",
+                    "tampered_receipt_denied": True, "commercial_acceptance": False,
+                    "fixture_computations": qualification_count, "canonical_fresh_process_recovery": True,
+                    "signed_original_artifacts_recovered": 2, "signature_verifier": "Python Ed25519",
+                     "signature_scope": "DISPOSABLE_PARENT_TEST_ORACLE", "external_issuer_trust": False,
+                     "mcp_fixture_cache_restart_verified": False} if variable else
+                   {"maxwell_revision": brief["source_revision"], "estimate": brief["estimate"],
+                    "receipt_integrity": "VALID", "tampered_receipt_denied": True,
+                    "receipt_verification": "PARTIAL_UNSIGNED", "commercial_acceptance": False,
+                    "fixture_computations": qualification_count} if maxwell else {}),
                 "protocol": "2025-11-25",
-                "mission_count": 1,
+                "mission_count": 2 if variable else 1,
                 "model_calls": 0,
                 "subprocess_restart_replay": True,
                 "modified_replay_denied": True,
@@ -310,9 +677,19 @@ async def probe(sdk_python):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--serve":
-        serve(int(sys.argv[2]))
-    elif len(sys.argv) == 3 and sys.argv[1] == "--probe":
+    if sys.argv[1:] == ["--fresh-backend"]:
+        directory = Path(os.environ.get("ORQEVIA_DATA_DIR", "")).resolve()
+        require(directory.name.startswith("orqevia-mcp-mission-")
+                and (directory / "interface.db").is_file()
+                and (directory / "objectives.db").is_file()
+                and os.environ.get("ORQEVIA_OPEN_ACCESS") == "0",
+                "Fresh backend requires disposable guarded mission data")
+        sys.path.insert(0, str(ROOT))
+        verify_fresh_backend()
+    elif len(sys.argv) == 3 and sys.argv[1] in {"--serve", "--serve-maxwell", "--serve-variable"}:
+        serve(int(sys.argv[2]), maxwell=sys.argv[1] == "--serve-maxwell", variable=sys.argv[1] == "--serve-variable")
+    elif ((len(sys.argv) == 3 and sys.argv[1] == "--probe")
+          or (len(sys.argv) == 4 and sys.argv[1] in {"--maxwell-probe", "--variable-probe"})):
         with tempfile.TemporaryDirectory(prefix="orqevia-mcp-mission-") as directory:
             os.environ.update(
                 {
@@ -323,6 +700,6 @@ if __name__ == "__main__":
                 }
             )
             sys.path.insert(0, str(ROOT))
-            asyncio.run(probe(sys.argv[2]))
+            asyncio.run(probe(sys.argv[2], Path(sys.argv[3]).resolve() if len(sys.argv) == 4 else None, variable=sys.argv[1] == "--variable-probe"))
     else:
         raise SystemExit("Use the isolated qualification entrypoint only.")
