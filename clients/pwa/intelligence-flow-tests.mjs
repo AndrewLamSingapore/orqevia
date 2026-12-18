@@ -125,3 +125,12 @@ test('explicit geographic filter replaces a pending refresh without stale writes
  assert.ok(f.requests.some(r=>r.path.includes('/geo/radius?')));assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
  const before=[...root.children];release(new Response(JSON.stringify({agents:[],metrics:[]}),{status:200}));await settle();await settle();assert.deepEqual(root.children,before);
 });
+
+test('missing alert list is unknown rather than a false all-clear',async()=>{
+ const f=await fixture();const original=globalThis.fetch;globalThis.fetch=(path,options)=>path.endsWith('/alerts')?Promise.resolve(new Response(JSON.stringify({}),{status:200})):original(path,options);
+ f.session();await settle();await settle();assert.match(f.text(),/Alert status unknown/);assert.doesNotMatch(f.text(),/No alerts have fired/);
+});
+test('historical summary exposes missing provenance and observation time',async()=>{
+ const f=await fixture();const original=globalThis.fetch;globalThis.fetch=(path,options)=>path.endsWith('/history/timeline')?Promise.resolve(new Response(JSON.stringify({record_count:3,ordering_ok:true,missing_observed_time:1,missing_provenance:2,timeline:[]}),{status:200})):original(path,options);
+ f.session();await settle();await settle();assert.match(f.text(),/3 historical records returned/);assert.match(f.text(),/Missing observation time: 1/);assert.match(f.text(),/Missing provenance: 2/);
+});
