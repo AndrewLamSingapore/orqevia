@@ -115,3 +115,13 @@ test('secondary intelligence remains available while telemetry is pending',async
  release(new Response(JSON.stringify({observed_at:new Date().toISOString(),freshness_seconds:60,agents:[],metrics:[]}),{status:200}));await settle();await settle();
  assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
 });
+
+test('explicit geographic filter replaces a pending refresh without stale writes',async()=>{
+ const f=await fixture();const original=globalThis.fetch;let release;
+ globalThis.fetch=(path,options)=>path.includes('/interface/v1/telemetry')&&!release?new Promise(resolve=>{release=resolve;}):original(path,options);
+ f.session();await settle();await settle();assert.equal(typeof release,'function');
+ const root=f.nodes.get('intelligence-content'),filter=root.children.find(p=>p.children[0]?.textContent==='Geographic filter');
+ const form=filter.children.find(n=>n.tag==='form');form.listeners.get('submit')({preventDefault(){}});await settle();await settle();
+ assert.ok(f.requests.some(r=>r.path.includes('/geo/radius?')));assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
+ const before=[...root.children];release(new Response(JSON.stringify({agents:[],metrics:[]}),{status:200}));await settle();await settle();assert.deepEqual(root.children,before);
+});
