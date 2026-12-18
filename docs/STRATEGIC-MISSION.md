@@ -51,12 +51,13 @@ billing require separate implementation and authorization.
 | Component | Strategic role |
 | --- | --- |
 | ORQEVIA Core | Central intelligence and orchestration |
-| 21 Agents | Specialised workforce |
-| 36 Fabrics | Engineering capabilities |
+| Registered agents (21 recorded identities) | Specialised workforce |
+| Registered Fabrics (36 recorded contracts) | Engineering capabilities |
 | Academy | Continuous learning |
 | Library | Institutional knowledge |
 | CLIs and MCPs | Execution and connectivity |
 | God's Eye | Operational awareness |
+| Trust Fabric | Provenance and verifiable evidence contracts |
 | Authority Engine | Independent verification |
 | DOT | Supervisory intelligence |
 | ORQEVIA Studio | Intelligent production factory |
@@ -67,7 +68,10 @@ name for an active component. Do not revive the standalone PRIME coordinator,
 historical management hierarchy, SSOT or a second execution authority. Preserve established naming boundaries and
 historical evidence. Reconcile actual registered identities, Fabric
 contracts and integrations against their owning source before asserting
-coverage. The stated inventory is the target ecosystem, not live certification.
+coverage. The recorded counts are an inventory snapshot, not a required architecture size,
+performance target or live certification. Retain identities, contracts and
+historical evidence until dependency and migration qualification demonstrates
+that a change is safe; do not preserve redundancy merely to meet a count.
 DOT supervises within actual authorized access; it does not acquire independent
 administrative sovereignty or become another runtime scheduler.
 
@@ -142,6 +146,36 @@ boundaries, including the REA/MiroFish exclusion. This strategic direction
 does not itself change host configuration, authorize spending, public
 enrollment, data disclosure or consequential production operations.
 
+## Guiding posts for every engineering decision — 19 December 2026
+
+The North Star must determine what is built, improved, retained or removed.
+Apply these posts to every component, interface, integration and production cycle,
+not just the primary workspace.
+
+| Guiding post | Practical decision and evidence |
+| --- | --- |
+| **Human intention to accepted outcome** | Begin with the real user need, scope, authority and measurable acceptance criteria. Prioritize actual independent delivery and recovery over activity, model output or feature count. |
+| **Atomic intelligence and minimal complexity** | Use the smallest qualified capability that preserves correctness, safety and context. Prefer deterministic operations where sufficient. Reuse existing paths; delete demonstrably redundant code, tools, orchestration, state and decorative UI only after dependency review, regression and rollback evidence. Compare total cost, resource use, errors and latency on equivalent work. |
+| **Exceptional, accessible user experience** | Make the user's next useful action and verifiable result immediately understandable: intention → progress → outcome. Projects must open real owned work, Results real owned outcomes and God's Eye real operational observations. Keep existing authorization, recovery, language, accessibility and provenance controls; remove unnecessary steps and unsupported promises. |
+| **Active interoperability, one ecosystem** | Reuse the central Core coordinator and owning product interfaces. Each participating component must demonstrate necessary value, typed or otherwise validated inputs and outputs, a real authorized consumer, bounded resources, failure containment and recovery. Do not force all-to-all communication or create a second authority. |
+| **Evidence, not AI slop** | Separate implementation, test, merge, deployment, runtime operation and independent acceptance. Measure observed behavior against a baseline and the original criteria; retain adverse results and unknowns. Never invent liveness, verification, cost, customer acceptance or superiority. |
+| **Learning and human sovereignty** | Use reviewed lessons in Academy and Library, with provenance, replay protection, unchanged oracles and reversible improvement. Keep the Owner's ability to inspect, stop and override; protect private data, financial limits, ownership, authentication and independent verification. |
+
+Use the existing [atomic intelligence qualification](ATOMIC-INTELLIGENCE-QUALIFICATION.md),
+[interface standard](INTERFACE-ACCESS-STANDARD.md) and production-cycle acceptance
+criteria to apply these posts. In the existing task, issue or PR evidence, state
+the intended outcome, owning implementation, necessary change, relevant
+before/after evidence and remaining acceptance limitations. Scale this to the
+risk and scope; a concise change description is sufficient for small reversible
+work. This is a decision rubric, not another approval, registry, reporting
+requirement, orchestrator or runtime gate.
+
+When an authorized physical host or external dependency is parked, continue
+independent, reversible source and disposable off-host qualification. Keep live
+deployment, host identity, security and independent acceptance outstanding until
+the required evidence and authority are available. Never turn a parked host into
+a reason to stop unrelated useful work or into a false acceptance claim.
+
 ## Definitive milestone — independent product delivery
 
 ORQEVIA receives an authorized customer requirement, autonomously constructs
@@ -172,6 +206,34 @@ not-applicable criterion. Failed or unobserved gates remain explicit.
 Track human interventions, functional correctness, repair success,
 time/cost/resource usage and recovery against the defined acceptance
 criteria. Do not choose arbitrary commercial-readiness percentages.
+
+## ORQEVIA MVP — minimum viable outcome, not minimum viable demonstration
+
+The first MVP is a usable end-to-end ORQEVIA production journey, not a miniature
+version of every component. Prove one bounded, authorized requirement through
+the existing Studio inventory reference mission (#548), using synthetic data.
+The inventory application is the first reference product; ORQEVIA is the
+system that produces and delivers it.
+
+| MVP responsibility | Minimum acceptable outcome |
+| --- | --- |
+| Intention | A user with the existing valid authority submits a requirement in the objective-first workspace; scope, acceptance criteria, data and cost boundaries are clear. |
+| Progress | The existing Core selects the simplest qualified capability and executes the bounded construction workflow; the user can inspect task state, recover ambiguous outcomes, and see real errors without duplicate dispatch. |
+| Outcome | Studio returns an owned, usable standalone artifact with exact source and dependency provenance. The independent verifier checks the original criteria, artifact integrity and appropriate authorized negative cases; actual failures require repair and retest. |
+| Independent use | The reference product runs without ORQEVIA, private owner credentials or model services in its documented supported environment; demonstrate data portability, backup/recovery and handoff. |
+| Trust and recovery | Preserve identity/tenant isolation, secure transport, explicit authorization, retry safety, data protection, resource bounds and rollback appropriate to the scope. God's Eye and Authority Engine expose truthful evidence through existing paths. |
+| Learning | Preserve a reviewed reusable lesson with provenance in the existing Academy/Library. A second measured production cycle qualifies self-improvement separately; do not infer it from the first delivery. |
+
+MVP qualification uses the existing G0–G6 acceptance questions; scope each
+question and record observed evidence or an explicit unmet item. Off-host
+synthetic tests may qualify a candidate but do not establish a real deployed
+MVP, external customer acceptance or commercial maturity. A single successful
+mission does not prove all agent identities, Fabrics, tools or integrations.
+The minimum is an independently usable outcome, not a count of screens,
+components or successful CI jobs. Do not increase scope to build speculative
+capabilities, extra dashboards, a second factory, a new coordinator, public
+OAuth/signup, payment processing or a commercial launch. Such work requires
+demonstrated need, separate qualification and appropriate authorization.
 
 ## Engineering priority — ecosystem convergence and live production qualification
 

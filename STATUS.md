@@ -66,3 +66,17 @@ coordinator, provider activation or live deployment is implied.
 ## Scaffolding source simplification · 19 December 2026
 
 [PR #1051](https://github.com/AndrewLamSingapore/orqevia/pull/1051) removed the forwarding scaffolding facade; canonical `5e3710f4cc4fd3395e15e8e6e3c4705cb8316402` passed all five observed post-merge workflows, including [ORQEVIA v1 CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50354162259). The next source candidate removes the unreferenced static `plan_repair` helper and its dedicated test, not the independent repair implementations. Local Python AST parity, nine-generator byte/fingerprint parity and materialization/overwrite checks passed. Repository CI remains required for the candidate; external Python importers and physical-host acceptance are not established. No deployment, financial, provider or execution-authority change is implied.
+
+## Strategic mission alignment · 19 December 2026
+
+The Owner directed that ORQEVIA's greater vision and principles guide ongoing
+engineering and parked physical ABEX/DELL verification. The existing strategic
+mission is the single decision reference for outcome-first delivery, atomic
+intelligence, elimination of proven redundancy, accessible UX, actual
+interoperability, evidence and controlled learning. AGENTS.md and the shared
+channel contract point to it, including the bounded ORQEVIA MVP outcome and
+its existing G0–G6 acceptance questions; the change introduces no runtime mechanism,
+new approval or production claim. Continue reversible source and isolated
+off-host qualification; physical-host, deployment and independent acceptance
+remain outstanding. The runtime replacement remains a draft (#851) and the
+legacy OS advisory record (#589) is not closed by documentation or CI.

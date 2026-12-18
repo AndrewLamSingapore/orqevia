@@ -11,8 +11,10 @@ observation references; neither this contract nor that manifest establishes
 current deployment status.
 
 1. Resolve ORQEVIA `main` once and pin that commit for shared ORQEVIA references.
-   Read the operational manifest, ORQEVIA product manifest and architecture
-   references at that commit. Resolve each relevant product's owning repository
+   Read the [strategic mission and guiding posts](../docs/STRATEGIC-MISSION.md),
+   operational manifest, ORQEVIA product manifest and architecture references
+   at that commit. Apply the mission as the decision rubric across channels,
+   without transferring product ownership or inventing another gate. Resolve each relevant product's owning repository
    separately; do not mix files from different commits or rely on chat memory.
 2. The operational manifest records ORQEVIA architecture references and dated
    observations; `system.manifest.json` binds ORQEVIA components. STATUS.md
