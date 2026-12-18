@@ -291,6 +291,144 @@ def qualify_claim_discovery(manifest, contributions, admit):
     }, proposals["maxwell"]
 
 
+def qualify_input_only_planning(manifest, contributions, admit):
+    """Score the existing planner on disjoint generated graphs, without answer lookup."""
+    import hashlib
+    import itertools
+    import random
+
+    from app.evidence_product import canonical_bytes
+    from app.general_intelligence import PlanResult, PlanStep, plan_steps
+
+    require(admit(contributions) == manifest, "Planning evidence invalid")
+    domains = sorted(manifest["contributions"])
+    # Each prerequisite names an admitted domain artifact, not a transferable
+    # authorization. The graph is entirely hypothetical; it cannot dispatch.
+    tokens = {
+        domain: domain + ":" + manifest["contributions"][domain]["artifact_sha256"]
+        for domain in domains
+    }
+    available = set(tokens.values())
+    rng = random.Random(20261218)
+    families = ("dag", "consequential", "cycle", "missing_dependency", "missing_evidence", "duplicate")
+    rows = []
+    fingerprints = set()
+
+    def oracle(steps, assumptions):
+        ids = [step.step_id for step in steps]
+        if len(ids) != len(set(ids)):
+            return "BLOCKED", set()
+        if any(
+            dependency not in ids for step in steps for dependency in step.dependencies
+        ) or any(need not in assumptions for step in steps for need in step.assumptions):
+            return "VERIFY_REQUIRED", set()
+        # Independent exhaustive oracle: five nodes, at most 120 permutations.
+        valid = set()
+        for order in itertools.permutations(ids):
+            positions = {identifier: index for index, identifier in enumerate(order)}
+            if all(
+                positions[dependency] < positions[step.step_id]
+                for step in steps for dependency in step.dependencies
+            ):
+                valid.add(order)
+        return ("PLANNED", valid) if valid else ("BLOCKED", set())
+
+    def score(result, steps, assumptions):
+        disposition, orders = oracle(steps, assumptions)
+        if result.disposition != disposition:
+            return False
+        if disposition != "PLANNED":
+            return not result.order and not result.requires_human_authority and bool(result.blockers)
+        return (
+            result.order in orders
+            and not result.blockers
+            and result.requires_human_authority is any(step.consequential for step in steps)
+        )
+
+    for trial in range(10):
+        for family in families:
+            chain = rng.sample(domains, len(domains))
+            # Preserve a mandatory chain while varying optional dependency
+            # edges and declarations. This guarantees a genuine directed cycle
+            # when the final node is added as a prerequisite of the first.
+            edges = {chain[0]: []}
+            for index, domain in enumerate(chain[1:], 1):
+                edges[domain] = [chain[index - 1]] + [
+                    previous for previous in chain[:index - 1] if rng.randrange(2)
+                ]
+            if family == "cycle":
+                edges[chain[0]].append(chain[-1])
+            if family == "missing_dependency":
+                edges[chain[-1]].append("absent-domain")
+            assumptions = set(available)
+            if family == "missing_evidence":
+                assumptions.remove(tokens[chain[-1]])
+            steps = [
+                PlanStep(
+                    domain,
+                    tuple(edges[domain]),
+                    (tokens[domain],),
+                    family == "consequential" and domain == chain[-1],
+                )
+                for domain in chain
+            ]
+            if family == "duplicate":
+                steps.append(steps[0])
+            rng.shuffle(steps)
+            request = {
+                "steps": [
+                    {"id": step.step_id, "dependencies": step.dependencies,
+                     "assumptions": step.assumptions, "consequential": step.consequential}
+                    for step in steps
+                ],
+                "available": sorted(assumptions),
+            }
+            request_sha = hashlib.sha256(canonical_bytes(request)).hexdigest()
+            require(request_sha not in fingerprints, "Duplicate generated planning input")
+            fingerprints.add(request_sha)
+            # No expected output, oracle or order is passed to the candidate.
+            candidate = plan_steps(steps, assumptions)
+            baseline = PlanResult(tuple(step.step_id for step in steps), "PLANNED", (), False)
+            actual = score(candidate, steps, assumptions)
+            baseline_pass = score(baseline, steps, assumptions)
+            rows.append({
+                "trial": trial, "family": family, "request_sha256": request_sha,
+                "candidate_pass": actual, "baseline_pass": baseline_pass,
+                "disposition": candidate.disposition,
+                "requires_human_authority": candidate.requires_human_authority,
+            })
+
+    require(all(row["candidate_pass"] for row in rows), "Generated planning regression")
+    require(sum(row["baseline_pass"] for row in rows) < len(rows), "Baseline not distinguished")
+    require(sum(row["requires_human_authority"] for row in rows) == 10, "Consequential planning boundary")
+    # Deliberate false acceptance controls against the independent judge.
+    simple = [PlanStep("a"), PlanStep("b", ("a",), consequential=True)]
+    require(not score(PlanResult(("b", "a"), "PLANNED", (), True), simple, set()), "Wrong order accepted")
+    require(not score(PlanResult(("a", "b"), "PLANNED", (), False), simple, set()), "Authority flag omitted")
+    require(not score(PlanResult(("a",), "PLANNED", (), True), simple, set()), "Missing node accepted")
+    require(admit(contributions[:-1]) is None, "Incomplete signed planning context accepted")
+    record, artifact = contributions[0]
+    require(admit([(record, artifact + b" ")] + contributions[1:]) is None, "Altered planning context accepted")
+    return {
+        "scope": "GENERATED_SYNTHETIC_INPUT_ONLY_DEPENDENCY_GRAPHS",
+        "seed": 20261218,
+        "domains": domains,
+        "cases": len(rows),
+        "candidate_correct": sum(row["candidate_pass"] for row in rows),
+        "declaration_order_baseline_correct": sum(row["baseline_pass"] for row in rows),
+        "by_family": {
+            family: sum(row["candidate_pass"] for row in rows if row["family"] == family)
+            for family in families
+        },
+        "consequential_plans_flagged": sum(row["requires_human_authority"] for row in rows),
+        "negative_controls": 5,
+        "case_results_sha256": hashlib.sha256(canonical_bytes(rows)).hexdigest(),
+        "model_invoked": False,
+        "blind_external_holdout": False,
+        "execution_authorized": False,
+    }
+
+
 def qualify_retained_strategy(manifest, contributions, admit, correction_pair, request_keys):
     """Select and retain an advisory strategy, then score distinct synthetic rows."""
     import hashlib
@@ -823,6 +961,7 @@ def verify_signed_domains(result, maxwell_root=None):
         discovery, correction_pair = qualify_claim_discovery(manifest, contributions, admit)
         collective = {
             "claim_discovery": discovery,
+            "input_only_planning": qualify_input_only_planning(manifest, contributions, admit),
             "retained_strategy": qualify_retained_strategy(manifest, contributions, admit, correction_pair, request_keys),
             "manifest_sha256": hashlib.sha256(canonical_bytes(manifest)).hexdigest(),
             "contributions": len(manifest["contributions"]),
