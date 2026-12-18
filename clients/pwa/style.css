@@ -64,7 +64,9 @@ body[data-view=home] .workspace-title { display: none; }
 .gauge-ring strong { display: block; font-size: 1.6rem; margin-top: 8px; overflow-wrap: anywhere; }
 .health-metadata, .health-observations { font-size: .75rem; overflow-wrap: anywhere; }
 .health-observations > div { border-bottom: 1px solid var(--oq-subtle-line); padding: 10px 0; }
-.health-detail summary { font-size: .75rem; }
+.visible-record { min-width: 0; margin-block: .75rem; overflow-wrap: anywhere; }
+.visible-record > h4 { margin: 0 0 .5rem; font-size: .95rem; overflow-wrap: anywhere; }
+.health-detail > h4 { font-size: .75rem; }
 .empty-record { color: var(--oq-muted); padding: 12px 0; font-size: .85rem; }
 .task-table-scroll { max-width: 100%; min-width: 0; overflow-x: auto; padding: 5px; }
 .task-table-scroll table { table-layout: fixed; min-width: 560px; }
@@ -89,7 +91,6 @@ body[data-view=home] .workspace-title { display: none; }
 .intel-panel canvas { width: 100%; background: var(--oq-raised); }
 #private-knowledge { margin-top: 16px; }
 #private-knowledge label { display: block; margin: 12px 0 8px; }
-#knowledge-documents { max-height: 260px; overflow: auto; }
 #knowledge-documents label { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; }
 #knowledge-documents input { flex: none; width: 20px; }
 #knowledge-answer { overflow-wrap: anywhere; }

@@ -14,7 +14,7 @@ function setup(){
  const section=node('section');
  const snapshot={providers:[{provider:'Declared fixture',status:'STALE',records:[{id:'retained-fixture'}]}],
   semantic_entailment:{status:'LOADED',qualification:{status:'BOUNDED_SYNTHETIC_PASS'}}};
- const record=(section,title)=>{const e=node('details',title);section.append(e);return e;};
+ const record=(section,title)=>{const e=node('section',title);section.append(e);return e;};
  return {node,section,snapshot,record,elements,intervals,calls};
 }
 test('stale retained observations do not replace a semantic form or its pending result',async()=>{

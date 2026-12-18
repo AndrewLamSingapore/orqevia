@@ -75,14 +75,14 @@ if (root) {
           try {
             const value = await api('/' + encodeURIComponent(item.id) + '/archive');
             if (epoch !== generation) return;
-            const details = make('details');
-            details.append(make('summary', 'Preserved activity results'));
+            const details = make('section');
+            details.className = 'visible-record';
+            details.append(make('h4', 'Preserved activity results'));
             const content = make('pre', JSON.stringify(value.outputs || [], null, 2));
             content.style.whiteSpace = 'pre-wrap';
             content.style.overflowWrap = 'anywhere';
             details.append(content);
             card.append(details);
-            details.open = true;
           } catch (error) { if (epoch === generation) state.textContent = errorMessage(error); }
         });
         card.append(archive);

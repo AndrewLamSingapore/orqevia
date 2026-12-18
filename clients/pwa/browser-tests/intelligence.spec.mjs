@@ -108,25 +108,19 @@ test(`God’s Eye at ${width}px loads records without auto-starting WebGL`, asyn
   await expect(page.locator("#intelligence-title")).toHaveText("GOD’S EYE · Connected observations & geographic tools");
   await expect(page.locator("#intelligence-state")).toHaveAttribute("data-state", "ready");
   await expect(
-    page.locator("#intelligence-content summary").filter({ hasText: "Compact fixture" }),
+    page.locator("#intelligence-content .visible-record > h4").filter({ hasText: "Compact fixture" }),
   ).toBeVisible();
   await expect(
     page.getByText("Interactive map startup is paused until requested", {
       exact: false,
     }),
   ).toBeVisible();
-  const more = page.getByRole("button", { name: "Show more observations" });
-  await expect(page.getByText("Showing 20 of 45 returned observations")).toBeVisible();
-  await expect(page.locator("#intelligence-content summary").filter({ hasText: "Observation 44" })).toHaveCount(0);
-  await more.focus();
-  await more.press("Enter");
-  await expect(page.getByText("Showing 40 of 45 returned observations")).toBeVisible();
-  await more.press("Enter");
-  const count = page.getByText("Showing 45 of 45 returned observations");
-  await expect(count).toBeVisible();
-  await expect(count).toBeFocused();
-  await expect(more).toBeHidden();
-  await expect(page.locator("#intelligence-content summary").filter({ hasText: "Observation 44" })).toBeVisible();
+  await expect(page.getByText("Showing all 45 returned observations")).toBeVisible();
+  await expect(page.locator("#intelligence-content .visible-record > h4").filter({ hasText: "Observation 44" })).toBeVisible();
+  const last = page.locator("#intelligence-content .visible-record").filter({ has: page.locator("h4", { hasText: "Observation 44" }) });
+  await expect(last.locator("pre")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show more observations" })).toHaveCount(0);
+  await expect(page.locator("#intelligence-content details")).toHaveCount(0);
 
   await page.getByLabel("Search stored knowledge").fill("temperature");
   await page.getByRole("button", { name: "Retrieve", exact: true }).click();
@@ -134,10 +128,8 @@ test(`God’s Eye at ${width}px loads records without auto-starting WebGL`, asyn
   await expect(page.getByText("<script>untrusted fixture</script>", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open cited source for passage 1" })).toHaveAttribute("href", "https://example.org/evidence");
   await expect(page.getByRole("link", { name: "Open cited source for passage 2" })).toHaveCount(0);
-  const raw = page.locator("#intelligence-content details").filter({ has: page.locator("summary", { hasText: "Inspect original retrieval response" }) });
+  const raw = page.locator("#intelligence-content .visible-record").filter({ has: page.locator("h4", { hasText: "Inspect original retrieval response" }) });
   await expect(raw).toHaveCount(1);
-  await expect(raw.locator("pre")).toBeHidden();
-  await raw.locator("summary").click();
   await expect(raw.locator("pre")).toBeVisible();
 
   const mapButton = page.getByRole("button", { name: "Show interactive map" });

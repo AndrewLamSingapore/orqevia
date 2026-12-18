@@ -27,6 +27,7 @@ test('document upload, retrieval and grounded local generation call shared APIs'
  f.nodes.get('knowledge-observations').checked=true;await f.nodes.get('knowledge-ask').listeners.get('click')();
  const request=f.requests.find(r=>r.path.endsWith('/answer'));assert.equal(JSON.parse(request.options.body).include_observations,true);
  assert.match(f.nodes.get('knowledge-answer').children[1].textContent,/Fixture answer \[1\]/);
+ const citation=f.nodes.get('knowledge-answer').children.find(n=>n.className==='visible-record');assert.equal(citation.tag,'section');assert.match(citation.children[0].textContent,/fixture.txt/);assert.equal(citation.children[1].textContent,'Fixture evidence');assert.match(citation.children[2].textContent,/Passage SHA-256/);
 });
 test('unsupported documents and backend errors are explicit and recoverable',async()=>{
  const f=await fixture();f.session();await settle();f.nodes.get('knowledge-file').files=[{name:'bad.exe',size:4}];await f.nodes.get('knowledge-upload').listeners.get('click')();assert.match(f.nodes.get('knowledge-state').textContent,/Choose a PDF/);

@@ -81,13 +81,30 @@ off-host qualification; physical-host, deployment and independent acceptance
 remain outstanding. The runtime replacement remains a draft (#851) and the
 legacy OS advisory record (#589) is not closed by documentation or CI.
 
-## Visible, simpler public interface candidate · 19 December 2026
+## Visible, simpler public interface · 19 December 2026
 
 The public surface removes uninformative labels, ornamental numbering, redundant
 calls to action, the mobile menu toggle and superseded styling. All six public
 navigation destinations are exposed directly at every viewport; capability text,
 the workflow sequence, verification disclosures, branding, and authorization
 boundaries are retained. Local FastAPI route checks and exact feature/content
-parity passed. Repository CI and physical-device/browser acceptance remain
-outstanding (local Chromium executable unavailable). No private workspace or
-runtime deployment change is implied.
+parity passed; [PR #1054](https://github.com/AndrewLamSingapore/orqevia/pull/1054)
+merged at `e0f168741df1e8727547e4a16fadf493dae939be` after all five observed PR
+workflows succeeded. Actual public visual and physical-device acceptance remain
+outstanding; no runtime deployment change is implied.
+
+## Directly visible authenticated evidence candidate · 19 December 2026
+
+The Command Center candidate replaces all 14 static disclosure widgets and
+nine dynamic disclosure construction sites in seven modules with directly
+readable sections. Returned geospatial records are displayed in full within the
+existing 200/500-record server bounds; no additional retrieval or authority is
+granted. Generated files, schemas, source passages, diagnostics, and forms retain
+their original content and identities. Separate workspaces, conditional
+operation inputs, account isolation, credentials, API permission checks and
+explicit archive retrieval remain unchanged. The existing shell cache advances
+coherently to v59. Local checks: 183 Node regression cases passed, including a
+500-record exact payload oracle and identity-transition denial; static markup
+parity preserved 238 element identities, 169 form/control/link/script entries,
+and all protected/state-dependent hidden attributes. Repository CI and
+cross-browser/device acceptance remain outstanding; ABEX and DELL are parked.
