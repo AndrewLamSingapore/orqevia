@@ -225,7 +225,7 @@ def test_paired_advisory_route_equivalence_and_resource_sample(request):
     by_case = {label: compare(lambda row: row["case"] == label) for label, _, _ in cases}
     assert strata["direct"]["pairs"] == 96 and strata["multi"]["pairs"] == 48
     assert all(item["pairs"] == repeats for item in by_case.values())
-    report = json.dumps({
+    report = {
         "schema": "orqevia.advisory-paired-resource.v2",
         "scope": "warm synthetic advisory route; not host or model benchmark",
         "python": platform.python_version(), "machine": platform.machine(),
@@ -234,17 +234,34 @@ def test_paired_advisory_route_equivalence_and_resource_sample(request):
         "model_calls": 0, "external_actions": 0,
         "peak_rss": "not measured per trial", "cold_start": "not measured",
         "timing_policy": "descriptive only; all samples retained; nearest-rank p95",
-        "samples": samples, "strata": strata, "by_case": by_case,
+        "strata": strata,
         "summary_ns": {name: {key: summary(rows, key) for key in ("wall_ns", "cpu_ns")}
                        for name, rows in samples.items()},
-    }, sort_keys=True)
-    # Canonical CI captures successful test stdout; write through its terminal
-    # reporter so the sanitized measurements remain visible in retained job logs.
+        "sample_batches": repeats,
+    }
+    # Large single-line reports can disappear from retained CI logs. Emit
+    # a compact summary, one case per line and one complete paired repeat
+    # per line; verify bounds locally before emitting. No samples omitted.
     reporter = request.config.pluginmanager.get_plugin("terminalreporter")
-    if reporter is not None:
-        reporter.write_line("ADVISORY_PAIRED_RESOURCE_SAMPLE " + report)
-    else:
-        print("ADVISORY_PAIRED_RESOURCE_SAMPLE " + report)
+
+    def emit(marker, payload):
+        line = marker + " " + json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        assert len(line.encode("utf-8")) < 4096
+        if reporter is not None:
+            reporter.write_line("")
+            reporter.write_line(line)
+        else:
+            print(line)
+
+    emit("ADVISORY_PAIRED_RESOURCE_SAMPLE", report)
+    for label, summary_value in by_case.items():
+        emit("ADVISORY_PAIRED_CASE", {"case": label, **summary_value})
+    for repeat in range(repeats):
+        emit("ADVISORY_PAIRED_BATCH", {
+            "repeat": repeat,
+            "samples": {name: [row for row in rows if row["repeat"] == repeat]
+                        for name, rows in samples.items()},
+        })
 
 
 if __name__ == "__main__":
