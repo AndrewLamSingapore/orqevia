@@ -36,3 +36,11 @@ test('a failed projection request still retries and recovers while visible',asyn
  await settle();assert.equal(attempt,1);f.intervals[0]();await settle();assert.equal(attempt,2);
  assert.ok(f.section.children.some(e=>e.textContent.includes('STALE')));stop();
 });
+
+test('an unavailable optional semantic model does not trigger repeated projection requests',async()=>{
+ const f=setup();let attempt=0;
+ f.snapshot.semantic_entailment={status:'UNAVAILABLE'};
+ const stop=mountIntegrationPanels(f.section,{request:async()=>{attempt++;return f.snapshot;},owner:true,readOnly:true,node:f.node,record:f.record,source(){},isCurrent:()=>true});
+ await settle();for(let i=0;i<10;i++){f.intervals[0]();await settle();}
+ assert.equal(attempt,1);assert.ok(f.section.children.some(e=>e.textContent.includes('Semantic entailment: UNAVAILABLE')));stop();
+});

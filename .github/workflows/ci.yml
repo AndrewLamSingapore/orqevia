@@ -35,11 +35,20 @@ jobs:
       - name: Install test dependencies on isolated CI runner
         run: python -m pip install -r requirements.txt -r requirements-sandbox.txt pytest==9.2.0
       - name: Verify source integrity and run offline security and integration tests
+        env:
+          ORQEVIA_ADVISORY_EVIDENCE_PATH: ${{ runner.temp }}/advisory-paired-evidence.json
         run: |
           export ORQEVIA_DATA_DIR="$RUNNER_TEMP/prime-fixtures"
           export ORQEVIA_COMPUTE_QUEUE_DB="$ORQEVIA_DATA_DIR/queue.db"
           python scripts/check_canonical_state.py
           python scripts/run_canonical_ci.py
+      - name: Retain complete paired advisory evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: advisory-paired-resource-evidence
+          path: ${{ runner.temp }}/advisory-paired-evidence.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Reproduce historical direct-stream comparison on benchmark changes
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         env:

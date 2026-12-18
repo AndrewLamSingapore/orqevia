@@ -31,7 +31,7 @@ test('empty observations and partial failure are explicit and Refresh recovers',
 });
 test('offline and logout clear data; direct God’s Eye selection reloads without enrollment',async()=>{
  const f=await fixture();f.session();await settle();await settle();navigator.onLine=false;f.listeners.get('offline')();assert.equal(f.nodes.get('intelligence-content').children.length,0);assert.equal(f.nodes.get('intelligence-state').dataset.state,'offline');
- navigator.onLine=true;f.listeners.get('orqevia-view')({detail:{name:'intelligence'}});await settle();await settle();assert.equal(f.nodes.get('intelligence-title').textContent,'Connected observations & geographic tools');assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
+ navigator.onLine=true;f.listeners.get('orqevia-view')({detail:{name:'intelligence'}});await settle();await settle();assert.equal(f.nodes.get('intelligence-title').textContent,'GOD’S EYE · Connected observations & geographic tools');assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
 });
 
 test('source synchronization is owner-only and sends an authorized mutation request',async()=>{
@@ -68,7 +68,175 @@ test('late readiness metadata cannot recreate intelligence panels after sign-out
  const f=await fixture();const fetchOriginal=globalThis.fetch;let release;
  globalThis.fetch=(path,options)=>path==='/pwa/agent-readiness.json'?new Promise(resolve=>{release=resolve;}):fetchOriginal(path,options);
  f.session();await settle();await settle();assert.equal(typeof release,'function');
+ assert.match(f.text(),/Open your owned tasks and original artifacts/);assert.match(f.text(),/No alerts have fired/);
  f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
  release(new Response(JSON.stringify({agents:{}}),{status:200}));await settle();await settle();
  assert.equal(f.nodes.get('intelligence-content').children.length,0);
+});
+
+test('operational visibility precedes geographic tools and retrieval',async()=>{
+ const f=await fixture();f.session();await settle();await settle();
+ const headings=f.nodes.get('intelligence-content').children.map(p=>p.children[0]?.textContent);
+ const operational=headings.indexOf('Operational visibility · agents and tasks');
+ assert.ok(operational>=0);
+ assert.ok(headings.indexOf('Geographic filter')>operational);
+ assert.ok(headings.findIndex(h=>h?.startsWith('Knowledge retrieval'))>operational);
+});
+
+test('operational telemetry appears while geographic observations are pending',async()=>{
+ const f=await fixture();const original=globalThis.fetch;let release;
+ globalThis.fetch=(path,options)=>path.includes('/geo/events')?new Promise(resolve=>{release=resolve;}):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/Telemetry: OBSERVED/);assert.equal(typeof release,'function');
+ assert.doesNotMatch(f.text(),/Fixture only/);
+ assert.match(f.text(),/No alerts have fired/);
+ assert.match(f.text(),/Knowledge retrieval/);
+ const root=f.nodes.get('intelligence-content'),before=[...root.children];
+ assert.ok(before.some(p=>p.children[0]?.textContent==='Geographic filter'));
+ release(new Response(JSON.stringify({records:[]}),{status:200}));await settle();await settle();
+ assert.deepEqual(root.children,before);
+ assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
+});
+
+test('retrieval draft survives explicit refresh but not sign-out',async()=>{
+ const f=await fixture();f.session();await settle();await settle();
+ const query=()=>f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent.startsWith('Knowledge retrieval')).children.find(n=>n.tag==='form').children[1];
+ query().value='Unsent private query';query().listeners.get('input')();
+ f.nodes.get('intelligence-refresh').listeners.get('click')();await settle();await settle();assert.equal(query().value,'Unsent private query');
+ f.session(null);f.session();await settle();await settle();assert.equal(query().value,'');
+});
+
+test('secondary intelligence remains available while telemetry is pending',async()=>{
+ const f=await fixture();const original=globalThis.fetch;let release;
+ globalThis.fetch=(path,options)=>path.includes('/interface/v1/telemetry')?new Promise(resolve=>{release=resolve;}):original(path,options);
+ f.session();await settle();await settle();assert.equal(typeof release,'function');
+ assert.match(f.text(),/No alerts have fired/);assert.match(f.text(),/Knowledge retrieval/);assert.match(f.text(),/Fixture only/);
+ assert.match(f.text(),/Loading operational telemetry/);
+ release(new Response(JSON.stringify({observed_at:new Date().toISOString(),freshness_seconds:60,agents:[],metrics:[]}),{status:200}));await settle();await settle();
+ assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
+});
+
+test('explicit geographic filter replaces a pending refresh without stale writes',async()=>{
+ const f=await fixture();const original=globalThis.fetch;let release;
+ globalThis.fetch=(path,options)=>path.includes('/interface/v1/telemetry')&&!release?new Promise(resolve=>{release=resolve;}):original(path,options);
+ f.session();await settle();await settle();assert.equal(typeof release,'function');
+ const root=f.nodes.get('intelligence-content'),filter=root.children.find(p=>p.children[0]?.textContent==='Geographic filter');
+ const form=filter.children.find(n=>n.tag==='form');form.listeners.get('submit')({preventDefault(){}});await settle();await settle();
+ assert.ok(f.requests.some(r=>r.path.includes('/geo/radius?')));assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
+ const before=[...root.children];release(new Response(JSON.stringify({agents:[],metrics:[]}),{status:200}));await settle();await settle();assert.deepEqual(root.children,before);
+});
+
+test('missing alert list is unknown rather than a false all-clear',async()=>{
+ const f=await fixture();const original=globalThis.fetch;globalThis.fetch=(path,options)=>path.endsWith('/alerts')?Promise.resolve(new Response(JSON.stringify({}),{status:200})):original(path,options);
+ f.session();await settle();await settle();assert.match(f.text(),/Alert status unknown/);assert.doesNotMatch(f.text(),/No alerts have fired/);
+});
+test('historical summary exposes missing provenance and observation time',async()=>{
+ const f=await fixture();const original=globalThis.fetch;globalThis.fetch=(path,options)=>path.endsWith('/history/timeline')?Promise.resolve(new Response(JSON.stringify({record_count:3,ordering_ok:true,missing_observed_time:1,missing_provenance:2,timeline:[]}),{status:200})):original(path,options);
+ f.session();await settle();await settle();assert.match(f.text(),/3 historical records returned/);assert.match(f.text(),/Missing observation time: 1/);assert.match(f.text(),/Missing provenance: 2/);
+});
+
+test('malformed secondary responses preserve raw evidence and independent panels',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ const payloads=new Map([['/alerts',null],['/history/timeline',17],['/sources',[]]]);
+ globalThis.fetch=(path,options)=>{for(const [suffix,payload] of payloads)if(path.endsWith(suffix))return Promise.resolve(new Response(JSON.stringify(payload),{status:200}));return original(path,options);};
+ f.session();await settle();await settle();
+ const root=f.nodes.get('intelligence-content');
+ for(const title of ['Alerts, exceptions and anomalies','Historical event feed','Providers and provenance']){
+  const p=root.children.find(n=>n.children[0]?.textContent===title);
+  assert.ok(p.children.some(n=>n.textContent==='Observation status unknown: invalid response shape.'));
+  assert.ok(p.children.some(n=>n.tag==='details'&&n.children[0]?.textContent==='Inspect underlying records'));
+ }
+ assert.match(f.text(),/Fixture only/);assert.match(f.text(),/Telemetry: OBSERVED/);assert.doesNotMatch(f.text(),/No alerts have fired/);
+ assert.match(f.nodes.get('intelligence-state').textContent,/3 unavailable service/);assert.doesNotMatch(f.nodes.get('intelligence-state').textContent,/Unable to load/);
+});
+test('mixed malformed alerts remain incomplete and retain valid and raw records',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ globalThis.fetch=(path,options)=>path.endsWith('/alerts')?Promise.resolve(new Response(JSON.stringify({alerts:[null,[],42,{severity:'HIGH',rule_id:'fixture-rule'},{severity:{bad:true},rule_id:7}]}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/2 recorded alerts/);assert.match(f.text(),/3 malformed alert entries/);assert.match(f.text(),/HIGH · fixture-rule/);assert.match(f.text(),/UNKNOWN · Unidentified rule/);
+ assert.match(f.text(),/"bad": true/);assert.doesNotMatch(f.text(),/No alerts have fired/);assert.match(f.text(),/Fixture only/);
+ assert.match(f.nodes.get('intelligence-state').textContent,/1 unavailable service/);
+});
+test('invalid history counters are unknown and never reported as zero',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ globalThis.fetch=(path,options)=>path.endsWith('/history/timeline')?Promise.resolve(new Response(JSON.stringify({record_count:-1,ordering_ok:'true',missing_observed_time:'0',missing_provenance:1.5}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/Historical record count unknown. Ordering: unknown/);
+ assert.match(f.text(),/Missing observation time: unknown/);assert.match(f.text(),/Missing provenance: unknown/);assert.match(f.text(),/Fixture only/);
+});
+
+test('alert review prioritizes recorded severity without downgrading unknown evidence',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ const now=new Date().toISOString(),stale=new Date(Date.now()-3600000).toISOString();
+ const alerts=[
+  {severity:'LOW',rule_id:'low'},
+  {severity:'HIGH',rule_id:'high-stale',evidence:{source:'USGS',observed_at:stale}},
+  {severity:'unrecognized',rule_id:'unknown'},
+  {severity:'HIGH',rule_id:'high-fresh',evidence:{source:'USGS',observed_at:now}},
+  {severity:'CRITICAL',rule_id:'critical'},
+  {severity:'MEDIUM',rule_id:'medium'},
+  {severity:'HIGH',rule_id:'high-no-source',evidence:{observed_at:now}},
+  {severity:'HIGH',rule_id:'high-unknown'}
+ ];
+ globalThis.fetch=(path,options)=>path.endsWith('/alerts')?Promise.resolve(new Response(JSON.stringify({alerts}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent==='Alerts, exceptions and anomalies');
+ const labels=panel.children.filter(n=>n.tag==='details').map(n=>n.children[0].textContent);
+ assert.deepEqual(labels.map(l=>l.split(' · ')[1]),['critical','high-fresh','high-no-source','high-unknown','high-stale','unknown','medium','low',undefined]);
+ assert.match(labels[1],/observation FRESH · source reported \(not independently verified\)/);
+ assert.match(labels[4],/observation STALE/);assert.match(labels[5],/UNKNOWN · unknown · observation UNKNOWN · source unknown/);
+ assert.match(f.text(),/not a current hazard assessment or execution instruction/);
+ const raw=panel.children.filter(n=>n.tag==='details').at(-1).children[1].textContent;
+ assert.deepEqual(JSON.parse(raw).alerts,alerts);
+});
+test('alert priority ties preserve input order and future observations are unknown',async()=>{
+ const {prioritizeAlerts}=await import('./intelligence.mjs');
+ const now=Date.parse('2026-12-18T12:00:00Z');
+ const alerts=[{severity:'HIGH',rule_id:'first',evidence:{observed_at:'2026-12-19T12:00:00Z'}},{severity:'HIGH',rule_id:'second'}];
+ const before=JSON.stringify(alerts),result=prioritizeAlerts(alerts,now);
+ assert.deepEqual(result.map(r=>r.alert.rule_id),['first','second']);
+ assert.deepEqual(result.map(r=>r.observed),['UNKNOWN','UNKNOWN']);
+ assert.equal(JSON.stringify(alerts),before);
+});
+
+test('knowledge retrieval presents atomic cited passages before optional raw evidence',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ const result={status:'GROUNDED',results:[{passage:'Observed temperature: 26 C',source:'https://example.org/evidence',observed_at:'2026-12-18T12:00:00Z',doc_version:2,content_is_authority:false},{passage:'<script>untrusted</script>',source:'javascript:alert(1)'}]};
+ globalThis.fetch=(path,options)=>path.endsWith('/rag/retrieve')?Promise.resolve(new Response(JSON.stringify(result),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent.startsWith('Knowledge retrieval'));
+ const form=panel.children.find(n=>n.tag==='form');form.children[1].value='temperature';await form.listeners.get('submit')({preventDefault(){}});
+ const out=panel.children.at(-1),items=out.children.filter(n=>n.tag==='article');
+ assert.equal(items.length,2);assert.equal(items[0].children[1].textContent,'Observed temperature: 26 C');
+ assert.match(items[0].children[2].textContent,/Version: 2/);assert.equal(items[0].children.find(n=>n.tag==='a').href,'https://example.org/evidence');
+ assert.equal(items[1].children[1].textContent,'<script>untrusted</script>');assert.ok(!items[1].children.some(n=>n.tag==='a'));
+ assert.ok(!out.children.some(n=>n.tag==='pre'));
+ const raw=out.children.at(-1);assert.equal(raw.tag,'details');assert.deepEqual(JSON.parse(raw.children[1].textContent),result);
+});
+
+test('invalid and empty retrieval responses do not claim verified evidence',async()=>{
+ const f=await fixture();const original=globalThis.fetch;let payload=null;
+ globalThis.fetch=(path,options)=>path.endsWith('/rag/retrieve')?Promise.resolve(new Response(JSON.stringify(payload),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent.startsWith('Knowledge retrieval'));
+ const form=panel.children.find(n=>n.tag==='form');form.children[1].value='test';
+ const submit=()=>form.listeners.get('submit')({preventDefault(){}});
+ await submit();assert.match(f.text(),/Retrieval status unknown: invalid response/);
+ payload={status:'GROUNDED',results:[null]};await submit();assert.match(f.text(),/Retrieval status unknown or incomplete/);assert.match(f.text(),/Some entries are malformed/);
+ payload={status:'INSUFFICIENT_EVIDENCE',results:[]};await submit();assert.match(f.text(),/No accessible evidence matches this query/);
+});
+
+test('observation list reveals every returned record in bounded batches',async()=>{
+ const f=await fixture(),original=globalThis.fetch;
+ const records=Array.from({length:45},(_,i)=>({event_id:'fixture-'+i,place:'Observation '+i,magnitude:4,location:{lat:1,lon:2},source_url:'https://example.org/'+i,ingested_at:new Date().toISOString()}));
+ globalThis.fetch=(path,options)=>path.includes('/geo/events')?Promise.resolve(new Response(JSON.stringify({records}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent==="God's Eye · Geospatial observations");
+ const more=panel.children.find(n=>n.textContent==='Show more observations');
+ const list=panel.children.find(n=>n.tag==='div'&&n.children.some(c=>c.tag==='details'));
+ assert.equal(list.children.length,20);assert.match(f.text(),/Showing 20 of 45 returned observations/);assert.equal(more.hidden,false);
+ more.listeners.get('click')();assert.equal(list.children.length,40);
+ more.listeners.get('click')();assert.equal(list.children.length,45);assert.equal(more.hidden,true);
+ assert.match(f.text(),/Showing 45 of 45 returned observations/);
+ assert.deepEqual(list.children.map(d=>JSON.parse(d.children[1].textContent).event_id),records.map(r=>r.event_id));
 });

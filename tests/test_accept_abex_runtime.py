@@ -28,3 +28,24 @@ def test_mutated_artifact_is_rejected(tmp_path):
     bad=tmp_path/source.name
     bad.write_bytes(source.read_bytes()+b' ')
     with pytest.raises(AssertionError): validate_documents(bad,ROOT/'docs/evidence/ABEX_RUNTIME_RECEIPT_17FAD78_20260926.json')
+
+
+@pytest.mark.parametrize("optimized", [False, True])
+def test_historical_cli_is_read_only(tmp_path, optimized):
+    import subprocess, sys
+    script = ROOT / "scripts/accept_abex_runtime.py"
+    artifact = ROOT / "docs/evidence/DELL-ABEX-CORRECTED-INDEPENDENT-VERIFICATION-20260926.json"
+    target = tmp_path / "manifest.json"
+    target.write_bytes(b"unchanged")
+    command = [sys.executable] + (["-O"] if optimized else []) + [str(script), "--artifact", str(artifact)]
+    result = subprocess.run(command, capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout)["scope"] == "HISTORICAL_ONLY_NOT_RUNTIME_QUALIFICATION"
+    for flags in (["--apply"], ["--record", str(target)], ["--manifest", str(target)], ["--ca-file", str(target)]):
+        rejected = subprocess.run(command + flags, capture_output=True, text=True)
+        assert rejected.returncode == 2
+        assert target.read_bytes() == b"unchanged"
+    bad = tmp_path / "bad.json"
+    bad.write_bytes(artifact.read_bytes() + b" ")
+    rejected = subprocess.run(command + ["--artifact", str(bad)], capture_output=True, text=True)
+    assert rejected.returncode != 0
+    assert "independent artifact bytes mismatch" in rejected.stderr
