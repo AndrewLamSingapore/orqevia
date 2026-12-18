@@ -88,6 +88,8 @@ test('operational telemetry appears while geographic observations are pending',a
  f.session();await settle();await settle();
  assert.match(f.text(),/Telemetry: OBSERVED/);assert.equal(typeof release,'function');
  assert.doesNotMatch(f.text(),/Fixture only/);
+ assert.match(f.text(),/No alerts have fired/);
+ assert.match(f.text(),/Knowledge retrieval/);
  release(new Response(JSON.stringify({records:[]}),{status:200}));await settle();await settle();
  assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
 });
