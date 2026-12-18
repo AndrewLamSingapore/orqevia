@@ -114,3 +114,35 @@ This is not durable backend restart recovery or a production MCP adapter.
 
 [Run 50085389494](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50085389494) emitted `ISOLATED_MCP_MAXWELL_VARIABLE_PLAN`: 735 cartons, 14 SKUs, special handling, eight crew options, four-hour target, four workers selected, 15.581 estimated worker-hours and 16 billable worker-hours. A second infeasible case returned no recommendation. Eight malformed or excessive inputs were rejected, the two-key budget was enforced, two missions and two fixture computations were recorded, and zero model calls occurred. Receipt integrity was VALID, verification PARTIAL_UNSIGNED, production and commercial acceptance false. All six pre-merge workflows passed at `f743c8c9434ac7b25792a872344726e0879974de`; [PR #989](https://github.com/AndrewLamSingapore/orqevia/pull/989) merged at `bf2f9b9cf335a4fa584f6b73caa58048380df5a8`. The result establishes bounded synthetic parity, not general accuracy or operational feasibility. Signed independent trust, actual productivity, operational
 approval and commercial RaaS acceptance remain separate gates.
+
+## Canonical backend and signed artifact recovery — 18 December 2026
+
+The variable workload qualification above describes the original fixture scope.
+Subsequent [PR #997](https://github.com/AndrewLamSingapore/orqevia/pull/997)
+merged at `63bc84829edae2b665d03de14d9fa1065296fac7` after four successful
+exact-head workflows, including [isolated MCP qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50148194771).
+[PR #999](https://github.com/AndrewLamSingapore/orqevia/pull/999) then merged at
+`efde520188ab79d91d62c5a0e4e10674d8562299` with four successful exact-head
+workflows and [isolated MCP qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50151066469).
+The three observed post-merge push workflows also succeeded, including
+[canonical CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50152080019).
+
+The existing probe now reopens disposable canonical storage in a fresh
+Python process. It checks completed task and artifact identity, original
+artifact bytes and digest, canonical same-key replay, changed-request conflict,
+foreign-client denial, revoked authorization and durable mission counts.
+A parent test oracle signs the delivered artifact with a disposable Ed25519 key,
+binding task/artifact identity, request digest and pinned estimator revision.
+The new backend verifies the original signature with separately supplied fixture
+public material and rejects altered bytes, missing trust pins, revoked grants
+and expiry. No production signer or external trust authority is established.
+
+**Qualified only in isolation:** canonical fresh-process retrieval/replay and
+original signed artifact verification. Full MCP bridge/cache recovery,
+production key custody, authorized operational dispatch, actual hosted runtime,
+site feasibility and independent customer acceptance remain unqualified. The
+existing [#981](https://github.com/AndrewLamSingapore/orqevia/issues/981),
+[#557](https://github.com/AndrewLamSingapore/orqevia/issues/557) and
+[#643](https://github.com/AndrewLamSingapore/orqevia/issues/643) gates remain
+open for those scopes. Do not repeat merged fixture work or promote synthetic
+evidence to operational or commercial acceptance.
