@@ -120,3 +120,20 @@ The dispatch path no longer imports the unused local class binding. Regression
 tests cover these changes. No runtime memory, latency, energy or independent
 benchmark improvement is claimed before measurement. No model or research
 artifact is promoted; historical negative results remain evidence.
+
+## Capability evidence integrity candidate — 19 December 2026
+
+Three off-host false-ready fixtures reproduced coercion of string capability
+lists, duplicate JSON keys erasing failed-capability evidence, and truthy
+non-boolean in-memory availability with a string-valued capability set.
+The existing read-only assessment now proposes reuse of the bounded strict
+JSON atom and exact identity, label, set and observation validation; no new
+router, model, or authority is introduced. On current canonical historical
+profiles, 432 paired decisions preserved the existing fastest qualified route,
+local pressure behavior, observed/configured tag intersection, deterministic
+schema-verification fallback and denial state. A separate 52-case malformed
+evidence/metadata matrix failed closed. Warm synthetic CPU assessment medians
+were 1.985 µs before and 4.608 µs after (10 alternating 10,000-call trials);
+this is an observed validation cost, not a model latency, memory, energy,
+production readiness or savings claim. Repository CI and actual live
+qualification remain outstanding. Preserve historical failed capabilities.
