@@ -429,6 +429,138 @@ def qualify_input_only_planning(manifest, contributions, admit):
     }
 
 
+def qualify_experimental_reasoning(manifest, contributions, admit):
+    """Bounded hypothesis discrimination against withheld signed fixture observations."""
+    import hashlib
+    import itertools
+
+    from app.evidence_product import canonical_bytes
+    from app.metacognition import Evidence, Hypothesis, Strategy, compete_hypotheses, select_strategy
+
+    require(admit(contributions) == manifest, "Experimental context invalid")
+    domain = "velyqua"
+    raw = next(artifact for record, artifact in contributions if record["fields"][1] == domain)
+    artifact_sha = manifest["contributions"][domain]["artifact_sha256"]
+    observations = json.loads(raw)["result"]["observations"]
+    observed = {row["scenario"]: row["state"] for row in observations}
+    require(set(observed) == {"baseline", "missing", "stale", "nitrite", "nitrate"}, "Experiment inventory changed")
+
+    # Generate four alternative rule families from two explicit assumptions.
+    # These are candidate teaching rules, not hypotheses about fish physiology.
+    alternatives = {
+        "rule-" + str(int(uncertainty)) + str(int(chemistry)): (uncertainty, chemistry)
+        for uncertainty, chemistry in itertools.product((False, True), repeat=2)
+    }
+
+    def predict(rule, scenario):
+        uncertainty, chemistry = alternatives[rule]
+        if scenario in {"missing", "stale"} and uncertainty:
+            return "more_information_needed"
+        if scenario in {"nitrite", "nitrate"} and chemistry:
+            return "needs_attention"
+        return "all_clear"
+
+    def choose(active, available):
+        # This selector receives only candidate predictions and available test
+        # names, never measured outcomes or the expected surviving rule.
+        strategies = []
+        for scenario in sorted(available):
+            separated = sum(
+                predict(left, scenario) != predict(right, scenario)
+                for left, right in itertools.combinations(sorted(active), 2)
+            )
+            if separated:
+                strategies.append(Strategy(scenario, frozenset({"fixture-observation"}), separated, 1.0))
+        return select_strategy(strategies, {"fixture-observation"}, 1.0)
+
+    def run(read, available, budget):
+        support = {rule: [] for rule in alternatives}
+        opposition = {rule: [] for rule in alternatives}
+        evidence = []
+        active = set(alternatives)
+        tests = []
+
+        def update(scenario, actual):
+            if actual not in {"all_clear", "more_information_needed", "needs_attention"}:
+                return False
+            for rule in sorted(alternatives):
+                matches = predict(rule, scenario) == actual
+                evidence_id = hashlib.sha256(canonical_bytes([artifact_sha, scenario, actual, rule])).hexdigest()
+                evidence.append(Evidence(evidence_id, rule, matches, "deterministic_tool", 0))
+                (support if matches else opposition)[rule].append(evidence_id)
+            assessments = compete_hypotheses(
+                [Hypothesis(rule, rule, 0.5, tuple(support[rule]), tuple(opposition[rule]))
+                 for rule in sorted(alternatives)],
+                evidence,
+            )
+            active.intersection_update(row.hypothesis_id for row in assessments if row.status != "CONTRADICTED")
+            return True
+
+        if not update("baseline", read("baseline")):
+            return "ABSTAIN", active, tests, evidence
+        remaining = set(available) - {"baseline"}
+        while len(active) > 1 and len(tests) < budget:
+            selected = choose(active, remaining)
+            if selected is None:
+                break
+            scenario = selected.name
+            remaining.remove(scenario)
+            # Only now does the evaluator reveal the selected observation.
+            tests.append(scenario)
+            if not update(scenario, read(scenario)):
+                return "ABSTAIN", active, tests, evidence
+        return ("SUPPORTED_CANDIDATE" if len(active) == 1 else "ABSTAIN"), active, tests, evidence
+
+    # Exhaustively evaluate all four hypothetical rule families using a
+    # separate fixture oracle. The real signed observation run follows.
+    for label, (uncertainty, chemistry) in alternatives.items():
+        table = {
+            "baseline": "all_clear",
+            "missing": "more_information_needed" if uncertainty else "all_clear",
+            "stale": "more_information_needed" if uncertainty else "all_clear",
+            "nitrite": "needs_attention" if chemistry else "all_clear",
+            "nitrate": "needs_attention" if chemistry else "all_clear",
+        }
+        status, survivors, selected, _ = run(table.get, set(table), 2)
+        require(status == "SUPPORTED_CANDIDATE" and survivors == {label} and len(selected) == 2,
+                "Alternative rule discrimination failed")
+
+    status, survivors, selected, evidence = run(observed.get, set(observed), 2)
+    require(status == "SUPPORTED_CANDIDATE" and len(survivors) == 1, "Signed observations did not discriminate")
+    require(len(selected) == 2, "Experiment budget exceeded")
+    survivor = next(iter(survivors))
+    withheld = sorted(set(observed) - {"baseline", *selected})
+    require(len(withheld) == 2, "Withheld evaluation inventory changed")
+    require(all(predict(survivor, scenario) == observed[scenario] for scenario in withheld),
+            "Supported candidate failed withheld observations")
+
+    require(run(observed.get, set(observed), 0)[0] == "ABSTAIN", "Budget exhaustion promoted a hypothesis")
+    require(run(observed.get, {"baseline", "missing", "stale"}, 2)[0] == "ABSTAIN",
+            "Observationally equivalent explanations promoted")
+    require(run(lambda scenario: observed[scenario] if scenario == "baseline" else None, set(observed), 2)[0] == "ABSTAIN",
+            "Missing observation promoted a hypothesis")
+    require(run(lambda scenario: "needs_attention" if scenario == "baseline" else observed[scenario],
+                set(observed), 2)[0] == "ABSTAIN", "Contradicted candidate set promoted")
+    first = evidence[0]
+    rejects(lambda: compete_hypotheses([], [first, Evidence(first.evidence_id, first.proposition,
+                                                            not first.supports, first.source_kind, 0)]))
+    require(admit(contributions[:-1]) is None, "Incomplete experimental context admitted")
+    return {
+        "scope": "BOUNDED_SYNTHETIC_RULE_DISCRIMINATION",
+        "candidate_families": len(alternatives),
+        "simulated_rule_recoveries": len(alternatives),
+        "signed_domain": domain,
+        "artifact_sha256": artifact_sha,
+        "selected_tests": selected,
+        "supported_rule": survivor,
+        "withheld_observations_correct": len(withheld),
+        "negative_controls": 6,
+        "scientific_causality_established": False,
+        "model_invoked": False,
+        "execution_authorized": False,
+    }
+
+
 def qualify_adaptive_planning(manifest, contributions, admit):
     """Exercise objective continuity and input-only replanning in disposable SQLite."""
     import hashlib
@@ -1094,6 +1226,7 @@ def verify_signed_domains(result, maxwell_root=None):
             "claim_discovery": discovery,
             "input_only_planning": qualify_input_only_planning(manifest, contributions, admit),
             "adaptive_planning": qualify_adaptive_planning(manifest, contributions, admit),
+            "experimental_reasoning": qualify_experimental_reasoning(manifest, contributions, admit),
             "retained_strategy": qualify_retained_strategy(manifest, contributions, admit, correction_pair, request_keys),
             "manifest_sha256": hashlib.sha256(canonical_bytes(manifest)).hexdigest(),
             "contributions": len(manifest["contributions"]),
