@@ -164,3 +164,37 @@ test('invalid history counters are unknown and never reported as zero',async()=>
  assert.match(f.text(),/Historical record count unknown. Ordering: unknown/);
  assert.match(f.text(),/Missing observation time: unknown/);assert.match(f.text(),/Missing provenance: unknown/);assert.match(f.text(),/Fixture only/);
 });
+
+test('alert review prioritizes recorded severity without downgrading unknown evidence',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ const now=new Date().toISOString(),stale=new Date(Date.now()-3600000).toISOString();
+ const alerts=[
+  {severity:'LOW',rule_id:'low'},
+  {severity:'HIGH',rule_id:'high-stale',evidence:{source:'USGS',observed_at:stale}},
+  {severity:'unrecognized',rule_id:'unknown'},
+  {severity:'HIGH',rule_id:'high-fresh',evidence:{source:'USGS',observed_at:now}},
+  {severity:'CRITICAL',rule_id:'critical'},
+  {severity:'MEDIUM',rule_id:'medium'},
+  {severity:'HIGH',rule_id:'high-no-source',evidence:{observed_at:now}},
+  {severity:'HIGH',rule_id:'high-unknown'}
+ ];
+ globalThis.fetch=(path,options)=>path.endsWith('/alerts')?Promise.resolve(new Response(JSON.stringify({alerts}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent==='Alerts, exceptions and anomalies');
+ const labels=panel.children.filter(n=>n.tag==='details').map(n=>n.children[0].textContent);
+ assert.deepEqual(labels.map(l=>l.split(' · ')[1]),['critical','high-fresh','high-no-source','high-unknown','high-stale','unknown','medium','low',undefined]);
+ assert.match(labels[1],/observation FRESH · source reported \(not independently verified\)/);
+ assert.match(labels[4],/observation STALE/);assert.match(labels[5],/UNKNOWN · unknown · observation UNKNOWN · source unknown/);
+ assert.match(f.text(),/not a current hazard assessment or execution instruction/);
+ const raw=panel.children.filter(n=>n.tag==='details').at(-1).children[1].textContent;
+ assert.deepEqual(JSON.parse(raw).alerts,alerts);
+});
+test('alert priority ties preserve input order and future observations are unknown',async()=>{
+ const {prioritizeAlerts}=await import('./intelligence.mjs');
+ const now=Date.parse('2026-12-18T12:00:00Z');
+ const alerts=[{severity:'HIGH',rule_id:'first',evidence:{observed_at:'2026-12-19T12:00:00Z'}},{severity:'HIGH',rule_id:'second'}];
+ const before=JSON.stringify(alerts),result=prioritizeAlerts(alerts,now);
+ assert.deepEqual(result.map(r=>r.alert.rule_id),['first','second']);
+ assert.deepEqual(result.map(r=>r.observed),['UNKNOWN','UNKNOWN']);
+ assert.equal(JSON.stringify(alerts),before);
+});
