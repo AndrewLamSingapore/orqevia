@@ -40,9 +40,51 @@ def test_every_skill_has_a_skill_package():
         assert f"version: {skill['version']}" in text
 
 
+def _assert_acyclic_dependencies(skills):
+    graph = {skill["id"]: skill["dependencies"] for skill in skills}
+    assert len(graph) == len(skills), "duplicate skill ID"
+    for dependencies in graph.values():
+        assert set(dependencies) <= graph.keys(), "unknown dependency"
+
+    active = set()
+    visited = set()
+
+    def visit(skill_id):
+        assert skill_id not in active, f"dependency cycle at {skill_id}"
+        if skill_id in visited:
+            return
+        active.add(skill_id)
+        for dependency in graph[skill_id]:
+            visit(dependency)
+        active.remove(skill_id)
+        visited.add(skill_id)
+
+    for skill_id in graph:
+        visit(skill_id)
+
+
 def test_dependencies_resolve_without_cycles_or_self_reference():
-    manifest = _manifest()
-    ids = {skill["id"] for skill in manifest["skills"]}
-    for skill in manifest["skills"]:
-        assert skill["id"] not in skill["dependencies"]
-        assert set(skill["dependencies"]) <= ids
+    _assert_acyclic_dependencies(_manifest()["skills"])
+
+
+def test_dependency_validation_rejects_invalid_graphs():
+    import pytest
+
+    for skills in (
+        [{"id": "a", "dependencies": ["a"]}],
+        [{"id": "a", "dependencies": ["b"]}, {"id": "b", "dependencies": ["a"]}],
+        [{"id": "a", "dependencies": ["missing"]}],
+        [{"id": "a", "dependencies": []}, {"id": "a", "dependencies": []}],
+    ):
+        with pytest.raises(AssertionError):
+            _assert_acyclic_dependencies(skills)
+
+
+def test_dependency_validation_accepts_shared_dependencies():
+    _assert_acyclic_dependencies(
+        [
+            {"id": "a", "dependencies": ["b", "c"]},
+            {"id": "b", "dependencies": ["c"]},
+            {"id": "c", "dependencies": []},
+        ]
+    )
