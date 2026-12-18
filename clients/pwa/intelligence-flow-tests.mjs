@@ -97,3 +97,11 @@ test('operational telemetry appears while geographic observations are pending',a
  assert.deepEqual(root.children,before);
  assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
 });
+
+test('retrieval draft survives explicit refresh but not sign-out',async()=>{
+ const f=await fixture();f.session();await settle();await settle();
+ const query=()=>f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent.startsWith('Knowledge retrieval')).children.find(n=>n.tag==='form').children[1];
+ query().value='Unsent private query';query().listeners.get('input')();
+ f.nodes.get('intelligence-refresh').listeners.get('click')();await settle();await settle();assert.equal(query().value,'Unsent private query');
+ f.session(null);f.session();await settle();await settle();assert.equal(query().value,'');
+});
