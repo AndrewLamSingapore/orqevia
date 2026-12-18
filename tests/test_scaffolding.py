@@ -466,13 +466,18 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
     }
     data = tmp_path / "inventory.json"
 
-    def invoke(*args, ok=True):
+    def invoke(*args, ok=True, message=None):
         run = subprocess.run(
             [sys.executable, "-I", "-S", "-B", str(candidate / "inventory.py"),
              "--data", str(data), *args],
             cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=10,
         )
         assert run.returncode == (0 if ok else 2), run.stderr
+        if not ok:
+            assert not run.stdout
+        if message is not None:
+            assert message in run.stderr
+            assert str(data) not in run.stderr
         return json.loads(run.stdout) if ok else None
 
     assert invoke("list") == []
@@ -482,8 +487,10 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
     assert first["id"] != second["id"]
     assert invoke("metrics") == {"items": 2, "units_on_hand": 13, "low_stock": 1}
     original = data.read_bytes()
-    invoke("add", "Invalid", "-1", "0", ok=False)
-    invoke("update", "missing", "Invalid", "1", "1", ok=False)
+    invoke("add", "Invalid", "-1", "0", ok=False, message="whole numbers")
+    invoke("add", " ", "1", "0", ok=False, message="nonempty item name")
+    invoke("update", "missing", "Invalid", "1", "1", ok=False, message="Run list")
+    assert not data.with_name(data.name + ".lock").exists()
     invoke("remove", first["id"], ok=False)
     assert data.read_bytes() == original
     invoke("update", first["id"], "Widget 库存", "12", "5")
@@ -496,7 +503,7 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
     lock = data.with_name(data.name + ".lock")
     lock.touch()
     original = data.read_bytes()
-    invoke("add", "Contending writer", "1", "1", ok=False)
+    invoke("add", "Contending writer", "1", "1", ok=False, message="writer lock exists")
     assert lock.exists() and data.read_bytes() == original
     lock.unlink()
     invoke("remove", second["id"], "--confirm")
@@ -505,7 +512,7 @@ def test_generated_inventory_runs_across_processes_and_preserves_portable_record
     malformed = {**exported, "records": [dict(first, quantity=True)]}
     data.write_text(json.dumps(malformed), encoding="utf-8")
     original = data.read_bytes()
-    invoke("add", "Refuse corrupt state", "1", "1", ok=False)
+    invoke("add", "Refuse corrupt state", "1", "1", ok=False, message="data is invalid or incompatible")
     assert data.read_bytes() == original
     assert not lock.exists()
 

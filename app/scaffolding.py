@@ -539,6 +539,15 @@ def main(argv=None):
     remove.add_argument("--confirm", action="store_true", required=True)
     args = parser.parse_args(argv)
     path = args.data
+    if args.action in ("add", "update"):
+        try:
+            name = text(args.name, 200)
+        except (ValueError, UnicodeError):
+            parser.exit(2, "Enter a nonempty item name of at most 200 UTF-16 code units, without NUL.\n")
+        try:
+            quantity, minimum = number(args.quantity), number(args.minimum)
+        except ValueError:
+            parser.exit(2, "Quantity and minimum must be whole numbers from 0 to 1 billion.\n")
     try:
         if args.action in ("list", "metrics", "export"):
             rows = load(path)
@@ -549,23 +558,26 @@ def main(argv=None):
         else:
             lock = path.with_name(path.name + ".lock")
             # Cooperative local writers must acquire the same exclusive lock.
-            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                parser.exit(2, "Inventory writer lock exists. Wait for the writer; if interrupted, follow the README recovery steps.\n")
             try:
                 os.close(fd)
                 rows = load(path)
                 if args.action == "add":
                     if len(rows) >= 100:
-                        raise ValueError("100-record limit reached")
-                    output = record({"id": uuid.uuid4().hex, "name": args.name,
-                                     "quantity": args.quantity, "minimum": args.minimum})
+                        parser.exit(2, "Inventory is full (100 records). Export your records before removing any.\n")
+                    output = record({"id": uuid.uuid4().hex, "name": name,
+                                     "quantity": quantity, "minimum": minimum})
                     rows.append(output)
                 else:
                     index = next((i for i, r in enumerate(rows) if r["id"] == args.id), None)
                     if index is None:
-                        raise ValueError("unknown record")
+                        parser.exit(2, "Record not found. Run list to obtain a current record ID.\n")
                     if args.action == "update":
-                        output = record({"id": args.id, "name": args.name,
-                                         "quantity": args.quantity, "minimum": args.minimum})
+                        output = record({"id": args.id, "name": name,
+                                         "quantity": quantity, "minimum": minimum})
                         rows[index] = output
                     else:
                         output = rows.pop(index)
@@ -574,8 +586,10 @@ def main(argv=None):
                 lock.unlink()
         print(json.dumps(output, ensure_ascii=True))
         return 0
-    except (OSError, ValueError, UnicodeError, RecursionError):
-        parser.exit(2, "Inventory operation rejected; inspect the data file or writer lock.\n")
+    except (ValueError, UnicodeError, RecursionError):
+        parser.exit(2, "Inventory data is invalid or incompatible. Preserve the file and inspect a known-good export.\n")
+    except OSError:
+        parser.exit(2, "Inventory storage error. Check the directory and permissions; inspect current records before retrying.\n")
 
 
 if __name__ == "__main__":
