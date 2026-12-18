@@ -12,7 +12,6 @@ from app.scaffolding import (
     SCAFFOLD_VERSION,
     ScaffoldError,
     ScaffoldResult,
-    ScaffoldingEngine,
     generate_agent,
     generate_geospatial_app,
     generate_gods_eye_adapter,
@@ -150,12 +149,8 @@ def test_fingerprint_is_deterministic():
     assert a.fingerprint() == b.fingerprint()
 
 
-def test_engine_facade_and_version():
-    engine = ScaffoldingEngine()
-    assert engine.name == "orqevia.scaffolding"
-    assert engine.version == SCAFFOLD_VERSION
-    result = engine.project({"name": "Via Facade"})
-    assert result.template_version == SCAFFOLD_VERSION
+def test_generator_version():
+    assert generate_project({"name": "Version check"}).template_version == SCAFFOLD_VERSION
 
 
 def test_generated_at_is_per_instance():
@@ -453,7 +448,6 @@ def test_inventory_compiler_accepts_only_fixed_declarative_contract():
     assert "confirm no writer is active" in readme
     assert "not an authenticated web application" in readme
     assert candidate.fingerprint() == generate_inventory_project(spec).fingerprint()
-    assert ScaffoldingEngine().inventory_project(spec).fingerprint() == candidate.fingerprint()
     for invalid in (
         {**spec, "version": True}, {**spec, "template": "tasks"},
         {**spec, "records": []}, {**spec, "title": "\ud800"},
@@ -602,7 +596,7 @@ def test_inventory_rejects_fifo_without_blocking_or_replacing_it(tmp_path):
 def test_functional_inventory_in_disposable_container(tmp_path):
     """Run the exact generated application with synthetic data and no network."""
     candidate = tmp_path / "inventory-candidate"
-    materialize(ScaffoldingEngine().inventory_project(_inventory_spec()), str(candidate))
+    materialize(generate_inventory_project(_inventory_spec()), str(candidate))
     candidate.chmod(0o755)
     image = subprocess.run(
         ["docker", "image", "inspect", "--format", "{{.Id}}", "python:3.12-slim"],

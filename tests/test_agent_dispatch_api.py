@@ -44,7 +44,7 @@ class AgentDispatchTests(HarnessApiTests):
         from pathlib import Path
         from app.artifact_factory import ArtifactFactory
         from app.response_schema import validate_response_value
-        from app.scaffolding import ScaffoldingEngine, ScaffoldResult, materialize
+        from app.scaffolding import generate_inventory_project, ScaffoldResult, materialize
         import subprocess
         import sys
         from app.structured_output import parse_json, StructuredOutputError
@@ -71,7 +71,7 @@ class AgentDispatchTests(HarnessApiTests):
             'task_class': 'classification', 'data_classification': 'LOCAL_ONLY',
             'max_cost_usd': 0, 'response_format': 'strict_json', 'response_schema': schema,
         }
-        with patch('app.scaffolding.ScaffoldingEngine.inventory_project') as compiler:
+        with patch('app.scaffolding.generate_inventory_project') as compiler:
             denied = self.client.post('/api/agents/dispatch', json=request)
             self.assertEqual(denied.status_code, 401)
             self.assertEqual(compute_queue_api.queue.list(), [])
@@ -112,7 +112,7 @@ class AgentDispatchTests(HarnessApiTests):
 
         # Explicit test-owned handoff only; the model contribution is data.
         result = scaffold({'kind': 'inventory_project', 'spec': parsed})
-        expected = ScaffoldingEngine().inventory_project(fixture)
+        expected = generate_inventory_project(fixture)
         self.assertEqual(result['fingerprint'], expected.fingerprint())
         self.assertEqual(result['files'], expected.files)
         self.assertFalse(result['execution_performed'])
