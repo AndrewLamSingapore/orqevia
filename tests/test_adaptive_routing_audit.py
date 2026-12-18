@@ -239,29 +239,40 @@ def test_paired_advisory_route_equivalence_and_resource_sample(request):
                        for name, rows in samples.items()},
         "sample_batches": repeats,
     }
-    # Large single-line reports can disappear from retained CI logs. Emit
-    # a compact summary, one case per line and one complete paired repeat
-    # per line; verify bounds locally before emitting. No samples omitted.
+    # Preserve every raw pair in one evidence artifact; emit only a compact
+    # summary in CI logs to avoid losing burst output. The path is opt-in
+    # for the isolated CI runner, never the production observation store.
+    import hashlib
+    import os
+    from pathlib import Path
+
+    evidence = {**report, "by_case": by_case, "samples": samples}
+    payload = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    assert len(payload) < 256_000
+    output = os.environ.get("ORQEVIA_ADVISORY_EVIDENCE_PATH")
+    if output:
+        target = Path(output)
+        target.write_bytes(payload)
+        assert target.read_bytes() == payload
+
+    compact = {
+        "schema": report["schema"], "pairs": report["pairs"],
+        "equivalent_pairs": report["equivalent_pairs"],
+        "repeats_per_case": repeats, "scope": report["scope"],
+        "model_calls": 0, "external_actions": 0,
+        "strata": strata, "case_counts": {key: value["pairs"] for key, value in by_case.items()},
+        "sample_counts": {name: len(rows) for name, rows in samples.items()},
+        "evidence_sha256": hashlib.sha256(payload).hexdigest(),
+        "evidence_bytes": len(payload), "artifact_written": bool(output),
+        "peak_rss": report["peak_rss"], "cold_start": report["cold_start"],
+    }
+    line = "ADVISORY_PAIRED_RESOURCE_SAMPLE " + json.dumps(compact, sort_keys=True, separators=(",", ":"))
+    assert len(line.encode("utf-8")) < 4096
     reporter = request.config.pluginmanager.get_plugin("terminalreporter")
-
-    def emit(marker, payload):
-        line = marker + " " + json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        assert len(line.encode("utf-8")) < 4096
-        if reporter is not None:
-            reporter.write_line("")
-            reporter.write_line(line)
-        else:
-            print(line)
-
-    emit("ADVISORY_PAIRED_RESOURCE_SAMPLE", report)
-    for label, summary_value in by_case.items():
-        emit("ADVISORY_PAIRED_CASE", {"case": label, **summary_value})
-    for repeat in range(repeats):
-        emit("ADVISORY_PAIRED_BATCH", {
-            "repeat": repeat,
-            "samples": {name: [row for row in rows if row["repeat"] == repeat]
-                        for name, rows in samples.items()},
-        })
+    if reporter is not None:
+        reporter.write_line(line)
+    else:
+        print(line)
 
 
 if __name__ == "__main__":
