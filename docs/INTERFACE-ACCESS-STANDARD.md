@@ -41,6 +41,15 @@ and existing records without treating legacy names as current architecture.
 
 ## Required release evidence
 
+Apply the atomic efficiency doctrine to the interface: prioritize the user's
+next action and verified results, remove repeated or unsupported promotional
+copy, and reveal technical detail on demand. Keep critical warnings, provenance,
+permissions and recovery controls accessible. Test the existing core journeys in
+English and Simplified Chinese on desktop and mobile, including keyboard access,
+focus, screen readers, 320px reflow, text scaling and reduced motion. Compare
+completion, errors, unnecessary steps and responsiveness against the baseline;
+10/10 UX is an aspiration, not a score established by source or CI alone.
+
 Verify Home, first-click Intelligence and directly accessible God's Eye through
 the deployed external TLS path. Exercise normal enrollment once, valid trusted
 restoration, refresh and restart persistence, session expiry, revocation, member
