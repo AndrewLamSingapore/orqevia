@@ -93,7 +93,7 @@ merged at `e0f168741df1e8727547e4a16fadf493dae939be` after all five observed PR
 workflows succeeded. Actual public visual and physical-device acceptance remain
 outstanding; no runtime deployment change is implied.
 
-## Directly visible authenticated evidence candidate · 19 December 2026
+## Directly visible authenticated evidence · 19 December 2026
 
 The Command Center candidate replaces all 14 static disclosure widgets and
 nine dynamic disclosure construction sites in seven modules with directly
@@ -106,5 +106,24 @@ explicit archive retrieval remain unchanged. The existing shell cache advances
 coherently to v59. Local checks: 183 Node regression cases passed, including a
 500-record exact payload oracle and identity-transition denial; static markup
 parity preserved 238 element identities, 169 form/control/link/script entries,
-and all protected/state-dependent hidden attributes. Repository CI and
-cross-browser/device acceptance remain outstanding; ABEX and DELL are parked.
+and all protected/state-dependent hidden attributes. [PR #1055](https://github.com/AndrewLamSingapore/orqevia/pull/1055)
+merged at `da17506c4a32db091255c3a1afb966ee07f86486`; all five observed PR and
+post-merge workflows passed, including cross-browser fixture assurance. Actual
+physical-device and deployed acceptance remain outstanding; ABEX and DELL are parked.
+
+## Atomic capability evidence qualification candidate · 19 December 2026
+
+The existing read-only local capability assessment treated a malformed string
+as a list of verified capabilities, silently accepted duplicate JSON keys that
+could erase failure evidence, and accepted truthy non-boolean availability or
+string-valued capability sets. All three false-ready cases were reproduced
+off-host. The candidate reuses the existing bounded strict JSON atom, enforces
+typed capability evidence, rejects contradictory/duplicate entries, and excludes
+malformed in-memory candidates without granting new execution authority.
+An isolated exact-source comparison preserved 432 valid route decisions and
+rejected 52 malformed evidence/metadata cases. Warm synthetic assessment CPU
+medians were 1.985 versus 4.608 microseconds per route (10 alternating 10,000-call
+trials); correctness costs approximately 2.6 microseconds here, not a measured
+live inference speedup. Repository CI remains required. No model, process,
+agent, provider activation, firmware, credentials, physical host or deployment
+changed. See the existing [atomic qualification register](docs/ATOMIC-INTELLIGENCE-QUALIFICATION.md).
