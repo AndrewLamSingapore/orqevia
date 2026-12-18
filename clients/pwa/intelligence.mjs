@@ -74,9 +74,9 @@ if(typeof document!=='undefined'){
      const d=record(list,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);
     }
     shown=end;count.textContent=`Showing ${shown} of ${rows.length} returned observations`;
+    // Move focus before hiding the exhausted control.
+    if(shown>=rows.length&&document.activeElement===more){count.tabIndex=-1;count.focus?.();}
     more.hidden=shown>=rows.length;
-    // Keep focus on the control even when the last page is expanded.
-    if(more.hidden&&document.activeElement===more){count.tabIndex=-1;count.focus?.();}
    };
    more.addEventListener('click',appendBatch);p.append(count,list,more);appendBatch();
   }
