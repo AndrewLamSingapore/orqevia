@@ -509,6 +509,143 @@ async def qualify_http(authenticated=False):
                           if authenticated else None)}))
 
 
+async def qualify_native_resource_auth():
+    """Pinned SDK resource-server discovery and identity checks; no real issuer."""
+    import httpx2
+    import uvicorn
+    from pydantic import AnyHttpUrl
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+    from mcp.server import MCPServer
+    from mcp.server.auth.provider import AccessToken, TokenVerifier
+    from mcp.server.auth.settings import AuthSettings
+    from mcp.server.auth.middleware.auth_context import get_access_token
+
+    issuer = "https://issuer.invalid/"
+    required_scope = "mcp.mission.sha256"
+    grants = {}
+    subjects = {("fixture-client", "fixture-subject-one"): "fixture-mission-one",
+                ("fixture-client", "fixture-subject-two"): "fixture-mission-two"}
+    calls = []
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        listener.setblocking(False)
+        port = listener.getsockname()[1]
+        origin = f"http://127.0.0.1:{port}"
+        resource = origin + "/mcp"
+
+        def grant(subject="fixture-subject-one", scopes=None, audience=resource,
+                  expiry=None, token_issuer=issuer):
+            secret = secrets.token_urlsafe(32)
+            grants[hashlib.sha256(secret.encode()).hexdigest()] = {
+                "subject": subject, "scopes": [required_scope] if scopes is None else scopes,
+                "resource": audience, "expires_at": int(time.time()) + 120 if expiry is None else expiry,
+                "issuer": token_issuer, "client_id": "fixture-client"}
+            return secret
+
+        class FixtureVerifier(TokenVerifier):
+            async def verify_token(self, token: str) -> AccessToken | None:
+                record = grants.get(hashlib.sha256(token.encode()).hexdigest())
+                if (record is None or record["issuer"] != issuer
+                        or record["expires_at"] <= time.time()
+                        or (record["client_id"], record["subject"]) not in subjects):
+                    return None
+                return AccessToken(token=token, client_id=record["client_id"],
+                                   subject=record["subject"], scopes=record["scopes"],
+                                   resource=record["resource"], expires_at=record["expires_at"])
+
+        server = MCPServer("orqevia-native-resource-auth-fixture",
+                           token_verifier=FixtureVerifier(),
+                           auth=AuthSettings(issuer_url=AnyHttpUrl(issuer),
+                                             resource_server_url=AnyHttpUrl(resource),
+                                             required_scopes=[required_scope],
+                                             validate_token_resource=True))
+
+        @server.tool()
+        def qualification_identity() -> dict[str, str]:
+            """Return the synthetic server-mapped principal; no private mission access."""
+            token = get_access_token()
+            require(token is not None, "Missing verified request identity")
+            principal = subjects[(token.client_id, token.subject)]
+            calls.append(principal)
+            return {"principal": principal}
+
+        one = grant()
+        two = grant(subject="fixture-subject-two")
+        wrong_audience = grant(audience=origin + "/different-resource")
+        wrong_issuer = grant(token_issuer="https://other-issuer.invalid/")
+        missing_scope = grant(scopes=[])
+        expired = grant(expiry=int(time.time()) - 1)
+        unknown_subject = grant(subject="not-mapped")
+        service = uvicorn.Server(uvicorn.Config(
+            server.streamable_http_app(), host="127.0.0.1", port=port,
+            access_log=False, log_level="warning", lifespan="on", proxy_headers=False,
+            timeout_graceful_shutdown=2))
+        task = asyncio.create_task(service.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(5):
+                while not service.started:
+                    require(not task.done(), "Native auth listener failed")
+                    await asyncio.sleep(0.02)
+            async with httpx2.AsyncClient(trust_env=False, timeout=5) as raw:
+                async def denied(token, status):
+                    headers = {} if token is None else {"Authorization": "Bearer " + token}
+                    result = await raw.post(resource, headers=headers, json={
+                        "jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+                    require(result.status_code == status,
+                            f"Native auth expected {status}, got {result.status_code}")
+                    return result
+
+                missing = await denied(None, 401)
+                metadata_url = origin + "/.well-known/oauth-protected-resource/mcp"
+                challenge = missing.headers.get("WWW-Authenticate", "")
+                require(challenge.lower().startswith("bearer")
+                        and metadata_url in challenge, "Protected resource challenge missing")
+                metadata = await raw.get(metadata_url)
+                require(metadata.status_code == 200, "Protected resource metadata unavailable")
+                doc = metadata.json()
+                require(doc["resource"] == resource
+                        and doc["authorization_servers"] == [issuer]
+                        and required_scope in doc["scopes_supported"]
+                        and "header" in doc["bearer_methods_supported"],
+                        "Incorrect protected resource metadata")
+                for token in ("unknown-token", wrong_audience, wrong_issuer, expired, unknown_subject):
+                    await denied(token, 401)
+                await denied(missing_scope, 403)
+                require(not calls, "Denied request reached tool")
+                for token, principal, mode in (
+                        (one, "fixture-mission-one", "auto"),
+                        (two, "fixture-mission-two", "legacy")):
+                    async with httpx2.AsyncClient(
+                        headers={"Authorization": "Bearer " + token,
+                                 "X-Client-ID": "forged-owner"},
+                        trust_env=False, timeout=5) as http:
+                        async with Client(streamable_http_client(resource, http_client=http), mode=mode) as client:
+                            tools = await client.list_tools()
+                            require([tool.name for tool in tools.tools] == ["qualification_identity"],
+                                    "Unexpected native auth authority")
+                            result = await client.call_tool("qualification_identity", {})
+                            require(not result.is_error and result.structured_content == {"principal": principal},
+                                    "Incorrect server-mapped subject")
+                grants.pop(hashlib.sha256(one.encode()).hexdigest())
+                await denied(one, 401)
+                require(calls == ["fixture-mission-one", "fixture-mission-two"],
+                        "Unexpected native auth tool invocation count")
+        finally:
+            service.should_exit = True
+            await asyncio.wait_for(task, timeout=5)
+        require(task.done() and not task.cancelled(), "Native auth listener shutdown incomplete")
+    print(json.dumps({"scope": "ISOLATED_NATIVE_MCP_RESOURCE_AUTH", "sdk": SDK,
+                      "protected_resource_metadata": True, "bearer_challenge": True,
+                      "wrong_audience_issuer_expired_unknown_subject_denied": True,
+                      "missing_scope_denied": True, "revoked_token_denied": True,
+                      "server_mapped_subjects": 2, "forged_identity_ignored": True,
+                      "external_issuer": False, "oauth_exchange": False,
+                      "production": False}))
+
+
 async def qualify_raw_stdio():
     """Legacy JSON-RPC wire client using only stdlib transport, not MCP Client."""
     _, validate_receipt = execution_imports()
@@ -620,6 +757,8 @@ if __name__ == "__main__":
         asyncio.run(qualify_http())
     elif sys.argv[1:] == ["--authenticated-http-probe"]:
         asyncio.run(qualify_http(authenticated=True))
+    elif sys.argv[1:] == ["--native-resource-auth-probe"]:
+        asyncio.run(qualify_native_resource_auth())
     elif len(sys.argv) == 1:
         asyncio.run(qualify())
     else:
