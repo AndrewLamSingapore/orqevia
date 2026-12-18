@@ -261,6 +261,7 @@ def variable_input(content):
         raise ValueError("Workload exceeds fixture bounds")
     return value
 
+
 def select_crew(rows, target_half_hours):
     from decimal import Decimal
     eligible = [row for row in rows
@@ -268,6 +269,7 @@ def select_crew(rows, target_half_hours):
     best = min(eligible, key=lambda row: (Decimal(row["billable_worker_hours"]), row["crew"]),
                default=None)
     return best["crew"] if best else None
+
 
 def compute_variable_brief(maxwell_checkout, request):
     from scripts.qualify_maxwell_cognitive_adapter import qualify
@@ -278,6 +280,7 @@ def compute_variable_brief(maxwell_checkout, request):
     return {"scope": "SYNTHETIC_ONLY", "request": request, "source_revision": result["revision"],
             "rows": result["rows"], "recommended_crew": select_crew(result["rows"], request["target_half_hours"]),
             "receipt": result["receipt"], "commercial_quote": False, "crew_dispatch": False}
+
 
 def check_variable(download, request):
     from copy import deepcopy
@@ -313,6 +316,7 @@ def check_variable(download, request):
     altered["envelope"]["observations"][0]["value"]["rows"][0]["crew"] += 1
     require(validate_receipt(altered)["verdict"] == "INVALID", "Tampering accepted")
     return brief
+
 
 def verify_fresh_backend():
     """Reopen disposable canonical storage in a new Python interpreter.
@@ -407,6 +411,8 @@ def verify_fresh_backend():
                 # Serial disposable fixture only. Never redispatch an ambiguous reservation.
                 if count >= 3:
                     return {"status": 429}
+                if previous_admission is not None or message["idempotency_key"] != "fixture-three":
+                    return {"status": 409}
                 require(count == 2 and admission_computations == 0, "Unexpected admission baseline")
                 brief = compute_variable_brief(Path(request["maxwell_checkout"]), submitted)
                 admission_computations += 1
@@ -480,9 +486,10 @@ def verify_fresh_backend():
                        "skus": 12, "special_handling": False, "max_crew": 6, "target_half_hours": 6}
         new_input = json.dumps(new_request)
         new_key = "fixture-three"
-        admitted, replayed, conflict, denied, malformed = asyncio.run(run_wire_client(
+        malformed_before, admitted, replayed, conflict, denied, malformed = asyncio.run(run_wire_client(
             request["sdk_python"], "submit_maxwell_plan", "--serve-variable", recovered_forward,
-            [(new_input, new_key, 202), (json.dumps(new_request, sort_keys=True), new_key, 202),
+            [(json.dumps(dict(new_request, cartons=True)), new_key, 422),
+             (new_input, new_key, 202), (json.dumps(new_request, sort_keys=True), new_key, 202),
              (second_input, new_key, 409), (new_input, "fixture-four", 429),
              (json.dumps(dict(new_request, cartons=True)), "invalid-new", 422)],
         ))
@@ -491,7 +498,7 @@ def verify_fresh_backend():
                 "New admission or restart replay mismatch")
         require(admission_computations == (0 if previous_admission else 1),
                 "Unexpected new workload computation count")
-        require(all(set(value) == {"status"} for value in (conflict, denied, malformed)),
+        require(all(set(value) == {"status"} for value in (malformed_before, conflict, denied, malformed)),
                 "Admission denial disclosed data")
         new_task = admitted["task_id"]
         require(new_task not in {first["task_id"], second["task_id"]}, "New mission not distinct")
@@ -850,7 +857,7 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
                     "signed_original_artifacts_recovered": 2, "signature_verifier": "Python Ed25519",
                      "signature_scope": "DISPOSABLE_PARENT_TEST_ORACLE", "external_issuer_trust": False,
                      "mcp_fixture_cache_restart_verified": False,
-                     "fresh_mcp_wire_replay_only": True, "bounded_restart_admission": True,
+                     "fresh_mcp_wire_replay_only_phase": True, "bounded_restart_admission": True,
                      "second_restart_admission_replay": True, "restart_admission_computations": 1,
                      "restart_persistent_fixture_cap": 3} if variable else
                    {"maxwell_revision": brief["source_revision"], "estimate": brief["estimate"],
