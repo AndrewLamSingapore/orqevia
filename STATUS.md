@@ -80,3 +80,14 @@ new approval or production claim. Continue reversible source and isolated
 off-host qualification; physical-host, deployment and independent acceptance
 remain outstanding. The runtime replacement remains a draft (#851) and the
 legacy OS advisory record (#589) is not closed by documentation or CI.
+
+## Visible, simpler public interface candidate · 19 December 2026
+
+The public surface removes uninformative labels, ornamental numbering, redundant
+calls to action, the mobile menu toggle and superseded styling. All six public
+navigation destinations are exposed directly at every viewport; capability text,
+the workflow sequence, verification disclosures, branding, and authorization
+boundaries are retained. Local FastAPI route checks and exact feature/content
+parity passed. Repository CI and physical-device/browser acceptance remain
+outstanding (local Chromium executable unavailable). No private workspace or
+runtime deployment change is implied.

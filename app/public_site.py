@@ -23,37 +23,31 @@ NAV = (
 PAGES = {
     "/": (
         "Overview",
-        "THE ORQEVIA WORKSPACE",
         "Useful intelligence.<br><em>Work you can inspect.</em>",
         "Bring reasoning, tools, knowledge and recoverable missions into one workspace. Continue your work on desktop and mobile.",
     ),
     "/intelligence": (
         "Intelligence",
-        "REASONING, TOOLS AND KNOWLEDGE",
         "A clear path<br><em>from intent to evidence.</em>",
         "Start with an objective. Use available models and tools, retrieve relevant knowledge and inspect the evidence behind a result.",
     ),
     "/capabilities": (
         "Capabilities",
-        "PURPOSEFUL BY DESIGN",
         "Useful work.<br><em>Visible boundaries.</em>",
         "Reason over documents, submit bounded objectives, inspect task progress and retrieve original evidence. Availability and limitations stay explicit.",
     ),
     "/architecture": (
         "Architecture",
-        "ONE COHERENT SYSTEM",
         "One workspace.<br><em>Direct execution.</em>",
         "One logical coordination path selects relevant capabilities, tools and models. Durable task records preserve progress while measured resource limits protect useful work.",
     ),
     "/trust": (
         "Security",
-        "PRIVATE BY DEFAULT",
         "Private work.<br><em>Clear permissions.</em>",
         "Authenticated sessions, scoped permissions and isolated credentials protect private work. Spending and consequential external actions keep their own technical authorization boundaries.",
     ),
     "/access": (
         "Access",
-        "YOUR PRIVATE WORKSPACE",
         "One workspace.<br><em>Wherever you think.</em>",
         "Enter ORQEVIA on desktop or iPhone. A trusted device restores its valid session. A new or revoked device establishes trust through the existing owner enrollment flow.",
     ),
@@ -168,11 +162,11 @@ FEATURES = {
 
 
 def render(path: str) -> str:
-    title, eyebrow, heading, intro = PAGES[path]
+    title, heading, intro = PAGES[path]
     section_title, section_intro, features = FEATURES[path]
     cards = "".join(
-        f'<article class="capability"><span class="capability-number">0{i}</span><h3>{escape(name)}</h3><p>{escape(text)}</p></article>'
-        for i, (name, text) in enumerate(features, 1)
+        f'<article class="capability"><h3>{escape(name)}</h3><p>{escape(text)}</p></article>'
+        for name, text in features
     )
     content = f'<section class="editorial"><div class="editorial-heading"><h2>{escape(section_title)}</h2><p>{escape(section_intro)}</p></div><div class="capability-list">{cards}</div></section>'
     if path in {"/", "/architecture", "/intelligence"}:
@@ -189,7 +183,6 @@ def render(path: str) -> str:
     return Template((PUBLIC / "page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title),
         description=escape(intro, quote=True),
-        eyebrow=escape(eyebrow),
         heading=heading,
         intro=escape(intro),
         navigation=navigation,
