@@ -2,7 +2,7 @@
 """Historical September 2026 acceptance replay; not current ORQEVIA runtime qualification."""
 from __future__ import annotations
 
-import argparse, hashlib, json, ssl, subprocess, urllib.request
+import argparse, hashlib, json
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -49,28 +49,6 @@ def validate_documents(artifact_path: Path, receipt_path: Path) -> tuple[dict, d
     require(artifact["post_repair_owner_task_id"] == receipt["physical_owner_iphone_acceptance"]["task_id"])
     return artifact, receipt
 
-def live_snapshot(ca_file: Path) -> dict:
-    containers = json.loads(subprocess.run(["docker", "inspect", "prime-epoch-20260919-prime-1", "prime-epoch-20260919-interface-1", "prime-epoch-20260919-ollama-1"], check=True, capture_output=True, text=True).stdout)
-    by_name = {row["Name"].lstrip("/"): row for row in containers}
-    for name in ("prime-epoch-20260919-prime-1", "prime-epoch-20260919-interface-1"):
-        row = by_name[name]
-        require(row["Config"]["Image"] == IMAGE_TAG and row["Image"] == IMAGE_ID)
-        require(row["Config"]["Labels"]["org.opencontainers.image.revision"] == SOURCE_SHA)
-        require(row["State"]["Health"]["Status"] == "healthy" and row["RestartCount"] == 0 and row["State"]["OOMKilled"] is False)
-    ollama = by_name["prime-epoch-20260919-ollama-1"]
-    require(ollama["State"]["Health"]["Status"] == "healthy" and ollama["RestartCount"] == 0 and ollama["State"]["OOMKilled"] is False)
-    context = ssl.create_default_context(cafile=str(ca_file))
-    def get(path: str) -> bytes:
-        with urllib.request.urlopen("https://192.168.1.23:8443" + path, context=context, timeout=10) as response:
-            require(response.status == 200 and response.headers["x-prime-protocol"] == "jarvis.interface.v1")
-            return response.read()
-    index, release = get("/pwa/"), get("/pwa/release.mjs")
-    require(hashlib.sha256(index).hexdigest() == "69d5915533dc878a686264f04eb8eca913c1acd1ae8ddd73ac98084b794a18f0")
-    require(b"jarvis-shell-v11" in release)
-    job = json.loads(subprocess.run(["docker", "exec", "prime-epoch-20260919-prime-1", "python", "-c", "import sqlite3,json;c=sqlite3.connect('file:/data/compute-queue.db?mode=ro',uri=True);print(json.dumps(c.execute(\"select status,provider,result,error from compute_jobs where id='4dedf6e0-c899-4926-a3bf-6a684d4f7413'\").fetchone(),ensure_ascii=False))"], check=True, capture_output=True, text=True, encoding="utf-8").stdout)
-    require(job[0] == "completed" and job[1] == "ollama-deep" and "JARVIS" in job[2] and not job[3])
-    return {"source_sha": SOURCE_SHA, "image_tag": IMAGE_TAG, "image_id": IMAGE_ID, "pwa_index_sha256": hashlib.sha256(index).hexdigest(), "pwa_release": "jarvis-shell-v11", "owner_task": "3c235145-0fbd-4fcb-9983-1074dd3c87f7"}
-
 def transition(manifest: dict, artifact: dict, snapshot: dict, now: str) -> dict:
     require(manifest["abex_runtime"]["state"] == "UNVERIFIED", "transition is not exactly-once")
     receipt_ref = {"path": "docs/evidence/ABEX_RUNTIME_RECEIPT_17FAD78_20260926.json", "sha256": RECEIPT_SHA, "independent_verification": True, "independent_artifact": "docs/evidence/DELL-ABEX-CORRECTED-INDEPENDENT-VERIFICATION-20260926.json", "independent_artifact_sha256": ARTIFACT_SHA, "verification_id": VERIFICATION_ID, "source_sha": SOURCE_SHA}
@@ -89,23 +67,12 @@ def transition(manifest: dict, artifact: dict, snapshot: dict, now: str) -> dict
     return manifest
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Verify frozen September 2026 evidence only; no live runtime checks or writes.")
     parser.add_argument("--artifact", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, default=ROOT / "docs/evidence/ABEX_RUNTIME_RECEIPT_17FAD78_20260926.json")
-    parser.add_argument("--manifest", type=Path, default=ROOT / "governance/operational-manifest.json")
-    parser.add_argument("--ca-file", type=Path, required=True)
-    parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--record", type=Path)
     args = parser.parse_args()
-    if args.apply:
-        parser.error("Historical acceptance is read-only; current runtime authority requires fresh evidence")
-    artifact, _ = validate_documents(args.artifact, args.receipt)
-    snapshot = live_snapshot(args.ca_file)
-    result = {"verdict": "PRIME.RUNTIME_ACCEPTANCE_PREREQUISITES_VALID", "verification_id": VERIFICATION_ID, "artifact_sha256": ARTIFACT_SHA, "receipt_sha256": RECEIPT_SHA, "runtime": snapshot}
-    if args.record:
-        args.record.parent.mkdir(parents=True, exist_ok=True)
-        args.record.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps(result, sort_keys=True))
+    validate_documents(args.artifact, args.receipt)
+    print(json.dumps({"verdict": "HISTORICAL_EVIDENCE_VALID", "scope": "HISTORICAL_ONLY_NOT_RUNTIME_QUALIFICATION", "verification_id": VERIFICATION_ID, "artifact_sha256": ARTIFACT_SHA, "receipt_sha256": RECEIPT_SHA}, sort_keys=True))
     return 0
 
 if __name__ == "__main__": raise SystemExit(main())
