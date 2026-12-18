@@ -623,18 +623,29 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
             require(client.post(route, headers=dict(headers, **{"X-Orqevia-Client-ID": "other"}),
                                 json=candidate).status_code == 400, "Conflicting principal accepted")
             baseline = dict(policies["mission"])
-            for change in (
-                    {"expires_at": time.time() - 1},
-                    {"expires_at": None},
-                    {"capabilities": ["objective.submit"]},
-                    {"capabilities": [scope]},
-                    {"data_classification": "PUBLIC"},
-                    {"max_cost_usd": 1},
-                    {"role": "OWNER"}):
+            for label, change, expected in (
+                    ("expired", {"expires_at": time.time() - 1}, 403),
+                    ("null expiry", {"expires_at": None}, 403),
+                    ("missing mission scope", {"capabilities": ["objective.submit"]}, 403),
+                    ("missing objective scope", {"capabilities": [scope]}, 403),
+                    ("cloud permission", {"data_classification": "CLOUD_PERMITTED"}, 403),
+                    ("sensitive classification", {"data_classification": "SENSITIVE"}, 403),
+                    ("restricted classification", {"data_classification": "RESTRICTED"}, 403),
+                    ("invalid classification", {"data_classification": "PUBLIC"}, 503),
+                    ("nonzero cost", {"max_cost_usd": 1}, 403),
+                    ("invalid boolean cost", {"max_cost_usd": False}, 503),
+                    ("owner role", {"role": "OWNER"}, 403)):
                 policies["mission"] = dict(baseline, **change)
                 publish()
+                observed = client.post(route, headers=headers, json=candidate).status_code
+                require(observed == expected,
+                        f"Restricted mission policy {label}: expected {expected}, got {observed}")
+            for missing in ("expires_at", "data_classification", "max_cost_usd"):
+                policies["mission"] = dict(baseline)
+                policies["mission"].pop(missing)
+                publish()
                 require(client.post(route, headers=headers, json=candidate).status_code == 403,
-                        "Restricted mission policy bypassed")
+                        f"Missing explicit mission policy field accepted: {missing}")
             policies["mission"] = baseline
             publish()
             for value in (dict(candidate, objective="arbitrary"), dict(candidate, client_id="other"),
