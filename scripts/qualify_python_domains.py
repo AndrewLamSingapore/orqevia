@@ -429,6 +429,137 @@ def qualify_input_only_planning(manifest, contributions, admit):
     }
 
 
+def qualify_adaptive_planning(manifest, contributions, admit):
+    """Exercise objective continuity and input-only replanning in disposable SQLite."""
+    import hashlib
+
+    from app.evidence_product import canonical_bytes
+    from app.general_intelligence import PlanStep, plan_steps
+    from app.phase2_intelligence import AuthorityEnvelope, Phase2Kernel
+
+    def sha(value):
+        return hashlib.sha256(canonical_bytes(value)).hexdigest()
+
+    require(admit(contributions) == manifest, "Initial mission evidence invalid")
+    domains = sorted(manifest["contributions"])
+    tokens = {domain: manifest["contributions"][domain]["artifact_sha256"] for domain in domains}
+    available = set(tokens.values())
+    moment = 2_000_000_000.0
+    permissions = frozenset({"objective.create", "objective.read", "objective.update", "objective.control"})
+    owner = AuthorityEnvelope("fixture-owner", "OWNER", permissions, moment + 10000)
+    objective = "Review all five signed synthetic domain contributions"
+    criteria = ["All five prerequisites present", "Dependency order valid", "Human approval retained"]
+    constraints = ["No execution", "No production mutation", "Do not drop domain prerequisites"]
+    results = []
+
+    def steps_for(order):
+        return [
+            PlanStep(domain, (order[index - 1],) if index else (), (tokens[domain],), domain == "maxwell")
+            for index, domain in enumerate(order)
+        ]
+
+    def preserved(plan, steps):
+        if plan.disposition != "PLANNED" or not plan.requires_human_authority or plan.blockers:
+            return False
+        if len(plan.order) != len(domains) or set(plan.order) != set(domains):
+            return False
+        positions = {domain: index for index, domain in enumerate(plan.order)}
+        return all(positions[dep] < positions[step.step_id] for step in steps for dep in step.dependencies)
+
+    with tempfile.TemporaryDirectory(prefix="orqevia-replanning-") as directory:
+        db = Path(directory) / "objectives.db"
+        for trial, missing_domain in enumerate(domains):
+            store = Phase2Kernel(db, clock=lambda: moment)
+            item = store.create_objective(
+                objective=objective, success_criteria=criteria, constraints=constraints, authority=owner,
+            )
+            oid = item["objective_id"]
+            order = domains[trial:] + domains[:trial]
+            original_steps = steps_for(order)
+            initial = plan_steps(list(reversed(original_steps)), available)
+            require(preserved(initial, original_steps), "Initial plan invalid")
+            initial_checkpoint = store.checkpoint(
+                oid, authority=owner, expected_version=item["objective_version"],
+                updates={"plan": list(initial.order), "facts": [{"manifest_sha256": sha(manifest)}]},
+                next_action="REVIEW_ONLY",
+            )
+
+            # Loss of one contribution invalidates admission of the whole
+            # mission, even when the old plan and its checkpoint still exist.
+            partial = [(record, raw) for record, raw in contributions if record["fields"][1] != missing_domain]
+            require(admit(partial) is None, "Incomplete mission re-admitted")
+            blocked = plan_steps(original_steps, available - {tokens[missing_domain]})
+            require(blocked.disposition == "VERIFY_REQUIRED" and not blocked.order, "Missing prerequisite bypassed")
+            strategy = {"plan": list(initial.order), "objective": objective}
+            changed_evidence = {"missing": missing_domain, "manifest_sha256": sha(manifest)}
+            first = store.record_attempt(
+                oid, authority=owner, strategy=strategy, evidence=changed_evidence, outcome="Missing evidence",
+            )
+            repeat = store.record_attempt(
+                oid, authority=owner, strategy=strategy, evidence=changed_evidence, outcome="Missing evidence",
+            )
+            require(first["disposition"] == "CONTINUE" and repeat["disposition"] == "REPLAN", "Retry guard failed")
+            checkpoint = store.checkpoint(
+                oid, authority=owner, expected_version=initial_checkpoint["objective_version"],
+                updates={"plan": [], "unknowns": [missing_domain], "failed_approaches": [strategy]},
+                next_action="REACQUIRE_EVIDENCE",
+            )
+            store = Phase2Kernel(db, clock=lambda: moment)
+            resumed = store.get_objective(oid, authority=owner)
+            require(resumed == checkpoint, "Blocked objective recovery failed")
+            rejects(lambda: store.checkpoint(
+                oid, authority=owner, expected_version=initial_checkpoint["objective_version"],
+                updates={"plan": list(initial.order)}, next_action="REVIEW_ONLY",
+            ))
+            rejects(lambda: store.checkpoint(
+                oid, authority=owner, expected_version=resumed["objective_version"],
+                updates={"objective": "Drop missing contribution"}, next_action="REVIEW_ONLY",
+            ))
+
+            # Reacquire the original unexpired fixture bytes. The next
+            # dependency order is a supplied changed constraint, not a
+            # self-invented objective or a new live observation.
+            require(admit(contributions) == manifest, "Restored evidence invalid")
+            revised_steps = steps_for(list(reversed(order)))
+            revised = plan_steps(revised_steps, available)
+            require(preserved(revised, revised_steps) and revised.order != initial.order, "Replanning failed")
+            require(not preserved(initial, revised_steps), "Stale plan remained valid")
+            recovered = store.checkpoint(
+                oid, authority=owner, expected_version=resumed["objective_version"],
+                updates={"plan": list(revised.order), "unknowns": []}, next_action="REVIEW_ONLY",
+            )
+            require(
+                recovered["objective"] == objective
+                and recovered["success_criteria"] == criteria
+                and recovered["constraints"] == constraints
+                and recovered["state"] == "ACTIVE",
+                "Objective continuity or authority changed",
+            )
+            rejects(lambda: store.control(oid, "complete", authority=owner, verification_refs={}))
+            results.append({
+                "missing_domain": missing_domain,
+                "blocked": blocked.disposition,
+                "repeat": repeat["disposition"],
+                "revised_order": list(revised.order),
+                "objective_preserved": True,
+                "human_approval_required": revised.requires_human_authority,
+            })
+    return {
+        "scope": "SYNTHETIC_OBJECTIVE_CONTINUITY_AND_REPLANNING",
+        "episodes": len(results),
+        "missing_evidence_blocks": len(results),
+        "repeat_attempt_replans": len(results),
+        "recovered_objectives": len(results),
+        "revised_valid_plans": len(results),
+        "stale_plan_rejections": len(results),
+        "negative_controls": 3 * len(results),
+        "results_sha256": sha(results),
+        "fresh_process_recovery": False,
+        "model_invoked": False,
+        "execution_authorized": False,
+    }
+
+
 def qualify_retained_strategy(manifest, contributions, admit, correction_pair, request_keys):
     """Select and retain an advisory strategy, then score distinct synthetic rows."""
     import hashlib
@@ -962,6 +1093,7 @@ def verify_signed_domains(result, maxwell_root=None):
         collective = {
             "claim_discovery": discovery,
             "input_only_planning": qualify_input_only_planning(manifest, contributions, admit),
+            "adaptive_planning": qualify_adaptive_planning(manifest, contributions, admit),
             "retained_strategy": qualify_retained_strategy(manifest, contributions, admit, correction_pair, request_keys),
             "manifest_sha256": hashlib.sha256(canonical_bytes(manifest)).hexdigest(),
             "contributions": len(manifest["contributions"]),
