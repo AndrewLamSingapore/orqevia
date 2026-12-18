@@ -198,3 +198,45 @@ test('alert priority ties preserve input order and future observations are unkno
  assert.deepEqual(result.map(r=>r.observed),['UNKNOWN','UNKNOWN']);
  assert.equal(JSON.stringify(alerts),before);
 });
+
+test('knowledge retrieval presents atomic cited passages before optional raw evidence',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ const result={status:'GROUNDED',results:[{passage:'Observed temperature: 26 C',source:'https://example.org/evidence',observed_at:'2026-12-18T12:00:00Z',doc_version:2,content_is_authority:false},{passage:'<script>untrusted</script>',source:'javascript:alert(1)'}]};
+ globalThis.fetch=(path,options)=>path.endsWith('/rag/retrieve')?Promise.resolve(new Response(JSON.stringify(result),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent.startsWith('Knowledge retrieval'));
+ const form=panel.children.find(n=>n.tag==='form');form.children[1].value='temperature';await form.listeners.get('submit')({preventDefault(){}});
+ const out=panel.children.at(-1),items=out.children.filter(n=>n.tag==='article');
+ assert.equal(items.length,2);assert.equal(items[0].children[1].textContent,'Observed temperature: 26 C');
+ assert.match(items[0].children[2].textContent,/Version: 2/);assert.equal(items[0].children.find(n=>n.tag==='a').href,'https://example.org/evidence');
+ assert.equal(items[1].children[1].textContent,'<script>untrusted</script>');assert.ok(!items[1].children.some(n=>n.tag==='a'));
+ assert.ok(!out.children.some(n=>n.tag==='pre'));
+ const raw=out.children.at(-1);assert.equal(raw.tag,'details');assert.deepEqual(JSON.parse(raw.children[1].textContent),result);
+});
+
+test('invalid and empty retrieval responses do not claim verified evidence',async()=>{
+ const f=await fixture();const original=globalThis.fetch;let payload=null;
+ globalThis.fetch=(path,options)=>path.endsWith('/rag/retrieve')?Promise.resolve(new Response(JSON.stringify(payload),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent.startsWith('Knowledge retrieval'));
+ const form=panel.children.find(n=>n.tag==='form');form.children[1].value='test';
+ const submit=()=>form.listeners.get('submit')({preventDefault(){}});
+ await submit();assert.match(f.text(),/Retrieval status unknown: invalid response/);
+ payload={status:'GROUNDED',results:[null]};await submit();assert.match(f.text(),/Retrieval status unknown or incomplete/);assert.match(f.text(),/Some entries are malformed/);
+ payload={status:'INSUFFICIENT_EVIDENCE',results:[]};await submit();assert.match(f.text(),/No accessible evidence matches this query/);
+});
+
+test('observation list reveals every returned record in bounded batches',async()=>{
+ const f=await fixture(),original=globalThis.fetch;
+ const records=Array.from({length:45},(_,i)=>({event_id:'fixture-'+i,place:'Observation '+i,magnitude:4,location:{lat:1,lon:2},source_url:'https://example.org/'+i,ingested_at:new Date().toISOString()}));
+ globalThis.fetch=(path,options)=>path.includes('/geo/events')?Promise.resolve(new Response(JSON.stringify({records}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent==="God's Eye · Geospatial observations");
+ const more=panel.children.find(n=>n.textContent==='Show more observations');
+ const list=panel.children.find(n=>n.tag==='div'&&n.children.some(c=>c.tag==='details'));
+ assert.equal(list.children.length,20);assert.match(f.text(),/Showing 20 of 45 returned observations/);assert.equal(more.hidden,false);
+ more.listeners.get('click')();assert.equal(list.children.length,40);
+ more.listeners.get('click')();assert.equal(list.children.length,45);assert.equal(more.hidden,true);
+ assert.match(f.text(),/Showing 45 of 45 returned observations/);
+ assert.deepEqual(list.children.map(d=>JSON.parse(d.children[1].textContent).event_id),records.map(r=>r.event_id));
+});

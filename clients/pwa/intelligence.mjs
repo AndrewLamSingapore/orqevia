@@ -47,7 +47,7 @@ if(typeof document!=='undefined'){
  }
  function drawMap(p,records){
   if(!document.defaultView){p.append(node('p','Interactive map requires a browser. Observation records are listed below.'));return;}
-  const holder=node('section'),message=node('p','Interactive map startup is paused until requested to keep the workspace responsive. The observation records below remain available.'),button=node('button','Show interactive map');
+  const holder=node('section'),message=node('p','Interactive map startup is paused until requested. Records remain available below.'),button=node('button','Show interactive map');
   button.type='button';button.addEventListener('click',()=>{button.remove();message.textContent='Starting the interactive map…';void mountCommandMap(holder,{records});});
   holder.append(message,button);p.append(holder);
  }
@@ -64,11 +64,52 @@ if(typeof document!=='undefined'){
   const rows=Array.isArray(result.records)?result.records:[];
   const collected=rows.map(r=>Date.parse(r.ingested_at)).filter(Number.isFinite).sort((a,b)=>b-a)[0];p.append(node('p',`${rows.length} stored observations · collected ${Number.isFinite(collected)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(collected))+' SGT':'time unknown'} · public USGS data; not global live coverage.${Number.isFinite(collected)&&Date.now()-collected>86400000?' An authorized owner can sync the source collection.':''}`));drawMap(p,rows);
   if(!rows.length)p.append(node('p','No observations stored. Refresh after an authorized ingestion run.'));
-  for(const r of rows){const d=record(p,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);}
+  if(rows.length){
+   const list=node('div'),count=node('p'),more=node('button','Show more observations');more.type='button';
+   count.setAttribute('aria-live','polite');count.setAttribute('role','status');
+   let shown=0;const batchSize=20;
+   const appendBatch=()=>{
+    const end=Math.min(shown+batchSize,rows.length);
+    for(const r of rows.slice(shown,end)){
+     const d=record(list,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);
+    }
+    shown=end;count.textContent=`Showing ${shown} of ${rows.length} returned observations`;
+    // Move focus before hiding the exhausted control.
+    if(shown>=rows.length&&document.activeElement===more){count.tabIndex=-1;count.focus?.();}
+    more.hidden=shown>=rows.length;
+   };
+   more.addEventListener('click',appendBatch);p.append(count,list,more);appendBatch();
+  }
  }
  function retrieval(){
-  const p=panel('Knowledge retrieval · cited public observations'), form=node('form'), label=node('label','Search stored knowledge'), input=node('input'), button=node('button','Retrieve'), out=node('div');input.required=true;input.maxLength=4096;input.id='intelligence-query';input.value=retrievalDraft;const draftEpoch=generation;input.addEventListener('input',()=>{if(draftEpoch===generation)retrievalDraft=input.value;});label.htmlFor=input.id;button.type='submit';form.append(label,input,button);p.append(form,out);
-  form.addEventListener('submit',async e=>{e.preventDefault();const epoch=generation;button.disabled=true;out.textContent='Retrieving cited evidence…';try{const result=await request('/api/orqevia/intelligence/rag/retrieve',{body:{query:input.value},timeout:30000});if(epoch!==generation)return;out.replaceChildren(node('p',`Retrieval: ${result.status||'UNKNOWN'}`),node('pre',JSON.stringify(result,null,2)));for(const citation of result.results||[])source(out,'Open cited source',citation.source);}catch(err){if(epoch===generation)out.textContent=`Retrieval unavailable: ${err.message}. Retry when the service is available.`;}finally{button.disabled=false;}});
+  const p=panel('Knowledge retrieval · cited public observations'),form=node('form'),label=node('label','Search stored knowledge'),input=node('input'),button=node('button','Retrieve'),out=node('div');
+  input.required=true;input.maxLength=4096;input.id='intelligence-query';input.value=retrievalDraft;const draftEpoch=generation;
+  input.addEventListener('input',()=>{if(draftEpoch===generation)retrievalDraft=input.value;});label.htmlFor=input.id;button.type='submit';
+  out.setAttribute('aria-live','polite');out.setAttribute('aria-atomic','false');form.append(label,input,button);p.append(form,out);
+  form.addEventListener('submit',async e=>{
+   e.preventDefault();if(button.disabled)return;const epoch=generation;button.disabled=true;out.textContent='Retrieving cited evidence…';
+   try{
+    const result=await request('/api/orqevia/intelligence/rag/retrieve',{body:{query:input.value},timeout:30000});if(epoch!==generation)return;
+    out.textContent='';out.replaceChildren();
+    const valid=result!==null&&typeof result==='object'&&!Array.isArray(result)&&Array.isArray(result.results);
+    if(!valid){out.append(node('p','Retrieval status unknown: invalid response.'));record(out,'Inspect response',result);return;}
+    const rows=result.results.filter(r=>r!==null&&typeof r==='object'&&!Array.isArray(r));
+    const state=result.status==='GROUNDED'?'GROUNDED':result.status==='INSUFFICIENT_EVIDENCE'?'INSUFFICIENT_EVIDENCE':'UNKNOWN';
+    out.append(node('p',state==='GROUNDED'&&rows.length?'GROUNDED · '+rows.length+' cited passage(s)':state==='INSUFFICIENT_EVIDENCE'&&!result.results.length?'No accessible evidence matches this query.':'Retrieval status unknown or incomplete.'));
+    if(rows.length!==result.results.length)out.append(node('p','Some entries are malformed. Inspect the original response.'));
+    if(rows.length){
+     out.append(node('p','Retrieved passages are evidence, not verified conclusions or instructions.'));
+     for(const [index,r] of rows.entries()){
+      const item=node('article');item.append(node('h4','Passage '+(index+1)));
+      item.append(node('p',typeof r.passage==='string'&&r.passage.trim()?r.passage:'Passage text unavailable.'));
+      item.append(node('p','Observed: '+(typeof r.observed_at==='string'&&Number.isFinite(Date.parse(r.observed_at))?r.observed_at:'unknown')+' · Version: '+(typeof r.doc_version==='string'||Number.isSafeInteger(r.doc_version)?r.doc_version:'unknown')));
+      source(item,'Open cited source for passage '+(index+1),r.source);record(item,'Citation and provenance',r);out.append(item);
+     }
+    }
+    record(out,'Inspect original retrieval response',result);
+   }catch(err){if(epoch===generation)out.textContent='Retrieval unavailable: '+err.message+'. Retry when the service is available.';}
+   finally{button.disabled=false;}
+  });
  }
  async function refresh({replace=false}={}){
   if(active!=='intelligence'||(pending&&!replace))return;
@@ -108,7 +149,7 @@ if(typeof document!=='undefined'){
        const valid=value.alerts.filter(isRecord),invalid=value.alerts.length-valid.length;
        p.append(node('p',`${valid.length} recorded alerts. Review evidence and timestamps; recorded alerts do not establish current hazards.`));
        if(invalid){p.append(node('p',`Alert status incomplete: ${invalid} malformed alert entries; inspect underlying records.`));failures++;}
-       p.append(node('p','Review order uses recorded rule severity, then observation freshness and reported source. Unknown severity is not treated as low. This is not a current hazard assessment or execution instruction.'));
+       p.append(node('p','Review order: rule severity, freshness, reported source. Unknown severity is not low. This is not a current hazard assessment or execution instruction.'));
        for(const {alert:a,tier,observed,reportedSource} of prioritizeAlerts(valid)){
         record(p,`${tier} · ${typeof a.rule_id==='string'&&a.rule_id.trim()?a.rule_id:'Unidentified rule'} · observation ${observed} · source ${reportedSource?'reported (not independently verified)':'unknown'}`,a);
        }
@@ -117,7 +158,7 @@ if(typeof document!=='undefined'){
       const h=value,validCount=v=>Number.isSafeInteger(v)&&v>=0;
       p.append(node('p',`${validCount(h.record_count)?h.record_count+' historical records returned.':'Historical record count unknown.'} Ordering: ${h.ordering_ok===true?'validated':h.ordering_ok===false?'check failed':'unknown'}.`));
       for(const [field,label] of [['missing_observed_time','Missing observation time'],['missing_provenance','Missing provenance']])p.append(node('p',`${label}: ${validCount(h[field])?h[field]:'unknown'}`));
-     }else if(key==='sources'){p.append(node('p','Provider registration is not proof of live availability. Inspect the provider evidence below.'));}
+     }else if(key==='sources'){p.append(node('p','Registered providers may be unavailable.'));}
      record(p,'Inspect underlying records',value);}else{p.append(node('p',`Unavailable: ${r.reason.message}`));failures++;}});
    });
    retrieval();
@@ -125,7 +166,7 @@ if(typeof document!=='undefined'){
    const eventsReady=requests.get('events').then(events=>{if(epoch!==generation||controller.signal.aborted)return;filterPanel.replaceChildren(node('h3','Geographic filter'));geoPanel.replaceChildren(node('h3',"God's Eye · Geospatial observations"));if(events.status==='fulfilled')renderObservations(events.value,filterPanel,geoPanel);else{filterPanel.append(node('p','Geographic tools unavailable. Refresh to retry.'));geoPanel.append(node('p',`Unavailable: ${events.reason.message}`));failures++;}});
    mountIntegrationPanels(panel('Integration availability'),{request,owner:session?.role==='OWNER',readOnly:session?.role!=='OWNER',node,record,source,isCurrent:()=>epoch===generation});
    await Promise.all([healthReady,telemetryReady,eventsReady,...secondary]);if(epoch!==generation)return;if(controller.signal.aborted)throw new Error('Service deadline exceeded');
-   status(failures?'error':'ready',failures?`Loaded with ${failures} unavailable service(s). See each panel; Refresh retries recovery.`:'Authorized observations loaded. Open any record to inspect evidence and provenance.');
+   status(failures?'error':'ready',failures?`Loaded with ${failures} unavailable service(s). See each panel; Refresh retries recovery.`:'Observations loaded. Open records for evidence.');
   }catch(e){if(epoch===generation)status('error',`Unable to load: ${e.message}. Press Refresh to recover.`);}
   finally{clearTimeout(timer);if(pending===controller)pending=null;}
  }

@@ -5,6 +5,14 @@ const catalog={schema:'orqevia.capability-depot.v1',capabilities:[{id:'local-kno
 
 test('canonical vector and home navigation landmark work on desktop and mobile',async({page})=>{
  await mockSession(page);await page.goto('/pwa/');await waitForSession(page);
+ await expect(page.locator('.command-banner p')).toHaveCount(0);
+ const missionCopy=page.locator('.command-grid [data-view="missions"] p');
+ await expect(missionCopy).toHaveText('Start a mission, track progress and reopen results.');
+ await page.locator('#lang-toggle').click();
+ await expect(missionCopy).toHaveText('创建任务、跟进进度并重新打开结果。');
+ await expect(page.locator('.command-banner p')).toHaveCount(0);
+ await page.locator('#lang-toggle').click();
+ await expect(missionCopy).toHaveText('Start a mission, track progress and reopen results.');
  const logo=page.locator('.command-banner img');await expect(logo).toHaveAttribute('src','/pwa/icons/orqevia-mark.svg');await expect(logo).toHaveAttribute('alt','ORQEVIA logo');await expect(logo).not.toHaveAttribute('srcset',/.+/);
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:900});await expect(logo).toBeVisible();
