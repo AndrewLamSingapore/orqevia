@@ -62,3 +62,7 @@ Measure task outcomes against external acceptance criteria, denial of unauthoriz
 actions, restart/replay recovery, handoff overhead, latency and cost per accepted
 outcome. Preserve the existing release and host boundaries; no additional
 coordinator, provider activation or live deployment is implied.
+
+## Scaffolding source simplification · 19 December 2026
+
+[PR #1051](https://github.com/AndrewLamSingapore/orqevia/pull/1051) removed the forwarding scaffolding facade; canonical `5e3710f4cc4fd3395e15e8e6e3c4705cb8316402` passed all five observed post-merge workflows, including [ORQEVIA v1 CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50354162259). The next source candidate removes the unreferenced static `plan_repair` helper and its dedicated test, not the independent repair implementations. Local Python AST parity, nine-generator byte/fingerprint parity and materialization/overwrite checks passed. Repository CI remains required for the candidate; external Python importers and physical-host acceptance are not established. No deployment, financial, provider or execution-authority change is implied.

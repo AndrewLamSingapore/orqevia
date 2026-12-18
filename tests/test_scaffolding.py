@@ -22,7 +22,6 @@ from app.scaffolding import (
     generate_skill,
     generate_verification,
     materialize,
-    plan_repair,
     scan_secrets,
     validate_spec,
 )
@@ -133,15 +132,6 @@ def test_secret_scan_rejects_credentials():
     assert scan_secrets("password = 'correct horse battery staple'") == []
     with pytest.raises(ScaffoldError):
         generate_project({"name": "Leak", "description": "api_key = 'AKIAIOSFODNN7EXAMPLE'"})
-
-
-def test_repair_plan_is_read_only(tmp_path):
-    (tmp_path / "src.py").write_text("x = 1\n")
-    plan = plan_repair(str(tmp_path))
-    assert "src.py" in plan
-    assert (tmp_path / "src.py").read_text() == "x = 1\n"
-    with pytest.raises(ScaffoldError):
-        plan_repair(str(tmp_path / "missing"))
 
 
 def test_fingerprint_is_deterministic():
