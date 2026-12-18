@@ -178,3 +178,22 @@ def test_retired_gods_eye_shell_redirects_to_canonical_pwa():
     assert snapshot.status_code == 503
     assert snapshot.json()["status"] == "UNAVAILABLE"
     assert snapshot.json()["currentness"] == "UNKNOWN"
+
+
+def test_retired_projection_never_imports_formal_stack(monkeypatch):
+    import builtins
+
+    from app.orqevia.ui import app
+
+    original = builtins.__import__
+    attempts = []
+
+    def tracked_import(name, *args, **kwargs):
+        if name == "app.gods_eye_api":
+            attempts.append(name)
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", tracked_import)
+    response = TestClient(app).get("/api/orqevia/gods-eye")
+    assert response.status_code == 503
+    assert not attempts
