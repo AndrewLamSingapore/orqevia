@@ -291,6 +291,137 @@ def qualify_claim_discovery(manifest, contributions, admit):
     }, proposals["maxwell"]
 
 
+def qualify_retained_strategy(manifest, contributions, admit, correction_pair, request_keys):
+    """Select and retain an advisory strategy, then score distinct synthetic rows."""
+    import hashlib
+
+    from app.competence_frontier import LearningStrategyResult, select_learning_strategy
+    from app.evidence_product import canonical_bytes
+    from app.governed_knowledge import AccessContext, GovernedKnowledgeStore, MemoryClass, Scope
+
+    def sha(value):
+        return hashlib.sha256(canonical_bytes(value)).hexdigest()
+
+    require(admit(contributions) == manifest, "Training evidence invalid")
+    incorrect, corrected = correction_pair
+    # Training uses only the previously detected Maxwell mismatch and its
+    # checked correction. No later evaluation row enters strategy selection.
+    training = [incorrect["value"], corrected["value"]]
+    truth = corrected["value"]
+    baseline_correct = sum(value == truth for value in training)
+    refreshed_correct = sum(truth == truth for _ in training)
+    scores = [
+        LearningStrategyResult("reuse-proposal", 0.0, 1.0, 0),
+        LearningStrategyResult("recheck-admitted-row", (refreshed_correct - baseline_correct) / len(training), 2.0, 0),
+    ]
+    selected = select_learning_strategy(scores)
+    require(selected == "recheck-admitted-row", "Training failed to select verified strategy")
+    policy = {
+        "strategy": selected,
+        "training_sha256": sha(correction_pair),
+        "manifest_sha256": sha(manifest),
+        "training_correct": {"reuse": baseline_correct, "recheck": refreshed_correct},
+        "cost_units": {"reuse": 1, "recheck": 2},
+        "scope": "synthetic-advisory-only",
+        "execution_authorized": False,
+    }
+    policy_sha = sha(policy)
+    fields = {
+        "genesis": "scaled_height_km",
+        "living-worlds": "location",
+        "maxwell": "planned_hours_per_worker",
+        "portal": "evidence_level",
+        "velyqua": "state",
+    }
+
+    with tempfile.TemporaryDirectory(prefix="orqevia-retained-strategy-") as directory:
+        path = Path(directory) / "learning.db"
+        owner = AccessContext("OWNER", "fixture-owner")
+        saved = GovernedKnowledgeStore(path).write(
+            context=owner, memory_key="signed-strategy-" + policy_sha,
+            memory_class=MemoryClass.INFERENCE, scope=Scope.OWNER_PRIVATE, scope_id=owner.actor_id,
+            value=policy, source="scripts/qualify_python_domains.py",
+            source_version="synthetic-signed-strategy-v1", source_authority="INFERENCE",
+            verification_ref=policy_sha, write_request_id=policy_sha,
+        )
+        store = GovernedKnowledgeStore(path)
+
+        def retained(context):
+            record = store.get(saved["record_id"], context=context)
+            require(
+                record["scope"] == "OWNER_PRIVATE"
+                and record["scope_id"] == owner.actor_id
+                and record["memory_class"] == "INFERENCE"
+                and record["source_authority"] == "INFERENCE"
+                and record["source"] == "scripts/qualify_python_domains.py"
+                and record["source_version"] == "synthetic-signed-strategy-v1"
+                and record["verification_ref"] == policy_sha
+                and record["content_is_authority"] is False
+                and sha(record["value"]) == policy_sha,
+                "Retained strategy provenance invalid",
+            )
+            return record["value"]
+
+        recovered = retained(owner)
+        try:
+            retained(AccessContext("OWNER", "different-owner"))
+        except PermissionError:
+            pass
+        else:
+            raise ValueError("Foreign owner read private strategy")
+
+        def evaluate(submitted):
+            if admit(submitted) != manifest:
+                return None
+            outcomes = []
+            for signed, raw in submitted:
+                domain = signed["fields"][1]
+                rows = json.loads(raw)["result"]["observations"]
+                field = fields[domain]
+                prior = rows[0][field]
+                request = lambda row: {key: row[key] for key in request_keys[domain]}
+                prior_sha = sha(request(rows[0]))
+                for row in rows[1:]:
+                    request_sha = sha(request(row))
+                    require(request_sha != prior_sha, "Training/evaluation request overlap")
+                    # Reuse is a deliberately weak stale-value baseline. The
+                    # selected strategy reads current admitted evidence, not a prediction.
+                    actual = row[field]
+                    candidate = actual if recovered["strategy"] == "recheck-admitted-row" else prior
+                    outcomes.append({
+                        "domain": domain, "request_sha256": request_sha,
+                        "reuse_correct": canonical_bytes(prior) == canonical_bytes(actual),
+                        "selected_correct": canonical_bytes(candidate) == canonical_bytes(actual),
+                    })
+            return outcomes
+
+        outcomes = evaluate(contributions)
+        require(len(outcomes) == 7, "Unexpected transfer fixture inventory")
+        reuse = sum(row["reuse_correct"] for row in outcomes)
+        rechecked = sum(row["selected_correct"] for row in outcomes)
+        require(rechecked == len(outcomes) and rechecked > reuse, "Transfer improvement not demonstrated")
+        require(evaluate(contributions[:-1]) is None, "Partial transfer evidence accepted")
+        record, artifact = contributions[0]
+        require(evaluate([(record, artifact + b" ")] + contributions[1:]) is None, "Tampered transfer accepted")
+        with store.connect() as db:
+            db.execute("UPDATE governed_memory SET value_json='{}' WHERE record_id=?", (saved["record_id"],))
+        rejects(lambda: retained(owner))
+        return {
+            "selected_strategy": selected,
+            "policy_sha256": policy_sha,
+            "retained_in_reopened_store": True,
+            "training_correct": policy["training_correct"],
+            "evaluation_rows": len(outcomes),
+            "evaluation_domains": sorted({row["domain"] for row in outcomes}),
+            "reuse_correct": reuse,
+            "rechecked_correct": rechecked,
+            "negative_controls": 4,
+            "source_visible_disjoint_requests": True,
+            "model_learning_qualified": False,
+            "execution_authorized": False,
+        }
+
+
 def qualify_collective_board(manifest, contributions, admit, correction_pair):
     """Exercise the real board with synthetic service principals and admitted digests."""
     import hashlib
@@ -539,12 +670,12 @@ def verify_signed_domains(result, maxwell_root=None):
     revisions = {domain: item[0] for domain, item in DOMAINS.items()}
     items = deepcopy(result["domains"])
     if maxwell_root is not None:
-        workload = qualify_maxwell(maxwell_root, ((735, 14, 4, True),), operation="unstuff", container_size="40ft")
+        workload = qualify_maxwell(maxwell_root, ((735, 14, 4, True), (200, 5, 3, False)), operation="unstuff", container_size="40ft")
         require(workload["execution_authorized"] is False and workload["model_invoked"] is False, "Maxwell authority")
         revisions["maxwell"] = REVISION
         items["maxwell"] = {
             "revision": workload["revision"],
-            "fixtures": 1,
+            "fixtures": len(workload["rows"]),
             "negative_controls": 0,
             "scope": "synthetic workload only",
             "observations": [
@@ -692,6 +823,7 @@ def verify_signed_domains(result, maxwell_root=None):
         discovery, correction_pair = qualify_claim_discovery(manifest, contributions, admit)
         collective = {
             "claim_discovery": discovery,
+            "retained_strategy": qualify_retained_strategy(manifest, contributions, admit, correction_pair, request_keys),
             "manifest_sha256": hashlib.sha256(canonical_bytes(manifest)).hexdigest(),
             "contributions": len(manifest["contributions"]),
             "order_independent": True,
