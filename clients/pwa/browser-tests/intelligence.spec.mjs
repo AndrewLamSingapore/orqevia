@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mockSession, waitForSession } from "./fixtures.mjs";
 
-for (const width of [390, 1440]) {
+for (const width of [320, 390, 1440]) {
 test(`God’s Eye at ${width}px loads records without auto-starting WebGL`, async ({
   page,
 }) => {
@@ -28,6 +28,15 @@ test(`God’s Eye at ${width}px loads records without auto-starting WebGL`, asyn
             observed_at: "2026-10-20T08:00:00Z",
             ingested_at: "2026-10-20T08:05:00Z",
           },
+          ...Array.from({ length: 44 }, (_, index) => ({
+            event_id: "observation-" + (index + 1),
+            place: "Observation " + (index + 1),
+            magnitude: 4,
+            location: { lat: 1.35, lon: 103.82 },
+            source_url: "https://earthquake.usgs.gov/example",
+            observed_at: "2026-10-20T08:00:00Z",
+            ingested_at: "2026-10-20T08:05:00Z",
+          })),
         ],
       }),
     }),
@@ -77,6 +86,20 @@ test(`God’s Eye at ${width}px loads records without auto-starting WebGL`, asyn
     }),
   );
 
+  await page.route(/\/api\/orqevia\/intelligence\/rag\/retrieve(?:\?.*)?$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "GROUNDED",
+        results: [
+          { passage: "Source reports a temperature of 26 C.", source: "https://example.org/evidence", doc_version: 2, observed_at: "2026-10-20T08:00:00Z" },
+          { passage: "<script>untrusted fixture</script>", source: "javascript:alert(1)" },
+        ],
+      }),
+    }),
+  );
+
   await page.setViewportSize({ width, height: 844 });
   await page.goto("/pwa/");
   await waitForSession(page);
@@ -92,6 +115,31 @@ test(`God’s Eye at ${width}px loads records without auto-starting WebGL`, asyn
       exact: false,
     }),
   ).toBeVisible();
+  const more = page.getByRole("button", { name: "Show more observations" });
+  await expect(page.getByText("Showing 20 of 45 returned observations")).toBeVisible();
+  await expect(page.locator("#intelligence-content summary").filter({ hasText: "Observation 44" })).toHaveCount(0);
+  await more.focus();
+  await more.press("Enter");
+  await expect(page.getByText("Showing 40 of 45 returned observations")).toBeVisible();
+  await more.press("Enter");
+  const count = page.getByText("Showing 45 of 45 returned observations");
+  await expect(count).toBeVisible();
+  await expect(count).toBeFocused();
+  await expect(more).toBeHidden();
+  await expect(page.locator("#intelligence-content summary").filter({ hasText: "Observation 44" })).toBeVisible();
+
+  await page.getByLabel("Search stored knowledge").fill("temperature");
+  await page.getByRole("button", { name: "Retrieve", exact: true }).click();
+  await expect(page.getByText("Source reports a temperature of 26 C.")).toBeVisible();
+  await expect(page.getByText("<script>untrusted fixture</script>", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open cited source for passage 1" })).toHaveAttribute("href", "https://example.org/evidence");
+  await expect(page.getByRole("link", { name: "Open cited source for passage 2" })).toHaveCount(0);
+  const raw = page.locator("#intelligence-content details").filter({ has: page.locator("summary", { hasText: "Inspect original retrieval response" }) });
+  await expect(raw).toHaveCount(1);
+  await expect(raw.locator("pre")).toBeHidden();
+  await raw.locator("summary").click();
+  await expect(raw.locator("pre")).toBeVisible();
+
   const mapButton = page.getByRole("button", { name: "Show interactive map" });
   await expect(mapButton).toBeVisible();
   await mapButton.click();
