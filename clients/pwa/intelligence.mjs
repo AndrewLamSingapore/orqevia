@@ -11,7 +11,7 @@ import {mountIntegrationPanels} from './integration-panels.mjs';
 if(typeof document!=='undefined'){
  const $=id=>document.getElementById(id), root=$('intelligence-content');
  let session=null, generation=0, pending=null, active=new URL(location.href).searchParams.get('view')||'home';
- let restoring=null,geoFilter=null;
+ let restoring=null,geoFilter=null,retrievalDraft='';
  const node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;};
  const status=(state,text)=>{const n=$('intelligence-state');n.dataset.state=state;n.textContent=text;};
  function panel(title,parent=root){const p=node('section');p.className='intel-panel';p.append(node('h3',title));parent.append(p);return p;}
@@ -51,7 +51,7 @@ if(typeof document!=='undefined'){
   for(const r of rows){const d=record(p,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);}
  }
  function retrieval(){
-  const p=panel('Knowledge retrieval · cited public observations'), form=node('form'), label=node('label','Search stored knowledge'), input=node('input'), button=node('button','Retrieve'), out=node('div');input.required=true;input.maxLength=4096;input.id='intelligence-query';label.htmlFor=input.id;button.type='submit';form.append(label,input,button);p.append(form,out);
+  const p=panel('Knowledge retrieval · cited public observations'), form=node('form'), label=node('label','Search stored knowledge'), input=node('input'), button=node('button','Retrieve'), out=node('div');input.required=true;input.maxLength=4096;input.id='intelligence-query';input.value=retrievalDraft;input.addEventListener('input',()=>{retrievalDraft=input.value;});label.htmlFor=input.id;button.type='submit';form.append(label,input,button);p.append(form,out);
   form.addEventListener('submit',async e=>{e.preventDefault();const epoch=generation;button.disabled=true;out.textContent='Retrieving cited evidence…';try{const result=await request('/api/orqevia/intelligence/rag/retrieve',{body:{query:input.value},timeout:30000});if(epoch!==generation)return;out.replaceChildren(node('p',`Retrieval: ${result.status||'UNKNOWN'}`),node('pre',JSON.stringify(result,null,2)));for(const citation of result.results||[])source(out,'Open cited source',citation.source);}catch(err){if(epoch===generation)out.textContent=`Retrieval unavailable: ${err.message}. Retry when the service is available.`;}finally{button.disabled=false;}});
  }
  async function refresh(){
@@ -93,10 +93,10 @@ if(typeof document!=='undefined'){
  window.addEventListener('orqevia-session',e=>{
   const next=e.detail;
   if(session&&next&&session.clientId===next.clientId&&session.interfaceClientId===next.interfaceClientId&&session.role===next.role&&session.generation===next.generation){session=next;return;}
-  generation++;pending?.abort();pending=null;session=next;geoFilter=null;sync.hidden=session?.role!=='OWNER';root.replaceChildren();void refresh();
+  generation++;pending?.abort();pending=null;session=next;geoFilter=null;retrievalDraft='';sync.hidden=session?.role!=='OWNER';root.replaceChildren();void refresh();
  });
  window.addEventListener('orqevia-view',e=>{active=e.detail.name;sync.hidden=session?.role!=='OWNER';generation++;pending?.abort();pending=null;void refresh();});
- window.addEventListener('offline',()=>{generation++;pending?.abort();pending=null;root.replaceChildren();status('offline','Offline. Reconnect to recover authorized observations.');});
+ window.addEventListener('offline',()=>{retrievalDraft='';generation++;pending?.abort();pending=null;root.replaceChildren();status('offline','Offline. Reconnect to recover authorized observations.');});
  window.addEventListener('online',()=>void refresh());$('intelligence-refresh').addEventListener('click',()=>void refresh());
  const sync=$('intelligence-ingest');
  sync.addEventListener('click',async()=>{
