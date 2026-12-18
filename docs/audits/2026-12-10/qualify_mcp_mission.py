@@ -245,8 +245,8 @@ async def run_wire_client(sdk_python, tool_name, mode, forward, operations):
 def verify_fresh_backend():
     """Reopen disposable canonical storage in a new Python interpreter.
 
-    This deliberately verifies canonical interface recovery, not recovery
-    of the MCP fixture's in-memory workload cache or a production service.
+    This verifies canonical interface recovery and replay-only MCP wire access.
+    It does not restore the fixture's workload cache or a production service.
     """
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -317,11 +317,14 @@ def verify_fresh_backend():
             except (ValueError, TypeError):
                 return {"status": 422}
             database = Path(os.environ["ORQEVIA_DATA_DIR"]) / "interface.db"
-            with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+            db = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
+            try:
                 prior = db.execute(
                     "SELECT task FROM requests WHERE client=? AND key=?",
                     (principal, message["idempotency_key"]),
                 ).fetchone()
+            finally:
+                db.close()
             if not prior or not prior[0]:
                 return {"status": 409}
             task = client.get(f"/interface/v1/tasks/{prior[0]}", headers=headers)
