@@ -509,7 +509,7 @@ async def qualify_http(authenticated=False):
                           if authenticated else None)}))
 
 
-async def qualify_native_resource_auth():
+async def qualify_native_resource_auth(wire=None):
     """Pinned SDK resource-server discovery and identity checks; no real issuer."""
     import httpx2
     import uvicorn
@@ -563,14 +563,34 @@ async def qualify_native_resource_auth():
                                              required_scopes=[required_scope],
                                              validate_token_resource=True))
 
-        @server.tool()
-        def qualification_identity() -> dict[str, str]:
-            """Return the synthetic server-mapped principal; no private mission access."""
+        def mapped_principal():
             token = get_access_token()
             require(token is not None, "Missing verified request identity")
-            principal = subjects[(token.client_id, token.subject)]
-            calls.append(principal)
-            return {"principal": principal}
+            return subjects[(token.client_id, token.subject)]
+
+        if wire is None:
+            @server.tool()
+            def qualification_identity() -> dict[str, str]:
+                """Return the synthetic server-mapped principal; no private mission access."""
+                principal = mapped_principal()
+                calls.append(principal)
+                return {"principal": principal}
+        else:
+            from threading import Lock
+            channel_lock = Lock()
+
+            @server.tool()
+            def submit_sha256_mission(content: str, idempotency_key: str) -> dict[str, Any]:
+                """Submit bounded synthetic text to the guarded canonical mission adapter."""
+                principal = mapped_principal()
+                with channel_lock:
+                    calls.append(principal)
+                    wire.write(json.dumps({"principal": principal, "content": content,
+                                           "idempotency_key": idempotency_key}).encode() + b"\n")
+                    wire.flush()
+                    raw = wire.readline(65537)
+                    require(raw and len(raw) <= 65536, "Invalid guarded mission bridge response")
+                    return json.loads(raw)
 
         one = grant()
         two = grant(subject="fixture-subject-two")
@@ -615,6 +635,7 @@ async def qualify_native_resource_auth():
                     await denied(token, 401)
                 await denied(missing_scope, 403)
                 require(not calls, "Denied request reached tool")
+                mission_ids = []
                 for token, principal, mode in (
                         (one, "fixture-mission-one", "auto"),
                         (two, "fixture-mission-two", "legacy")):
@@ -624,15 +645,36 @@ async def qualify_native_resource_auth():
                         trust_env=False, timeout=5) as http:
                         async with Client(streamable_http_client(resource, http_client=http), mode=mode) as client:
                             tools = await client.list_tools()
-                            require([tool.name for tool in tools.tools] == ["qualification_identity"],
+                            expected_tool = "qualification_identity" if wire is None else "submit_sha256_mission"
+                            require([tool.name for tool in tools.tools] == [expected_tool],
                                     "Unexpected native auth authority")
-                            result = await client.call_tool("qualification_identity", {})
-                            require(not result.is_error and result.structured_content == {"principal": principal},
-                                    "Incorrect server-mapped subject")
+                            if wire is None:
+                                result = await client.call_tool(expected_tool, {})
+                                require(not result.is_error and result.structured_content == {"principal": principal},
+                                        "Incorrect server-mapped subject")
+                            else:
+                                async def invoke(content, expected):
+                                    result = await client.call_tool(expected_tool, {
+                                        "content": content, "idempotency_key": "shared-key"})
+                                    value = result.structured_content
+                                    require(not result.is_error and isinstance(value, dict)
+                                            and value["status"] == expected, "Unexpected mission result")
+                                    return value
+                                content = "native-" + principal
+                                first = await invoke(content, 202)
+                                repeated = await invoke(content, 202)
+                                changed = await invoke("changed-" + content, 409)
+                                require(not first["idempotent_replay"] and repeated["idempotent_replay"]
+                                        and first["task_id"] == repeated["task_id"]
+                                        and set(changed) == {"status"}, "Mission replay or conflict failed")
+                                mission_ids.append(first["task_id"])
                 grants.pop(hashlib.sha256(one.encode()).hexdigest())
                 await denied(one, 401)
-                require(calls == ["fixture-mission-one", "fixture-mission-two"],
-                        "Unexpected native auth tool invocation count")
+                expected_calls = (["fixture-mission-one", "fixture-mission-two"] if wire is None
+                                  else ["fixture-mission-one"] * 3 + ["fixture-mission-two"] * 3)
+                require(calls == expected_calls, "Unexpected native auth tool invocation count")
+                if wire is not None:
+                    require(len(set(mission_ids)) == 2, "Subject ownership collapsed")
         finally:
             service.should_exit = True
             await asyncio.wait_for(task, timeout=5)
@@ -643,6 +685,7 @@ async def qualify_native_resource_auth():
                       "missing_scope_denied": True, "revoked_token_denied": True,
                       "server_mapped_subjects": 2, "forged_identity_ignored": True,
                       "external_issuer": False, "oauth_exchange": False,
+                      "native_guarded_mission_wire": wire is not None,
                       "production": False}))
 
 
@@ -759,6 +802,11 @@ if __name__ == "__main__":
         asyncio.run(qualify_http(authenticated=True))
     elif sys.argv[1:] == ["--native-resource-auth-probe"]:
         asyncio.run(qualify_native_resource_auth())
+    elif len(sys.argv) == 3 and sys.argv[1] == "--native-guarded-mission-probe":
+        with socket.socket(fileno=int(sys.argv[2])) as channel:
+            channel.settimeout(10)
+            with channel.makefile("rwb") as wire:
+                asyncio.run(qualify_native_resource_auth(wire))
     elif len(sys.argv) == 1:
         asyncio.run(qualify())
     else:
