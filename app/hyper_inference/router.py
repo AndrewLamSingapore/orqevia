@@ -273,16 +273,7 @@ class AdaptiveInferenceRouter:
         channel_results: list[ChannelResult] = []
         deferred = {"channel.independent-critique", "channel.verifier-guided"}
         generators = [channel_id for channel_id in selected if channel_id not in deferred]
-        with ThreadPoolExecutor(max_workers=len(generators) or 1) as pool:
-            futures = {pool.submit(run_channel, channel_id, task): channel_id
-                       for channel_id in generators}
-            for future in futures:
-                try:
-                    channel_results.append(future.result())
-                except Exception as exc:
-                    channel_id = futures[future]
-                    channel_results.append(ChannelResult(channel_id, False,
-                                                          {"error": type(exc).__name__}, 0.0))
+        channel_results.extend(self._run_generators(generators, task))
 
         # 6. Optional research-only proxy simulation. Real inference and tool
         # execution remain with the canonical governed runtime.
@@ -464,6 +455,32 @@ class AdaptiveInferenceRouter:
         if complexity in {"high", "critical"}:
             channels.append("channel.verifier-guided")
         return channels
+
+    @staticmethod
+    def _run_generators(generators: list[str], task: dict[str, Any]) -> list[ChannelResult]:
+        """Avoid allocating a worker when there is no parallel work to perform.
+
+        The built-in direct advisory channel is synchronous and has no provider
+        or external tool access. Preserve ordering, failure containment and the
+        separate mandatory verifier for all routes.
+        """
+        if not generators:
+            return []
+        if generators == ["channel.direct"]:
+            try:
+                return [run_channel("channel.direct", task)]
+            except Exception as exc:
+                return [ChannelResult("channel.direct", False, {"error": type(exc).__name__}, 0.0)]
+        results = []
+        with ThreadPoolExecutor(max_workers=len(generators)) as pool:
+            futures = {pool.submit(run_channel, channel_id, task): channel_id
+                       for channel_id in generators}
+            for future, channel_id in futures.items():
+                try:
+                    results.append(future.result())
+                except Exception as exc:
+                    results.append(ChannelResult(channel_id, False, {"error": type(exc).__name__}, 0.0))
+        return results
 
     @staticmethod
     def _detect_contradictions(results: list[ChannelResult]) -> list[str]:
