@@ -2,13 +2,11 @@
 
 # ORQEVIA · 奥启维亚
 
-**智能付诸行动，成果经得起验证。**
-
 > English: [README.md](README.md)
 
 ## 初次访问
 
-**超越 AI 智能体：构建互联智能生态。** ORQEVIA 的设计目标是将人的需求转化为可核验的成果。模型上下文协议（MCP）为 AI 连接工具与资源提供标准接口，命令行接口（CLI）支持明确的工程任务；连接本身并不授予执行权限。架构包括 ORQEVIA Core、21 个已登记智能体身份、36 个 Fabric 契约、Academy、Library、God’s Eye、Trust Fabric、DOT 和 ORQEVIA Studio。拟议的成果即服务（RaaS）模式以约定并验收的成果为计费依据，而非模型调用次数；商业运营尚未建立，完整生产 MCP 互操作仍需验证。
+ORQEVIA 的设计目标是将人的需求转化为可核验的成果。模型上下文协议（MCP）为 AI 连接工具与资源提供标准接口，命令行接口（CLI）支持明确的工程任务；连接本身并不授予执行权限。架构包括 ORQEVIA Core、21 个已登记智能体身份、36 个 Fabric 契约、Academy、Library、God’s Eye、Trust Fabric、DOT 和 ORQEVIA Studio。拟议的成果即服务（RaaS）模式以约定并验收的成果为计费依据，而非模型调用次数；商业运营尚未建立，完整生产 MCP 互操作仍需验证。
 
 [战略方向](https://github.com/AndrewLamSingapore/orqevia/blob/main/docs/STRATEGIC-MISSION.md) · [MCP 与 CLI 验证范围](https://github.com/AndrewLamSingapore/orqevia/blob/main/docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md)。
 
@@ -20,14 +18,6 @@ ORQEVIA（奥启维亚）用于协调经授权的任务，并查看结果背后�
 
 [浏览完整作品集](https://github.com/AndrewLamSingapore/AndrewLamSingapore/blob/main/README.zh-CN.md#精选项目)。
 
-
-## 未来愿景
-
-ORQEVIA 的愿景是让人工智能突破孤立应用的局限，形成能够推理、行动、记忆、协作并验证成果的互联智能生态。
-
-**超越对话。  
-超越孤立的智能体。  
-迈向互联、可问责的智能。**
 
 ## 体验 MCP 执行与验证
 
@@ -61,8 +51,6 @@ ORQEVIA 是一个智能与执行工作区。它将“观察到的事实”“模
 公开演示完全开放。所有者工作区受 Cloudflare Access、TLS 与服务器端会话授权保护。
 
 ## 可验证的智能体智能 —— AI × Web3
-
-**能够推理的 AI。能够行动的智能体。可被独立验证的证据。**
 
 [Trust Fabric 提案、证据登记册与发布门槛](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [可移植动作信封源码](app/evidence_product.py) · [Ed25519 验证器源码](app/agent_cert_ed25519.py) · [只读以太坊证据实验室](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
 
