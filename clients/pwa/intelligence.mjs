@@ -31,9 +31,7 @@ if(typeof document!=='undefined'){
  }
  function drawMap(p,records){
   if(!document.defaultView){p.append(node('p','Interactive map requires a browser. Observation records are listed below.'));return;}
-  const compact=Boolean(document.defaultView.matchMedia?.('(max-width: 700px)').matches);
-  if(!compact){void mountCommandMap(p,{records});return;}
-  const holder=node('section'),message=node('p','Interactive map startup is paused on this compact screen to keep the workspace responsive. The observation records below remain available.'),button=node('button','Show interactive map');
+  const holder=node('section'),message=node('p','Interactive map startup is paused until requested to keep the workspace responsive. The observation records below remain available.'),button=node('button','Show interactive map');
   button.type='button';button.addEventListener('click',()=>{button.remove();message.textContent='Starting the interactive map…';void mountCommandMap(holder,{records});});
   holder.append(message,button);p.append(holder);
  }
