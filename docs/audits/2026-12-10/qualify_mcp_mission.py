@@ -747,8 +747,10 @@ async def qualify_native_guarded_mission(sdk_python):
                 await asyncio.gather(task, return_exceptions=True)
         require(process.returncode == 0, "Native guarded mission SDK probe failed")
         reports = [json.loads(line) for line in output.decode().splitlines() if line.startswith("{")]
-        require(len(reports) == 1 and reports[0].get("native_guarded_mission_wire") is True,
-                "Missing native guarded mission evidence")
+        require(len(reports) == 1 and reports[0].get("native_guarded_mission_wire") is True
+                and reports[0].get("native_mcp_loopback_tls") is True
+                and reports[0].get("native_tls_untrusted_and_wrong_hostname_denied") is True,
+                "Missing verified native TLS mission evidence")
         require(set(records) == set(principals) and len(set(records.values())) == 2,
                 "Native mission identity isolation failed")
         for principal, task_id in records.items():
@@ -783,7 +785,8 @@ async def qualify_native_guarded_mission(sdk_python):
                       "same_key_distinct_subjects": True, "replay_conflict_denial": True,
                       "foreign_artifact_denied": True, "canonical_revocation_denied": True,
                       "independent_result_verified": True, "sdk_authorization": reports[0],
-                      "external_issuer": False, "external_mcp_tls": False, "production": False}))
+                      "native_mcp_loopback_tls": True, "external_issuer": False,
+                      "external_mcp_tls": False, "production": False}))
 
 
 async def probe(sdk_python, maxwell_checkout=None, variable=False):
