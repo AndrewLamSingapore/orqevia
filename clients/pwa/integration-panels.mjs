@@ -33,13 +33,13 @@ export function mountIntegrationPanels(section,{request,owner,readOnly,node,reco
   }
   // Retained, timestamped records (including STALE snapshots) stay stable until
   // explicit Refresh. Only unavailable empty panels need automatic recovery.
-  failed=(value.providers||[]).some(p=>p.status==='UNAVAILABLE'&&!p.records?.length)||semantic.status!=='LOADED';
+  failed=(value.providers||[]).some(p=>p.status==='UNAVAILABLE'&&!p.records?.length);
  }
  async function load(){
   if(!current()||running)return;if(!owner){section.replaceChildren(node('h3','Integration availability'),node('p','The bound owner account is required for the optional provider and semantic projections.'));failed=false;return;}
   running=true;
   try{const value=await request('/interface/v1/osip/observations',{timeout:5000,signal:controller.signal});if(current())render(value);}
-  catch(e){if(current())section.replaceChildren(node('h3','Integration availability'),node('p',`Optional provider projection unavailable: ${e.message}. Existing geospatial and operational observations remain available.`));}
+  catch(e){failed=true;if(current())section.replaceChildren(node('h3','Integration availability'),node('p',`Optional provider projection unavailable: ${e.message}. Existing geospatial and operational observations remain available.`));}
   finally{running=false;}
  }
  timer=setInterval(()=>{if(!current()){stop();return;}if(failed&&!semanticTouched&&!document.hidden&&!section.contains?.(document.activeElement))void load();},30000);
