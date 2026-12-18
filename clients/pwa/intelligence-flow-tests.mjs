@@ -225,3 +225,18 @@ test('invalid and empty retrieval responses do not claim verified evidence',asyn
  payload={status:'GROUNDED',results:[null]};await submit();assert.match(f.text(),/Retrieval status unknown or incomplete/);assert.match(f.text(),/Some entries are malformed/);
  payload={status:'INSUFFICIENT_EVIDENCE',results:[]};await submit();assert.match(f.text(),/No accessible evidence matches this query/);
 });
+
+test('observation list reveals every returned record in bounded batches',async()=>{
+ const f=await fixture(),original=globalThis.fetch;
+ const records=Array.from({length:45},(_,i)=>({event_id:'fixture-'+i,place:'Observation '+i,magnitude:4,location:{lat:1,lon:2},source_url:'https://example.org/'+i,ingested_at:new Date().toISOString()}));
+ globalThis.fetch=(path,options)=>path.includes('/geo/events')?Promise.resolve(new Response(JSON.stringify({records}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent==="God's Eye · Geospatial observations");
+ const more=panel.children.find(n=>n.textContent==='Show more observations');
+ const list=panel.children.find(n=>n.tag==='div'&&n.children.some(c=>c.tag==='details'));
+ assert.equal(list.children.length,20);assert.match(f.text(),/Showing 20 of 45 returned observations/);assert.equal(more.hidden,false);
+ more.listeners.get('click')();assert.equal(list.children.length,40);
+ more.listeners.get('click')();assert.equal(list.children.length,45);assert.equal(more.hidden,true);
+ assert.match(f.text(),/Showing 45 of 45 returned observations/);
+ assert.deepEqual(list.children.map(d=>JSON.parse(d.children[1].textContent).event_id),records.map(r=>r.event_id));
+});
