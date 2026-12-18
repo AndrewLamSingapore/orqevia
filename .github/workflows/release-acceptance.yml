@@ -84,6 +84,7 @@ jobs:
         run: |
           docker build -t orqevia:acceptance --build-arg ORQEVIA_RUNTIME_REVISION="$GITHUB_SHA" .
           docker image inspect orqevia:acceptance --format 'size={{.Size}} user={{.Config.User}}'
+          docker image inspect orqevia:acceptance --format '{{.Id}}' > "$RUNNER_TEMP/acceptance-image-id.txt"
       - name: Verify installed runtime and native-library compatibility
         run: |
           docker run --rm --network none --entrypoint python orqevia:acceptance -m pip check
@@ -276,12 +277,44 @@ jobs:
           grep -F "  $archive" checksums.txt | sha256sum -c -
           tar -xzf "$archive" trivy
           ./trivy --version
-          docker save orqevia:acceptance -o acceptance-image.tar
+          test "$(docker image inspect orqevia:acceptance --format '{{.Id}}')" = "$(cat acceptance-image-id.txt)"
+          docker save "$(cat acceptance-image-id.txt)" -o acceptance-image.tar
+          sha256sum acceptance-image.tar > acceptance-image.sha256
+          ./trivy image --input acceptance-image.tar --format cyclonedx --output acceptance-sbom.cdx.json --timeout 8m
+          sha256sum -c acceptance-image.sha256
           ./trivy image --input acceptance-image.tar --scanners vuln --pkg-types os --list-all-pkgs --ignorefile /dev/null --format json --output os-advisories.json --timeout 8m --exit-code 0
           python - <<'PY'
-          import collections, json, os
+          import collections, hashlib, json, os, tarfile
           from pathlib import Path
           report = json.loads(Path("os-advisories.json").read_text())
+          sbom = json.loads(Path("acceptance-sbom.cdx.json").read_text())
+          image_id = Path("acceptance-image-id.txt").read_text().strip()
+          with tarfile.open("acceptance-image.tar", "r:") as archive:
+              entries = json.load(archive.extractfile("manifest.json"))
+              assert len(entries) == 1, "Expected one saved image"
+              config = archive.extractfile(entries[0]["Config"]).read()
+          assert image_id == "sha256:" + hashlib.sha256(config).hexdigest(), "Saved config does not match tested image"
+          image = json.loads(config)
+          assert image["os"] == "linux"
+          assert image["architecture"] == {"x86_64": "amd64", "aarch64": "arm64"}[os.uname().machine]
+          assert image["config"]["User"] == "1001"
+          assert image["config"]["Labels"]["org.opencontainers.image.revision"] == os.environ["GITHUB_SHA"]
+          assert sbom.get("bomFormat") == "CycloneDX" and sbom.get("specVersion")
+          components = sbom.get("components") or []
+          assert components and all(c.get("name") for c in components), "Missing SBOM components"
+          purls = {c.get("purl", "") for c in components}
+          assert any(p.startswith("pkg:rpm/") for p in purls), "Missing RPM inventory"
+          assert any(p.startswith("pkg:pypi/") for p in purls), "Missing Python inventory"
+          archive_digest = Path("acceptance-image.sha256").read_text().split()[0]
+          evidence = {"scope": "DISPOSABLE_LOCAL_IMAGE_NOT_REGISTRY_MANIFEST",
+                      "source_revision": os.environ["GITHUB_SHA"], "architecture": image["architecture"],
+                      "image_config_id": image_id, "saved_archive_sha256": archive_digest,
+                      "scanner": "trivy-0.77.0", "sbom_components": len(components),
+                      "sbom_sha256": hashlib.sha256(Path("acceptance-sbom.cdx.json").read_bytes()).hexdigest(),
+                      "os_advisory_sha256": hashlib.sha256(Path("os-advisories.json").read_bytes()).hexdigest(),
+                      "registry_manifest_digest": None, "signature": None}
+          Path("acceptance-image-evidence.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
+          print(json.dumps(evidence, sort_keys=True))
           family = report.get("Metadata", {}).get("OS", {}).get("Family")
           expected = {"amazon"}
           assert family in expected, f"Unsupported or unexpected OS: {family!r}"
@@ -296,12 +329,22 @@ jobs:
           if any(counts[x] for x in ("CRITICAL", "HIGH", "UNKNOWN")):
               raise SystemExit("Amazon Linux candidate has unresolved high, critical or unknown severity matches")
           PY
+      - name: Verify saved image remained unchanged
+        run: |
+          cd "$RUNNER_TEMP"
+          sha256sum -c acceptance-image.sha256
+          test "$(docker image inspect orqevia:acceptance --format '{{.Id}}')" = "$(cat acceptance-image-id.txt)"
       - name: Preserve disposable OS advisory results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: os-advisories-al2023-${{ matrix.runner }}
-          path: ${{ runner.temp }}/os-advisories.json
+          path: |
+            ${{ runner.temp }}/os-advisories.json
+            ${{ runner.temp }}/acceptance-sbom.cdx.json
+            ${{ runner.temp }}/acceptance-image-evidence.json
+            ${{ runner.temp }}/acceptance-image-id.txt
+            ${{ runner.temp }}/acceptance-image.sha256
           if-no-files-found: warn
           retention-days: 14
       - name: Container logs on failure
