@@ -68,6 +68,7 @@ test('late readiness metadata cannot recreate intelligence panels after sign-out
  const f=await fixture();const fetchOriginal=globalThis.fetch;let release;
  globalThis.fetch=(path,options)=>path==='/pwa/agent-readiness.json'?new Promise(resolve=>{release=resolve;}):fetchOriginal(path,options);
  f.session();await settle();await settle();assert.equal(typeof release,'function');
+ assert.match(f.text(),/Open your owned tasks and original artifacts/);assert.match(f.text(),/No alerts have fired/);
  f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
  release(new Response(JSON.stringify({agents:{}}),{status:200}));await settle();await settle();
  assert.equal(f.nodes.get('intelligence-content').children.length,0);
@@ -90,6 +91,27 @@ test('operational telemetry appears while geographic observations are pending',a
  assert.doesNotMatch(f.text(),/Fixture only/);
  assert.match(f.text(),/No alerts have fired/);
  assert.match(f.text(),/Knowledge retrieval/);
+ const root=f.nodes.get('intelligence-content'),before=[...root.children];
+ assert.ok(before.some(p=>p.children[0]?.textContent==='Geographic filter'));
  release(new Response(JSON.stringify({records:[]}),{status:200}));await settle();await settle();
+ assert.deepEqual(root.children,before);
+ assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
+});
+
+test('retrieval draft survives explicit refresh but not sign-out',async()=>{
+ const f=await fixture();f.session();await settle();await settle();
+ const query=()=>f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent.startsWith('Knowledge retrieval')).children.find(n=>n.tag==='form').children[1];
+ query().value='Unsent private query';query().listeners.get('input')();
+ f.nodes.get('intelligence-refresh').listeners.get('click')();await settle();await settle();assert.equal(query().value,'Unsent private query');
+ f.session(null);f.session();await settle();await settle();assert.equal(query().value,'');
+});
+
+test('secondary intelligence remains available while telemetry is pending',async()=>{
+ const f=await fixture();const original=globalThis.fetch;let release;
+ globalThis.fetch=(path,options)=>path.includes('/interface/v1/telemetry')?new Promise(resolve=>{release=resolve;}):original(path,options);
+ f.session();await settle();await settle();assert.equal(typeof release,'function');
+ assert.match(f.text(),/No alerts have fired/);assert.match(f.text(),/Knowledge retrieval/);assert.match(f.text(),/Fixture only/);
+ assert.match(f.text(),/Loading operational telemetry/);
+ release(new Response(JSON.stringify({observed_at:new Date().toISOString(),freshness_seconds:60,agents:[],metrics:[]}),{status:200}));await settle();await settle();
  assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
 });
