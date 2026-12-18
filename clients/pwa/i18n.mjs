@@ -11,9 +11,9 @@ const cards = {
   en: {
     intelligence:['Intelligence','Reason, plan and work with local and connected models.'],
     agents:['Agents','Explore capabilities, assignments and recorded activity.'],
-    missions:['Missions','Start meaningful work. Follow progress and recover results.'],
-    knowledge:['Knowledge','Ask your documents. Keep sources close to every answer.'],
-    workspace:['Workspace','Projects, notebooks, files and useful working tools.'],
+    missions:['Missions','Start a mission, track progress and reopen results.'],
+    knowledge:['Knowledge','Ask questions about documents and inspect sources.'],
+    workspace:['Workspace','Projects, notebooks, files and tools.'],
     assets:['Supply Depot','Discover installed tools, services and their requirements.'],
     wallets:['Wallets & budgets','Inspect financial capabilities and real spending boundaries.'],
     'live-systems':['Live systems','See hardware, models, services and current workloads.'],
@@ -25,9 +25,9 @@ const cards = {
   zh: {
     intelligence:['智能','使用本地与已连接模型进行推理、规划与工作。'],
     agents:['智能体','探索能力、任务分配与记录的活动。'],
-    missions:['任务','开始有意义的工作。跟进进度并恢复结果。'],
-    knowledge:['知识','向你的文档提问。让每个答案都贴近来源。'],
-    workspace:['工作区','项目、笔记本、文件与实用工作工具。'],
+    missions:['任务','创建任务、跟进进度并重新打开结果。'],
+    knowledge:['知识','针对文档提问并查看来源。'],
+    workspace:['工作区','项目、笔记本、文件和工具。'],
     assets:['补给站','发现已安装的工具、服务及其要求。'],
     wallets:['钱包与预算','查看财务能力与真实支出边界。'],
     'live-systems':['实时系统','查看硬件、模型、服务与当前负载。'],
@@ -150,10 +150,9 @@ function applyLang(lang) {
   applyCards(cards[lang]);
   const chinese = lang === 'zh';
   setText('.command-banner h1', chinese ? '指挥中心' : 'Command Center');
-  setText('.command-banner p', chinese ? '你的智能工作空间。' : 'Your intelligence. Ready for useful work.');
   setText('.command-start label', chinese ? '你想完成什么？' : 'What would you like to accomplish?');
   setText('#command-objective-form button', chinese ? '审阅任务' : 'Review mission');
-  setText('#command-objective-help', chinese ? '提交执行前，请先审阅你的目标。' : 'Review your objective before submitting it for execution.');
+  setText('#command-objective-help', chinese ? '提交前请审阅。' : 'Review before submitting.');
   setText('.command-directory-heading', chinese ? '探索工作空间' : 'Explore your workspace');
   const objective = document.getElementById('command-objective');
   if (objective) objective.placeholder = chinese ? '描述你的任务…' : 'Describe a mission…';

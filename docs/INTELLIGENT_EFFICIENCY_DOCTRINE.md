@@ -21,6 +21,15 @@ it and must link here.
 
 ## Before computation
 
+Apply the [atomic intelligence qualification register](ATOMIC-INTELLIGENCE-QUALIFICATION.md)
+as the engineering method: use the smallest independently testable capability
+that meets the outcome, authority and quality requirements. Decompose only when
+it reduces total work or improves correctness; include routing, transfer,
+verification and recovery overhead. Reuse qualified exact operations before
+inference. Retain necessary context and independent verification. Remove proven
+redundancy with reversible changes and regression evidence, not by deleting
+historical records, security controls or functioning capabilities.
+
 Establish necessity, existing completed/in-flight work, authorization and
 freshness. Prefer deterministic processing, structured queries and validated
 existing evidence before generation. Coalesce only genuinely equivalent eligible
