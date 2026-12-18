@@ -64,10 +64,13 @@ if(typeof document!=='undefined'){
   const epoch=generation, controller=new AbortController();pending=controller;const timer=setTimeout(()=>controller.abort(),30000);root.replaceChildren();status('loading','Loading authorized observations…');
   const specs=[['health','/api/orqevia/intelligence/health'],['events',geoFilter?'/api/orqevia/intelligence/geo/radius?'+new URLSearchParams(geoFilter):'/api/orqevia/intelligence/geo/events?limit=200'],['alerts','/api/orqevia/intelligence/detection/alerts'],['sources','/api/orqevia/intelligence/sources'],['history','/api/orqevia/intelligence/history/timeline'],['telemetry','/interface/v1/telemetry']];
   try{
-   const results=await Promise.allSettled(specs.map(([,path])=>request(path,{signal:controller.signal})));if(epoch!==generation)return;if(controller.signal.aborted)throw new Error('Service deadline exceeded');
-   const values=new Map(specs.map(([key],i)=>[key,results[i]]));let failures=0;
-   const health=values.get('health');const hp=panel('Service health');if(health.status==='fulfilled'){record(hp,'Intelligence companion observation',health.value);}else{hp.append(node('p',`Unavailable: ${health.reason.message}`));failures++;}
-   const telemetry=values.get('telemetry'), op=panel('Operational visibility · agents and tasks');
+   const requests=new Map(specs.map(([key,path])=>[key,request(path,{signal:controller.signal}).then(value=>({status:'fulfilled',value}),reason=>({status:'rejected',reason}))]));
+   const values=new Map();let failures=0;
+   const healthPanel=panel('Service health'),operationalPanel=panel('Operational visibility · agents and tasks');
+   healthPanel.append(node('p','Loading service health…'));operationalPanel.append(node('p','Loading operational telemetry…'));
+   const healthReady=requests.get('health').then(health=>{if(epoch!==generation||controller.signal.aborted)return;healthPanel.replaceChildren(node('h3','Service health'));if(health.status==='fulfilled'){healthPanel.append(node('p',health.value.ok===true?'Service reports healthy.':'Service health is not confirmed.'));record(healthPanel,'Intelligence companion observation',health.value);}else{healthPanel.append(node('p',`Unavailable: ${health.reason.message}`));failures++;}});
+   values.set('telemetry',await requests.get('telemetry'));if(epoch!==generation||controller.signal.aborted)return;
+   const telemetry=values.get('telemetry'),op=operationalPanel;op.replaceChildren(node('h3','Operational visibility · agents and tasks'));
    if(telemetry.status==='fulfilled'){
     const t=telemetry.value,at=Date.parse(t.observed_at), ttl=t.freshness_seconds*1000, fresh=Number.isFinite(at)&&at<=Date.now()+5000&&ttl>0&&ttl<=60000&&Date.now()-at<=ttl;
     op.append(node('p',`Telemetry: ${fresh?'OBSERVED':'STALE / UNKNOWN'} · ${Number.isFinite(at)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(at))+' SGT':(t.observed_at||'unknown time')}. Registration is separate from agent availability.`));
@@ -75,6 +78,7 @@ if(typeof document!=='undefined'){
     let readyMap=null;try{const rj=await request('/pwa/agent-readiness.json',{timeout:5000});readyMap=rj&&rj.agents&&!Array.isArray(rj.agents)?rj.agents:null;}catch{}if(epoch!==generation||controller.signal.aborted)return;for(const a of t.agents||[]){const signed=readyMap&&readyMap[a.agent_id]&&readyMap[a.agent_id].initialization_signed;record(op,`${a.agent_id} · ${a.availability||'UNKNOWN'}${signed?` · INITIALIZATION SIGNED (${signed})`:''}`,a);}
    }else{op.append(node('p',`Operational telemetry unavailable: ${telemetry.reason.message}. Intelligence remains independently usable.`));failures++;}
    const tasks=node('a','Open your owned tasks and original artifacts');tasks.href='/pwa/?view=missions';op.append(tasks);
+   await healthReady;for(const [key,result] of requests){if(key!=='health'&&key!=='telemetry')values.set(key,await result);}if(epoch!==generation||controller.signal.aborted)return;
    const events=values.get('events');if(events.status==='fulfilled')renderObservations(events.value);else{panel('Geospatial observations').append(node('p',`Unavailable: ${events.reason.message}`));failures++;}
    retrieval();
    for(const [key,title] of [['alerts','Alerts, exceptions and anomalies'],['history','Historical event feed'],['sources','Providers and provenance']]){const p=panel(title),r=values.get(key);if(r.status==='fulfilled'){if(key==='alerts'&&!r.value.alerts?.length)p.append(node('p','No alerts have fired. This does not assert that no hazards exist.'));record(p,'Inspect underlying records',r.value);}else{p.append(node('p',`Unavailable: ${r.reason.message}`));failures++;}}
