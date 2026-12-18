@@ -26,7 +26,7 @@ def test_workspace_status_does_not_invent_release_or_validation_success(tmp_path
 
 
 def test_inventory_construction_reuses_canonical_compiler_without_execution(tmp_path, monkeypatch):
-    from app.scaffolding import ScaffoldingEngine
+    from app.scaffolding import generate_inventory_project
 
     spec = {
         'version': 1, 'template': 'inventory', 'title': 'Inventory', 'record': 'Item',
@@ -44,7 +44,7 @@ def test_inventory_construction_reuses_canonical_compiler_without_execution(tmp_
     monkeypatch.setattr(work.subprocess, 'run', unexpected)
     request = {'kind': 'inventory_project', 'spec': spec}
     result = work.scaffold(request)
-    expected = ScaffoldingEngine().inventory_project(spec)
+    expected = generate_inventory_project(spec)
     assert result['kind'] == expected.kind
     assert result['artifact_id'] == expected.artifact_id
     assert result['fingerprint'] == expected.fingerprint()
