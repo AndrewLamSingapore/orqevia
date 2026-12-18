@@ -548,6 +548,122 @@ def verify_fresh_backend():
     print("RESTART_ADMISSION_RECORD=" + json.dumps(admission_record, sort_keys=True))
 
 
+async def qualify_tls_replay(app, sdk_python, headers, foreign, content, key, task_id, artifact_id, digest):
+    """Actual TCP/TLS adapter replay; disposable trust anchor, no external MCP endpoint."""
+    import ssl
+    import ipaddress
+    from datetime import datetime, timedelta, timezone
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    import httpx
+    import uvicorn
+
+    with tempfile.TemporaryDirectory(prefix="orqevia-mcp-tls-") as directory:
+        signing_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ORQEVIA disposable loopback")])
+        now = datetime.now(timezone.utc)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                .public_key(signing_key.public_key()).serial_number(x509.random_serial_number())
+                .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(minutes=10))
+                .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+                               critical=False)
+                .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+                .sign(signing_key, hashes.SHA256()))
+        cert_path = Path(directory) / "fixture.pem"
+        key_path = Path(directory) / "fixture-key.pem"
+        cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        key_path.write_bytes(signing_key.private_bytes(serialization.Encoding.PEM,
+                             serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        key_path.chmod(0o600)
+        del signing_key
+        trust = ssl.create_default_context(cafile=str(cert_path))
+        trust.minimum_version = ssl.TLSVersion.TLSv1_2
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(8)
+            listener.setblocking(False)
+            port = listener.getsockname()[1]
+            server = uvicorn.Server(uvicorn.Config(
+                app, host="127.0.0.1", port=port, access_log=False, log_level="warning",
+                lifespan="off", proxy_headers=False, timeout_graceful_shutdown=2,
+                ssl_certfile=str(cert_path), ssl_keyfile=str(key_path),
+            ))
+            task = asyncio.create_task(server.serve(sockets=[listener]))
+            try:
+                async with asyncio.timeout(5):
+                    while not server.started:
+                        require(not task.done(), "TLS listener failed to start")
+                        await asyncio.sleep(0.02)
+                async def handshake(context, hostname, expected):
+                    try:
+                        _, writer = await asyncio.wait_for(asyncio.open_connection(
+                            "127.0.0.1", port, ssl=context, server_hostname=hostname), timeout=5)
+                    except ssl.SSLCertVerificationError:
+                        require(not expected, "Trusted fixture certificate rejected")
+                        return
+                    try:
+                        require(expected, "Untrusted certificate or wrong hostname accepted")
+                        peer = writer.get_extra_info("ssl_object")
+                        require(peer.version() in ("TLSv1.2", "TLSv1.3"), "Weak TLS negotiation")
+                        require(hashlib.sha256(peer.getpeercert(binary_form=True)).digest()
+                                == cert.fingerprint(hashes.SHA256()), "Wrong TLS peer certificate")
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+
+                await handshake(ssl.create_default_context(), "127.0.0.1", False)
+                await handshake(trust, "wrong.invalid", False)
+                await handshake(trust, "127.0.0.1", True)
+                endpoint = f"https://127.0.0.1:{port}"
+                route = "/fixture-mcp-sha256"
+                payload = {"content": content, "idempotency_key": key}
+                async with httpx.AsyncClient(base_url=endpoint, verify=trust,
+                                             trust_env=False, timeout=5) as raw:
+                    require((await raw.post(route, json=payload)).status_code == 401,
+                            "TLS missing credential accepted")
+                    require((await raw.post(route, headers=dict(headers, Authorization="Bearer wrong"),
+                                            json=payload)).status_code == 401, "TLS wrong credential accepted")
+                    require((await raw.get(f"/interface/v1/tasks/{task_id}", headers=foreign)).status_code == 404,
+                            "TLS foreign task disclosed")
+                    require((await raw.get(f"/interface/v1/artifacts/{artifact_id}", headers=foreign)).status_code == 404,
+                            "TLS foreign artifact disclosed")
+                    result = await raw.get(f"/interface/v1/artifacts/{artifact_id}", headers=headers)
+                    require(result.status_code == 200 and hashlib.sha256(result.content).hexdigest()
+                            == result.headers.get("X-Artifact-SHA256") == digest,
+                            "TLS artifact integrity mismatch")
+                    require(result.json() == hashlib.sha256(content.encode()).hexdigest(),
+                            "TLS independent result mismatch")
+                with httpx.Client(base_url=endpoint, verify=trust, trust_env=False, timeout=5) as transport:
+                    def forward(message):
+                        response = transport.post(route, headers=headers, json=message)
+                        if response.status_code != 202:
+                            return {"status": response.status_code}
+                        value = response.json()
+                        return {"status": 202, "task_id": value["task_id"], "state": value["state"],
+                                "idempotent_replay": value["idempotent_replay"]}
+                    replay, conflict = await run_wire_client(sdk_python, "submit_sha256_mission",
+                        "--serve", forward, [(content, key, 202), ("changed TLS replay", key, 409)])
+                    require(replay["task_id"] == task_id and replay["idempotent_replay"]
+                            and set(conflict) == {"status"}, "TLS wire replay or conflict mismatch")
+                    # Revoke only the disposable grant and restore it before existing tests.
+                    original = os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"]
+                    policies = json.loads(original)
+                    policies.pop("mission")
+                    os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"] = json.dumps(policies)
+                    try:
+                        (revoked,) = await run_wire_client(sdk_python, "submit_sha256_mission",
+                            "--serve", forward, [(content, key, 401)])
+                        require(set(revoked) == {"status"}, "TLS revoked replay disclosed data")
+                    finally:
+                        os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"] = original
+            finally:
+                server.should_exit = True
+                await asyncio.wait_for(task, timeout=5)
+            require(task.done() and not task.cancelled(), "TLS listener shutdown incomplete")
+
+
 async def probe(sdk_python, maxwell_checkout=None, variable=False):
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
@@ -837,6 +953,9 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
             client.get(f"/interface/v1/artifacts/{artifact_id}", headers=foreign).status_code == 404,
             "Cross-client artifact disclosed",
         )
+        if not maxwell:
+            await qualify_tls_replay(app, sdk_python, headers, foreign, content, key,
+                                     task_id, artifact_id, hashlib.sha256(downloaded.content).hexdigest())
         if variable:
             # Preserve only the exact already-submitted canonical bodies in
             # the parent test oracle. No fixture cache is passed to the backend.
@@ -924,7 +1043,11 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
                     "receipt_integrity": "VALID", "tampered_receipt_denied": True,
                     "receipt_verification": "PARTIAL_UNSIGNED", "commercial_acceptance": False,
                     "fixture_computations": qualification_count} if maxwell else {}),
-                **({"guarded_mission_adapter": True, "adapter_authorization_denials": True} if not maxwell else {}),
+                **({"guarded_mission_adapter": True, "adapter_authorization_denials": True,
+                    "loopback_tls_adapter_replay": True, "tls_certificate_and_hostname_verified": True,
+                    "tls_untrusted_and_wrong_hostname_denied": True, "tls_revocation_denied": True,
+                    "tls_listener_closed": True, "tls_trust_scope": "DISPOSABLE_SELF_SIGNED",
+                    "external_mcp_tls": False} if not maxwell else {}),
                 "protocol": "2025-11-25",
                 "mission_count": 3 if variable else 1,
                 "model_calls": 0,
