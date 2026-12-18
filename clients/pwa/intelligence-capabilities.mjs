@@ -15,7 +15,7 @@ if(anchor){
  for(const name of ['queued','held','running','completed','failed','cancelled']){const option=create('option',name);option.value=name;start.append(option);}label.append(start);
  const horizonLabel=create('label','State transitions '),horizon=create('input');horizon.type='number';horizon.min='0';horizon.step='1';horizon.value='2';horizon.id='prediction-horizon';horizonLabel.append(horizon);
  const output=create('div');output.id='intelligence-capability-result';output.style.overflowWrap='anywhere';
- const details=create('details'),summary=create('summary','Evidence and diagnostics'),evidence=create('pre');details.append(summary,evidence);
+ const details=create('section'),evidence=create('pre');details.className='visible-record';details.append(create('h3','Evidence and diagnostics'),evidence);
  pif.append(pifHeading,create('p','Forecast states from observed history or compare reproducible simulated scenarios. Forecasts are advisory.'),label,horizonLabel,pifButtons);
  mel.append(melHeading,create('p','Inspect optimization evidence while retaining the current serving model.'),melButtons);
  panel.append(create('h2','36 fabrics + PIF / MEL'),create('p','PIF and MEL are separate optional capabilities alongside the 36-fabric catalog. Check availability for their current state.'),state,controls,pif,mel,output,details);

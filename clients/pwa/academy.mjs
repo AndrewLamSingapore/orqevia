@@ -24,7 +24,7 @@ if(panel){
     const controller=new AbortController(),current=epoch;active=controller;
     state.textContent='Loading native curriculum…';
     try{const value=await read('probability',controller.signal);if(current!==epoch||!authenticated)return;
-      lessons.replaceChildren();for(const item of value.lessons){const detail=document.createElement('details'),summary=document.createElement('summary'),method=document.createElement('p');summary.textContent=item.title;method.textContent=item.method;detail.append(summary,method);lessons.append(detail);}
+      lessons.replaceChildren();for(const item of value.lessons){const lesson=document.createElement('section'),heading=document.createElement('h4'),method=document.createElement('p');lesson.className='visible-record';heading.textContent=item.title;method.textContent=item.method;lesson.append(heading,method);lessons.append(lesson);}
       const previous=select.value;select.replaceChildren();for(const agent of value.agents){const option=document.createElement('option');option.value=agent;option.textContent=agent.toUpperCase();select.append(option);}if(value.agents.includes(previous))select.value=previous;
       state.textContent=`${value.lessons.length} topics · ${value.agents.length} agent learning paths · practice and unseen assessment recorded separately. ${value.version}.`;
       await loadMethods();

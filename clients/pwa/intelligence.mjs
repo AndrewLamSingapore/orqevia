@@ -31,7 +31,7 @@ if(typeof document!=='undefined'){
  const node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;};
  const status=(state,text)=>{const n=$('intelligence-state');n.dataset.state=state;n.textContent=text;};
  function panel(title){const p=node('section');p.className='intel-panel';p.append(node('h3',title));root.append(p);return p;}
- function record(p,label,value){const d=node('details');d.append(node('summary',label),node('pre',JSON.stringify(value,null,2)));p.append(d);return d;}
+ function record(p,label,value){const d=node('section');d.className='visible-record';d.append(node('h4',label),node('pre',JSON.stringify(value,null,2)));p.append(d);return d;}
  function source(p,label,url){const href=safeSource(url);if(!href)return;const a=node('a',label);a.href=href;a.target='_blank';a.rel='noopener noreferrer';p.append(a);}
  async function request(path,{body,signal,timeout=12000,recovered=false}={}){
   const deadline=boundedAbortSignal(timeout,signal);
@@ -65,20 +65,11 @@ if(typeof document!=='undefined'){
   const collected=rows.map(r=>Date.parse(r.ingested_at)).filter(Number.isFinite).sort((a,b)=>b-a)[0];p.append(node('p',`${rows.length} stored observations · collected ${Number.isFinite(collected)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(collected))+' SGT':'time unknown'} · public USGS data; not global live coverage.${Number.isFinite(collected)&&Date.now()-collected>86400000?' An authorized owner can sync the source collection.':''}`));drawMap(p,rows);
   if(!rows.length)p.append(node('p','No observations stored. Refresh after an authorized ingestion run.'));
   if(rows.length){
-   const list=node('div'),count=node('p'),more=node('button','Show more observations');more.type='button';
-   count.setAttribute('aria-live','polite');count.setAttribute('role','status');
-   let shown=0;const batchSize=20;
-   const appendBatch=()=>{
-    const end=Math.min(shown+batchSize,rows.length);
-    for(const r of rows.slice(shown,end)){
-     const d=record(list,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);
-    }
-    shown=end;count.textContent=`Showing ${shown} of ${rows.length} returned observations`;
-    // Move focus before hiding the exhausted control.
-    if(shown>=rows.length&&document.activeElement===more){count.tabIndex=-1;count.focus?.();}
-    more.hidden=shown>=rows.length;
-   };
-   more.addEventListener('click',appendBatch);p.append(count,list,more);appendBatch();
+   const list=node('div'),count=node('p',`Showing all ${rows.length} returned observations`);
+   for(const r of rows){
+    const d=record(list,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);
+   }
+   p.append(count,list);
   }
  }
  function retrieval(){
@@ -166,7 +157,7 @@ if(typeof document!=='undefined'){
    const eventsReady=requests.get('events').then(events=>{if(epoch!==generation||controller.signal.aborted)return;filterPanel.replaceChildren(node('h3','Geographic filter'));geoPanel.replaceChildren(node('h3',"God's Eye · Geospatial observations"));if(events.status==='fulfilled')renderObservations(events.value,filterPanel,geoPanel);else{filterPanel.append(node('p','Geographic tools unavailable. Refresh to retry.'));geoPanel.append(node('p',`Unavailable: ${events.reason.message}`));failures++;}});
    mountIntegrationPanels(panel('Integration availability'),{request,owner:session?.role==='OWNER',readOnly:session?.role!=='OWNER',node,record,source,isCurrent:()=>epoch===generation});
    await Promise.all([healthReady,telemetryReady,eventsReady,...secondary]);if(epoch!==generation)return;if(controller.signal.aborted)throw new Error('Service deadline exceeded');
-   status(failures?'error':'ready',failures?`Loaded with ${failures} unavailable service(s). See each panel; Refresh retries recovery.`:'Observations loaded. Open records for evidence.');
+   status(failures?'error':'ready',failures?`Loaded with ${failures} unavailable service(s). See each panel; Refresh retries recovery.`:'Observations loaded. Evidence is displayed with each record.');
   }catch(e){if(epoch===generation)status('error',`Unable to load: ${e.message}. Press Refresh to recover.`);}
   finally{clearTimeout(timer);if(pending===controller)pending=null;}
  }
