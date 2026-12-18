@@ -31,7 +31,7 @@ test('empty observations and partial failure are explicit and Refresh recovers',
 });
 test('offline and logout clear data; direct God’s Eye selection reloads without enrollment',async()=>{
  const f=await fixture();f.session();await settle();await settle();navigator.onLine=false;f.listeners.get('offline')();assert.equal(f.nodes.get('intelligence-content').children.length,0);assert.equal(f.nodes.get('intelligence-state').dataset.state,'offline');
- navigator.onLine=true;f.listeners.get('orqevia-view')({detail:{name:'intelligence'}});await settle();await settle();assert.equal(f.nodes.get('intelligence-title').textContent,'Connected observations & geographic tools');assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
+ navigator.onLine=true;f.listeners.get('orqevia-view')({detail:{name:'intelligence'}});await settle();await settle();assert.equal(f.nodes.get('intelligence-title').textContent,'GOD’S EYE · Connected observations & geographic tools');assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
 });
 
 test('source synchronization is owner-only and sends an authorized mutation request',async()=>{
