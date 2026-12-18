@@ -172,8 +172,9 @@ Historical, synthetic and live evidence remain explicitly separated.
 
 Credentials, production data and provider entitlements stay external to source
 control. Deployment, rollback and access controls are intentionally preserved.
-The standing [fast-model policy](docs/FAST-MODEL-POLICY.md) prohibits slow local
-models and keeps reasoning at maximum.
+The current [model-selection policy](docs/MODEL-SELECTION-POLICY.md) prioritizes
+deterministic execution and task-qualified models based on measured quality,
+resource use, authorization and availability.
 
 ## Course and infrastructure qualification
 
