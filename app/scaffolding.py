@@ -2,7 +2,7 @@
 
 Generates reviewable software-construction artifacts (projects, agents,
 skills, knowledge/RAG applications, geospatial applications, God's Eye
-adapters, infrastructure, verification suites and repair plans).
+adapters, infrastructure, and verification suites).
 
 The engine is intentionally a *generator and validator only*:
 
@@ -969,43 +969,4 @@ def generate_verification(spec: Mapping[str, Any]) -> ScaffoldResult:
         artifact_id=name,
         files=files,
         warnings=("placeholders are explicit; replace with real acceptance criteria before promotion",),
-    )
-
-
-# ---------------------------------------------------------------------------
-# Factory 9: Repair and Extension Factory (read-only plan)
-# ---------------------------------------------------------------------------
-
-def plan_repair(project_dir: str) -> str:
-    """Inspect *project_dir* read-only and return a Markdown impact-analysis plan.
-
-    Never edits files. The returned plan is a starting point for a controlled,
-    reviewable modification workflow.
-    """
-    root = Path(project_dir).resolve()
-    if not root.is_dir():
-        raise ScaffoldError(f"project directory not found: {root}")
-    entries: List[str] = []
-    for path in sorted(root.rglob("*")):
-        if ".git" in path.parts:
-            continue
-        if path.is_file():
-            try:
-                size = path.stat().st_size
-            except OSError:
-                size = -1
-            entries.append(f"- `{path.relative_to(root)}` ({size} bytes)")
-    listing = "\n".join(entries) or "- (no files)"
-    return (
-        "# Repair and extension plan\n\n"
-        f"Project: `{root}`\n\n"
-        "## Observed files\n\n"
-        f"{listing}\n\n"
-        "## Proposed changes\n\n"
-        "1. (describe the defect or extension and its impact)\n"
-        "2. (list affected files and interfaces)\n"
-        "3. (define regression tests to run before and after)\n\n"
-        "## Safety\n\n"
-        "Never silently overwrite unrelated work. Run the verification suite before"
-        " and after; keep the change reviewable and reversible.\n"
     )
