@@ -21,7 +21,6 @@ body[data-view=home] .workspace-title { display: none; }
 .command-banner { text-align: center; padding: 8px 0 16px; }
 .command-banner img { display: block; margin: auto auto 8px; object-fit: contain; aspect-ratio: 1; max-width: 100%; }
 .command-banner h1 { font-size: clamp(2rem,4vw,2.75rem); margin-bottom: 6px; letter-spacing: -.035em; }
-.command-banner p { color: var(--oq-muted); font-size: .9rem; margin-bottom: 0; }
 .command-start { max-width: 780px; margin: 0 auto 28px; padding: 20px; border: 1px solid var(--oq-line); border-radius: 8px; background: var(--oq-raised); }
 .command-start label { display: block; font-size: 1.2rem; margin-bottom: 12px; }
 .command-start form { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px; }
