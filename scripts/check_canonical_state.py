@@ -18,28 +18,33 @@ def component_hash_matches(path: Path, expected: str) -> bool:
     return any(hashlib.sha256(value).hexdigest() == expected for value in (raw, lf, crlf))
 
 
+def require(condition: bool, message: str = "Canonical source validation failed") -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
 def validate_state(product: dict, registry: dict) -> bool:
-    assert product["product"] == "ORQEVIA"
-    assert product["execution_model"] == "DIRECT_TASK_DISPATCH"
-    assert product["verification_scope"] == "SOURCE_INTEGRITY_ONLY"
+    require(product["product"] == "ORQEVIA")
+    require(product["execution_model"] == "DIRECT_TASK_DISPATCH")
+    require(product["verification_scope"] == "SOURCE_INTEGRITY_ONLY")
     components = product["components"]
-    assert {"registry", "interface", "task", "artifact"} <= components.keys()
-    assert components["registry"]["path"] == "config/agent_registry.json"
+    require({"registry", "interface", "task", "artifact"} <= components.keys())
+    require(components["registry"]["path"] == "config/agent_registry.json")
     for item in components.values():
-        assert isinstance(item, dict) and isinstance(item.get("path"), str)
-        assert re.fullmatch(r"[a-f0-9]{64}", item.get("sha256", ""))
+        require(isinstance(item, dict) and isinstance(item.get("path"), str))
+        require(re.fullmatch(r"[a-f0-9]{64}", item.get("sha256", "")))
     agents = registry["agents"]
-    assert isinstance(agents, list) and agents, "Capability inventory must not be empty"
+    require(isinstance(agents, list) and agents, "Capability inventory must not be empty")
     identities = [agent["agent_id"] for agent in agents]
-    assert all(isinstance(value, str) and value for value in identities)
-    assert len(identities) == len(set(identities)), "Capability identities must be unique"
+    require(all(isinstance(value, str) and value for value in identities))
+    require(len(identities) == len(set(identities)), "Capability identities must be unique")
     capabilities = []
     for agent in agents:
         owned = agent["capability_requirements"]
-        assert isinstance(owned, list) and owned
-        assert all(isinstance(value, str) and value for value in owned)
+        require(isinstance(owned, list) and owned)
+        require(all(isinstance(value, str) and value for value in owned))
         capabilities.extend(owned)
-    assert len(capabilities) == len(set(capabilities)), "Capability ownership must be unambiguous"
+    require(len(capabilities) == len(set(capabilities)), "Capability ownership must be unambiguous")
     return True
 
 
@@ -50,9 +55,9 @@ def validate_source(root: Path = ROOT) -> dict:
     validate_state(product, registry)
     for item in product["components"].values():
         target = (root / item["path"]).resolve()
-        assert target.is_relative_to(root), "Component path must stay within this source tree"
-        assert target.is_file(), "Required source component is missing"
-        assert component_hash_matches(target, item["sha256"]), "Source component integrity mismatch"
+        require(target.is_relative_to(root), "Component path must stay within this source tree")
+        require(target.is_file(), "Required source component is missing")
+        require(component_hash_matches(target, item["sha256"]), "Source component integrity mismatch")
     return {
         "status": "PASS",
         "scope": "SOURCE_INTEGRITY_NOT_DEPLOYMENT",
