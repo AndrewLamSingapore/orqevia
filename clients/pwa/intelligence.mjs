@@ -65,7 +65,7 @@ if(typeof document!=='undefined'){
   const specs=[['health','/api/orqevia/intelligence/health'],['events',geoFilter?'/api/orqevia/intelligence/geo/radius?'+new URLSearchParams(geoFilter):'/api/orqevia/intelligence/geo/events?limit=200'],['alerts','/api/orqevia/intelligence/detection/alerts'],['sources','/api/orqevia/intelligence/sources'],['history','/api/orqevia/intelligence/history/timeline'],['telemetry','/interface/v1/telemetry']];
   try{
    const requests=new Map(specs.map(([key,path])=>[key,request(path,{signal:controller.signal}).then(value=>({status:'fulfilled',value}),reason=>({status:'rejected',reason}))]));
-   const values=new Map();let failures=0;
+   const values=new Map();let failures=0,readiness=Promise.resolve();
    const healthPanel=panel('Service health'),operationalPanel=panel('Operational visibility · agents and tasks');
    healthPanel.append(node('p','Loading service health…'));operationalPanel.append(node('p','Loading operational telemetry…'));
    const healthReady=requests.get('health').then(health=>{if(epoch!==generation||controller.signal.aborted)return;healthPanel.replaceChildren(node('h3','Service health'));if(health.status==='fulfilled'){healthPanel.append(node('p',health.value.ok===true?'Service reports healthy.':'Service health is not confirmed.'));record(healthPanel,'Intelligence companion observation',health.value);}else{healthPanel.append(node('p',`Unavailable: ${health.reason.message}`));failures++;}});
@@ -75,7 +75,8 @@ if(typeof document!=='undefined'){
     const t=telemetry.value,at=Date.parse(t.observed_at), ttl=t.freshness_seconds*1000, fresh=Number.isFinite(at)&&at<=Date.now()+5000&&ttl>0&&ttl<=60000&&Date.now()-at<=ttl;
     op.append(node('p',`Telemetry: ${fresh?'OBSERVED':'STALE / UNKNOWN'} · ${Number.isFinite(at)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(at))+' SGT':(t.observed_at||'unknown time')}. Registration is separate from agent availability.`));
     for(const m of t.metrics||[])record(op,m.metric_id,m);
-    let readyMap=null;try{const rj=await request('/pwa/agent-readiness.json',{timeout:5000});readyMap=rj&&rj.agents&&!Array.isArray(rj.agents)?rj.agents:null;}catch{}if(epoch!==generation||controller.signal.aborted)return;for(const a of t.agents||[]){const signed=readyMap&&readyMap[a.agent_id]&&readyMap[a.agent_id].initialization_signed;record(op,`${a.agent_id} · ${a.availability||'UNKNOWN'}${signed?` · INITIALIZATION SIGNED (${signed})`:''}`,a);}
+    const agents=(t.agents||[]).map(a=>({a,detail:record(op,`${a.agent_id} · ${a.availability||'UNKNOWN'}`,a)}));
+    readiness=request('/pwa/agent-readiness.json',{timeout:5000,signal:controller.signal}).then(rj=>{if(epoch!==generation||controller.signal.aborted)return;const readyMap=rj&&rj.agents&&!Array.isArray(rj.agents)?rj.agents:null;for(const {a,detail} of agents){const signed=readyMap?.[a.agent_id]?.initialization_signed;if(signed)detail.children[0].textContent+=` · INITIALIZATION SIGNED (${signed})`;}}).catch(()=>{});
    }else{op.append(node('p',`Operational telemetry unavailable: ${telemetry.reason.message}. Intelligence remains independently usable.`));failures++;}
    const tasks=node('a','Open your owned tasks and original artifacts');tasks.href='/pwa/?view=missions';op.append(tasks);
    const secondary=[['alerts','Alerts, exceptions and anomalies'],['history','Historical event feed'],['sources','Providers and provenance']].map(([key,title])=>{
@@ -85,7 +86,7 @@ if(typeof document!=='undefined'){
    retrieval();
    const eventsReady=requests.get('events').then(events=>{if(epoch!==generation||controller.signal.aborted)return;if(events.status==='fulfilled')renderObservations(events.value);else{panel('Geospatial observations').append(node('p',`Unavailable: ${events.reason.message}`));failures++;}});
    mountIntegrationPanels(panel('Integration availability'),{request,owner:session?.role==='OWNER',readOnly:session?.role!=='OWNER',node,record,source,isCurrent:()=>epoch===generation});
-   await Promise.all([healthReady,eventsReady,...secondary]);if(epoch!==generation||controller.signal.aborted)return;
+   await Promise.all([healthReady,eventsReady,readiness,...secondary]);if(epoch!==generation||controller.signal.aborted)return;
    status(failures?'error':'ready',failures?`Loaded with ${failures} unavailable service(s). See each panel; Refresh retries recovery.`:'Authorized observations loaded. Open any record to inspect evidence and provenance.');
   }catch(e){if(epoch===generation)status('error',`Unable to load: ${e.message}. Press Refresh to recover.`);}
   finally{clearTimeout(timer);if(pending===controller)pending=null;}
