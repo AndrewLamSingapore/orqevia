@@ -58,7 +58,7 @@ if(typeof document!=='undefined'){
  }
  async function refresh(){
   if(active!=='intelligence'||pending)return;
-  $('intelligence-title').textContent='Connected observations & geographic tools';
+  $('intelligence-title').textContent='GOD’S EYE · Connected observations & geographic tools';
   if(!navigator.onLine){root.replaceChildren();status('offline','Offline. Reconnect and press Refresh. No cached private data is shown.');return;}
   if(!session){root.replaceChildren();const access=document.documentElement?.dataset.accessState;status(access==='untrusted'?'error':'loading',access==='untrusted'?'This device is not currently trusted. Restore access once using the recovery form below.':'Restoring trusted access. If the connection is unavailable, retry below.');return;}
   const epoch=generation, controller=new AbortController();pending=controller;const timer=setTimeout(()=>controller.abort(),30000);root.replaceChildren();status('loading','Loading authorized observations…');
