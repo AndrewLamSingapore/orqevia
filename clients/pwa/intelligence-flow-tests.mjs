@@ -68,6 +68,7 @@ test('late readiness metadata cannot recreate intelligence panels after sign-out
  const f=await fixture();const fetchOriginal=globalThis.fetch;let release;
  globalThis.fetch=(path,options)=>path==='/pwa/agent-readiness.json'?new Promise(resolve=>{release=resolve;}):fetchOriginal(path,options);
  f.session();await settle();await settle();assert.equal(typeof release,'function');
+ assert.match(f.text(),/Open your owned tasks and original artifacts/);assert.match(f.text(),/No alerts have fired/);
  f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
  release(new Response(JSON.stringify({agents:{}}),{status:200}));await settle();await settle();
  assert.equal(f.nodes.get('intelligence-content').children.length,0);
