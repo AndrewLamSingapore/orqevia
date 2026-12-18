@@ -122,7 +122,7 @@ class AdaptiveRoutingAuditTests(unittest.TestCase):
         self.assertNotIn("private fixture diagnostic", str(result.as_dict()))
 
 
-def test_paired_advisory_route_equivalence_and_resource_sample(record_property):
+def test_paired_advisory_route_equivalence_and_resource_sample(request):
     """Bounded full advisory-route comparison with the former worker path."""
     import json
     import platform
@@ -182,7 +182,7 @@ def test_paired_advisory_route_equivalence_and_resource_sample(record_property):
         values = sorted(row[key] for row in rows)
         return {"p50": statistics.median(values), "p95": values[(95*len(values)+99)//100-1]}
 
-    record_property("advisory_paired_resource_sample", json.dumps({
+    report = json.dumps({
         "scope": "warm synthetic advisory route; not host or model benchmark",
         "python": platform.python_version(), "machine": platform.machine(),
         "platform": platform.system(), "pairs": 16,
@@ -191,7 +191,14 @@ def test_paired_advisory_route_equivalence_and_resource_sample(record_property):
         "samples": samples,
         "summary_ns": {name: {key: summary(rows, key) for key in ("wall_ns", "cpu_ns")}
                        for name, rows in samples.items()},
-    }, sort_keys=True))
+    }, sort_keys=True)
+    # Canonical CI captures successful test stdout; write through its terminal
+    # reporter so the sanitized measurements remain visible in retained job logs.
+    reporter = request.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        reporter.write_line("ADVISORY_PAIRED_RESOURCE_SAMPLE " + report)
+    else:
+        print("ADVISORY_PAIRED_RESOURCE_SAMPLE " + report)
 
 
 if __name__ == "__main__":
