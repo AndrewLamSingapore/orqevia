@@ -16,6 +16,7 @@ from app.scaffolding import (
     generate_geospatial_app,
     generate_gods_eye_adapter,
     generate_infrastructure,
+    generate_inventory_project,
     generate_knowledge_app,
     generate_project,
     generate_skill,
