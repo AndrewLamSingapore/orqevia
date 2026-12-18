@@ -5,6 +5,22 @@ export function freshness(value,now=Date.now()){const at=Date.parse(value);retur
 export function agoLabel(value,now=Date.now()){const at=Date.parse(value);if(!Number.isFinite(at))return 'event time unknown';const s=Math.max(0,(now-at)/1000);if(s<3600)return `event ${Math.max(1,Math.round(s/60))}m ago`;if(s<86400)return `event ${Math.round(s/3600)}h ago`;if(s<604800)return `event ${Math.round(s/86400)}d ago`;return `event ${Math.round(s/604800)}w ago`;}
 export function mapPoint(location,width=960,height=480){const {lat,lon}=location||{};return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180?[(lon+180)/360*width,(90-lat)/180*height]:null;}
 
+// Review order only: rule-assigned severity is not a verified current hazard.
+export function prioritizeAlerts(alerts,now=Date.now()){
+ const severityOrder=new Map([['CRITICAL',0],['HIGH',1],['UNKNOWN',2],['MEDIUM',3],['LOW',4]]);
+ const freshnessOrder=new Map([['FRESH',0],['UNKNOWN',1],['STALE',2]]);
+ return alerts.map((alert,index)=>{
+  const severity=typeof alert.severity==='string'?alert.severity.trim().toUpperCase():'';
+  const tier=severityOrder.has(severity)?severity:'UNKNOWN';
+  const evidence=alert.evidence;
+  const observed=typeof evidence?.observed_at==='string'?freshness(evidence.observed_at,now):'UNKNOWN';
+  const reportedSource=typeof evidence?.source==='string'&&Boolean(evidence.source.trim());
+  return {alert,index,tier,observed,reportedSource};
+ }).sort((a,b)=>severityOrder.get(a.tier)-severityOrder.get(b.tier)||
+  freshnessOrder.get(a.observed)-freshnessOrder.get(b.observed)||
+  Number(b.reportedSource)-Number(a.reportedSource)||a.index-b.index);
+}
+
 import {mountCommandMap} from './command-map.mjs';
 import {boundedAbortSignal} from './core.mjs';
 import {mountIntegrationPanels} from './integration-panels.mjs';
@@ -81,7 +97,28 @@ if(typeof document!=='undefined'){
    });
    const secondary=[['alerts','Alerts, exceptions and anomalies'],['history','Historical event feed'],['sources','Providers and provenance']].map(([key,title])=>{
     const p=panel(title);p.append(node('p','Loading observations…'));
-    return requests.get(key).then(r=>{if(epoch!==generation||controller.signal.aborted)return;p.replaceChildren(node('h3',title));if(r.status==='fulfilled'){if(key==='alerts'&&!r.value.alerts?.length)p.append(node('p','No alerts have fired. This does not assert that no hazards exist.'));record(p,'Inspect underlying records',r.value);}else{p.append(node('p',`Unavailable: ${r.reason.message}`));failures++;}});
+    return requests.get(key).then(r=>{if(epoch!==generation||controller.signal.aborted)return;p.replaceChildren(node('h3',title));if(r.status==='fulfilled'){
+     const value=r.value,isRecord=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+     if(!isRecord(value)){
+      p.append(node('p','Observation status unknown: invalid response shape.'));failures++;
+     }else if(key==='alerts'){
+      if(!Array.isArray(value.alerts))p.append(node('p','Alert status unknown: no valid alert list returned.'));
+      else if(!value.alerts.length)p.append(node('p','No alerts have fired. This does not assert that no hazards exist.'));
+      else{
+       const valid=value.alerts.filter(isRecord),invalid=value.alerts.length-valid.length;
+       p.append(node('p',`${valid.length} recorded alerts. Review evidence and timestamps; recorded alerts do not establish current hazards.`));
+       if(invalid){p.append(node('p',`Alert status incomplete: ${invalid} malformed alert entries; inspect underlying records.`));failures++;}
+       p.append(node('p','Review order uses recorded rule severity, then observation freshness and reported source. Unknown severity is not treated as low. This is not a current hazard assessment or execution instruction.'));
+       for(const {alert:a,tier,observed,reportedSource} of prioritizeAlerts(valid)){
+        record(p,`${tier} · ${typeof a.rule_id==='string'&&a.rule_id.trim()?a.rule_id:'Unidentified rule'} · observation ${observed} · source ${reportedSource?'reported (not independently verified)':'unknown'}`,a);
+       }
+      }
+     }else if(key==='history'){
+      const h=value,validCount=v=>Number.isSafeInteger(v)&&v>=0;
+      p.append(node('p',`${validCount(h.record_count)?h.record_count+' historical records returned.':'Historical record count unknown.'} Ordering: ${h.ordering_ok===true?'validated':h.ordering_ok===false?'check failed':'unknown'}.`));
+      for(const [field,label] of [['missing_observed_time','Missing observation time'],['missing_provenance','Missing provenance']])p.append(node('p',`${label}: ${validCount(h[field])?h[field]:'unknown'}`));
+     }else if(key==='sources'){p.append(node('p','Provider registration is not proof of live availability. Inspect the provider evidence below.'));}
+     record(p,'Inspect underlying records',value);}else{p.append(node('p',`Unavailable: ${r.reason.message}`));failures++;}});
    });
    retrieval();
    const filterPanel=panel('Geographic filter'),geoPanel=panel("God's Eye · Geospatial observations");filterPanel.append(node('p','Loading geographic tools…'));geoPanel.append(node('p','Loading observations…'));

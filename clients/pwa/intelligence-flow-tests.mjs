@@ -125,3 +125,76 @@ test('explicit geographic filter replaces a pending refresh without stale writes
  assert.ok(f.requests.some(r=>r.path.includes('/geo/radius?')));assert.equal(f.nodes.get('intelligence-state').dataset.state,'ready');
  const before=[...root.children];release(new Response(JSON.stringify({agents:[],metrics:[]}),{status:200}));await settle();await settle();assert.deepEqual(root.children,before);
 });
+
+test('missing alert list is unknown rather than a false all-clear',async()=>{
+ const f=await fixture();const original=globalThis.fetch;globalThis.fetch=(path,options)=>path.endsWith('/alerts')?Promise.resolve(new Response(JSON.stringify({}),{status:200})):original(path,options);
+ f.session();await settle();await settle();assert.match(f.text(),/Alert status unknown/);assert.doesNotMatch(f.text(),/No alerts have fired/);
+});
+test('historical summary exposes missing provenance and observation time',async()=>{
+ const f=await fixture();const original=globalThis.fetch;globalThis.fetch=(path,options)=>path.endsWith('/history/timeline')?Promise.resolve(new Response(JSON.stringify({record_count:3,ordering_ok:true,missing_observed_time:1,missing_provenance:2,timeline:[]}),{status:200})):original(path,options);
+ f.session();await settle();await settle();assert.match(f.text(),/3 historical records returned/);assert.match(f.text(),/Missing observation time: 1/);assert.match(f.text(),/Missing provenance: 2/);
+});
+
+test('malformed secondary responses preserve raw evidence and independent panels',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ const payloads=new Map([['/alerts',null],['/history/timeline',17],['/sources',[]]]);
+ globalThis.fetch=(path,options)=>{for(const [suffix,payload] of payloads)if(path.endsWith(suffix))return Promise.resolve(new Response(JSON.stringify(payload),{status:200}));return original(path,options);};
+ f.session();await settle();await settle();
+ const root=f.nodes.get('intelligence-content');
+ for(const title of ['Alerts, exceptions and anomalies','Historical event feed','Providers and provenance']){
+  const p=root.children.find(n=>n.children[0]?.textContent===title);
+  assert.ok(p.children.some(n=>n.textContent==='Observation status unknown: invalid response shape.'));
+  assert.ok(p.children.some(n=>n.tag==='details'&&n.children[0]?.textContent==='Inspect underlying records'));
+ }
+ assert.match(f.text(),/Fixture only/);assert.match(f.text(),/Telemetry: OBSERVED/);assert.doesNotMatch(f.text(),/No alerts have fired/);
+ assert.match(f.nodes.get('intelligence-state').textContent,/3 unavailable service/);assert.doesNotMatch(f.nodes.get('intelligence-state').textContent,/Unable to load/);
+});
+test('mixed malformed alerts remain incomplete and retain valid and raw records',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ globalThis.fetch=(path,options)=>path.endsWith('/alerts')?Promise.resolve(new Response(JSON.stringify({alerts:[null,[],42,{severity:'HIGH',rule_id:'fixture-rule'},{severity:{bad:true},rule_id:7}]}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/2 recorded alerts/);assert.match(f.text(),/3 malformed alert entries/);assert.match(f.text(),/HIGH · fixture-rule/);assert.match(f.text(),/UNKNOWN · Unidentified rule/);
+ assert.match(f.text(),/"bad": true/);assert.doesNotMatch(f.text(),/No alerts have fired/);assert.match(f.text(),/Fixture only/);
+ assert.match(f.nodes.get('intelligence-state').textContent,/1 unavailable service/);
+});
+test('invalid history counters are unknown and never reported as zero',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ globalThis.fetch=(path,options)=>path.endsWith('/history/timeline')?Promise.resolve(new Response(JSON.stringify({record_count:-1,ordering_ok:'true',missing_observed_time:'0',missing_provenance:1.5}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/Historical record count unknown. Ordering: unknown/);
+ assert.match(f.text(),/Missing observation time: unknown/);assert.match(f.text(),/Missing provenance: unknown/);assert.match(f.text(),/Fixture only/);
+});
+
+test('alert review prioritizes recorded severity without downgrading unknown evidence',async()=>{
+ const f=await fixture();const original=globalThis.fetch;
+ const now=new Date().toISOString(),stale=new Date(Date.now()-3600000).toISOString();
+ const alerts=[
+  {severity:'LOW',rule_id:'low'},
+  {severity:'HIGH',rule_id:'high-stale',evidence:{source:'USGS',observed_at:stale}},
+  {severity:'unrecognized',rule_id:'unknown'},
+  {severity:'HIGH',rule_id:'high-fresh',evidence:{source:'USGS',observed_at:now}},
+  {severity:'CRITICAL',rule_id:'critical'},
+  {severity:'MEDIUM',rule_id:'medium'},
+  {severity:'HIGH',rule_id:'high-no-source',evidence:{observed_at:now}},
+  {severity:'HIGH',rule_id:'high-unknown'}
+ ];
+ globalThis.fetch=(path,options)=>path.endsWith('/alerts')?Promise.resolve(new Response(JSON.stringify({alerts}),{status:200})):original(path,options);
+ f.session();await settle();await settle();
+ const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent==='Alerts, exceptions and anomalies');
+ const labels=panel.children.filter(n=>n.tag==='details').map(n=>n.children[0].textContent);
+ assert.deepEqual(labels.map(l=>l.split(' · ')[1]),['critical','high-fresh','high-no-source','high-unknown','high-stale','unknown','medium','low',undefined]);
+ assert.match(labels[1],/observation FRESH · source reported \(not independently verified\)/);
+ assert.match(labels[4],/observation STALE/);assert.match(labels[5],/UNKNOWN · unknown · observation UNKNOWN · source unknown/);
+ assert.match(f.text(),/not a current hazard assessment or execution instruction/);
+ const raw=panel.children.filter(n=>n.tag==='details').at(-1).children[1].textContent;
+ assert.deepEqual(JSON.parse(raw).alerts,alerts);
+});
+test('alert priority ties preserve input order and future observations are unknown',async()=>{
+ const {prioritizeAlerts}=await import('./intelligence.mjs');
+ const now=Date.parse('2026-12-18T12:00:00Z');
+ const alerts=[{severity:'HIGH',rule_id:'first',evidence:{observed_at:'2026-12-19T12:00:00Z'}},{severity:'HIGH',rule_id:'second'}];
+ const before=JSON.stringify(alerts),result=prioritizeAlerts(alerts,now);
+ assert.deepEqual(result.map(r=>r.alert.rule_id),['first','second']);
+ assert.deepEqual(result.map(r=>r.observed),['UNKNOWN','UNKNOWN']);
+ assert.equal(JSON.stringify(alerts),before);
+});
