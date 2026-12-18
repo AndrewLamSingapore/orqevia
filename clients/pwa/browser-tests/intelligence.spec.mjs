@@ -130,7 +130,7 @@ test(`God’s Eye at ${width}px loads records without auto-starting WebGL`, asyn
 
   await page.getByLabel("Search stored knowledge").fill("temperature");
   await page.getByRole("button", { name: "Retrieve", exact: true }).click();
-  await expect(page.getByText("Source reports a temperature of 26 C.")).toBeVisible();
+  await expect(page.getByText("Source reports a temperature of 26 C.", { exact: true })).toBeVisible();
   await expect(page.getByText("<script>untrusted fixture</script>", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open cited source for passage 1" })).toHaveAttribute("href", "https://example.org/evidence");
   await expect(page.getByRole("link", { name: "Open cited source for passage 2" })).toHaveCount(0);
