@@ -18,7 +18,7 @@ ORQEVIA helps coordinate authorised work and inspect the evidence behind a resul
 
 **What is established:** The public walkthrough is illustrative; the local synthetic lab is independently runnable. Private execution requires authorization; independent cloud acceptance is not established.
 
-## See MCP execution in action
+## Reproducible MCP tests
 
 An independently runnable, isolated test connects an MCP client to ORQEVIA and calculates a real result with an inspectable receipt.
 
@@ -45,7 +45,7 @@ These are off-host, disposable tests, not a publicly hosted MCP service. The bat
 The public walkthrough is open. The owner workspace is protected by Cloudflare
 Access, TLS and server-side session authorization.
 
-## Verifiable agentic intelligence — AI × Web3
+## Evidence signing and proposed interoperability
 
 [Trust Fabric proposal, evidence register and release gates](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [Portable action envelope source](app/evidence_product.py) · [Ed25519 verifier source](app/agent_cert_ed25519.py) · [Read-only Ethereum evidence lab](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
 
@@ -115,7 +115,7 @@ The live ABEX handoff is the workspace-root `ORQEVIA-CURRENT-STATE.md`; deployme
 
 [Browse the project and source directory](https://github.com/AndrewLamSingapore/AndrewLamSingapore#selected-work) · [About Andrew](https://authority-engine-app.vercel.app/about)
 
-## What makes it different
+## Operational boundaries
 
 Task results, runtime identity, artifacts, permissions and deployment state are recorded separately. Sensitive actions fail closed; model contributions are distinguished from deterministic calculations and cited sources. Persistent storage retains decision memory, notebooks, task history and artifacts. The desktop and PWA expose loading, offline, failure, recovery and access states.
 
@@ -172,8 +172,9 @@ Historical, synthetic and live evidence remain explicitly separated.
 
 Credentials, production data and provider entitlements stay external to source
 control. Deployment, rollback and access controls are intentionally preserved.
-The standing [fast-model policy](docs/FAST-MODEL-POLICY.md) prohibits slow local
-models and keeps reasoning at maximum.
+The current [model-selection policy](docs/MODEL-SELECTION-POLICY.md) prioritizes
+deterministic execution and task-qualified models based on measured quality,
+resource use, authorization and availability.
 
 ## Course and infrastructure qualification
 
@@ -193,20 +194,6 @@ documented in [clients/pwa/README.md](clients/pwa/README.md).
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-## Cinematic experience standard
-
-[Shared design standard](https://github.com/AndrewLamSingapore/authority-engine/blob/main/docs/CINEMATIC-STANDARD.md) · [Showcase source](https://github.com/AndrewLamSingapore/authority-engine/blob/main/src/pages/CinematicShowcase.jsx).
-
-<!-- portfolio-cinematic-alignment-20261202 -->
-## The wider journey — from experience to possibility
-
-ORQEVIA is the active orchestration project. JARVIS PRIME is retired and historical only.
-
-[Follow the cinematic journey](https://authority-engine-app.vercel.app/cinematic) · [Inspect operating evidence](https://authority-engine-app.vercel.app/evidence) · [Explore the complete GitHub portfolio](https://github.com/AndrewLamSingapore) · [Connect on LinkedIn](https://www.linkedin.com/in/lam-teck-sing-andrew-79886719/)
-
-These portfolio links do not establish private integration, commercial availability or deployment acceptance.
-<!-- /portfolio-cinematic-alignment-20261202 -->
 
 ## Independent portable evidence laboratory
 
