@@ -150,6 +150,14 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
             timeout --kill-after=5s 120s "$BACKEND" -I \
             docs/audits/2026-12-10/qualify_mcp_mission.py --probe "$RUNNER_TEMP/mcp-probe/bin/python"
+      - name: Qualify native authenticated MCP dispatch and canonical ownership
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 90s "$RUNNER_TEMP/mcp-backend/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_mission.py --native-guarded-probe "$RUNNER_TEMP/mcp-probe/bin/python"
       - name: Qualify isolated MCP Maxwell workload planning brief
         if: github.event_name == 'pull_request'
         shell: bash

@@ -509,10 +509,19 @@ async def qualify_http(authenticated=False):
                           if authenticated else None)}))
 
 
-async def qualify_native_resource_auth():
-    """Pinned SDK resource-server discovery and identity checks; no real issuer."""
+async def qualify_native_resource_auth(wire=None):
+    """Native resource discovery; mission mode additionally requires verified loopback TLS."""
     import httpx2
     import uvicorn
+    import ssl
+    import ipaddress
+    import tempfile
+    from contextlib import ExitStack
+    from datetime import datetime, timedelta, timezone
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
     from pydantic import AnyHttpUrl
     from mcp import Client
     from mcp.client.streamable_http import streamable_http_client
@@ -528,12 +537,38 @@ async def qualify_native_resource_auth():
                 ("fixture-client", "fixture-subject-two"): "fixture-mission-two"}
     calls = []
 
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+    with ExitStack() as stack:
+        listener = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+        trust = True
+        tls_config = {}
+        cert = None
+        if wire is not None:
+            directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="orqevia-native-tls-")))
+            signing_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ORQEVIA native loopback fixture")])
+            now = datetime.now(timezone.utc)
+            cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                    .public_key(signing_key.public_key()).serial_number(x509.random_serial_number())
+                    .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(minutes=10))
+                    .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+                                   critical=False)
+                    .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+                    .sign(signing_key, hashes.SHA256()))
+            cert_path, key_path = directory / "fixture.pem", directory / "fixture-key.pem"
+            cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+            key_path.write_bytes(signing_key.private_bytes(serialization.Encoding.PEM,
+                                 serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+            key_path.chmod(0o600)
+            del signing_key
+            trust = ssl.create_default_context(cafile=str(cert_path))
+            trust.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls_config = {"ssl_certfile": str(cert_path), "ssl_keyfile": str(key_path)}
         listener.bind(("127.0.0.1", 0))
         listener.listen(8)
         listener.setblocking(False)
         port = listener.getsockname()[1]
-        origin = f"http://127.0.0.1:{port}"
+        scheme = "https" if wire is not None else "http"
+        origin = f"{scheme}://127.0.0.1:{port}"
         resource = origin + "/mcp"
 
         def grant(subject="fixture-subject-one", scopes=None, audience=resource,
@@ -563,14 +598,34 @@ async def qualify_native_resource_auth():
                                              required_scopes=[required_scope],
                                              validate_token_resource=True))
 
-        @server.tool()
-        def qualification_identity() -> dict[str, str]:
-            """Return the synthetic server-mapped principal; no private mission access."""
+        def mapped_principal():
             token = get_access_token()
             require(token is not None, "Missing verified request identity")
-            principal = subjects[(token.client_id, token.subject)]
-            calls.append(principal)
-            return {"principal": principal}
+            return subjects[(token.client_id, token.subject)]
+
+        if wire is None:
+            @server.tool()
+            def qualification_identity() -> dict[str, str]:
+                """Return the synthetic server-mapped principal; no private mission access."""
+                principal = mapped_principal()
+                calls.append(principal)
+                return {"principal": principal}
+        else:
+            from threading import Lock
+            channel_lock = Lock()
+
+            @server.tool()
+            def submit_sha256_mission(content: str, idempotency_key: str) -> dict[str, Any]:
+                """Submit bounded synthetic text to the guarded canonical mission adapter."""
+                principal = mapped_principal()
+                with channel_lock:
+                    calls.append(principal)
+                    wire.write(json.dumps({"principal": principal, "content": content,
+                                           "idempotency_key": idempotency_key}).encode() + b"\n")
+                    wire.flush()
+                    raw = wire.readline(65537)
+                    require(raw and len(raw) <= 65536, "Invalid guarded mission bridge response")
+                    return json.loads(raw)
 
         one = grant()
         two = grant(subject="fixture-subject-two")
@@ -582,14 +637,35 @@ async def qualify_native_resource_auth():
         service = uvicorn.Server(uvicorn.Config(
             server.streamable_http_app(), host="127.0.0.1", port=port,
             access_log=False, log_level="warning", lifespan="on", proxy_headers=False,
-            timeout_graceful_shutdown=2))
+            timeout_graceful_shutdown=2, **tls_config))
         task = asyncio.create_task(service.serve(sockets=[listener]))
         try:
             async with asyncio.timeout(5):
                 while not service.started:
                     require(not task.done(), "Native auth listener failed")
                     await asyncio.sleep(0.02)
-            async with httpx2.AsyncClient(trust_env=False, timeout=5) as raw:
+            if wire is not None:
+                async def handshake(context, hostname, expected):
+                    try:
+                        _, writer = await asyncio.wait_for(asyncio.open_connection(
+                            "127.0.0.1", port, ssl=context, server_hostname=hostname), timeout=5)
+                    except ssl.SSLCertVerificationError:
+                        require(not expected, "Trusted native TLS certificate rejected")
+                        return
+                    try:
+                        require(expected, "Untrusted native TLS certificate or wrong hostname accepted")
+                        peer = writer.get_extra_info("ssl_object")
+                        require(peer.version() in ("TLSv1.2", "TLSv1.3"), "Weak native TLS negotiation")
+                        require(hashlib.sha256(peer.getpeercert(binary_form=True)).digest()
+                                == cert.fingerprint(hashes.SHA256()), "Wrong native TLS peer")
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+
+                await handshake(ssl.create_default_context(), "127.0.0.1", False)
+                await handshake(trust, "wrong.invalid", False)
+                await handshake(trust, "127.0.0.1", True)
+            async with httpx2.AsyncClient(trust_env=False, verify=trust, timeout=5) as raw:
                 async def denied(token, status):
                     headers = {} if token is None else {"Authorization": "Bearer " + token}
                     result = await raw.post(resource, headers=headers, json={
@@ -615,24 +691,46 @@ async def qualify_native_resource_auth():
                     await denied(token, 401)
                 await denied(missing_scope, 403)
                 require(not calls, "Denied request reached tool")
+                mission_ids = []
                 for token, principal, mode in (
                         (one, "fixture-mission-one", "auto"),
                         (two, "fixture-mission-two", "legacy")):
                     async with httpx2.AsyncClient(
                         headers={"Authorization": "Bearer " + token,
                                  "X-Client-ID": "forged-owner"},
-                        trust_env=False, timeout=5) as http:
+                        trust_env=False, verify=trust, timeout=5) as http:
                         async with Client(streamable_http_client(resource, http_client=http), mode=mode) as client:
                             tools = await client.list_tools()
-                            require([tool.name for tool in tools.tools] == ["qualification_identity"],
+                            expected_tool = "qualification_identity" if wire is None else "submit_sha256_mission"
+                            require([tool.name for tool in tools.tools] == [expected_tool],
                                     "Unexpected native auth authority")
-                            result = await client.call_tool("qualification_identity", {})
-                            require(not result.is_error and result.structured_content == {"principal": principal},
-                                    "Incorrect server-mapped subject")
+                            if wire is None:
+                                result = await client.call_tool(expected_tool, {})
+                                require(not result.is_error and result.structured_content == {"principal": principal},
+                                        "Incorrect server-mapped subject")
+                            else:
+                                async def invoke(content, expected):
+                                    result = await client.call_tool(expected_tool, {
+                                        "content": content, "idempotency_key": "shared-key"})
+                                    value = result.structured_content
+                                    require(not result.is_error and isinstance(value, dict)
+                                            and value["status"] == expected, "Unexpected mission result")
+                                    return value
+                                content = "native-" + principal
+                                first = await invoke(content, 202)
+                                repeated = await invoke(content, 202)
+                                changed = await invoke("changed-" + content, 409)
+                                require(not first["idempotent_replay"] and repeated["idempotent_replay"]
+                                        and first["task_id"] == repeated["task_id"]
+                                        and set(changed) == {"status"}, "Mission replay or conflict failed")
+                                mission_ids.append(first["task_id"])
                 grants.pop(hashlib.sha256(one.encode()).hexdigest())
                 await denied(one, 401)
-                require(calls == ["fixture-mission-one", "fixture-mission-two"],
-                        "Unexpected native auth tool invocation count")
+                expected_calls = (["fixture-mission-one", "fixture-mission-two"] if wire is None
+                                  else ["fixture-mission-one"] * 3 + ["fixture-mission-two"] * 3)
+                require(calls == expected_calls, "Unexpected native auth tool invocation count")
+                if wire is not None:
+                    require(len(set(mission_ids)) == 2, "Subject ownership collapsed")
         finally:
             service.should_exit = True
             await asyncio.wait_for(task, timeout=5)
@@ -643,6 +741,10 @@ async def qualify_native_resource_auth():
                       "missing_scope_denied": True, "revoked_token_denied": True,
                       "server_mapped_subjects": 2, "forged_identity_ignored": True,
                       "external_issuer": False, "oauth_exchange": False,
+                      "native_guarded_mission_wire": wire is not None,
+                      "native_mcp_loopback_tls": wire is not None,
+                      "native_tls_untrusted_and_wrong_hostname_denied": wire is not None,
+                      "native_tls_trust_scope": "DISPOSABLE_SELF_SIGNED" if wire is not None else None,
                       "production": False}))
 
 
@@ -759,6 +861,11 @@ if __name__ == "__main__":
         asyncio.run(qualify_http(authenticated=True))
     elif sys.argv[1:] == ["--native-resource-auth-probe"]:
         asyncio.run(qualify_native_resource_auth())
+    elif len(sys.argv) == 3 and sys.argv[1] == "--native-guarded-mission-probe":
+        with socket.socket(fileno=int(sys.argv[2])) as channel:
+            channel.settimeout(10)
+            with channel.makefile("rwb") as wire:
+                asyncio.run(qualify_native_resource_auth(wire))
     elif len(sys.argv) == 1:
         asyncio.run(qualify())
     else:
