@@ -136,11 +136,117 @@ def verify_recovered_signature(mission, artifact, public_key, grants):
             "Expired recovery signature accepted")
 
 
+async def run_wire_client(sdk_python, tool_name, mode, forward, operations):
+    parent, child = socket.socketpair()
+    try:
+        process = await asyncio.create_subprocess_exec(
+            sdk_python,
+            "-I",
+            str(Path(__file__).resolve()),
+            mode,
+            str(child.fileno()),
+            pass_fds=(child.fileno(),),
+            env={"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], "LANG": "C.UTF-8"},
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            limit=MAX_FRAME,
+        )
+    except BaseException:
+        parent.close()
+        raise
+    finally:
+        child.close()
+
+    async def bridge():
+        reader, writer = await asyncio.open_connection(sock=parent, limit=MAX_FRAME)
+        try:
+            while raw := await reader.readline():
+                require(len(raw) <= MAX_FRAME, "Oversized mission frame")
+                result = await asyncio.to_thread(forward, json.loads(raw))
+                writer.write(json.dumps(result).encode() + b"\n")
+                await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    task = asyncio.create_task(bridge())
+    sequence = 0
+
+    async def send(message):
+        process.stdin.write(json.dumps(message).encode() + b"\n")
+        await process.stdin.drain()
+
+    async def call(method, params):
+        nonlocal sequence
+        sequence += 1
+        await send({"jsonrpc": "2.0", "id": sequence, "method": method, "params": params})
+        raw = await process.stdout.readline()
+        require(raw and len(raw) <= MAX_FRAME, "Missing or oversized MCP response")
+        response = json.loads(raw)
+        require(
+            response.get("id") == sequence
+            and response.get("jsonrpc") == "2.0"
+            and "result" in response
+            and "error" not in response,
+            "Unexpected MCP response",
+        )
+        return response["result"]
+
+    values = []
+    try:
+        async with asyncio.timeout(30):
+            initialized = await call(
+                "initialize",
+                {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "canonical-mission-probe", "version": "1"},
+                },
+            )
+            require(initialized["protocolVersion"] == "2025-11-25", "Wrong protocol")
+            await send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            listing = await call("tools/list", {})
+            require(
+                [tool["name"] for tool in listing["tools"]] == [tool_name],
+                "Unexpected mission authority",
+            )
+            for content, key, status in operations:
+                result = await call(
+                    "tools/call",
+                    {
+                        "name": tool_name,
+                        "arguments": {"content": content, "idempotency_key": key},
+                    },
+                )
+                require(not result.get("isError"), "Unexpected tool protocol failure")
+                require(
+                    isinstance(result.get("structuredContent"), dict),
+                    "Missing structured mission output from SDK",
+                )
+                value = result["structuredContent"]
+                require(value["status"] == status, "Unexpected mission status")
+                values.append(value)
+    finally:
+        process.stdin.close()
+        try:
+            await asyncio.wait_for(process.wait(), timeout=5)
+            await asyncio.wait_for(task, timeout=5)
+        except TimeoutError:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
+    require(process.returncode == 0, "MCP process failed")
+    return values
+
+
 def verify_fresh_backend():
     """Reopen disposable canonical storage in a new Python interpreter.
 
-    This deliberately verifies canonical interface recovery, not recovery
-    of the MCP fixture's in-memory workload cache or a production service.
+    This verifies canonical interface recovery and replay-only MCP wire access.
+    It does not restore the fixture's workload cache or a production service.
     """
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -177,18 +283,118 @@ def verify_fresh_backend():
             require(client.get(f"/interface/v1/tasks/{task_id}", headers=foreign).status_code == 404
                     and client.get(f"/interface/v1/artifacts/{artifact_id}", headers=foreign).status_code == 404,
                     "Foreign recovery disclosed data")
+        # Replay through a fresh SDK process without the old bridge cache.
+        # Read only the existing canonical reservation and owned artifact;
+        # the normal guarded endpoint still checks the original body digest.
+        from fastapi import HTTPException
+        from app.deterministic_ops import parse_strict_json
+        from app.interface_client_checks import scope_is_current
+
+        scope = "mcp.mission.maxwell-variable-fixture"
+
+        def recovered_forward(message):
+            if not isinstance(message, dict) or set(message) != {"content", "idempotency_key"}:
+                return {"status": 422}
+            if not validate(message["content"], message["idempotency_key"]):
+                return {"status": 422}
+            if open_access.enabled():
+                return {"status": 403}
+            try:
+                principal = contract.node.client_identity("mission", headers["Authorization"], scope)
+                policy = contract.node.client_policy(principal)
+                if (
+                    not scope_is_current(policy, scope)
+                    or not scope_is_current(policy, "objective.submit")
+                    or policy.get("data_classification") != "LOCAL_ONLY"
+                    or policy.get("max_cost_usd") != 0
+                ):
+                    return {"status": 403}
+            except HTTPException as exc:
+                return {"status": exc.status_code}
+            try:
+                submitted = parse_strict_json(message["content"])
+                submitted_json = json.dumps(submitted, sort_keys=True, allow_nan=False)
+            except (ValueError, TypeError):
+                return {"status": 422}
+            database = Path(os.environ["ORQEVIA_DATA_DIR"]) / "interface.db"
+            db = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
+            try:
+                prior = db.execute(
+                    "SELECT task FROM requests WHERE client=? AND key=?",
+                    (principal, message["idempotency_key"]),
+                ).fetchone()
+            finally:
+                db.close()
+            if not prior or not prior[0]:
+                return {"status": 409}
+            task = client.get(f"/interface/v1/tasks/{prior[0]}", headers=headers)
+            if task.status_code != 200 or task.json()["state"] != "COMPLETED":
+                return {"status": 409}
+            steps = task.json()["steps"]
+            if len(steps) != 1 or steps[0]["dispatch"]["model_calls"] != 0:
+                return {"status": 409}
+            artifact_id = steps[0]["dispatch"]["artifact"]["artifact_id"]
+            artifact = client.get(f"/interface/v1/artifacts/{artifact_id}", headers=headers)
+            if artifact.status_code != 200 or hashlib.sha256(artifact.content).hexdigest() != artifact.headers.get(
+                "X-Artifact-SHA256"
+            ):
+                return {"status": 409}
+            brief = json.loads(artifact.json())
+            if submitted_json != json.dumps(brief["request"], sort_keys=True, allow_nan=False):
+                return {"status": 409}
+            response = client.post(
+                "/interface/v1/objectives",
+                headers=headers,
+                json={
+                    "objective": "json_format",
+                    "context": json.dumps(brief, sort_keys=True, allow_nan=False),
+                    "deterministic_operation": "json_format",
+                    "idempotency_key": message["idempotency_key"],
+                },
+            )
+            if response.status_code != 202:
+                return {"status": response.status_code}
+            value = response.json()
+            require(value["idempotent_replay"] and value["task_id"] == prior[0], "Unexpected fresh wire dispatch")
+            return {
+                "status": 202,
+                "task_id": value["task_id"],
+                "state": value["state"],
+                "idempotent_replay": value["idempotent_replay"],
+            }
+
+        first, second = request["missions"]
+        first_key, second_key = first["body"]["idempotency_key"], second["body"]["idempotency_key"]
+        first_input = json.dumps(json.loads(first["body"]["context"])["request"], sort_keys=True)
+        second_input = json.dumps(json.loads(second["body"]["context"])["request"], sort_keys=True)
+        recovered = asyncio.run(run_wire_client(
+            request["sdk_python"], "submit_maxwell_plan", "--serve-variable", recovered_forward,
+            [(first_input, first_key, 202), (second_input, second_key, 202),
+             (second_input, first_key, 409), ("not JSON", first_key, 422),
+             (first_input, "unknown-recovery-key", 409)],
+        ))
+        for actual, expected in zip(recovered[:2], (first, second)):
+            require(actual["task_id"] == expected["task_id"] and actual["idempotent_replay"],
+                    "Fresh MCP wire did not recover original task")
+        require(all(set(value) == {"status"} for value in recovered[2:]), "Denied recovery disclosed data")
         policies = json.loads(os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"])
         policies.pop("mission")
         os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"] = json.dumps(policies)
         require(client.post("/interface/v1/objectives", headers=headers,
                             json=request["missions"][0]["body"]).status_code == 401,
                 "Revoked canonical replay accepted")
+        (revoked_wire,) = asyncio.run(run_wire_client(
+            request["sdk_python"], "submit_maxwell_plan", "--serve-variable", recovered_forward,
+            [(first_input, first_key, 401)],
+        ))
+        require(set(revoked_wire) == {"status"}, "Revoked wire recovery disclosed data")
     for filename, table in (("interface.db", "requests"), ("objectives.db", "objectives")):
         with sqlite3.connect(Path(os.environ["ORQEVIA_DATA_DIR"]) / filename) as db:
             require(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == len(request["missions"]),
                     "Fresh backend created duplicate mission")
     print("CANONICAL_FRESH_PROCESS_RECOVERY_OK")
     print("SIGNED_ORIGINAL_ARTIFACT_RECOVERY_OK")
+    print("FRESH_MCP_WIRE_REPLAY_OK")
 
 
 async def probe(sdk_python, maxwell_checkout=None, variable=False):
@@ -346,109 +552,8 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
             }
 
         async def run_client(operations):
-            parent, child = socket.socketpair()
-            try:
-                process = await asyncio.create_subprocess_exec(
-                    sdk_python,
-                    "-I",
-                    str(Path(__file__).resolve()),
-                    "--serve-variable" if variable else "--serve-maxwell" if maxwell else "--serve",
-                    str(child.fileno()),
-                    pass_fds=(child.fileno(),),
-                    env={"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], "LANG": "C.UTF-8"},
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    limit=MAX_FRAME,
-                )
-            except BaseException:
-                parent.close()
-                raise
-            finally:
-                child.close()
-
-            async def bridge():
-                reader, writer = await asyncio.open_connection(sock=parent, limit=MAX_FRAME)
-                try:
-                    while raw := await reader.readline():
-                        require(len(raw) <= MAX_FRAME, "Oversized mission frame")
-                        result = await asyncio.to_thread(forward, json.loads(raw))
-                        writer.write(json.dumps(result).encode() + b"\n")
-                        await writer.drain()
-                finally:
-                    writer.close()
-                    await writer.wait_closed()
-
-            task = asyncio.create_task(bridge())
-            sequence = 0
-
-            async def send(message):
-                process.stdin.write(json.dumps(message).encode() + b"\n")
-                await process.stdin.drain()
-
-            async def call(method, params):
-                nonlocal sequence
-                sequence += 1
-                await send({"jsonrpc": "2.0", "id": sequence, "method": method, "params": params})
-                raw = await process.stdout.readline()
-                require(raw and len(raw) <= MAX_FRAME, "Missing or oversized MCP response")
-                response = json.loads(raw)
-                require(
-                    response.get("id") == sequence
-                    and response.get("jsonrpc") == "2.0"
-                    and "result" in response
-                    and "error" not in response,
-                    "Unexpected MCP response",
-                )
-                return response["result"]
-
-            values = []
-            try:
-                async with asyncio.timeout(30):
-                    initialized = await call(
-                        "initialize",
-                        {
-                            "protocolVersion": "2025-11-25",
-                            "capabilities": {},
-                            "clientInfo": {"name": "canonical-mission-probe", "version": "1"},
-                        },
-                    )
-                    require(initialized["protocolVersion"] == "2025-11-25", "Wrong protocol")
-                    await send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-                    listing = await call("tools/list", {})
-                    require(
-                        [tool["name"] for tool in listing["tools"]] == [tool_name],
-                        "Unexpected mission authority",
-                    )
-                    for content, key, status in operations:
-                        result = await call(
-                            "tools/call",
-                            {
-                                "name": tool_name,
-                                "arguments": {"content": content, "idempotency_key": key},
-                            },
-                        )
-                        require(not result.get("isError"), "Unexpected tool protocol failure")
-                        require(
-                            isinstance(result.get("structuredContent"), dict),
-                            "Missing structured mission output from SDK",
-                        )
-                        value = result["structuredContent"]
-                        require(value["status"] == status, "Unexpected mission status")
-                        values.append(value)
-            finally:
-                process.stdin.close()
-                try:
-                    await asyncio.wait_for(process.wait(), timeout=5)
-                    await asyncio.wait_for(task, timeout=5)
-                except TimeoutError:
-                    if process.returncode is None:
-                        process.kill()
-                        await process.wait()
-                    task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
-                    raise
-            require(process.returncode == 0, "MCP process failed")
-            return values
+            mode = "--serve-variable" if variable else "--serve-maxwell" if maxwell else "--serve"
+            return await run_wire_client(sdk_python, tool_name, mode, forward, operations)
 
         content, key = ("maxwell-fixture-one" if maxwell else "orqevia-mcp-canonical-mission"), "fixture-one"
         modified = "maxwell-fixture-two" if maxwell else "modified"
@@ -636,13 +741,15 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
         result = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--fresh-backend"],
                                 input=json.dumps({"parent_pid": os.getpid(), "headers": headers,
                                                   "foreign": foreign, "missions": recovery_missions,
+                                                  "sdk_python": os.path.abspath(sdk_python),
                                                    "public_key": recovery_public_key,
                                                    "signature_grants": recovery_signature_grants}),
-                                text=True, capture_output=True, env=child_env, timeout=30, check=False)
+                                text=True, capture_output=True, env=child_env, timeout=90, check=False)
         require(result.returncode == 0 and "CANONICAL_FRESH_PROCESS_RECOVERY_OK" in result.stdout,
                 "Fresh canonical backend process recovery failed")
         require("SIGNED_ORIGINAL_ARTIFACT_RECOVERY_OK" in result.stdout,
                 "Recovered original signature qualification failed")
+        require("FRESH_MCP_WIRE_REPLAY_OK" in result.stdout, "Fresh MCP wire replay qualification failed")
     print(
         json.dumps(
             {
@@ -655,7 +762,8 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
                     "fixture_computations": qualification_count, "canonical_fresh_process_recovery": True,
                     "signed_original_artifacts_recovered": 2, "signature_verifier": "Python Ed25519",
                      "signature_scope": "DISPOSABLE_PARENT_TEST_ORACLE", "external_issuer_trust": False,
-                     "mcp_fixture_cache_restart_verified": False} if variable else
+                     "mcp_fixture_cache_restart_verified": False,
+                     "fresh_mcp_wire_replay_only": True} if variable else
                    {"maxwell_revision": brief["source_revision"], "estimate": brief["estimate"],
                     "receipt_integrity": "VALID", "tampered_receipt_denied": True,
                     "receipt_verification": "PARTIAL_UNSIGNED", "commercial_acceptance": False,
