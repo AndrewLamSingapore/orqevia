@@ -604,8 +604,61 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
     foreign = {"X-Client-ID": "other", "Authorization": "Bearer " + other}
     app = FastAPI()
     app.include_router(contract.router)
+    if not maxwell:
+        # This route is mounted only in the disposable ASGI test app. The
+        # production contract exports a function, not an external MCP route.
+        app.add_api_route("/fixture-mcp-sha256", contract.submit_sha256_mission,
+                          methods=["POST"], status_code=202)
 
     with TestClient(app, base_url="https://testserver") as client:
+        if not maxwell:
+            candidate = {"content": "authorization-negative", "idempotency_key": "denied"}
+            route = "/fixture-mcp-sha256"
+            require(client.post(route, json=candidate).status_code == 401, "Missing credential accepted")
+            require(client.post(route, headers=dict(headers, Authorization="Bearer wrong"),
+                                json=candidate).status_code == 401, "Wrong credential accepted")
+            require(client.post("http://testserver" + route,
+                                headers=dict(headers, **{"X-Forwarded-Proto": "https"}),
+                                json=candidate).status_code == 426, "Forged TLS accepted")
+            require(client.post(route, headers=dict(headers, **{"X-Orqevia-Client-ID": "other"}),
+                                json=candidate).status_code == 400, "Conflicting principal accepted")
+            baseline = dict(policies["mission"])
+            for label, change, expected in (
+                    ("expired", {"expires_at": time.time() - 1}, 403),
+                    ("null expiry", {"expires_at": None}, 403),
+                    ("missing mission scope", {"capabilities": ["objective.submit"]}, 403),
+                    ("missing objective scope", {"capabilities": [scope]}, 403),
+                    ("cloud permission", {"data_classification": "CLOUD_PERMITTED"}, 403),
+                    ("sensitive classification", {"data_classification": "SENSITIVE"}, 403),
+                    ("restricted classification", {"data_classification": "RESTRICTED"}, 403),
+                    ("invalid classification", {"data_classification": "PUBLIC"}, 503),
+                    ("nonzero cost", {"max_cost_usd": 1}, 403),
+                    ("invalid boolean cost", {"max_cost_usd": False}, 503),
+                    ("owner role", {"role": "OWNER"}, 403)):
+                policies["mission"] = dict(baseline, **change)
+                publish()
+                observed = client.post(route, headers=headers, json=candidate).status_code
+                require(observed == expected,
+                        f"Restricted mission policy {label}: expected {expected}, got {observed}")
+            for missing in ("expires_at", "data_classification", "max_cost_usd"):
+                policies["mission"] = dict(baseline)
+                policies["mission"].pop(missing)
+                publish()
+                require(client.post(route, headers=headers, json=candidate).status_code == 403,
+                        f"Missing explicit mission policy field accepted: {missing}")
+            policies["mission"] = baseline
+            publish()
+            for value in (dict(candidate, objective="arbitrary"), dict(candidate, client_id="other"),
+                          dict(candidate, content="x" * 4097), dict(candidate, idempotency_key="bad key")):
+                require(client.post(route, headers=headers, json=value).status_code == 422,
+                        "Invalid mission arguments accepted")
+            os.environ["ORQEVIA_OPEN_ACCESS"] = "1"
+            try:
+                require(client.post(route, headers=headers, json=candidate).status_code == 403,
+                        "Open-access mission bypass")
+            finally:
+                os.environ["ORQEVIA_OPEN_ACCESS"] = "0"
+
 
         def forward(message):
             # The channel binds one server-selected principal. No identity,
@@ -614,6 +667,13 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
                 return {"status": 422}
             if not validate(message["content"], message["idempotency_key"]):
                 return {"status": 422}
+            if not maxwell:
+                response = client.post("/fixture-mcp-sha256", headers=headers, json=message)
+                if response.status_code != 202:
+                    return {"status": response.status_code}
+                value = response.json()
+                return {"status": 202, "task_id": value["task_id"], "state": value["state"],
+                        "idempotent_replay": value["idempotent_replay"]}
             if maxwell and not variable and message["content"] not in fixtures:
                 return {"status": 422}
             if open_access.enabled():
@@ -864,6 +924,7 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
                     "receipt_integrity": "VALID", "tampered_receipt_denied": True,
                     "receipt_verification": "PARTIAL_UNSIGNED", "commercial_acceptance": False,
                     "fixture_computations": qualification_count} if maxwell else {}),
+                **({"guarded_mission_adapter": True, "adapter_authorization_denials": True} if not maxwell else {}),
                 "protocol": "2025-11-25",
                 "mission_count": 3 if variable else 1,
                 "model_calls": 0,

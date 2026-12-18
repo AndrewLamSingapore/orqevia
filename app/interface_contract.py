@@ -167,6 +167,40 @@ def submit(body: dict, request: Request):
     return task_wire(node.submit(objective, client, auth), request)
 
 
+def submit_sha256_mission(message: dict, request: Request):
+    """Internal allowlisted mission adapter; deliberately not a mounted route.
+
+    The trusted transport must supply the actual HTTPS request and a
+    server-bound scoped client credential. Tool arguments convey only content
+    and a caller-stable key. OAuth subject mapping and TLS termination are
+    transport responsibilities, not provided by this adapter.
+    """
+    from .interface_client_checks import scope_is_current
+
+    if open_access.enabled():
+        raise HTTPException(403, 'Guarded mission mode required')
+    principal, _ = authorize(request, 'mcp.mission.sha256')
+    policy = node.client_policy(principal)
+    if (not scope_is_current(policy, 'mcp.mission.sha256')
+            or not scope_is_current(policy, 'objective.submit')
+            or policy.get('data_classification') != 'LOCAL_ONLY'
+            or policy.get('max_cost_usd') != 0
+            or policy.get('role') == 'OWNER'):
+        raise HTTPException(403, 'Restricted mission policy required')
+    if not isinstance(message, dict) or set(message) != {'content', 'idempotency_key'}:
+        raise HTTPException(422, 'Invalid mission arguments')
+    content, key = message['content'], message['idempotency_key']
+    try:
+        valid = (isinstance(content, str) and 0 < len(content.encode('utf-8')) <= 4096
+                 and isinstance(key, str) and re.fullmatch(r'[A-Za-z0-9._:-]{1,100}', key))
+    except UnicodeError:
+        valid = False
+    if not valid:
+        raise HTTPException(422, 'Invalid mission arguments')
+    return submit({'objective': 'sha256', 'context': content,
+                   'deterministic_operation': 'sha256', 'idempotency_key': key}, request)
+
+
 
 
 class Continuation(BaseModel):
