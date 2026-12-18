@@ -125,6 +125,13 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
             timeout --kill-after=5s 75s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_stdio.py --authenticated-http-probe
+      - name: Qualify pinned SDK resource-server discovery and scoped identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mcp-empty-home" LANG=C.UTF-8 \
+            timeout --kill-after=5s 45s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
+            docs/audits/2026-12-10/qualify_mcp_stdio.py --native-resource-auth-probe
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         if: github.event_name == 'pull_request'
         with:
