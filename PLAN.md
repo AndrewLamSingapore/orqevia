@@ -1,13 +1,11 @@
-# Current batch - 6 November 2026
+# ORQEVIA implementation priorities — historical backlog, 5–6 November 2026
 
-The Owner full-estate sweep supersedes stale parked-work instructions. Read ORQEVIA-CURRENT-STATE.md and docs/ESTATE-SWEEP-20261106.md. Keep this session in one branch/PR, qualify locally, and perform one verified cutover. Historical proposals are either integrated or explicitly retired with recovery custody; they must not silently regain authority.
-
-# ORQEVIA implementation priorities - 5 November 2026
+Current source and operational boundaries are maintained in [ORQEVIA-CURRENT-STATE.md](ORQEVIA-CURRENT-STATE.md) and [the consolidated sweep](docs/ESTATE-SWEEP-20261106.md). Historical proposals must not regain execution authority; preserve recovery custody.
 
 This is a working backlog, not an execution authority or a fixed routing chain.
 The Owner's zero-inheritance mission supersedes the previous procedural plan;
 its original bytes are preserved in the ABEX 5 November retirement evidence and
-Git history. The live host handoff is workspace-root ORQEVIA-CURRENT-STATE.md.
+Git history. Actual host state must be observed at the host, using the checkpoint referenced by the current source-state document.
 
 1. Preserve reboot recovery, accepted mission state and verified HTTPS access.
 2. Replace every supported frontend surface with the shared Command Center
