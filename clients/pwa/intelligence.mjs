@@ -14,7 +14,7 @@ if(typeof document!=='undefined'){
  let restoring=null,geoFilter=null;
  const node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;};
  const status=(state,text)=>{const n=$('intelligence-state');n.dataset.state=state;n.textContent=text;};
- function panel(title){const p=node('section');p.className='intel-panel';p.append(node('h3',title));root.append(p);return p;}
+ function panel(title,parent=root){const p=node('section');p.className='intel-panel';p.append(node('h3',title));parent.append(p);return p;}
  function record(p,label,value){const d=node('details');d.append(node('summary',label),node('pre',JSON.stringify(value,null,2)));p.append(d);return d;}
  function source(p,label,url){const href=safeSource(url);if(!href)return;const a=node('a',label);a.href=href;a.target='_blank';a.rel='noopener noreferrer';p.append(a);}
  async function request(path,{body,signal,timeout=12000,recovered=false}={}){
@@ -35,8 +35,8 @@ if(typeof document!=='undefined'){
   button.type='button';button.addEventListener('click',()=>{button.remove();message.textContent='Starting the interactive map…';void mountCommandMap(holder,{records});});
   holder.append(message,button);p.append(holder);
  }
- function renderObservations(result){
-  const filter=panel('Geographic filter'), form=node('form');
+ function renderObservations(result,filter=panel('Geographic filter'),p=panel("God's Eye · Geospatial observations")){
+  const form=node('form');
   const fields=[];
   for(const [label,value,min,max] of [['Latitude',geoFilter?.lat??1.3521,-90,90],['Longitude',geoFilter?.lon??103.8198,-180,180],['Radius in kilometers',geoFilter?.radius_km??1500,0,40075]]){
    const l=node('label',label),input=node('input');input.type='number';input.step='any';input.min=String(min);input.max=String(max);input.required=true;input.value=value??'';l.append(input);form.append(l);fields.push(input);
@@ -45,7 +45,7 @@ if(typeof document!=='undefined'){
   form.addEventListener('submit',event=>{event.preventDefault();const [lat,lon,radius_km]=fields.map(x=>Number(x.value));if(![lat,lon,radius_km].every(Number.isFinite)||Math.abs(lat)>90||Math.abs(lon)>180||radius_km<0||radius_km>40075){status('error','Enter valid latitude, longitude and radius bounds.');return;}geoFilter={lat,lon,radius_km};void refresh();});
   reset.addEventListener('click',()=>{geoFilter=null;void refresh();});
 
-  const p=panel("God's Eye · Geospatial observations"), rows=Array.isArray(result.records)?result.records:[];
+  const rows=Array.isArray(result.records)?result.records:[];
   const collected=rows.map(r=>Date.parse(r.ingested_at)).filter(Number.isFinite).sort((a,b)=>b-a)[0];p.append(node('p',`${rows.length} stored observations · collected ${Number.isFinite(collected)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(collected))+' SGT':'time unknown'} · public USGS data; not global live coverage.${Number.isFinite(collected)&&Date.now()-collected>86400000?' An authorized owner can sync the source collection.':''}`));drawMap(p,rows);
   if(!rows.length)p.append(node('p','No observations stored. Refresh after an authorized ingestion run.'));
   for(const r of rows){const d=record(p,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);}
@@ -82,7 +82,8 @@ if(typeof document!=='undefined'){
     return requests.get(key).then(r=>{if(epoch!==generation||controller.signal.aborted)return;p.replaceChildren(node('h3',title));if(r.status==='fulfilled'){if(key==='alerts'&&!r.value.alerts?.length)p.append(node('p','No alerts have fired. This does not assert that no hazards exist.'));record(p,'Inspect underlying records',r.value);}else{p.append(node('p',`Unavailable: ${r.reason.message}`));failures++;}});
    });
    retrieval();
-   const eventsReady=requests.get('events').then(events=>{if(epoch!==generation||controller.signal.aborted)return;if(events.status==='fulfilled')renderObservations(events.value);else{panel('Geospatial observations').append(node('p',`Unavailable: ${events.reason.message}`));failures++;}});
+   const filterPanel=panel('Geographic filter'),geoPanel=panel("God's Eye · Geospatial observations");filterPanel.append(node('p','Loading geographic tools…'));geoPanel.append(node('p','Loading observations…'));
+   const eventsReady=requests.get('events').then(events=>{if(epoch!==generation||controller.signal.aborted)return;filterPanel.replaceChildren(node('h3','Geographic filter'));geoPanel.replaceChildren(node('h3',"God's Eye · Geospatial observations"));if(events.status==='fulfilled')renderObservations(events.value,filterPanel,geoPanel);else{filterPanel.append(node('p','Geographic tools unavailable. Refresh to retry.'));geoPanel.append(node('p',`Unavailable: ${events.reason.message}`));failures++;}});
    mountIntegrationPanels(panel('Integration availability'),{request,owner:session?.role==='OWNER',readOnly:session?.role!=='OWNER',node,record,source,isCurrent:()=>epoch===generation});
    await Promise.all([healthReady,eventsReady,readiness,...secondary]);if(epoch!==generation||controller.signal.aborted)return;
    status(failures?'error':'ready',failures?`Loaded with ${failures} unavailable service(s). See each panel; Refresh retries recovery.`:'Authorized observations loaded. Open any record to inspect evidence and provenance.');
