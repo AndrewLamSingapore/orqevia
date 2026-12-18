@@ -21,6 +21,10 @@ on:
       - 'app/interface_client_checks.py'
       - 'app/interface_node.py'
       - 'app/interface_contract.py'
+      - 'app/objective_api.py'
+      - 'app/job_queue.py'
+      - 'app/compute_queue_api.py'
+      - 'app/model_gateway.py'
       - 'docs/audits/2026-12-10/qualify_mcp_mission.py'
       - 'scripts/qualify_maxwell_cognitive_adapter.py'
 
