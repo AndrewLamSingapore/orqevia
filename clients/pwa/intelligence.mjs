@@ -78,11 +78,14 @@ if(typeof document!=='undefined'){
     let readyMap=null;try{const rj=await request('/pwa/agent-readiness.json',{timeout:5000});readyMap=rj&&rj.agents&&!Array.isArray(rj.agents)?rj.agents:null;}catch{}if(epoch!==generation||controller.signal.aborted)return;for(const a of t.agents||[]){const signed=readyMap&&readyMap[a.agent_id]&&readyMap[a.agent_id].initialization_signed;record(op,`${a.agent_id} · ${a.availability||'UNKNOWN'}${signed?` · INITIALIZATION SIGNED (${signed})`:''}`,a);}
    }else{op.append(node('p',`Operational telemetry unavailable: ${telemetry.reason.message}. Intelligence remains independently usable.`));failures++;}
    const tasks=node('a','Open your owned tasks and original artifacts');tasks.href='/pwa/?view=missions';op.append(tasks);
-   await healthReady;for(const [key,result] of requests){if(key!=='health'&&key!=='telemetry')values.set(key,await result);}if(epoch!==generation||controller.signal.aborted)return;
-   const events=values.get('events');if(events.status==='fulfilled')renderObservations(events.value);else{panel('Geospatial observations').append(node('p',`Unavailable: ${events.reason.message}`));failures++;}
+   const secondary=[['alerts','Alerts, exceptions and anomalies'],['history','Historical event feed'],['sources','Providers and provenance']].map(([key,title])=>{
+    const p=panel(title);p.append(node('p','Loading observations…'));
+    return requests.get(key).then(r=>{if(epoch!==generation||controller.signal.aborted)return;p.replaceChildren(node('h3',title));if(r.status==='fulfilled'){if(key==='alerts'&&!r.value.alerts?.length)p.append(node('p','No alerts have fired. This does not assert that no hazards exist.'));record(p,'Inspect underlying records',r.value);}else{p.append(node('p',`Unavailable: ${r.reason.message}`));failures++;}});
+   });
    retrieval();
-   for(const [key,title] of [['alerts','Alerts, exceptions and anomalies'],['history','Historical event feed'],['sources','Providers and provenance']]){const p=panel(title),r=values.get(key);if(r.status==='fulfilled'){if(key==='alerts'&&!r.value.alerts?.length)p.append(node('p','No alerts have fired. This does not assert that no hazards exist.'));record(p,'Inspect underlying records',r.value);}else{p.append(node('p',`Unavailable: ${r.reason.message}`));failures++;}}
+   const eventsReady=requests.get('events').then(events=>{if(epoch!==generation||controller.signal.aborted)return;if(events.status==='fulfilled')renderObservations(events.value);else{panel('Geospatial observations').append(node('p',`Unavailable: ${events.reason.message}`));failures++;}});
    mountIntegrationPanels(panel('Integration availability'),{request,owner:session?.role==='OWNER',readOnly:session?.role!=='OWNER',node,record,source,isCurrent:()=>epoch===generation});
+   await Promise.all([healthReady,eventsReady,...secondary]);if(epoch!==generation||controller.signal.aborted)return;
    status(failures?'error':'ready',failures?`Loaded with ${failures} unavailable service(s). See each panel; Refresh retries recovery.`:'Authorized observations loaded. Open any record to inspect evidence and provenance.');
   }catch(e){if(epoch===generation)status('error',`Unable to load: ${e.message}. Press Refresh to recover.`);}
   finally{clearTimeout(timer);if(pending===controller)pending=null;}
