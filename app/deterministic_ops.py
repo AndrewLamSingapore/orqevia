@@ -33,6 +33,11 @@ def parse_strict_json(content: bytes | str):
             raise ValueError('Bounded text required')
     elif not isinstance(content, bytes) or len(content) > 2_000_000:
         raise ValueError('Bounded bytes required')
+    return _decode_bounded_json(content)
+
+
+def _decode_bounded_json(content):
+    """Internal decoder; callers must enforce the byte and type bounds first."""
     def invalid_constant(value):
         raise ValueError('Non-finite JSON constant')
     def unique_object(pairs):
@@ -71,11 +76,13 @@ def _validate_exact_input(operation, content):
     return raw
 
 
-def _compute_exact(operation, content):
+def _compute_validated_exact(operation, content):
+    """Only called after _validate_exact_input; preserve text/binary decoding."""
     if operation == 'sha256':
         return hashlib.sha256(content).hexdigest()
     try:
-        value = parse_strict_json(content)
+        value = (_decode_bounded_json(content) if type(content) in (str, bytes)
+                 else parse_strict_json(content))
         return True if operation == 'json_validate' else json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
     except RecursionError:
         raise ValueError('JSON nesting exceeds interpreter limit') from None
@@ -84,7 +91,7 @@ def _compute_exact(operation, content):
 def execute_native(operation, content: bytes | str):
     """One-shot exact computation without allocating a cache or hashing JSON for a cache key."""
     _validate_exact_input(operation, content)
-    return _compute_exact(operation, content)
+    return _compute_validated_exact(operation, content)
 
 
 class DeterministicOps:
@@ -125,7 +132,7 @@ class DeterministicOps:
             self._cache.move_to_end(key)
             return self._cache[key]
         self.metrics['misses'] += 1
-        result = _compute_exact(operation, content)
+        result = _compute_validated_exact(operation, content)
         # Large results remain valid outputs, but do not occupy the shared cache.
         # getsizeof bounds retained result objects, not total process RSS.
         if sys.getsizeof(result) <= self.MAX_CACHED_RESULT_BYTES:

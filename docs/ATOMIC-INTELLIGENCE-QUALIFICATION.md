@@ -135,5 +135,121 @@ schema-verification fallback and denial state. A separate 52-case malformed
 evidence/metadata matrix failed closed. Warm synthetic CPU assessment medians
 were 1.985 µs before and 4.608 µs after (10 alternating 10,000-call trials);
 this is an observed validation cost, not a model latency, memory, energy,
-production readiness or savings claim. Repository CI and actual live
-qualification remain outstanding. Preserve historical failed capabilities.
+production readiness or savings claim. #1056 merged at
+`d2f4d3da7cc450e4ca39550c1499b5e9c7b59d32`; all five observed PR and post-merge
+workflows passed. Actual live qualification remains outstanding. Preserve
+historical failed capabilities.
+
+## Maximum-lean / per-atom qualification batch — 19 December 2026
+
+Owner direction: qualify each existing intelligence atom for measurable accuracy,
+reliability, resource efficiency and explicit failure boundaries. Do not equate
+a capability, agent or Fabric count with passed atoms. Use the existing owning
+implementation, qualified exact comparator, canonical CI, and this register.
+Each scoped result must expose its numerator/denominator, known failure cases,
+resource measurement and unmeasured conditions. A source fixture does not
+qualify production, a real model, provider cost, or a general reasoning skill.
+No new router, scheduler, model, service, registry or execution grant.
+
+Baseline: canonical `e1201fe8cdbcda399d71b415916bec7818a83f41` (the MVP terminal
+handoff merge). Off-host CPython 3.12.16, isolated exact source, no network/model
+calls except in-process stub method invocations. CPU timings are synthetic,
+not host workload promises; p50/p95 below are warm CPU microseconds per call
+unless otherwise specified. Tests are first-party independent expected-result
+predicates, not an independent external certification process.
+
+### Exact and structured atoms
+
+The strict JSON decoder previously UTF-8 encoded text a second time after
+the exact-operation input validator already established its byte budget.
+The candidate shares the decoder behind the unchanged public bounded parser;
+validated built-in strings/bytes take the direct private decoding path,
+while subclasses retain the old public validation path. Encoding detection
+for binary JSON, Unicode text semantics, cache mode separation, 2 MB and
+64-container bounds, duplicate-key/non-finite/malformed rejection, original
+errors and cache metrics are retained.
+
+Isolated paired source matrix: **1,286/1,286** valid JSON operation/input pairs
+(128 seeded objects, five encodings, two operations, plus six limit pairs;
+stateless/cold-cache/cache-hit paths), **105/105** negative API/input comparisons
+(70 exact-operation and 35 direct parser cases, same error type/message),
+130/130 SHA inputs, 15/15 flat-schema expected cases and seven retrieval checks.
+
+| Atom / bounded oracle | Result | Resource evidence and explicit boundary |
+| --- | --- | --- |
+| SHA-256 | 130/130 known/standard-library digest inputs | 64 B: 0.877/0.975 µs; bytes only, max 2 MB; no model/cache admission |
+| Strict JSON / validation | Valid and negative matrix above | 2 MB / depth 64; malformed, duplicate, nonfinite and ambiguous text encoding rejected |
+| JSON formatting | Same valid and negative matrix | Byte-exact pretty-print contract, not semantic repair |
+| Flat typed object | 15/15 | 3-field 3.407/3.853 µs; not general JSON Schema; bool is not int |
+| Fresh file retrieval | 4/4 | 7 B 62.760/243.767 µs; path escape and stale digest rejected |
+| Artifact retrieval | 2/2 | 7 B 153.575/547.192 µs; tampering rejected; hash is not authenticity |
+| Canonical registry retrieval | 1/1 | 853.988/2883.847 µs; fresh bytes/digest; not live agent qualification |
+| Exact weighted decision | 128/128 integer fixtures incl. 12 ties; 8/8 malformed requests rejected | 56.435/121.392 µs; supplied scores/weights only; decimal/rational scope remains existing contract |
+| Last-observation evaluation | 15/15 known linear-series MAE/prediction oracles, 5/5 invalid/insufficient cases | 8.554/15.393 µs; fixture MAE 0–9; evaluation arithmetic, not actual predictive skill. HOLD duplicate/noncanonical temporal identity: duplicate timestamp accepted by existing implementation. |
+
+Paired timing recipe: 21 alternating baseline/candidate CPU-time batch trials,
+18,000 calls for the small text, 220 for the 20,000-Han-character input, 25 for
+the 240,000-Han-character input. For cache misses alternate two distinct
+equal-size JSON objects with a one-entry cache. The ~720,008-byte text gave
+native validation p50 1415.916 → 941.735 µs, p95 1954.935 → 1220.624 µs;
+cache-miss p50 2399.342 → 1523.280 µs, p95 3332.053 → 2047.852 µs.
+Large native format p50 3188.589 → 2399.011 µs, p95 5093.078 → 4297.164 µs.
+Tracemalloc peak for one large cache miss 1,440,287 → 1,202,468 traced Python
+bytes (about 16.5% less, not RSS). Small native validation 4.914 → 4.799 µs;
+small cache-hit 1.788 → 1.840 µs; direct public parser 3.512 → 3.586 µs
+(second trial set). Small-route differences are not a uniform speedup; first
+trial set also showed noise/regression on small formatting and a medium-miss
+outlier. No production latency, thermal, energy, model-residency or cost claim.
+
+### All twelve registered advisory reasoning engines
+
+Existing `ENGINE_SPECS` was reconciled exactly to the fixture matrix. The
+candidate extends the existing Hyper-Inference regression with 269 cases and
+one missing-required-input rejection per engine. All 269 expected-result
+predicates passed off-host; no result granted authority. Timing was eight
+repetitions per case, reported as per-call CPU p50/p95. These are bounded
+functional observations, not an external model-competence certificate.
+
+| Existing engine | Expected cases passed | CPU p50/p95 µs | Scope / failure boundary |
+| --- | ---: | ---: | --- |
+| deductive | 6/6 | 10.806/12.292 | Formal rule validity; no verified facts without evidence |
+| inductive | 27/27 | 11.665/29.908 | Known/unknown and counterexamples counted; no calibrated generalization |
+| abductive | 9/9 | 13.027/39.384 | Supplied-hypothesis heuristic; ties underdetermined; no diagnosis certification |
+| causal | 5/5 | 10.862/11.597 | Supplied graph reachability only; no real causal inference |
+| Bayesian | 25/25 | 10.523/11.340 | Supplied priors/likelihoods; zero-probability evidence undefined; HOLD boolean prior coercion |
+| probabilistic | 9/9 | 11.934/31.919 | Explicit finite descriptive values; no calibrated prediction |
+| analogical | 5/5 | 11.504/12.381 | Explicit feature scoring, not semantic analogy |
+| counterfactual | 12/12 | 10.345/13.250 | Direct assignment only; other effects are not established |
+| temporal | 11/11 | 12.056/14.358 | Integer event times and order graph; missing time remains unknown; cycles/violations negative |
+| spatial | 21/21 | 12.122/13.440 | Supplied coordinates/radius, not geographic evidence |
+| constraint | 129/129 | 23.972/103.180 | 128 exhaustive finite-domain comparators and budget exhaustion UNKNOWN; no model UNSAT proof |
+| meta | 10/10 | 11.947/13.016 | Explicit gain/cost heuristic, no authority; HOLD truthy non-boolean availability |
+
+### Semantic routing and proposal safety
+
+The existing 24 hand-labelled lexical-routing evaluator gave **4/24 exact
+matches** when applied to the exact isolated source definitions (not the
+whole runtime); lexical hints are not generally qualified semantic intent.
+The opt-in semantic shadow accepted three false-classified fixtures: string
+taxonomy permitting a one-character substring, duplicate taxonomy, duplicate
+JSON labels erasing invalid evidence. The candidate rejects malformed taxonomy
+before the gateway and reuses the exact strict parser for returned JSON.
+67/67 valid stub proposals (empty, 11 single and 55 pairs) retained result
+and request parity, 14/14 invalid taxonomies made zero gateway calls and 16/16
+invalid-output/transport cases abstained without fallback; three prior false
+classifications were reproduced. Lexical p50/p95 84.823/172.193 µs; semantic
+fixture contract path 11.054/18.571 µs excludes any model computation. No
+claim of semantic accuracy, actual model latency, activation or authority.
+
+### Remaining qualification
+
+12 engine contracts have bounded synthetic evidence above; all remaining
+channels, tools, PIF/MEL, embedding/retrieval quality, Academy, model profiles,
+physical services, independent agents and external product/financial outcomes
+retain their actual evidence status. Use their existing definitions and
+acceptance oracles, not a new parallel inventory. Prior failed research remains
+failed, insufficient evidence remains HOLD. Known follow-ups: Bayesian
+non-boolean numeric typing, meta availability type, forecasting timestamp
+identity, independently authored multilingual semantic holdout, and per-atom
+real resource and failure-boundary qualification. No keyword fitting to the
+24-case diagnostic and no live model promotion without the required evidence.

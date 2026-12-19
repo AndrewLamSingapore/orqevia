@@ -141,7 +141,35 @@ one attempt with no terminal replay, and request provenance; the disposable CLI
 oracle detected an injected stock-threshold equality fault and a fresh-directory
 repair restored the expected result without changing stored data. The joined
 regression additionally checks request and schema hashes, denied unauthenticated
-reads, and the original candidate's bytes. Repository CI remains required for
-this integrated test. No new runtime path, role, provider, deployment, paid
+reads, and the original candidate's bytes. [PR #1057](https://github.com/AndrewLamSingapore/orqevia/pull/1057)
+merged at `e1201fe8cdbcda399d71b415916bec7818a83f41`; all four observed PR
+workflows succeeded. Post-merge ORQEVIA v1 CI, CodeQL and source integrity
+passed; the mirror workflow failed Gitee authentication and skipped AtomGit
+(run 50419921285). Mirror parity is not established. No new runtime path, role, provider, deployment, paid
 inference or independent live-agent certification is implied. ABEX/DELL remain
 parked; #548 and its actual MVP acceptance gates remain open.
+
+## Maximum-lean atomic qualification candidate · 19 December 2026
+
+Owner requested each atom be qualified for correctness, reliability, resource
+efficiency and explicit unsupported-input behavior. The existing
+[atomic qualification register](docs/ATOMIC-INTELLIGENCE-QUALIFICATION.md)
+records a measured source-level sweep: 1,286 valid JSON operation/input pairs,
+105 rejection comparisons, 130 digest inputs, 15 flat-schema cases, seven
+retrieval checks, 128 weighted cases, 15 forecast-evaluation cases and all
+12 advisory engines (269 expected-result cases and 12 missing-input rejections).
+The candidate removes repeated UTF-8 size validation within the already-bounded
+exact-operation path (large-text traced allocation peak about 16.5% lower in
+scratch), rejects malformed semantic taxonomies before gateway submission, and
+rejects ambiguous duplicate-key semantic proposals. Valid semantic stub request
+and result parity 67/67, malformed taxonomy denial 14/14 and malformed output or
+transport abstention 16/16. Existing lexical diagnostic only 4/24 exact matches;
+no general semantic competence claimed. Bayesian boolean priors, meta truthy
+availability and duplicate prediction timestamps remain recorded limitations,
+not qualified failure boundaries. Initial #1058 canonical CI (run 50420800459)
+reported 7,530 passes, 522 passing subtests and two failures in the pre-existing
+native exact-operation instrumentation: it counted calls to the public parser
+rather than the shared decoder. The follow-up preserves the original single
+parse/no-cache/no-digest/no-model assertion, additionally checks bounds before
+decoding and oversized-input denial. Fresh canonical CI is required.
+No model, provider, host, deployment, permission or execution authority changed.

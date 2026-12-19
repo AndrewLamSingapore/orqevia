@@ -38,6 +38,8 @@ class SemanticRoutingShadowTests(unittest.TestCase):
             '{"labels":["risk","risk"]}',
             "not JSON",
             '{"labels":[true]}',
+            '{"labels":["admin"],"labels":["risk"]}',
+            '{"labels":[NaN],"labels":["risk"]}',
         ):
             with self.subTest(response=response):
                 result = LocalSemanticClassifier(StubGateway(response)).classify(
@@ -45,6 +47,32 @@ class SemanticRoutingShadowTests(unittest.TestCase):
                 )
                 self.assertEqual(result["status"], "abstained")
                 self.assertEqual(result["labels"], [])
+
+    def test_malformed_taxonomy_never_reaches_model(self):
+        for taxonomy in (
+            "risk", {"risk"}, {"risk": True}, (), ("risk", "risk"), ("",),
+            (" padded",), ("risk\n",), ("x" * 65,), (True,), (["risk"],),
+            tuple(str(i) for i in range(33)), None,
+        ):
+            with self.subTest(taxonomy=taxonomy):
+                gateway = StubGateway('{"labels":["risk"]}')
+                result = LocalSemanticClassifier(gateway).classify(
+                    "classify", allowed_labels=taxonomy, task_id="fixture"
+                )
+                self.assertEqual(result, {
+                    "status": "abstained", "labels": [], "reason": "invalid_taxonomy",
+                })
+                self.assertEqual(gateway.calls, [])
+
+    def test_valid_empty_proposal_remains_distinct_from_contract_failure(self):
+        gateway = StubGateway('{"labels":[]}')
+        result = LocalSemanticClassifier(gateway).classify(
+            "classify", allowed_labels=("risk",), task_id="fixture"
+        )
+        self.assertEqual(result, {
+            "status": "abstained", "labels": [], "reason": "model_proposal_only",
+        })
+        self.assertEqual(len(gateway.calls), 1)
 
     def test_gateway_failure_abstains_without_fallback(self):
         gateway = StubGateway(RuntimeError("unavailable"))
