@@ -262,3 +262,21 @@ No new orchestration layer, agent, provider, database, or endpoint is introduced
 Independent product delivery (#548), physical-host acceptance and live service
 qualification remain open; ABEX and DELL remain parked. No owner Verified
 classification, paid execution or deployment change.
+
+## Native operating-system qualification candidate · 19 December 2026
+
+The existing Windows host receipt and execution authority are retained.
+The same host metrics contract now has an opt-in native Windows/Linux/macOS
+collector using the existing pinned psutil dependency. One-shot observations
+carry explicit OS/host/boot/volume provenance and unknowns. Existing guard
+admission checks portable native identity and conservative current capacity
+for owned tools/build only; portable inference is not qualified. Owner-only
+God’s Eye telemetry projects recorded operations from the current queue ledger,
+not live process status. No new service, endpoint, agent, database, dependency
+or provider is added. The local Linux isolated native probe completed an actual
+bounded process, replay/conflict checks, timeout, stale/boot/OS denial and
+owner-scoped receipt rendering; the PWA intelligence suite passed 25/25.
+Native CI on Windows/macOS and production independent acceptance remain pending
+at candidate submission. ABEX/DELL remain parked; OS installation, privileged
+and remote machine operations, external attestation and #548 product delivery
+are not established. See [cross-device qualification](docs/CROSS-DEVICE-PARITY-RUNBOOK.md#native-operating-system-qualification).

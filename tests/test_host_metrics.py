@@ -228,3 +228,117 @@ def test_first_counter_sample_does_not_invent_zero_throughput(monkeypatch, tmp_p
 def test_future_receipt_and_boolean_timestamp_are_rejected(monkeypatch, tmp_path):
     assert configured(monkeypatch, receipt(tmp_path, captured_at=2000), now=1000)['reason'] == 'RECEIPT_FROM_FUTURE'
     assert configured(monkeypatch, receipt(tmp_path, captured_at=True), now=1000)['reason'] == 'RECEIPT_TIMESTAMP_INVALID'
+
+
+def test_portable_receipt_native_operation_and_owner_observation(monkeypatch, tmp_path):
+    """Actual bounded local operation on the executing OS, not a physical host claim."""
+    import platform
+    import socket
+    import subprocess
+    import sys
+    from app.atomic_json import write_json
+    from app.host_metrics import collect_portable, read_host_metrics, PORTABLE_SCOPE
+    from app.resource_guardian import MODES, Profile, ResourceGuardian, Workload
+    from app.resource_process import run_guarded, recorded_operations
+    from app.interface_telemetry import host_operation_observation
+
+    root = tmp_path.resolve()
+    path = root / 'host.json'
+    data = collect_portable(root)
+    write_json(path, data)
+    system, identity = platform.system(), socket.gethostname()
+    host = read_host_metrics(path, identity, expected_system=system)
+    assert host['source']['identity_check'] == 'MATCHED'
+    assert host['source']['system'] == system and host['source']['scope'] == PORTABLE_SCOPE
+    assert host['source']['writer_trust'] == 'NOT_ATTESTED'
+    assert host['collection_status'] == 'PARTIAL'
+    assert host['values']['network_latency_ms'] is None and host['cadence_seconds'] is None
+    assert host['network']['interfaces_status'] == 'UNAVAILABLE'
+    for name in ('cpu', 'memory', 'disk'):
+        assert host[name]['collection_status'] == 'OBSERVED'
+    profile = Profile({
+        'schema': 'abex.resource-profile.v1', 'mode': 'Balanced',
+        'evidence': ['isolated native runner observation, one bounded process only'],
+        'host_system': system, 'host_id': identity, 'host_metrics_path': str(path),
+        'hardware': {'logical_processors': host['cpu']['logical_processors'],
+                     'host_memory_bytes': host['memory']['total_bytes'],
+                     'runtime_memory_bytes': host['memory']['total_bytes'],
+                     'disk_bytes': host['disk']['total_bytes']},
+        'reserve_fractions': {'host_memory': .01, 'runtime_memory': .01, 'disk': .01},
+        'thresholds': {'cpu_busy_percent': 99.9, 'cpu_recovery_percent': 95},
+        'freshness_seconds': 150, 'qualified_concurrency': {'tools': 1, 'build': 1, 'inference': 1},
+        'modes': {mode: {'tools': 1, 'build': 1, 'inference': 0} for mode in MODES},
+    })
+    guardian = ResourceGuardian(profile)
+    observation = guardian.observe()
+    assert observation.host_available_bytes is not None and observation.disk_available_bytes is not None
+    assert not profile.decide(observation, Workload('inference', 128*1024**2, inference=True)).admitted
+    database, result_path = root/'compute-queue.db', root/'result.txt'
+    command = [sys.executable, '-c',
+               "from pathlib import Path;import sys,time;p=Path(sys.argv[1]);p.write_text('accepted');time.sleep(.2)",
+               str(result_path)]
+    options = dict(workload=Workload('tools', 128*1024**2), work_key='native-probe', timeout_seconds=10,
+                   cwd=root, output=subprocess.DEVNULL)
+    received = run_guarded(guardian, database, command, **options)
+    assert received['status'] == 'COMPLETED', received
+    assert received['executor_system'] == system and received['process_started'] is True
+    assert result_path.read_text() == 'accepted'
+    assert run_guarded(guardian, database, command, **options)['replayed'] is True
+    with pytest.raises(ValueError, match='conflicts'):
+        run_guarded(guardian, database, [sys.executable, '-c', 'pass'], **options)
+    timeout = run_guarded(guardian, database, [sys.executable, '-c', 'import time;time.sleep(20)'],
+                          **{**options, 'work_key': 'native-timeout', 'timeout_seconds': .3})
+    assert timeout['status'] == 'EXECUTION_TIMEOUT', timeout
+    observed = recorded_operations(database)
+    assert observed['status'] == 'OBSERVED'
+    assert {row['status'] for row in observed['records']} == {'COMPLETED', 'EXECUTION_TIMEOUT'}
+    assert all(row['executor_system'] == system for row in observed['records'])
+    assert 'argv' not in json.dumps(observed) and 'command_sha256' not in json.dumps(observed)
+    monkeypatch.setenv('ORQEVIA_DATA_DIR', str(root))
+    monkeypatch.setenv('ORQEVIA_COMPUTE_QUEUE_DB', str(database))
+    assert host_operation_observation('OWNER') == observed
+    assert host_operation_observation('MEMBER')['status'] == 'NOT_AUTHORIZED'
+    assert host_operation_observation('MEMBER')['records'] == []
+    # A changed boot, OS, or stale observation cannot be used for new admission.
+    for mutation in ('boot', 'stale', 'system'):
+        changed = json.loads(json.dumps(data))
+        if mutation == 'boot':
+            changed['boot_id'] = 'psutil-boot-time:1'
+        elif mutation == 'stale':
+            changed['captured_at'] -= 151
+        else:
+            changed['system'] = 'Linux' if system != 'Linux' else 'Windows'
+        write_json(path, changed)
+        invalid = guardian.observe()
+        assert invalid.host_available_bytes is None
+        assert not profile.decide(invalid, Workload('tools', 1)).admitted
+    print(json.dumps({'system': system, 'tests': ['native observation', 'guarded process', 'replay',
+                     'conflict denial', 'timeout', 'owner-only recorded operations', 'boot/system/stale rejection'],
+                      'scope': PORTABLE_SCOPE, 'model_calls': 0,
+                      'process_sample_count': received['observed_process_samples'],
+                      'affinity_applied': received['cpu_affinity_applied'],
+                      'elapsed_seconds': received['elapsed_seconds']}))
+
+
+def test_portable_receipt_requires_bound_platform_and_source(tmp_path):
+    import platform
+    import socket
+    from app.atomic_json import write_json
+    from app.host_metrics import collect_portable, read_host_metrics
+
+    path = tmp_path.resolve()/'host.json'
+    data = collect_portable(path.parent)
+    write_json(path, data)
+    assert read_host_metrics(path)['reason'] == 'PORTABLE_HOST_BINDING_REQUIRED'
+    system, identity = platform.system(), socket.gethostname()
+    assert read_host_metrics(path, 'foreign', expected_system=system)['reason'] == 'HOST_ID_MISMATCH'
+    other = 'Linux' if system != 'Linux' else 'Windows'
+    assert read_host_metrics(path, identity, expected_system=other)['reason'] == 'HOST_SYSTEM_MISMATCH'
+    data['cpu']['source'] = 'Win32_Processor.LoadPercentage'
+    write_json(path, data)
+    assert read_host_metrics(path, identity, expected_system=system)['reason'] == 'PORTABLE_SOURCE_MISMATCH'
+
+
+def test_unconfigured_host_system_not_invented(monkeypatch):
+    monkeypatch.delenv('ORQEVIA_HOST_METRICS_RECEIPT', raising=False)
+    assert host_metrics()['source']['system'] == 'UNKNOWN'

@@ -270,3 +270,19 @@ test('God’s Eye displays recorded composition, failed gate and absent external
  assert.match(f.text(),/"holdout_coverage_count": 6/);
  f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
 });
+
+test('God’s Eye shows host operating system, failure boundaries and recorded operation evidence directly',async()=>{
+ const f=await fixture(), original=globalThis.fetch;
+ globalThis.fetch=async(path,options)=>path.includes('telemetry')?new Response(JSON.stringify({
+  observed_at:new Date().toISOString(),freshness_seconds:60,agents:[],metrics:[],
+  host:{collection_status:'PARTIAL',source:{system:'Darwin',writer_trust:'NOT_ATTESTED'},values:{network_latency_ms:null}},
+  host_operations:{status:'OBSERVED',scope:'RECORDED_GUARDED_OPERATIONS_NOT_LIVE_HEALTH',records:[
+   {executor_system:'Linux',status:'COMPLETED',exit_code:0},{executor_system:'Windows',status:'EXECUTION_TIMEOUT'},
+   {executor_system:'Darwin',status:'COMPLETED',cpu_affinity_applied:false}]}
+ }),{status:200}):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/Recorded host resource observation · macOS · PARTIAL/);
+ assert.match(f.text(),/NOT_ATTESTED/);assert.match(f.text(),/EXECUTION_TIMEOUT/);
+ assert.match(f.text(),/"executor_system": "Linux"/);assert.match(f.text(),/"cpu_affinity_applied": false/);
+ f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
+});
