@@ -40,8 +40,14 @@ class AgentDispatchTests(HarnessApiTests):
         assert compute_queue_api.queue.get(identifier)['response_format']=='strict_json'
 
     def test_inventory_advisory_handoff_remains_local_and_nonexecuting(self):
-        """Synthetic response fixture; no live model or automatic action authority."""
+        """Synthetic model transport and disposable product; no live model or action authority."""
+        import asyncio
+        import hashlib
+        import httpx
         from pathlib import Path
+        from app.direct_stream import infer
+        from app.job_queue import Provider
+        from app.agent_registry import responsibility_owner
         from app.artifact_factory import ArtifactFactory
         from app.response_schema import validate_response_value
         from app.scaffolding import generate_inventory_project, ScaffoldResult, materialize
@@ -65,6 +71,10 @@ class AgentDispatchTests(HarnessApiTests):
                 'items': closed({'id': string, 'type': string, 'label': string}),
             },
         })
+        # Existing ownership, not simulated specialist certification.
+        self.assertEqual(responsibility_owner('responsibility.a02'), 'a02')
+        self.assertEqual(responsibility_owner('responsibility.a17'), 'a17')
+        self.assertEqual(responsibility_owner('responsibility.a18'), 'a18')
         request = {
             'capability': 'responsibility.a17',
             'objective': 'Return a declarative inventory specification for name, quantity and minimum.',
@@ -96,12 +106,84 @@ class AgentDispatchTests(HarnessApiTests):
                 {'id': 'minimum', 'type': 'integer', 'label': 'Minimum'},
             ],
         }
-        parsed, normalized = parse_json(json.dumps(fixture), allow_fence_normalization=False)
+        # Drive the existing queue worker and strict stream parser with a local
+        # transport fixture. No live model, action accounting or capacity claim.
+        def complete_fixture(queued, raw):
+            provider = Provider(queued['preferred_provider'], 'local', queued['model'],
+                compute_queue_api.queue.policy.local_ram_mb,
+                compute_queue_api.queue.policy.local_vram_mb, 1)
+            requests = []
+
+            def reply(request):
+                requests.append(json.loads(request.content))
+                self.assertEqual(str(request.url), 'http://fixture.invalid/api/chat')
+                return httpx.Response(200, text=json.dumps({
+                    'done': True, 'message': {'content': raw},
+                    'prompt_eval_count': 2, 'eval_count': 3,
+                }) + '\n')
+
+            def fixture_execute(claimed, selected):
+                self.assertEqual(selected, provider)
+                self.assertEqual(claimed['id'], queued['id'])
+                client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+                with patch('app.direct_stream.httpx.AsyncClient', return_value=client):
+                    return asyncio.run(infer(claimed, selected,
+                        settings=SimpleNamespace(ollama_base_url='http://fixture.invalid',
+                            keep_alive=0, context_tokens=4096, max_output_tokens=512),
+                        capacity=lambda _: None, options=lambda: {}))
+
+            with (patch.object(compute_queue_api, 'providers', return_value=[provider]),
+                  patch.object(compute_queue_api, '_execute', side_effect=fixture_execute),
+                  patch.object(compute_queue_api, '_publish_completed_job', None),
+                  patch('app.agent_coaching.record_execution_gap')):
+                compute_queue_api._run_direct(queued['id'])
+                compute_queue_api._run_direct(queued['id'])  # terminal jobs never replay
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(requests[0]['format'], persisted_schema)
+            self.assertEqual(requests[0]['model'], queued['model'])
+            route = '/api/compute-queue/jobs/' + queued['id']
+            self.assertEqual(self.client.get(route).status_code, 401)
+            response = self.client.get(route, headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            terminal = response.json()
+            self.assertEqual(terminal['id'], queued['id'])
+            self.assertEqual(terminal['attempts'], 1)
+            self.assertEqual(terminal['actual_cost_usd'], 0)
+            self.assertEqual(terminal['result'], raw)
+            self.assertEqual(terminal['provider'], provider.name)
+            self.assertTrue(terminal['completed_at'])
+            request_receipt = json.loads(terminal['inference_receipt'])
+            self.assertEqual(request_receipt['prompt_sha256'],
+                hashlib.sha256(queued['prompt'].encode('utf-8')).hexdigest())
+            for key, value in (('request_payload_sha256', requests[0]),
+                               ('response_schema_sha256', persisted_schema)):
+                encoded = json.dumps(value, sort_keys=True, separators=(',', ':'),
+                    ensure_ascii=False, allow_nan=False).encode('utf-8')
+                self.assertEqual(request_receipt[key], hashlib.sha256(encoded).hexdigest())
+            return terminal
+
+        with patch.object(compute_queue_api, 'providers', return_value=[]):
+            compute_queue_api._run_direct(job['id'])
+        self.assertEqual(compute_queue_api.queue.get(job['id'])['attempts'], 0)
+        self.assertEqual(compute_queue_api.queue.get(job['id'])['status'], 'queued')
+        terminal = complete_fixture(job, json.dumps(fixture))
+        self.assertEqual(terminal['status'], 'completed')
+        parsed, normalized = parse_json(terminal['result'], allow_fence_normalization=False)
         self.assertFalse(normalized)
         self.assertEqual(validate_response_value(parsed, persisted_schema), ())
         self.assertTrue(validate_response_value({**parsed, 'command': 'run'}, persisted_schema))
         with self.assertRaises(StructuredOutputError):
             parse_json('{"version":1,"version":2}', allow_fence_normalization=False)
+        with patch('app.scaffolding.generate_inventory_project') as compiler:
+            rejected = self.client.post('/api/agents/dispatch', headers=self.headers,
+                json={**request, 'objective': 'Negative fixture: reject duplicate inventory specification keys.'})
+            self.assertEqual(rejected.status_code, 202, rejected.text)
+            bad = compute_queue_api.queue.get(rejected.json()['job']['id'])
+            self.assertNotEqual(bad['id'], job['id'])
+            failed = complete_fixture(bad, '{"version":1,"version":2}')
+            self.assertEqual(failed['status'], 'failed')
+            self.assertEqual(failed['error'], 'STRICT_JSON_CONTRACT_FAILED')
+            compiler.assert_not_called()
 
         # Shape validation is not domain acceptance. An unsupported template
         # fits the schema but must still be rejected by the fixed compiler.
@@ -119,13 +201,13 @@ class AgentDispatchTests(HarnessApiTests):
         factory = ArtifactFactory(Path(self.case.name) / 'synthetic-inventory-artifacts')
         receipt = factory.create(
             kind='json', content=expected.to_json(), task_id=dispatch['correlation_id'],
-            creator=job['agent'], provenance='Synthetic advisory fixture; no inference or execution',
+            creator=job['agent'], provenance='Synthetic model transport; no live inference or automatic execution',
         )
         stored, raw = factory.retrieve(receipt['artifact_id'])
         self.assertEqual(stored['task_id'], dispatch['correlation_id'])
         self.assertEqual(json.loads(raw)['fingerprint'], result['fingerprint'])
         self.assertEqual(stored['validation_state'], 'STRUCTURE_VALIDATED')
-        self.assertEqual(compute_queue_api.queue.get(job['id'])['status'], 'queued')
+        self.assertEqual(compute_queue_api.queue.get(job['id'])['status'], 'completed')
 
         # Execute the actual adapter-returned source, not a separately regenerated
         # application. This test owns the synthetic fixture and temporary paths.
@@ -135,9 +217,9 @@ class AgentDispatchTests(HarnessApiTests):
         root = Path(self.case.name) / 'handoff-standalone'
         materialize(candidate, str(root))
         data = Path(self.case.name) / 'handoff-inventory.json'
-        def run(*args, status=0):
+        def run(*args, status=0, directory=root):
             completed = subprocess.run(
-                [sys.executable, '-I', '-S', '-B', str(root / 'inventory.py'),
+                [sys.executable, '-I', '-S', '-B', str(directory / 'inventory.py'),
                  '--data', str(data), *args], cwd=self.case.name,
                 capture_output=True, text=True, timeout=10,
             )
@@ -152,9 +234,33 @@ class AgentDispatchTests(HarnessApiTests):
         run('update', item['id'], 'Synthetic item', '6', '5')
         self.assertEqual(run('metrics'), {'items': 1, 'units_on_hand': 6, 'low_stock': 0})
         self.assertEqual(run('export'), json.loads(data.read_bytes()))
+        # Independent expected-result oracle catches the equality defect.
+        # Keep original files and fixture data intact; repair in a new directory.
+        run('update', item['id'], 'Synthetic item', '5', '5')
+        equality_metrics = {'items': 1, 'units_on_hand': 5, 'low_stock': 1}
+        self.assertEqual(run('metrics'), equality_metrics)
+        before_data = data.read_bytes()
+        source = candidate.files['inventory.py']
+        needle = 'r["quantity"] <= r["minimum"]'
+        self.assertEqual(source.count(needle), 1)
+        faulty = ScaffoldResult(kind=candidate.kind, artifact_id='synthetic-defect',
+            files={**candidate.files, 'inventory.py': source.replace(needle, 'r["quantity"] < r["minimum"]')},
+            warnings=candidate.warnings)
+        defect_dir = Path(self.case.name) / 'handoff-defect'
+        materialize(faulty, str(defect_dir))
+        self.assertNotEqual(faulty.fingerprint(), candidate.fingerprint())
+        fault_metrics = run('metrics', directory=defect_dir)
+        self.assertEqual(fault_metrics, {'items': 1, 'units_on_hand': 5, 'low_stock': 0})
+        self.assertNotEqual(fault_metrics, equality_metrics)
+        repaired = generate_inventory_project(parsed)
+        repair_dir = Path(self.case.name) / 'handoff-repaired'
+        materialize(repaired, str(repair_dir))
+        self.assertEqual(repaired.fingerprint(), candidate.fingerprint())
+        self.assertEqual(run('metrics', directory=repair_dir), equality_metrics)
+        self.assertEqual(data.read_bytes(), before_data)
         for name, content in candidate.files.items():
             self.assertEqual((root / name).read_bytes(), content.encode('utf-8'))
-        self.assertEqual(compute_queue_api.queue.get(job['id'])['status'], 'queued')
+        self.assertEqual(compute_queue_api.queue.get(job['id'])['status'], 'completed')
 
     def setUp(self):
         super().setUp()
