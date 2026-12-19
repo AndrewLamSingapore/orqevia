@@ -4,6 +4,16 @@
 
 > English: [README.md](README.md)
 
+## 宏大愿景——让智能服务于人类
+
+**最大化人类福祉，最小化人类所承担的代价。**
+
+ORQEVIA 致力于通过经过验证的智能促进人类发展，拓展人的潜能，减少可避免的负担，维护人的尊严、自主权与安全。智能是架构基础，经独立验收的成果是交付价值，人类福祉是最终目的。
+
+*衡量智能的真正标准，不在于它有多强大，而在于它能带来多少益处。*
+
+[阅读战略愿景](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)。这是战略承诺，并非已验证的人类福祉成效。
+
 ## 初次访问
 
 ORQEVIA 的设计目标是将人的需求转化为可核验的成果。模型上下文协议（MCP）为 AI 连接工具与资源提供标准接口，命令行接口（CLI）支持明确的工程任务；连接本身并不授予执行权限。架构包括 ORQEVIA Core、21 个已登记智能体身份、36 个 Fabric 契约、Academy、Library、God’s Eye、Trust Fabric、DOT 和 ORQEVIA Studio。拟议的成果即服务（RaaS）模式以约定并验收的成果为计费依据，而非模型调用次数；商业运营尚未建立，完整生产 MCP 互操作仍需验证。
