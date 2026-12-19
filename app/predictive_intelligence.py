@@ -35,7 +35,14 @@ def _chronological(series: Iterable[tuple[str, float]]) -> list[tuple[str, float
     """Order explicit date or timezone-aware instant identities, never duplicate time."""
     rows = {}
     precision = None
-    for stamp, value in series:
+    try:
+        source = iter(series)
+    except TypeError:
+        raise ValueError("observations must be an iterable of timestamp/value pairs") from None
+    for row in source:
+        if type(row) not in (list, tuple) or len(row) != 2:
+            raise ValueError("each observation must be a timestamp/value pair")
+        stamp, value = row
         if type(stamp) is not str:
             raise ValueError("observation timestamp must be explicit ISO text")
         try:

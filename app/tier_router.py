@@ -33,7 +33,7 @@ SECRET = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_-]?key|passwo
 
 def classify_for_cloud(classification: str, text: str) -> bool:
     """Explicit metadata is necessary but insufficient for external disclosure."""
-    return classification == 'CLOUD_PERMITTED' and not SECRET.search(text)
+    return type(classification) is str and classification == 'CLOUD_PERMITTED' and type(text) is str and not SECRET.search(text)
 
 
 def required_tier(objective: str, context: str = '') -> Tier:
@@ -46,10 +46,16 @@ def required_tier(objective: str, context: str = '') -> Tier:
     return Tier.NANO
 
 
+def _valid_backend_identifier(value):
+    return type(value) is str and bool(value) and value == value.strip() and value.isprintable()
+
+
 def _lowest_backend(backends, minimum_tier, location):
     """Stable lowest sufficient tier without sorting or materializing candidates."""
-    return min((b for b in backends if b.location == location
-                and b.available and b.tier >= minimum_tier),
+    return min((b for b in backends if isinstance(b, Backend)
+                and type(b.location) is str and b.location == location
+                and b.available is True and isinstance(b.tier, Tier) and b.tier >= minimum_tier
+                and _valid_backend_identifier(b.name) and _valid_backend_identifier(b.model)),
                key=lambda b: (b.tier, b.name), default=None)
 
 
@@ -57,8 +63,12 @@ def select_route(backends: tuple[Backend,...], *, minimum_tier: Tier,
                  classification: str, text: str, local_saturated: bool = False,
                  provider_authorized: bool = False, disclosure_authorized: bool = False,
                  cost_authorized: bool = False) -> Route:
-    if classification not in CLASSIFICATIONS:
+    if type(classification) is not str or classification not in CLASSIFICATIONS:
         return Route('DENIED','Unknown data classification')
+    if type(text) is not str or any(type(flag) is not bool for flag in (
+        local_saturated, provider_authorized, disclosure_authorized, cost_authorized
+    )):
+        return Route('DENIED','Invalid routing metadata')
     if not isinstance(minimum_tier,Tier):
         return Route('DENIED','Unknown model tier')
     local = _lowest_backend(backends, minimum_tier, 'local')
@@ -77,7 +87,9 @@ def select_route(backends: tuple[Backend,...], *, minimum_tier: Tier,
 def select_direct_route(backends: tuple[Backend,...], *, minimum_tier: Tier,
                         classification: str,text: str,local_saturated: bool=False) -> Route:
     """Select available compute; data residency/secret handling are not action approvals."""
-    if classification not in CLASSIFICATIONS or not isinstance(minimum_tier,Tier):
+    if (type(classification) is not str or classification not in CLASSIFICATIONS
+            or not isinstance(minimum_tier,Tier) or type(text) is not str
+            or type(local_saturated) is not bool):
         return Route('UNAVAILABLE','Invalid routing metadata')
     local = _lowest_backend(backends, minimum_tier, 'local')
     if local is not None and not local_saturated:

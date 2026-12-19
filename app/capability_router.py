@@ -78,11 +78,14 @@ def load_capability_profiles(path: Path = PROFILE_PATH) -> tuple[CapabilityBacke
         if (not _valid_identifier(name) or not _valid_identifier(model) or not capabilities
                 or capabilities & failed or (name, model) in seen):
             raise ValueError("invalid capability profile")
+        available = raw.get("available", True)
+        if type(available) is not bool:
+            raise ValueError("capability profile availability must be boolean")
         latency = raw.get("median_latency_seconds")
         if not _valid_latency(latency):
             raise ValueError("capability profile requires finite measured positive latency")
         seen.add((name, model))
-        profiles.append(CapabilityBackend(name, model, "local", float(latency), capabilities))
+        profiles.append(CapabilityBackend(name, model, "local", float(latency), capabilities, available))
     return tuple(profiles)
 
 
@@ -94,8 +97,8 @@ def select_capability_route(
     local_saturated: bool = False,
 ) -> CapabilityRoute:
     wanted = capability.strip().lower() if type(capability) is str else ""
-    if not wanted:
-        return CapabilityRoute("DENIED", wanted, "Capability is required")
+    if not _valid_capability(wanted):
+        return CapabilityRoute("DENIED", wanted, "Valid capability is required")
     if type(classification) is not str or classification not in {"LOCAL_ONLY", "CLOUD_PERMITTED", "SENSITIVE", "RESTRICTED"}:
         return CapabilityRoute("DENIED", wanted, "Unknown data classification")
     if type(local_saturated) is not bool:

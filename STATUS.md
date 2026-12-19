@@ -209,3 +209,31 @@ These are source-level first-party fixtures, not independent semantic/model,
 production performance or product acceptance. The existing #548 MVP, independent
 multilingual holdout, whole-chain performance and actual host/runtime
 qualification remain open. ABEX/DELL remain parked; no new authority or model.
+
+
+## Deep reasoning and intelligence-route boundary follow-up · 19 December 2026
+
+[PR #1059](https://github.com/AndrewLamSingapore/orqevia/pull/1059) merged at
+`de626901bd687438f400fbe788fca1c3b274f3df`; all six observed PR and five
+post-merge workflows passed, including both mirror-sync steps. Canonical
+post-merge CI (50423397066) recorded 7,542 passed, 965 subtests passed,
+two skipped, eight warnings. Source integration does not establish acceptance.
+
+The next source candidate extends the [existing qualification register](docs/ATOMIC-INTELLIGENCE-QUALIFICATION.md):
+84/84 prior plus 30/30 context-boundary and 5/5 2027 job-market routing
+fixtures, all 119 advisory capability unions and evidence-free escalations
+passed; prior 84 results unchanged apart from trace ID. A new exact Fraction
+oracle for extremes exposed 65 incorrect or undefined Bayesian posteriors;
+2,662/2,662 correct after subnormal-aware fallback. Meta strategy identity,
+requirements, availability and unrounded selection now fail closed; the
+separate metacognitive selector rejects malformed availability and budget,
+and mutation assurance detects 7/7 introduced faults. 36 duplicate timestamp
+aliases retained explicit rejection; malformed pairs reject predictably and
+the HTTP forecast sample discloses the read bound/truncation. Actual HTTP
+scratch fixtures passed. Across existing tier/direct/capability/skill/
+metacognitive routes, 1,639 valid paired decisions retained parity (skill
+inventory status deliberately corrected), malformed authorization/availability
+and duplicate key inputs fail closed. No new router, service, model, agent,
+provider execution or authority. Isolated resource regressions as well as
+improvements are recorded; no general semantic, production forecast or MVP
+acceptance claim. ABEX and DELL stay parked.

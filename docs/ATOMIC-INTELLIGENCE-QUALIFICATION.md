@@ -357,3 +357,145 @@ Remaining: measure comparable real whole-chain workloads and tail latency;
 independent multilingual semantic holdout; exact runtime/model and downstream
 composition coverage; actual independent MVP product delivery, failure and
 recovery evidence. No claim of full qualification or promotion.
+
+
+## Deep boundary and intelligence-route qualification — 19 December 2026
+
+Baseline: canonical `de626901bd687438f400fbe788fca1c3b274f3df` (#1059).
+All six observed PR and five post-merge workflows passed, including both
+mirror-sync steps and canonical CI (7,542 test cases, 965 subtests, two skipped
+and eight warnings). The following is a separate source candidate, not runtime
+or production acceptance.
+
+### Semantic context and a real objective challenge
+
+The previous 84-case routing suite remained fully passing. A further 30-case
+first-party corpus frozen before the quotation/clause change (compact UTF-8
+JSON SHA-256 `00598c0d07b85bbee566d7d22836113030621bbb8accf4b93b993fd7024bef01`)
+reproduced 20 incorrect label sets: quoted terms treated as instructions,
+explicit negation and cross-clause false phrases. Preserve literal quotation
+boundaries, clause identities, and explicitly negated directives. Match only
+existing lexical cue forms; no general intent inference or model promotion.
+
+The Owner independently suggested a job-market prediction challenge and corrected
+the target year to 2027 (next year). The earlier 2037 wording was replaced;
+the corrected five-case challenge was re-run against both revisions.
+The actual simple request selected forecast; a multi-capability paraphrase
+using "comparing" missed comparison. The source candidate normalizes common
+inflections of selected existing action verbs, not arbitrary text stemming.
+Follow-up tests include the original prediction, two explicit multi-capability
+phrases, a further inflected phrase and a Chinese composition. These are
+routing checks; they do not predict actual 2027 outcomes. The first-party
+variants are not a blind holdout.
+
+| Existing and newly authored corpus | Before → after | Label TP/FP/FN before → after |
+| --- | ---: | --- |
+| Diagnostic | 24/24 → 24/24 | 25/0/0 → 25/0/0 |
+| Contrast | 48/48 → 48/48 | 43/0/0 → 43/0/0 |
+| Failure boundary | 12/12 → 12/12 | 8/0/0 → 8/0/0 |
+| Context boundary | 10/30 → 30/30 | 21/27/0 → 21/0/0 |
+| 2027 job-market routing | 3/5 → 5/5 | 12/0/3 → 15/0/0 |
+
+All **119/119** actual advisory route calls selected the expected label sets,
+associated capability unions and bounded channel selections; all requests
+without evidence explicitly escalated with an unverified conclusion and no
+external execution or receipts. Previous 84 route result objects were
+identical excluding generated trace identity. Reproduce using the existing
+evaluator with `--corpus context_boundary --limit 30` and
+`--corpus job_market --limit 5`. The quote rule handles balanced single-line
+quotes, not nested/escaped discourse or arbitrary pragmatic negation; a
+quoted-only objective abstains. The inverted conditional scope and morphology
+remain lexical. Unknown general semantic competence stays unqualified.
+
+A real 2027 job-market outlook requires dated labour-market evidence, defined
+geography/occupations and assumptions, an appropriate modelling method,
+multiple scenarios, uncertainty sensitivity and historical out-of-sample
+validation. Forecast statements must not be mistaken for future observed
+facts. The existing last-value evaluator is a historical baseline, not a
+validated labour-market model or authorized forecast service.
+
+### Bayesian, meta and duplicate-time boundaries
+
+- 2,662 finite probability combinations spanning zero, the smallest
+  representable positive floats, subnormal/normal boundaries, moderate values
+  and near-one probabilities, using an exact Fraction oracle. Baseline
+  2,597/2,662 correct (65 false undefined/incorrect posteriors); candidate
+  2,662/2,662. Only mathematically positive subnormal-weight cases take exact
+  rational arithmetic; normal cases retain ordinary float arithmetic and the
+  established four-decimal output. This means no general arbitrary precision
+  guarantee. The existing 250 ordinary oracle and 33 type-rejection cases pass.
+- Meta engine strategy arrays must be nonempty, identities unique and
+  nonblank even for disabled entries, availability boolean if supplied,
+  requirements unambiguous typed identifiers and active scores finite.
+  Rank by unrounded ratio, round only after selection. Disabled strategies
+  retain their prior skip of unused score/requirements fields; omitted
+  availability stays the caller-supplied default true, not live availability
+  evidence. The 49 existing valid and 25 existing invalid fixtures retain
+  their qualified behavior. Reject duplicate claimed availability for one
+  identity; do not report a rounded tie as a best-strategy oracle.
+- The separate existing metacognitive selector previously selected 3/7
+  malformed availability flags. All 7 now reject explicitly; finite
+  budget/gain/cost, unique names and requirement/failed evidence checks
+  precede selection. 64/64 valid bounded selections retain parity. The
+  prior six-fault mutation campaign had a stale contradiction anchor (5/6
+  detected); corrected it to the actual predicate and added an invalid
+  availability fault. 7/7 introduced faults detected.
+- 36/36 duplicate aliases across six offsets, date/year rollover and
+  fractional seconds (equal and conflicting values) already failed
+  closed; preserved and registered as regression tests. Six malformed
+  row/container cases now raise explicit ValueError, not accidental
+  destructuring/TypeError. The HTTP endpoint discloses the 500-record bound
+  and potential truncation, while preserving its prior read/earthquake/excluded
+  counts and no-silent-deduplication policy. Actual isolated HTTP test,
+  prior ingest→geo→RAG route and bounded-sample HTTP fixture passed.
+
+### Intelligence routing paths beyond the label classifier
+
+Cross-check the existing tier, direct dispatch, historical capability,
+skill and metacognitive paths without introducing another router.
+
+| Path | Valid paired decisions | Reproduced adverse cases and candidate boundary |
+| --- | ---: | --- |
+| Governed tier | 384/384 identical | 28/28 malformed authorization/capacity inputs previously returned a backend; all 28 now deny |
+| Direct tier | 48/48 identical | Combined tier/direct malformed backend set: 10/12 previously returned a backend; all 12 now return no route |
+| Capability + runtime intersection | 576/576 identical | Explicit false profile availability previously READY; now UNAVAILABLE. Six malformed flags previously READY; now rejected |
+| Provider catalog | Existing strict endpoint/provider gates retained | Three of six malformed enabled flags selected provider; six reject before admission, false remains inactive; duplicate JSON keys rejected |
+| Skill | 567/567 same owned agent/task/tier payload except corrected status | Duplicate authority JSON key previously accepted, now rejected by bounded strict parser; status SOURCE_INVENTORY_ONLY replaces misleading QUALIFIED inventory label |
+| Metacognitive selection | 64/64 identical | Seven malformed availability fields rejected, as above |
+
+All 1,639 valid paired decisions preserve route/selection results
+(with the explicit inventory label correction); no test grants execution
+authority. The direct dispatch now also requires exact enabled flags and a
+measured fallback to belong to the eligible set. No provider invocation,
+spending, activation, host or permission change.
+
+Seven alternating paired process trials before the target-year correction,
+3 passes over the 119 objectives per trial (2,499 actual advisory calls per revision). Warm CPU µs
+p50/p95: total 102.583/314.252 → 107.919/305.182;
+original 84 98.734/283.651 → 107.969/294.993.
+Wall p50/p95 102.884/315.392 → 108.101/311.227.
+The stricter lexical grammar has a modest median cost; no uniform speedup
+claim. For numerical/routing functions, 17 batches of 100 calls per trial:
+ordinary Bayes 13.870/25.684 → 13.465/25.633,
+extreme Bayes 12.269/26.103 → 25.119/41.429 (previous output could be wrong);
+meta engine 14.531/33.261 → 16.057/34.412; metacognitive
+0.739/1.471 → 2.430/16.574; tier 1.360/3.045 → 2.122/11.119;
+capability 5.778/17.036 → 5.758/18.596; skill 151.032/196.289 →
+177.618/264.872; 20-observation forecast 42.343/61.110 →
+41.073/70.020. These are isolated source-level resource measurements,
+not real model latency, admission throughput, production cost or host
+acceptance. Strict validation costs useful work, not grounds to remove it.
+
+The same paired recipe was repeated after replacing 2037 with 2027.
+Corrected all-case CPU p50/p95 107.692/909.130 → 109.261/1030.752;
+original 84 104.648/735.321 → 109.255/1108.140; wall
+107.910/915.939 → 109.397/1032.613. This second trial has much noisier
+tails and shows a tail regression, not a universal performance improvement.
+The 119/119 corrected routing fixtures, 1,639 paired route decisions and
+numeric boundary results remained unchanged. Production latency and actual
+workload efficiency remain unqualified.
+
+Remaining: independent multilingual evaluation, real qualified model digests,
+actual cross-capability production execution and end-to-end MVP acceptance
+through #548, uncertainty calibration on real task evidence. ABEX and DELL
+remain parked. No additional architectural layer was created.

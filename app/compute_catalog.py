@@ -1,5 +1,4 @@
 """Configured model choices, not a second queue or Registry."""
-import json
 import os
 import math
 import re
@@ -13,6 +12,7 @@ from .qwen_china_provider import QwenChinaChatProvider
 from .kimi_china_provider import KimiChinaChatProvider
 from .glm_china_provider import GLMChinaChatProvider
 from .tier_router import Tier, classify_for_cloud, CLASSIFICATIONS
+from .deterministic_ops import parse_strict_json
 
 
 _BOUNDED_LIST_EN = re.compile(
@@ -53,11 +53,22 @@ def task_tier(objective, task_class='auto'):
 def load_catalog(path=None):
     name=path or os.getenv('ORQEVIA_PROVIDER_CATALOG','')
     if not name:return []
-    data=json.loads(Path(name).read_text())
+    with Path(name).open('rb') as stream:
+        data=parse_strict_json(stream.read(2_000_001))
+    if not isinstance(data,dict):raise ValueError('Invalid model catalog')
     entries=data.get('models',[])
-    if len(entries)>32:raise ValueError('Too many configured model entries')
+    if type(entries) is not list or len(entries)>32:raise ValueError('Invalid or excessive configured model entries')
     seen=set()
     for item in entries:
+        if not isinstance(item,dict) or type(item.get('enabled',False)) is not bool:
+            raise ValueError('Model entry and enabled flag must be explicitly typed')
+        identity=item.get('id')
+        if type(identity) is not str or not identity or identity != identity.strip() or not identity.isprintable():
+            raise ValueError('Invalid model entry identity')
+        if item.get('enabled') is True:
+            model=item.get('model')
+            if type(model) is not str or not model or model != model.strip() or not model.isprintable():
+                raise ValueError('Invalid enabled model identity')
         if any(key in item for key in ('api_key','secret','credential','password','token')):
             raise ValueError('Catalog accepts secret references only')
         if item['id'] in seen:raise ValueError('Duplicate model entry')
@@ -119,11 +130,15 @@ def load_catalog(path=None):
 
 
 def choose(entries,minimum,classification,text):
-    if classification not in CLASSIFICATIONS:raise ValueError('Invalid data classification')
+    if (type(classification) is not str or classification not in CLASSIFICATIONS
+            or not isinstance(minimum,Tier) or type(text) is not str):
+        raise ValueError('Invalid routing metadata')
     eligible = []
     cloud_allowed = None
     for entry in entries:
-        if not entry.get('enabled') or Tier[entry['tier']] < minimum:
+        if not isinstance(entry,dict) or entry.get('enabled') is not True:
+            continue
+        if Tier[entry['tier']] < minimum:
             continue
         if entry['location'] != 'local':
             # Classification and supplied text are fixed for this selection.

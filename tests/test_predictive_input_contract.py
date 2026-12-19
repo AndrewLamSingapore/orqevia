@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from app.predictive_intelligence import evaluate_last_value_baseline
@@ -77,3 +79,22 @@ def test_timezone_offsets_ordered_by_actual_instant_not_source_label():
     result = evaluate_last_value_baseline(rows, min_train=1)
     assert result.predictions == [(rows[0][0], 3), (rows[2][0], 10)]
     assert result.mae == 8.5
+
+
+@pytest.mark.parametrize("series", [None, [None], ["ab"], [(1,)], [(1, 2, 3)], [{"time": 1, "value": 2}]])
+def test_malformed_series_or_row_has_explicit_failure(series):
+    with pytest.raises(ValueError, match="pair"):
+        evaluate_last_value_baseline(series)
+
+
+@pytest.mark.parametrize("day", [datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc),
+                                 datetime(2026, 6, 15, 12, 34, 56, 123456, tzinfo=timezone.utc),
+                                 datetime(2026, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc)])
+@pytest.mark.parametrize("offset_minutes", [-720, -330, 0, 330, 480, 840])
+@pytest.mark.parametrize("same_value", [False, True])
+def test_utc_aliases_are_duplicate_on_both_equal_and_conflicting_observations(day, offset_minutes, same_value):
+    utc = day.isoformat().replace("+00:00", "Z")
+    local = day.astimezone(timezone(timedelta(minutes=offset_minutes))).isoformat()
+    with pytest.raises(ValueError, match="duplicate observation timestamp"):
+        evaluate_last_value_baseline([(utc, 1), (local, 1 if same_value else 2)])
+

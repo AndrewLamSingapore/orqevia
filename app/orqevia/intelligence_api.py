@@ -198,7 +198,8 @@ def historical_timeline(limit: int = 200) -> dict:
 def predictive_baseline() -> dict:
     from dataclasses import asdict
     from ..predictive_intelligence import Forecast, evaluate_last_value_baseline
-    rows = OBSERVATIONS.query(limit=500)
+    observation_limit = 500
+    rows = OBSERVATIONS.query(limit=observation_limit)
     events = [r for r in rows if r.get('kind') == 'earthquake']
     try:
         result = evaluate_last_value_baseline(
@@ -209,9 +210,11 @@ def predictive_baseline() -> dict:
         # original observations in their owning store; neither merge nor drop them.
         result = Forecast(1, "last_value_baseline", [], [], None, False, str(exc))
     return {**asdict(result), 'observations_read': len(rows),
+            'observation_limit': observation_limit,
+            'sample_may_be_truncated': len(rows) == observation_limit,
             'earthquake_observations': len(events),
             'other_observations_excluded': len(rows) - len(events),
-            'disclosure': 'Last-value sequence benchmark only; not earthquake prediction or an accepted predictive service'}
+            'disclosure': 'Last-value sequence benchmark within the bounded read sample only; not earthquake prediction or an accepted predictive service'}
 
 
 @router.get("/detection/alerts")

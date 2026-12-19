@@ -260,3 +260,21 @@ def test_profile_loader_rejects_duplicate_model_identity(tmp_path):
                                "profiles": [row, row]}), encoding="utf-8")
     with pytest.raises(ValueError):
         load_capability_profiles(path)
+
+
+@pytest.mark.parametrize("available", [False, "false", "true", 1, 0, None, []])
+def test_profile_availability_cannot_be_ignored_or_coerced(tmp_path, available):
+    row = {"name": "local", "model": "candidate", "location": "local",
+           "median_latency_seconds": 1, "verified_capabilities": ["coding"],
+           "available": available}
+    path = tmp_path / "profiles.json"
+    path.write_text(json.dumps({"schema_version": "1.0", "privacy": "LOCAL_ONLY",
+                               "profiles": [row]}), encoding="utf-8")
+    if available is False:
+        backends = load_capability_profiles(path)
+        assert backends[0].available is False
+        assert select_capability_route(backends, capability="coding",
+                                       classification="LOCAL_ONLY").state == "UNAVAILABLE"
+    else:
+        with pytest.raises(ValueError, match="availability must be boolean"):
+            load_capability_profiles(path)

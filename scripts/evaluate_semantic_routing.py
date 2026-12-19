@@ -106,7 +106,53 @@ FAILURE_BOUNDARY_CASES = (
     ("g12", "Risk assessment and recovery planning.", ("risk",)),
 )
 
-CORPORA = {"diagnostic": CASES, "contrast": CONTRAST_CASES, "failure_boundary": FAILURE_BOUNDARY_CASES}
+# First-party structural boundary cases frozen before the quotation/clause fix.
+CONTEXT_BOUNDARY_CASES = (
+    ("q01", "Translate \"forecast demand\" into Chinese.", ()),
+    ("q02", "Transcribe 'Bayes and risk' verbatim.", ()),
+    ("q03", "Copy “compare A and B” to clipboard.", ()),
+    ("q04", "请把“预测风险”翻译成英文。", ()),
+    ("q05", "Quote “如果当时没有采取措施” exactly.", ()),
+    ("q06", "Save the text \"causal; forecast\" as a note.", ()),
+    ("q07", "Translate \"forecast demand\"; compare the two translations.", ("comparison",)),
+    ("q08", "请翻译“比较风险”；再预测需求。", ("forecast",)),
+    ("q09", "\"Do not compare\" is a phrase; transcribe it.", ()),
+    ("q10", "Explain why the label \"forecast\" appears.", ("abduction",)),
+    ("q11", "Compare the phrases \"risk\" and \"probability\".", ("comparison",)),
+    ("q12", "Prove the claim “all A are B” from the stated premises.", ("deduction",)),
+    ("q13", "Estimate the likelihood of “rain” tomorrow.", ("forecast",)),
+    ("q14", "Assess risk, not predict the return.", ("risk",)),
+    ("q15", "No need to forecast; compare the options.", ("comparison",)),
+    ("q16", "Don't compare, just forecast demand.", ("forecast",)),
+    ("q17", "请不要比较，却要预测。", ("forecast",)),
+    ("q18", "请别预测，比较这两个方案。", ("comparison",)),
+    ("q19", "不用预测，比较两种方案。", ("comparison",)),
+    ("q20", "不要预测，但是请比较。", ("comparison",)),
+    ("q21", "Open map; location is stored separately.", ()),
+    ("q22", "Check the map. Location data is in another file.", ()),
+    ("q23", "Explain why the fault happened, then calculate distance.", ("abduction", "spatial")),
+    ("q24", "Had it rained, could the match have continued?", ("counterfactual",)),
+    ("q25", "Had breakfast; would you send the receipt?", ()),
+    ("q26", "If no A is B, prove that x is not B.", ("deduction",)),
+    ("q27", "Assess risk and compare mitigation options.", ("risk", "comparison")),
+    ("q28", "Translate 「风险与预测」 into English.", ()),
+    ("q29", "Verify the logical claim without quoting “causal prediction”.", ("deduction",)),
+    ("q30", "Forecast next year's sales.", ("forecast",)),
+)
+
+# Owner-supplied real-world challenge, followed by explicit composition and
+# grammatical variants. These check routing only, not forecast accuracy.
+JOB_MARKET_CASES = (
+    ("j1", "Make a prediction on the job market in 2027.", ("forecast",)),
+    ("j2", "Forecast the job market in 2027 by comparing plausible scenarios, identifying causal drivers, and assessing risks.", ("forecast", "comparison", "causal", "risk")),
+    ("j3", "Forecast the job market in 2027; compare plausible scenarios, identify causal drivers, and assess uncertainty and risks.", ("forecast", "comparison", "causal", "risk")),
+    ("j4", "Comparing wage outcomes, forecasting demand and mitigating workforce risks in 2027.", ("comparison", "forecast", "risk")),
+    ("j5", "请预测2027年的就业市场，比较不同情景并评估风险。", ("forecast", "comparison", "risk")),
+)
+
+CORPORA = {"diagnostic": CASES, "contrast": CONTRAST_CASES,
+           "failure_boundary": FAILURE_BOUNDARY_CASES, "context_boundary": CONTEXT_BOUNDARY_CASES,
+           "job_market": JOB_MARKET_CASES}
 
 
 def evaluate(classifier=None, *, limit: int | None = None, corpus: str = "diagnostic") -> dict:

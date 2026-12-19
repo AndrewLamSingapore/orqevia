@@ -201,12 +201,54 @@ def assess(proposition: str, evidence: Iterable[Evidence]) -> Belief:
 
 def select_strategy(strategies: Iterable[Strategy], capabilities: set[str], budget: float,
                     failed: set[str] | None = None) -> Strategy | None:
-    """Choose highest bounded information gain per cost, excluding failed paths."""
-    failed = failed or set()
-    eligible = [s for s in strategies if s.available and s.name not in failed
-                and s.requires <= capabilities and 0 < s.cost <= budget]
-    return max(eligible, key=lambda s: (s.expected_information_gain / s.cost,
-                                        s.expected_information_gain, -s.cost), default=None)
+    """Choose highest bounded information gain per cost, excluding failed paths.
+
+    Availability is caller-supplied evidence, never a truthy hint or execution
+    grant. Malformed selection metadata fails closed.
+    """
+    def finite_number(value):
+        if type(value) not in (int, float):
+            return False
+        try:
+            return math.isfinite(value)
+        except OverflowError:
+            return False
+
+    def identities(values):
+        return type(values) in (set, frozenset) and all(
+            type(value) is str and value and value == value.strip() and value.isprintable()
+            for value in values
+        )
+
+    if not finite_number(budget) or budget < 0 or not identities(capabilities):
+        raise ValueError("invalid strategy budget or capability evidence")
+    if failed is None:
+        failed = set()
+    if not identities(failed):
+        raise ValueError("invalid failed strategy evidence")
+    seen = set()
+    selected = None
+    best = None
+    for s in strategies:
+        if (not isinstance(s, Strategy) or type(s.name) is not str or not s.name
+                or s.name != s.name.strip() or not s.name.isprintable() or s.name in seen):
+            raise ValueError("strategy identity must be nonblank and unique")
+        seen.add(s.name)
+        if type(s.available) is not bool:
+            raise ValueError("strategy availability must be boolean")
+        if s.available is False:
+            continue
+        if (not identities(s.requires) or not finite_number(s.expected_information_gain)
+                or not 0 <= s.expected_information_gain <= 1 or not finite_number(s.cost) or s.cost <= 0):
+            raise ValueError("invalid strategy requirements, gain or cost")
+        if s.available is True and s.name not in failed and s.requires <= capabilities and s.cost <= budget:
+            score = s.expected_information_gain / s.cost
+            if not math.isfinite(score):
+                raise ValueError("strategy score exceeds finite range")
+            rank = (score, s.expected_information_gain, -s.cost)
+            if best is None or rank > best:
+                best, selected = rank, s
+    return selected
 
 
 def should_stop(state: ControlState, *, max_iterations: int = 8) -> tuple[bool, str]:
