@@ -382,15 +382,13 @@ def _causal(payload: dict[str, Any]) -> EngineResult:
 
 def _bayesian(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "prior", "likelihood_positive", "likelihood_negative", "evidence_observed")
-    prior = float(payload["prior"])
-    lik_pos = float(payload["likelihood_positive"])
-    lik_neg = float(payload["likelihood_negative"])
+    probabilities = tuple(payload[key] for key in ("prior", "likelihood_positive", "likelihood_negative"))
+    if any(type(value) not in (int, float) or not 0.0 <= value <= 1.0 for value in probabilities):
+        raise ValueError("bayesian probabilities must be finite numeric values within [0,1]")
+    prior, lik_pos, lik_neg = map(float, probabilities)
     observed = payload["evidence_observed"]
     if type(observed) is not bool:
         raise ValueError("evidence_observed must be boolean")
-    for value in (prior, lik_pos, lik_neg):
-        if not 0.0 <= value <= 1.0:
-            raise ValueError("bayesian probabilities must be within [0,1]")
     if observed:
         numerator = prior * lik_pos
         denominator = numerator + (1.0 - prior) * lik_neg
@@ -622,13 +620,25 @@ def _meta(payload: dict[str, Any]) -> EngineResult:
         raise ValueError("meta-reasoning requires at least one strategy")
     alternatives: list[dict[str, Any]] = []
     for strategy in strategies:
-        if not strategy.get("available", True):
+        if not isinstance(strategy, dict):
+            raise ValueError("strategy must be an object")
+        available = strategy.get("available", True)
+        if type(available) is not bool:
+            raise ValueError("strategy availability must be boolean")
+        if not available:
             continue
-        gain = float(strategy.get("expected_information_gain", 0.0))
-        cost = float(strategy.get("cost", 1.0))
+        gain, cost = strategy.get("expected_information_gain", 0.0), strategy.get("cost", 1.0)
+        if type(gain) not in (int, float) or type(cost) not in (int, float):
+            raise ValueError("strategy gain and cost must be finite numeric values")
+        try:
+            gain, cost = float(gain), float(cost)
+        except OverflowError:
+            raise ValueError("strategy gain and cost must be finite numeric values") from None
         if not math.isfinite(cost) or cost <= 0 or not math.isfinite(gain) or not 0 <= gain <= 1:
             raise ValueError("strategy cost must be positive and gain finite within [0,1]")
         score = gain / cost
+        if not math.isfinite(score):
+            raise ValueError("strategy score exceeds finite range")
         alternatives.append({"name": strategy["name"], "score": round(score, 4),
                              "requires": strategy.get("requires", ())})
     alternatives.sort(key=lambda item: (-item["score"], item["name"]))

@@ -12,6 +12,39 @@ accepted outcome, not generated text, tokens, agent activity or stored data.
 Memory, retrieval, databases and evidence are supporting infrastructure, not
 the product.
 
+## Qualified intelligence as the architectural unit — 19 December 2026
+
+Owner direction: the fundamental unit of ORQEVIA is qualified intelligence
+itself, not a model, agent or application.
+
+- **Models are interchangeable resources** only when alternatives have been
+  qualified against the same task contract, independent oracle, resource budget,
+  provenance, permissions and failure boundaries. No silent quality downgrade.
+- **Agents are coordinators of intelligence**, retaining their existing logical
+  responsibilities and accountable ownership. ORQEVIA Core remains the sole
+  logical coordinator for governed dispatch; no new scheduling authority.
+- **Applications are compositions of intelligence**, retaining their independent
+  product ownership, contracts, tenant/data boundaries, recovery and operation.
+
+The architectural unit is the independently qualified intelligence atom; the
+economic unit of value remains the accepted outcome. An atom is a bounded,
+versioned capability with explicit input/output and unsupported-input behavior.
+Use the existing [qualification register](ATOMIC-INTELLIGENCE-QUALIFICATION.md)
+to establish measurable correctness, reliability, resource efficiency,
+provenance and failure/abstention boundaries. A model name, parameter count,
+self-assessment or passing isolated test is not qualification.
+
+Reliable routing, composition and end-to-end performance are mandatory:
+demonstrate correct capability selection (including ambiguity and abstention),
+compatible contracts and authority across composed steps, and independent
+verification of complete accepted outcomes. Measure the entire chain, including
+routing, execution, transfer, verification, queueing, failure, fallback and
+recovery; never infer end-to-end reliability or cost from isolated atom passes.
+Resolve the semantic routing, Bayesian typing, meta-reasoning availability and
+forecasting temporal-identity deficiencies against explicit oracles. General
+semantic competence, actual runtime and independent product acceptance remain
+separate qualification priorities.
+
 ## Results as a Service (RaaS) — 14 December 2026
 
 Agree on the outcome, objective acceptance criteria, authorized scope and cost
@@ -51,7 +84,7 @@ billing require separate implementation and authorization.
 | Component | Strategic role |
 | --- | --- |
 | ORQEVIA Core | Central intelligence and orchestration |
-| Registered agents (21 recorded identities) | Specialised workforce |
+| Registered agents (21 recorded identities) | Specialised coordinators of qualified intelligence within owned responsibilities |
 | Registered Fabrics (36 recorded contracts) | Engineering capabilities |
 | Academy | Continuous learning |
 | Library | Institutional knowledge |

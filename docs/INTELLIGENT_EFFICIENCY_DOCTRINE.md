@@ -22,7 +22,8 @@ it and must link here.
 ## Before computation
 
 Apply the [atomic intelligence qualification register](ATOMIC-INTELLIGENCE-QUALIFICATION.md)
-as the engineering method: use the smallest independently testable capability
+as the engineering method and the [strategic mission](STRATEGIC-MISSION.md)
+for the fundamental architectural unit of qualified intelligence: use the smallest independently qualified capability
 that meets the outcome, authority and quality requirements. Decompose only when
 it reduces total work or improves correctness; include routing, transfer,
 verification and recovery overhead. Reuse qualified exact operations before
@@ -39,7 +40,8 @@ independent verification; do not combine distinct authorized missions.
 
 Choose a qualified capability for the task: deterministic software, EmbeddingGemma,
 validated lightweight Gemma3 1B, justified deep Gemma3 12B or another approved
-capability with demonstrated benefit. No model/provider has exclusive authority.
+capability with demonstrated benefit. Model/provider substitution requires comparable task qualification, not just
+interface compatibility. No model/provider has exclusive authority.
 Keep capabilities available on demand without permanent inference or residency.
 An unsupported quality downgrade is not an efficiency improvement.
 

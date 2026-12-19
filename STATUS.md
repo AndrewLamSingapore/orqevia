@@ -173,3 +173,39 @@ rather than the shared decoder. The follow-up preserves the original single
 parse/no-cache/no-digest/no-model assertion, additionally checks bounds before
 decoding and oversized-input denial. Fresh canonical CI is required.
 No model, provider, host, deployment, permission or execution authority changed.
+
+[PR #1058](https://github.com/AndrewLamSingapore/orqevia/pull/1058) corrected the
+instrumentation and all seven observed fresh PR workflows passed; merged at
+`fb13bfc75d956d76bcf415371bddb53a46852e92`. All five observed post-merge
+workflows passed, including canonical CI (50422031331) and both Gitee and
+AtomGit synchronization steps (50422031338), restoring the prior mirror-job
+failure at this checkpoint. Actual independent mirror content verification,
+deployment and product acceptance are not implied.
+
+
+## Qualified-intelligence routing and composition follow-up · 19 December 2026
+
+Owner directed that qualified intelligence itself, not the model, agent or
+application, is the architectural unit. The North Star and engineering rubric
+now distinguish that unit from accepted outcomes. Source candidate evidence:
+original diagnostic 4/24 → 24/24; separate first-party contrast and follow-up
+boundary sets 12/48 → 48/48 and 4/12 → 12/12 through the actual advisory router.
+All 84 evidence-free routes have matching capability unions, bounded channels,
+required escalation, no verified conclusion or external receipts. A separate
+typed integer route verifies a valid assignment and rejects an invalid one.
+Bayesian 250 valid fraction-oracle cases, meta 49 selection cases, forecast 30
+valid chronological cases retain prior results; malformed input rejection is
+33/33, 25/25 and 15/15 respectively. Duplicate UTC-equivalent observations are
+rejected rather than silently merged; the observation endpoint discloses its
+earthquake subset and returns unjustified status on ambiguity. Two direct
+endpoint-function scratch database cases passed; HTTP integration is a CI
+regression. Initial route p95 regressed; the final narrow empty-evidence channel optimization
+retains both results and separately contained failures, preserves 252/252 route
+outputs excluding trace identity, and reduces measured all-case CPU p95 from
+795.753 to 341.011 µs in the final repeated paired test. Additional strict
+validation cost remains visible; see the
+[qualification register](docs/ATOMIC-INTELLIGENCE-QUALIFICATION.md).
+These are source-level first-party fixtures, not independent semantic/model,
+production performance or product acceptance. The existing #548 MVP, independent
+multilingual holdout, whole-chain performance and actual host/runtime
+qualification remain open. ABEX/DELL remain parked; no new authority or model.

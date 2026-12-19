@@ -7,7 +7,9 @@ chart or baseline alone is not acceptance evidence.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from typing import Iterable
 
 
@@ -22,8 +24,45 @@ class Forecast:
     reason: str
 
 
-def _chronological(series: list[tuple[str, float]]) -> list[tuple[str, float]]:
-    return sorted(series, key=lambda pair: pair[0])
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_INSTANT = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
+    r"(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-5][0-9])"
+)
+
+
+def _chronological(series: Iterable[tuple[str, float]]) -> list[tuple[str, float]]:
+    """Order explicit date or timezone-aware instant identities, never duplicate time."""
+    rows = {}
+    precision = None
+    for stamp, value in series:
+        if type(stamp) is not str:
+            raise ValueError("observation timestamp must be explicit ISO text")
+        try:
+            if _DATE.fullmatch(stamp):
+                kind, key = "date", date.fromisoformat(stamp)
+            elif _INSTANT.fullmatch(stamp) and not stamp.endswith("-00:00"):
+                kind, key = "instant", datetime.fromisoformat(stamp).astimezone(timezone.utc)
+            else:
+                raise ValueError("unsupported timestamp format")
+        except (ValueError, OverflowError):
+            raise ValueError("timestamp must be an ISO date or timezone-aware ISO instant") from None
+        if precision is not None and kind != precision:
+            raise ValueError("mixed date and instant observation precision")
+        precision = kind
+        if key in rows:
+            raise ValueError("duplicate observation timestamp")
+        if type(value) not in (int, float):
+            raise ValueError("observations must be finite numeric values")
+        try:
+            numeric = float(value)
+        except OverflowError:
+            raise ValueError("observations must be finite numeric values") from None
+        if not math.isfinite(numeric):
+            raise ValueError("observations must be finite")
+        rows[key] = (stamp, numeric)
+    # Keep original source labels; normalized identity is for ordering only.
+    return [rows[key] for key in sorted(rows)]
 
 
 def evaluate_last_value_baseline(
@@ -37,9 +76,7 @@ def evaluate_last_value_baseline(
         raise ValueError("horizon must be a positive integer")
     if type(min_train) is not int or min_train < 1:
         raise ValueError("min_train must be a positive integer")
-    rows = _chronological([(str(t), float(v)) for t, v in series])
-    if any(not math.isfinite(value) for _, value in rows):
-        raise ValueError("observations must be finite")
+    rows = _chronological(series)
     if len(rows) < min_train + horizon:
         return Forecast(
             horizon=horizon,
