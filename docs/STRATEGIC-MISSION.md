@@ -12,6 +12,20 @@ accepted outcome, not generated text, tokens, agent activity or stored data.
 Memory, retrieval, databases and evidence are supporting infrastructure, not
 the product.
 
+## The Greater Vision — Intelligence in Service of Humanity
+
+**Artificial intelligence must be harnessed to maximise human benefit and minimise human cost.**
+
+The future of intelligence should be measured not merely by the power of machines, but by how meaningfully they improve human lives. ORQEVIA seeks to expand human potential, reduce avoidable suffering and unnecessary burdens, preserve dignity and agency, and enable sustainable progress.
+
+Qualified intelligence is the architectural unit; accepted outcomes are the economic unit; human benefit is the ultimate purpose. Models become interchangeable qualified resources, agents coordinate intelligence, and applications compose intelligence. Humanity remains the purpose.
+
+Apply this doctrine across every existing capability, including God's Eye, routing, reasoning, forecasting, Studio and independent verification. Define intended beneficiaries, foreseeable harms and measurable outcomes proportionate to risk. Compare against a credible baseline: usefulness, correctness, accessibility, human time and effort, financial and computational cost, privacy, safety and distribution of benefits and burdens. Preserve meaningful human oversight, informed choice, recovery and accountability. Do not trade away rights or safety for aggregate efficiency; disclose uncertainty and unresolved trade-offs. Minimising human cost includes reducing avoidable displacement and supporting human adaptation, not treating people as costs to eliminate.
+
+Use existing qualification and acceptance evidence rather than creating another coordinator, registry or approval ceremony. Record adverse outcomes and unknowns; do not claim humanitarian impact without evidence. This is a governing aspiration and engineering decision rubric, not proof of current capability or authority to expand access.
+
+**The true measure of intelligence is not its power, but the good it enables.**
+
 ## Qualified intelligence as the architectural unit — 19 December 2026
 
 Owner direction: the fundamental unit of ORQEVIA is qualified intelligence
