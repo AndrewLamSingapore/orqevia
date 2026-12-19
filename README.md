@@ -4,6 +4,16 @@
 
 > 简体中文：[README.zh-CN.md](README.zh-CN.md)
 
+## The Greater Vision — Intelligence in Service of Humanity
+
+**Maximise human benefit. Minimise human cost.**
+
+ORQEVIA's purpose is to advance humanity through qualified intelligence: expand human potential, reduce avoidable burdens and preserve human dignity, agency and safety. Models are qualified resources, agents coordinate intelligence, and applications compose it. Human benefit is the purpose; independently accepted outcomes are the measure of delivery.
+
+*The true measure of intelligence is not its power, but the good it enables.*
+
+[Read the governing Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity). This is a strategic commitment, not a claim of verified humanitarian impact.
+
 ## First-time visitor
 
 ORQEVIA is a Python framework and authenticated workspace designed to turn a human objective into an accountable result. It coordinates AI models, authorised tools and independent applications, with evidence of the work. Model Context Protocol (MCP) provides a standard way to connect AI to tools and resources; command-line interfaces (CLI) support explicit engineering tasks. Neither grants authority by itself. The existing F09 tool contract and bounded MCP qualification are distinct from general production MCP connectivity.
