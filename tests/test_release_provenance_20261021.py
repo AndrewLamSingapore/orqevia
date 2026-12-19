@@ -29,6 +29,38 @@ def test_publish_image_uses_canonical_namespace_and_exact_revision():
     assert "ORQEVIA_RUNTIME_REVISION=${{ github.sha }}" in build["with"]["build-args"].splitlines()
     assert build["with"]["provenance"] == "mode=max" and build["with"]["sbom"] is True
 
+    publish = workflow["jobs"]["publish"]
+    assert "inputs.authorize_candidate == true" in publish["if"]
+    assert "github.ref == 'refs/heads/main'" in publish["if"]
+    assert "github.ref_protected" in publish["if"]
+    assert {entry["arch"] for entry in publish["strategy"]["matrix"]["include"]} == {"amd64", "arm64"}
+    assert build["with"]["platforms"] == "linux/${{ matrix.arch }}"
+    tags = metadata["with"]["tags"].splitlines()
+    assert tags == ["type=raw,value=candidate-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}"]
+    assert all("latest" not in tag and "type=ref" not in tag for tag in tags)
+
+
+def test_release_acceptance_can_qualify_exact_registry_image_without_rebuild():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/release-acceptance.yml").read_text(encoding="utf-8"))
+    job = workflow["jobs"]["docker-acceptance"]
+    assert job["permissions"] == {"contents": "read", "packages": "read"}
+    steps = {step.get("name"): step for step in job["steps"]}
+    gate = steps["Validate release qualification mode"]["run"]
+    assert gate.count("=~ ^sha256:[0-9a-f]{64}$") == 2
+    assert '[[ "$GITHUB_REF" == refs/heads/main ]]' in gate
+    assert '[[ "$GITHUB_REF_PROTECTED" == true ]]' in gate
+    pull = steps["Pull exact native registry candidate without rebuilding"]
+    build = steps["Build canonical non-Debian runtime"]
+    assert pull["if"] == "inputs.candidate_amd64_digest != '' && inputs.candidate_arm64_digest != ''"
+    assert build["if"] == "inputs.candidate_amd64_digest == '' && inputs.candidate_arm64_digest == ''"
+    assert 'reference="ghcr.io/andrewlamsingapore/orqevia@$digest"' in pull["run"]
+    assert 'docker pull --platform "linux/$arch" "$reference"' in pull["run"]
+    assert 'grep -Fx "$reference"' in pull["run"]
+    assert 'docker tag "$reference" orqevia:acceptance' in pull["run"]
+    evidence = steps["Verify installed OS advisories"]["run"]
+    assert '"registry_manifest_digest": registry_digest' in evidence
+    assert '"signature": None' in evidence
+
 
 def test_checkpoint_and_volume_lookup_never_request_credentials(tmp_path):
     # Parse trusted function definitions only. Never dot-source the operator's

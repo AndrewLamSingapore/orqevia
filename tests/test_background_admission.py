@@ -113,6 +113,8 @@ def test_agent_admission_is_targeted_durable_and_generation_fenced(tmp_path):
     peer = submit(queue, "a18", priority="normal")
     assert successor["id"] not in queue.dispatchable_ids()
     assert peer["id"] in queue.dispatchable_ids()
+    assert successor["id"] not in list(queue.iter_dispatchable_ids())
+    assert peer["id"] in list(queue.iter_dispatchable_ids())
     assert queue.claim_direct(successor["id"], [MODEL]) is None
     with sqlite3.connect(path) as db:
         assert db.execute("UPDATE compute_jobs SET status='running' WHERE id=?",

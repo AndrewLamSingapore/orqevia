@@ -53,39 +53,22 @@ def runtime_compute_profile():
 MAX_IDENTITY_RESPONSE_BYTES = 131072
 
 
-def _read_runtime_identity_object(endpoint, path, *, timeout):
-    """Read a complete bounded identity response, never a truncated valid prefix."""
-    import urllib.request
-    from .deterministic_ops import parse_strict_json
-
-    with urllib.request.urlopen(endpoint.rstrip('/') + path, timeout=timeout) as response:
-        raw = response.read(MAX_IDENTITY_RESPONSE_BYTES + 1)
-    if len(raw) > MAX_IDENTITY_RESPONSE_BYTES:
-        raise ValueError('Runtime identity response exceeds byte budget')
-    value = parse_strict_json(raw)
-    if not isinstance(value, dict):
-        raise ValueError('Runtime identity response must be an object')
-    return value
-
-
 def verify_runtime_identity(profile, endpoint, *, timeout=10):
-    """Bind a measured admission to the live Ollama version and model bytes."""
+    """Compare reported live runtime version and model inventory to the profile.
+
+    This is an observation, not independent weight hashing or an immutable
+    per-attempt runtime binding.
+    """
+    from .settings import read_runtime_identity
     try:
-        version = _read_runtime_identity_object(endpoint, '/api/version', timeout=timeout)['version']
-        if version != profile['runtime_version']:
-            raise RuntimeError('Model runtime differs from measured envelope')
-        models = _read_runtime_identity_object(endpoint, '/api/tags', timeout=timeout)['models']
-        if not isinstance(models,list):
-            raise ValueError('Invalid installed model inventory')
-        installed={}
-        for model in models:
-            name,digest=model['name'],model['digest']
-            if (not isinstance(name,str) or not name or name in installed or
-                    not isinstance(digest,str) or re.fullmatch(r'[0-9a-fA-F]{64}',digest) is None):
-                raise ValueError('Invalid or ambiguous installed model identity')
-            installed[name]=digest
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        version, installed = read_runtime_identity(
+            endpoint, timeout=timeout, limit=MAX_IDENTITY_RESPONSE_BYTES,
+            expected_version=profile['runtime_version'],
+        )
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as exc:
         raise RuntimeError('Model runtime identity unavailable') from exc
+    if version!=profile['runtime_version']:
+        raise RuntimeError('Model runtime differs from measured envelope')
     if any(installed.get(name)!=details['digest'] for name,details in profile['models'].items()):
         raise RuntimeError('Model digest differs from measured envelope')
 
@@ -122,9 +105,9 @@ def require_compute_capacity(model, endpoint=None, *, already_admitted=False, co
     for value,key in ((context_tokens,'context_tokens'),(output_tokens,'output_limit')):
         if value is not None and (type(value) is not int or not 0<value<=profile[key]):
             raise PermissionError('Request token envelope exceeds measured Compute Profile')
-    if already_admitted is True:
-        return
-    if profile:
+    # An owned reservation waives only the duplicate RAM check, not the
+    # reported runtime identity check when an endpoint is supplied.
+    if already_admitted is not True:
         try:require_bounded_work_capacity()
         except PermissionError:
             raise PermissionError('Measured Compute Profile memory reserve reached; local inference held') from None

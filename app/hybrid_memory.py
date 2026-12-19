@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import hashlib
-import math
 import os
 import sqlite3
 import urllib.request
@@ -15,7 +14,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any
 
-from .memory import MemoryStore
+from .memory import MemoryStore, embedding_cosine, validate_embedding_vector
 from .settings import SETTINGS, PrimeSettings
 
 
@@ -36,46 +35,15 @@ class HybridMemory:
                 model text primary key, memory_kind text not null, memory_key text not null)""")
 
     def _embed(self, text: str) -> list[float]:
-        from .compute_profile import require_compute_capacity
-        from .resource_guardian import local_inference_permit
+        from .direct_stream import offqueue_embedding
 
-        require_compute_capacity(self.embedding_model, self.ollama_url,
-                                 context_tokens=self.settings.context_tokens)
-        payload = json.dumps({
-            "model": self.embedding_model, "input": text,
-            "keep_alive": self.settings.keep_alive,
-            "options": {"num_ctx": self.settings.context_tokens},
-        }).encode("utf-8")
-        request = urllib.request.Request(f"{self.ollama_url}/api/embed", data=payload,
-                                         headers={"Content-Type": "application/json"}, method="POST")
-        with local_inference_permit(self.embedding_model, self.ollama_url,
-                                    context_tokens=self.settings.context_tokens, timeout_seconds=15) as complete:
-            with urllib.request.urlopen(request, timeout=15) as response:
-                data = json.loads(response.read().decode("utf-8"))
-            embeddings = data.get("embeddings") or []
-            vector = self._validate_vector(embeddings[0]) if embeddings else []
-            if vector:
-                complete()
-            return vector
+        return offqueue_embedding(text, self.embedding_model, self.ollama_url,
+                                  settings=self.settings, timeout=15,
+                                  opener=urllib.request.urlopen, validate=self._validate_vector,
+                                  allow_empty=True)
 
-    @staticmethod
-    def _validate_vector(value: Any) -> list[float]:
-        if type(value) is not list or not value or any(type(x) not in (int, float) for x in value):
-            raise ValueError("invalid embedding vector")
-        vector = [float(x) for x in value]
-        norm = math.hypot(*vector)
-        if not math.isfinite(norm) or norm <= 0:
-            raise ValueError("nonfinite or zero embedding vector")
-        return vector
-
-    @staticmethod
-    def _cosine(a: list[float], b: list[float]) -> float:
-        if not a or not b or len(a) != len(b):
-            return 0.0
-        na, nb = math.hypot(*a), math.hypot(*b)
-        if not (math.isfinite(na) and math.isfinite(nb) and na > 0 and nb > 0):
-            return 0.0
-        return max(-1.0, min(1.0, math.fsum((x / na) * (y / nb) for x, y in zip(a, b))))
+    _validate_vector = staticmethod(validate_embedding_vector)
+    _cosine = staticmethod(embedding_cosine)
 
     @staticmethod
     def _text(item: dict[str, Any]) -> str:

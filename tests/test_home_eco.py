@@ -412,17 +412,27 @@ def test_workflow_restart_does_not_requeue_live_local_owner(tmp_path):
     assert restarted.metrics()["actual_local_slot_owners"] == 1
 
 
-def test_request_completion_is_attempt_bound_and_does_not_settle_ownership(tmp_path):
+@pytest.mark.parametrize("wire_bound", [False, True])
+def test_request_completion_is_attempt_bound_and_does_not_settle_ownership(tmp_path, wire_bound):
     queue = queue_at(tmp_path / "jobs.db")
     active = submit(queue)
     submit(queue, "a18")
     claimed = queue.claim("worker", [MODEL])
     receipt = {"route": "/api/chat", "request_payload_sha256": "a" * 64}
+    if wire_bound:
+        receipt["request_wire_sha256"] = "c" * 64
     assert not queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=1)
     assert queue.record_local_request_dispatch(active["id"], MODEL.name, receipt, expected_attempt=1)
     assert not queue.record_local_request_dispatch(active["id"], MODEL.name, receipt, expected_attempt=1)
     assert not queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=2)
     assert not queue.record_local_request_completion(active["id"], "wrong-provider", receipt, expected_attempt=1)
+    if wire_bound:
+        assert not queue.record_local_request_completion(
+            active["id"], MODEL.name, {**receipt, "request_wire_sha256": "d" * 64}, expected_attempt=1
+        )
+        assert not queue.record_local_request_completion(
+            active["id"], MODEL.name, {"route": "/api/chat", "request_payload_sha256": "a" * 64}, expected_attempt=1
+        )
     assert queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=claimed["attempts"])
     assert queue.record_local_request_completion(active["id"], MODEL.name, receipt, expected_attempt=1)
     assert not queue.record_local_request_completion(
@@ -586,6 +596,41 @@ def test_expired_fenced_attempt_with_dispatch_remains_held(tmp_path):
     assert queue.get(job["id"])["status"] == "failed"
     assert queue.metrics()["actual_local_slot_owners"] == 1
     assert queue.claim("replacement", [MODEL]) is None
+
+
+@pytest.mark.parametrize("terminal", ["cancelled", "failed"])
+def test_terminal_fenced_pre_dispatch_releases_capacity_without_replay(tmp_path, terminal):
+    path = tmp_path / "jobs.db"
+    queue = queue_at(path)
+    job = queue.submit(agent="a17", prompt="fixture", model=MODEL.model, max_retries=1)
+    other = submit(queue, "a18")
+    assert queue.claim("worker", [MODEL])["id"] == job["id"]
+    assert queue.enter_local_dispatch_protocol(job["id"], MODEL.name, expected_attempt=1)
+    if terminal == "cancelled":
+        queue.cancel(job["id"])
+    else:
+        queue.abort(job["id"], "fixture deadline", expected_attempt=1)
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, job["id"]))
+    restarted = queue_at(path)
+    assert restarted.recover_expired() == 1
+    observed = restarted.get(job["id"])
+    assert observed["status"] == terminal and observed["attempts"] == 1
+    assert observed["local_inflight"] == 0
+    assert restarted.metrics()["actual_local_slot_owners"] == 0
+    receipt = {"route": "/api/chat", "request_payload_sha256": "a"*64}
+    assert not queue.record_local_request_dispatch(job["id"], MODEL.name, receipt, expected_attempt=1)
+    assert restarted.recover_expired() == 0
+    assert restarted.claim("replacement", [MODEL])["id"] == other["id"]
+    with restarted.connect() as db:
+        rows = db.execute(
+            "SELECT details_json FROM compute_events WHERE job_id=? AND event_type='local_pre_dispatch_reconciled'",
+            (job["id"],),
+        ).fetchall()
+    assert len(rows) == 1
+    assert json.loads(rows[0][0]) == {
+        "attempt": 1, "scope": "NO_AUTHORIZED_REQUEST", "replay_authorized": False,
+    }
 
 
 def test_stream_progress_preserves_size_time_and_whitespace_thresholds(monkeypatch):

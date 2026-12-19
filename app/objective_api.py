@@ -390,13 +390,13 @@ def select_capabilities(objective: str) -> list[str]:
     return [select_capability(objective)]
 
 
-def connect(*, read_only=False):
+def connect(*, read_only=False, timeout=15):
     path=Path(os.getenv('ORQEVIA_DATA_DIR','/data'))/'objectives.db'
     if read_only:
         if not path.is_file():raise HTTPException(404,'Objective not found')
-        return sqlite3.connect(path.resolve().as_uri()+'?mode=ro',timeout=15,uri=True)
+        return sqlite3.connect(path.resolve().as_uri()+'?mode=ro',timeout=timeout,uri=True)
     path.parent.mkdir(parents=True,exist_ok=True)
-    db=sqlite3.connect(path,timeout=15)
+    db=sqlite3.connect(path,timeout=timeout)
     # Keep the original tables byte-for-byte compatible with the rollback image.
     # New system timestamps live in an additive side table old runtimes ignore.
     db.execute('CREATE TABLE IF NOT EXISTS objectives (id TEXT PRIMARY KEY, objective_hash TEXT NOT NULL, state TEXT NOT NULL, steps_json TEXT NOT NULL)')
@@ -405,6 +405,8 @@ def connect(*, read_only=False):
     db.execute('CREATE TABLE IF NOT EXISTS objective_runtime (task TEXT NOT NULL, revision INTEGER NOT NULL, host_id TEXT NOT NULL, source_revision TEXT NOT NULL, version TEXT NOT NULL, image_digest TEXT, PRIMARY KEY(task,revision))')
     db.execute('CREATE TABLE IF NOT EXISTS objective_inference_intents (task TEXT NOT NULL, revision INTEGER NOT NULL, capability TEXT NOT NULL, agent TEXT NOT NULL, submission_key TEXT NOT NULL, request_sha256 TEXT NOT NULL, PRIMARY KEY(task,revision,capability))')
     db.execute('CREATE TABLE IF NOT EXISTS objective_inference_plans (task TEXT NOT NULL, revision INTEGER NOT NULL, capabilities_json TEXT NOT NULL, PRIMARY KEY(task,revision))')
+    db.execute('CREATE TABLE IF NOT EXISTS objective_inference_receipts (task TEXT NOT NULL, revision INTEGER NOT NULL, capability TEXT NOT NULL, job_id TEXT NOT NULL UNIQUE, request_sha256 TEXT NOT NULL, PRIMARY KEY(task,revision,capability))')
+    db.execute('CREATE TABLE IF NOT EXISTS objective_receipt_scan (slot INTEGER PRIMARY KEY CHECK(slot=1), cursor INTEGER NOT NULL, ceiling INTEGER NOT NULL, generation INTEGER NOT NULL)')
     db.commit()
     return db
 
@@ -574,6 +576,119 @@ def _timestamp_provenance(recorded,jobs,*,created_at,started_at,completed_at,upd
     return label(sources),fields
 
 
+def reconcile_interrupted_inference_batch(after=0, *, limit=8, ceiling=None):
+    """Bounded proactive receipt observation; never enqueue, retry or rewrite dispatch.
+
+    Return a rowid cursor for the next cycle. A missing binding is revisited
+    after wraparound. The original intent and plan remain the authority.
+    """
+    from .agent_dispatch_api import objective_inference_identity
+    if (type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 8
+            or (ceiling is not None and (type(ceiling) is not int or ceiling < after))):
+        raise ValueError('Invalid receipt reconciliation batch')
+    if not (Path(os.getenv('ORQEVIA_DATA_DIR','/data'))/'objectives.db').is_file():
+        return 0
+    db = connect(timeout=0.05)
+    try:
+        rows = db.execute(
+            'SELECT rowid,task,revision,capability,agent,submission_key,request_sha256 '
+            'FROM objective_inference_intents WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT ?',
+            (after, ceiling if ceiling is not None else 2**63-1, limit)).fetchall()
+        for _, task, revision, capability, agent, key, digest in rows:
+            prior = db.execute(
+                'SELECT 1 FROM objective_inference_receipts WHERE task=? AND revision=? AND capability=?',
+                (task, revision, capability)).fetchone()
+            if prior:
+                continue
+            parent = (db.execute('SELECT state,steps_json FROM objectives WHERE id=?', (task,)).fetchone()
+                      if revision == 0 else db.execute('SELECT state,steps_json FROM objective_turns '
+                          'WHERE task=? AND revision=?', (task, revision)).fetchone())
+            plan = db.execute('SELECT capabilities_json FROM objective_inference_plans WHERE task=? AND revision=?',
+                              (task, revision)).fetchone()
+            try:
+                if not parent or not plan:
+                    continue
+                capabilities = json.loads(plan[0])
+                if (not isinstance(capabilities, list) or not 1 <= len(capabilities) <= 6
+                        or any(not isinstance(cap, str) or not cap for cap in capabilities)
+                        or len(set(capabilities)) != len(capabilities) or capability not in capabilities):
+                    continue
+                if parent[0] != 'dispatching':
+                    if parent[0] != 'submitted':
+                        continue
+                    steps = json.loads(parent[1])
+                    if ([step.get('capability') for step in steps] != capabilities
+                            or not any(step.get('capability') == capability and
+                                       step.get('state') == 'indeterminate' for step in steps)):
+                        continue
+                expected_key, _ = objective_inference_identity(task, revision, capability)
+                if key != expected_key or agent != responsibility_owner(capability):
+                    continue
+                receipt = compute_queue_api.queue.submission_receipt(
+                    agent=agent, idempotency_key=key, request_sha256=digest, busy_timeout_ms=50)
+                if (not receipt or receipt['agent'] != agent or receipt['request_sha256'] != digest
+                        or str(uuid.UUID(receipt['job_id'])) != receipt['job_id']
+                        or receipt['status'] not in {'queued','running','completed','failed','cancelled','budget_blocked'}):
+                    continue
+                # Do not hold an objective write transaction while reading the queue.
+                # The first observed exact binding wins, even across concurrent scanners.
+                db.execute('INSERT OR IGNORE INTO objective_inference_receipts '
+                           'SELECT task,revision,capability,?,request_sha256 FROM objective_inference_intents '
+                           'WHERE task=? AND revision=? AND capability=? AND agent=? '
+                           'AND submission_key=? AND request_sha256=?',
+                           (receipt['job_id'], task, revision, capability, agent, key, digest))
+                db.commit()
+            except (ValueError, RegistryError, KeyError, TypeError, AttributeError, OSError, sqlite3.Error):
+                db.rollback()
+        return rows[-1][0] if rows else 0
+    finally:
+        db.close()
+
+
+def reconcile_persistent_receipt_batch(*, limit=8):
+    """Advance one durable bounded scan page, without holding a writer over queue reads.
+
+    Concurrent readers may examine the same page; the compare-and-swap checkpoint
+    cannot regress or skip a page. A fixed cycle ceiling prevents continuous new
+    arrivals from indefinitely postponing revisits of earlier missing receipts.
+    """
+    if type(limit) is not int or not 1 <= limit <= 8:
+        raise ValueError('Invalid receipt reconciliation batch')
+    if not (Path(os.getenv('ORQEVIA_DATA_DIR','/data'))/'objectives.db').is_file():
+        return False
+    db = connect(timeout=0.05)
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('INSERT OR IGNORE INTO objective_receipt_scan VALUES(1,0,0,0)')
+        cursor, ceiling, generation = db.execute(
+            'SELECT cursor,ceiling,generation FROM objective_receipt_scan WHERE slot=1').fetchone()
+        if ceiling == 0:
+            ceiling = db.execute('SELECT COALESCE(MAX(rowid),0) FROM objective_inference_intents').fetchone()[0]
+            db.execute('UPDATE objective_receipt_scan SET ceiling=? WHERE slot=1', (ceiling,))
+        db.commit()
+    finally:
+        db.close()
+    if not ceiling:
+        return False
+    next_cursor = reconcile_interrupted_inference_batch(cursor, limit=limit, ceiling=ceiling)
+    # Completion of this page precedes checkpoint persistence. A crash repeats
+    # only observations, never model calls or new job submissions.
+    if next_cursor == 0 or next_cursor >= ceiling:
+        new_cursor, new_ceiling = 0, 0
+    else:
+        new_cursor, new_ceiling = next_cursor, ceiling
+    db = connect(timeout=0.05)
+    try:
+        changed = db.execute(
+            'UPDATE objective_receipt_scan SET cursor=?,ceiling=?,generation=generation+1 '
+            'WHERE slot=1 AND cursor=? AND ceiling=? AND generation=?',
+            (new_cursor, new_ceiling, cursor, ceiling, generation)).rowcount
+        db.commit()
+        return changed == 1
+    finally:
+        db.close()
+
+
 def recover_inference_steps(db, task, revision, steps, *, interrupted=False):
     """Project only exact committed queue receipts; never submit, rewrite or infer work.
 
@@ -609,6 +724,12 @@ def recover_inference_steps(db, task, revision, steps, *, interrupted=False):
         'WHERE task=? AND revision=? LIMIT 7', (task, revision))}
     if set(intents) - set(plan):
         return steps, False
+    pinned = {}
+    has_pins = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='objective_inference_receipts'").fetchone() is not None
+    if has_pins:
+        pinned = {row[0]: row[1:] for row in db.execute(
+            'SELECT capability,job_id,request_sha256 FROM objective_inference_receipts WHERE task=? AND revision=?',
+            (task, revision))}
     recovered = []
     used_jobs = {step.get('dispatch', {}).get('job', {}).get('id') for step in steps}
     used_jobs.discard(None)
@@ -628,6 +749,14 @@ def recover_inference_steps(db, task, revision, steps, *, interrupted=False):
                 recovered.append({**step, 'receipt_recovery': 'MISSING'})
                 continue
             job_id = receipt['job_id']
+            if capability in pinned and pinned[capability] != (job_id, digest):
+                raise ValueError('Recovered job conflicts with first observed receipt')
+            if has_pins:
+                owner = db.execute(
+                    'SELECT task,revision,capability,request_sha256 FROM objective_inference_receipts WHERE job_id=?',
+                    (job_id,)).fetchone()
+                if owner is not None and owner != (task, revision, capability, digest):
+                    raise ValueError('Recovered job belongs to another pinned objective binding')
             if (str(uuid.UUID(job_id)) != job_id or job_id in used_jobs
                     or receipt['agent'] != agent or receipt['request_sha256'] != digest
                     or receipt['status'] not in {'queued','running','completed','failed','cancelled','budget_blocked'}):

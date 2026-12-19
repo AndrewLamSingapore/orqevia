@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-import logging
 import math
 import os
 from pathlib import Path
@@ -113,6 +112,22 @@ class Profile:
         for model, value in data.get("model_memory_bytes", {}).items():
             if not isinstance(model, str) or not model or type(value) is not int or value < 1:
                 raise ValueError("Explicit qualified model memory budget required")
+        cpu_embedding = data.get("cpu_embedding")
+        if cpu_embedding is not None:
+            if (not isinstance(cpu_embedding, dict)
+                    or set(cpu_embedding) != {"model_sha256", "bundle_sha256", "runtime_versions", "threads", "memory_bytes"}
+                    or not isinstance(cpu_embedding["bundle_sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", cpu_embedding["bundle_sha256"])
+                    or not isinstance(cpu_embedding["runtime_versions"], dict)
+                    or set(cpu_embedding["runtime_versions"]) != {"onnxruntime", "transformers", "tokenizers", "numpy"}
+                    or any(not isinstance(v, str) or not 0 < len(v) <= 128 for v in cpu_embedding["runtime_versions"].values())
+                    or not isinstance(cpu_embedding["model_sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", cpu_embedding["model_sha256"])
+                    or type(cpu_embedding["threads"]) is not int
+                    or not 1 <= cpu_embedding["threads"] <= min(8, hardware["logical_processors"])
+                    or type(cpu_embedding["memory_bytes"]) is not int
+                    or not 0 < cpu_embedding["memory_bytes"] <= hardware["runtime_memory_bytes"]):
+                raise ValueError("Explicit pinned CPU embedding envelope required")
         for model, value in data.get("model_digests", {}).items():
             if (
                 model not in data.get("model_memory_bytes", {})
@@ -425,35 +440,22 @@ def capture_runtime_identity(profile):
     if not data.get("require_runtime_identity"):
         return None
     try:
-        from .compute_profile import _read_runtime_identity_object
-        from .settings import SETTINGS
+        from .settings import SETTINGS, read_runtime_identity
+        from .compute_profile import MAX_IDENTITY_RESPONSE_BYTES
 
         if (
             SETTINGS.context_tokens > data["qualified_context_tokens"]
             or SETTINGS.max_output_tokens > data["qualified_output_tokens"]
         ):
             return False
-
-        def read(path):
-            return _read_runtime_identity_object(SETTINGS.ollama_base_url, path, timeout=0.5)
-
-        if read("/api/version").get("version") != data["qualified_runtime_version"]:
-            return False
-        models = read("/api/tags")["models"]
-        if not isinstance(models, list):
-            return False
-        installed = {}
-        for model in models:
-            if not isinstance(model, dict):
-                return False
-            name, digest = model.get("name"), model.get("digest")
-            if not isinstance(name, str) or not name or name in installed:
-                return False
-            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-                return False
-            installed[name] = digest
-        return all(installed.get(name) == digest for name, digest in data["model_digests"].items())
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        version, installed = read_runtime_identity(
+            SETTINGS.ollama_base_url, timeout=0.5, limit=MAX_IDENTITY_RESPONSE_BYTES,
+            lowercase_digest=True, expected_version=data["qualified_runtime_version"],
+        )
+        return version == data["qualified_runtime_version"] and all(
+            installed.get(name) == digest for name, digest in data["model_digests"].items()
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         return False
 
 
@@ -508,19 +510,18 @@ def capture_resident_credit(profile):
     if not directory:
         return None, 0
     try:
-        import urllib.request
-        from .settings import SETTINGS
+        from .settings import SETTINGS, read_ollama_object
 
         if SETTINGS.context_tokens > profile.data["qualified_context_tokens"]:
             return None, 0
 
-        # Reuse the established private inference transport unchanged. No new
-        # endpoint, credentials, model request or additional monitor is installed.
         def models():
-            with urllib.request.urlopen(SETTINGS.ollama_base_url.rstrip("/") + "/api/ps", timeout=0.5) as response:
-                value = json.loads(response.read(131072))
+            value = read_ollama_object(SETTINGS.ollama_base_url, "/api/ps", timeout=0.5, limit=131072)
+            rows = value.get("models")
+            if not isinstance(rows, list) or any(not isinstance(model, dict) for model in rows):
+                raise ValueError("Invalid resident model observation")
             fields = ("name", "digest", "context_length", "expires_at")
-            return [{key: model.get(key) for key in fields} for model in value.get("models", [])]
+            return [{key: model.get(key) for key in fields} for model in rows]
 
         before = models()
         root = Path(directory)
@@ -530,7 +531,7 @@ def capture_resident_credit(profile):
             for key, value in (line.split() for line in (root / "memory.stat").read_text(encoding="ascii").splitlines())
         }
         return resident_credit(profile, before, models(), current, stat)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         return None, 0  # Unknown residency retains the conservative full budget.
 
 
@@ -575,8 +576,20 @@ def active_queue_memory_bytes(db, model_budgets):
     return sum(row["memory_bytes"] for row in active_queue_reservations(db, model_budgets))
 
 
-def shared_inference_accounting(db, model_budgets):
-    """One accounting view for queue admission and off-queue inference."""
+def reconcile_undispatched_inference(db, now):
+    """Fence expired reservations that never acquired dispatch authority.
+
+    Caller holds the existing write transaction. RUNNING requests are never
+    reclaimed by time, including those written by earlier versions.
+    """
+    db.execute("""UPDATE compute_resource_permits SET state='NOT_DISPATCHED'
+        WHERE lane='inference' AND state='RESERVED' AND lease_until<=?""", (now,))
+
+
+def shared_inference_accounting(db, model_budgets, *, now=None):
+    """One accounting view; only explicit admission transactions expire reservations."""
+    if now is not None:
+        reconcile_undispatched_inference(db, now)
     reservations = _active_queue_reservations(db, model_budgets)
     slots, memory = db.execute(
         """SELECT coalesce(sum(CASE WHEN lane='inference' THEN 1 ELSE 0 END),0),
@@ -603,7 +616,7 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
     A transport failure retains the reservation until independent reconciliation.
     """
     if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
-        yield lambda: None
+        yield (lambda: None, lambda: None)
         return
     guardian = ResourceGuardian.from_environment()
     if guardian is None:
@@ -619,6 +632,37 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
     budget = data.get("model_memory_bytes", {}).get(model, 0)
     if not budget:
         raise PermissionError("Model memory budget unqualified")
+    with _shared_inference_permit(guardian, Workload("inference", int(budget), priority=25,
+                                                     inference=True, model=model), timeout_seconds) as permit:
+        yield permit
+
+
+@contextmanager
+def cpu_embedding_permit(model_sha256, threads, *, bundle_sha256=None,
+                         runtime_versions=None, timeout_seconds=75):
+    """Reserve the existing inference slot for explicitly measured pinned CPU work."""
+    if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
+        yield (lambda: None, lambda: None)
+        return
+    guardian = ResourceGuardian.from_environment()
+    if guardian is None:
+        raise PermissionError("Configured resource guardian unavailable")
+    scope = guardian.profile.data.get("cpu_embedding")
+    if (not scope or model_sha256 != scope["model_sha256"]
+            or bundle_sha256 != scope["bundle_sha256"]
+            or runtime_versions != scope["runtime_versions"]
+            or type(threads) is not int or threads != scope["threads"]):
+        raise PermissionError("CPU embedding runtime envelope unqualified")
+    # CPU embedding is not an Ollama model; never grant Ollama resident credit.
+    with _shared_inference_permit(guardian, Workload("inference", scope["memory_bytes"],
+                                                    cpu_threads=threads, priority=25,
+                                                    inference=True), timeout_seconds) as permit:
+        yield permit
+
+
+@contextmanager
+def _shared_inference_permit(guardian, workload, timeout_seconds):
+    data = guardian.profile.data
     number(timeout_seconds, minimum=0.001, maximum=86400)
     path = Path(os.getenv("ORQEVIA_COMPUTE_QUEUE_DB", str(Path(os.getenv("ORQEVIA_DATA_DIR", "/data")) / "compute-queue.db")))
     uri = path.resolve().as_uri() + "?mode=rw"
@@ -639,22 +683,39 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
             state = db.execute("SELECT mode,recovering FROM compute_resource_policy WHERE id=1").fetchone()
             if state is None:
                 raise PermissionError("Resource policy unavailable")
-            active, reserved = shared_inference_accounting(db, data.get("model_memory_bytes", {}))
+            active, reserved = shared_inference_accounting(db, data.get("model_memory_bytes", {}), now=guardian.clock())
             decision = guardian.profile.decide(
-                guardian.observe(), Workload("inference", int(budget), priority=25, inference=True, model=model),
+                guardian.observe(), workload,
                 mode=state[0], active=active, reserved_bytes=reserved, owner_paused=background_paused(db),
                 recovering=bool(state[1]), now=guardian.clock(),
             )
             db.execute("UPDATE compute_resource_policy SET recovering=? WHERE id=1", (int(decision.recovering),))
             if decision.admitted:
                 now = guardian.clock()
-                # No local PID can establish the remote backend has stopped.
                 db.execute("INSERT INTO compute_resource_permits VALUES(?,?,?,?,NULL,NULL,?,?,?)",
-                           (permit, "inference", int(budget), 1, "RUNNING", now+timeout_seconds, now))
+                           (permit, "inference", workload.peak_memory_bytes, workload.cpu_threads, "RESERVED", now+timeout_seconds, now))
         if not decision.admitted:
             raise PermissionError("Shared inference held: " + decision.reason)
     except sqlite3.Error as exc:
         raise PermissionError("Shared inference ledger unavailable") from exc
+
+    dispatched = False
+
+    def dispatch():
+        nonlocal dispatched
+        # No external execution is permitted before this durable fence commits.
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if background_paused(db):
+                raise PermissionError("Shared inference held: OWNER_BACKGROUND_PAUSED")
+            changed = db.execute(
+                """UPDATE compute_resource_permits SET state='RUNNING'
+                WHERE id=? AND lane='inference' AND state='RESERVED' AND lease_until>?""",
+                (permit, guardian.clock()),
+            )
+            if changed.rowcount != 1:
+                raise PermissionError("Shared inference dispatch reservation expired or already used")
+        dispatched = True
 
     def complete():
         with connect() as db:
@@ -666,7 +727,16 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
             if changed.rowcount != 1:
                 raise RuntimeError("Shared inference permit settlement failed")
 
-    yield complete
+    try:
+        yield dispatch, complete
+    finally:
+        # The same durable fence makes an undispatched reservation safe to
+        # release; no client exception, PID or timeout settles RUNNING work.
+        if not dispatched:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""UPDATE compute_resource_permits SET state='NOT_DISPATCHED'
+                    WHERE id=? AND lane='inference' AND state='RESERVED'""", (permit,))
 
 
 class ResourceGuardian:
@@ -680,9 +750,10 @@ class ResourceGuardian:
             return None
         try:
             return cls(Profile.read(path))
-        except (OSError, ValueError, KeyError, TypeError):
-            logging.getLogger(__name__).warning("Invalid optional resource profile; existing baseline policy retained")
-            return None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            # An explicit opt-in is an enforcement boundary, not a hint.
+            # Never expose configuration contents or silently drop admission.
+            raise PermissionError("Configured resource guardian unavailable") from None
 
     def install(self, db):
         db.executescript("""
@@ -766,7 +837,7 @@ class ResourceGuardian:
             inference=True,
             model=provider.model if local else None,
         )
-        active, reserved = shared_inference_accounting(db, self.profile.data.get("model_memory_bytes", {}))
+        active, reserved = shared_inference_accounting(db, self.profile.data.get("model_memory_bytes", {}), now=self.clock())
         decision = self.profile.decide(
             observation,
             workload,

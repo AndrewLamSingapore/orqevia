@@ -2,7 +2,7 @@
 
 Read [the current source state](ORQEVIA-CURRENT-STATE.md) and
 [the consolidated sweep](docs/ESTATE-SWEEP-20261106.md).
-Source checks are not runtime verification.
+Source checks are not runtime verification. The [source lifecycle boundaries](ORQEVIA-CURRENT-STATE.md#source-lifecycle-boundaries) distinguish supported source, qualification candidates and historical handovers. Dated entries below are evidence at their stated revision, not a production inventory or a current blocker register.
 
 The host checkpoint and actual acceptance receipts establish deployed versions,
 service health, admission state and tested outcomes. A requirement, source edit,

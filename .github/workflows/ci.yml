@@ -170,6 +170,14 @@ jobs:
           CLOUDFLARED_IMAGE: cloudflare/cloudflared@sha256:b269e8abd07a5bf6f3f4be65d5050b2174eca89c56a0241a8ff32a16aec454e4
           ORQEVIA_HF_TOKEN_FILE: /tmp/placeholder-not-a-token
         run: docker compose -f docker-compose.yml -f docker-compose.huggingface.yml config --quiet
+      - name: Qualify existing private knowledge persistence and encoder contracts
+        env:
+          ORQEVIA_DATA_DIR: ${{ runner.temp }}/orqevia-knowledge-fixtures
+          ORQEVIA_COMPUTE_QUEUE_DB: ${{ runner.temp }}/orqevia-knowledge-fixtures/queue.db
+        run: |
+          python -m pip install --no-deps --only-binary=:all: faiss-cpu==1.15.1
+          python -c "import faiss, numpy"
+          python -B -m pytest -q tests/test_local_knowledge.py tests/test_onnx_embedding.py
       - name: Verify resolved cloud Compose model without launching services
         run: |
           docker compose version

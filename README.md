@@ -20,9 +20,9 @@ The architecture identifies ORQEVIA Core, 21 registered agent identities, 36 Fab
 
 ORQEVIA helps coordinate authorised work and inspect the evidence behind a result. Start with the public walkthrough to plan a task, review a decision or create a local sample application; developers can run the Python execution lab without API keys. Private execution requires authorised access.
 
-[See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
+[See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](ORQEVIA-CURRENT-STATE.md)
 
-**What is established:** The public walkthrough is illustrative; the local synthetic lab is independently runnable. Private execution requires authorization; independent cloud acceptance is not established.
+**Source and deployment boundary:** The public walkthrough is illustrative; the local synthetic lab is independently runnable. Private execution requires authorization; independent cloud acceptance is not established.
 
 ## Reproducible MCP tests
 
@@ -38,7 +38,7 @@ These are off-host, disposable tests, not a publicly hosted MCP service. The bat
 
 ### Local intelligence, useful tools and recoverable missions
 
-[Current source state](ORQEVIA-CURRENT-STATE.md) ·
+[Current architecture and source state](ORQEVIA-CURRENT-STATE.md) ·
 [Issues](https://github.com/AndrewLamSingapore/orqevia/issues) ·
 [Discussions](https://github.com/AndrewLamSingapore/orqevia/discussions) ·
 [Wiki](https://github.com/AndrewLamSingapore/orqevia/wiki) ·
@@ -51,23 +51,27 @@ These are off-host, disposable tests, not a publicly hosted MCP service. The bat
 The public walkthrough is open. The owner workspace is protected by Cloudflare
 Access, TLS and server-side session authorization.
 
-## Evidence signing and proposed interoperability
+## Qualification and research — not production
+
+The following are optional source candidates, not active production dependencies. A merged implementation or a passing synthetic test is not deployment or independent acceptance. See the [lifecycle boundaries](ORQEVIA-CURRENT-STATE.md#source-lifecycle-boundaries).
+
+### Evidence signing and proposed interoperability
 
 [Trust Fabric proposal, evidence register and release gates](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [Portable action envelope source](app/evidence_product.py) · [Ed25519 verifier source](app/agent_cert_ed25519.py) · [Read-only Ethereum evidence lab](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
 
 Existing source components are inspectable; cross-repository interoperability, current runtime signing and blockchain anchoring remain unverified or proposed. No wallet authority is granted. JARVIS PRIME is retired.
 
-## China-native gateway direction · 中国自主智能网关
+### China-native gateway direction · 中国自主智能网关
 
 [Gateway charter and readiness register — 7 December 2026](docs/CHINA-GATEWAY-READINESS-20261207.md). Proposed evolution of the existing workspace into a separately isolated enterprise gateway for Chinese model integration, deterministic workflows and verifiable evidence. This is a qualification programme, not a public commercial API, mainland deployment or production-readiness claim. Existing owner access, offline precedence, domain ownership and release gates remain unchanged.
 
-## Independent AI candidate · 自主人工智能
+### Independent AI candidate · 自主人工智能
 
-The opt-in independent AI profile (`ORQEVIA_INDEPENDENT_AI=1`) forces the existing local-only policy even if a legacy configuration attempts to enable cloud inference. Configure every model role explicitly with reviewed local weights and an exact JSON allowlist. Cloud adapters reject requests before resolving credentials. No American or other hosted AI service is required for the scoped offline execution laboratory. Model name checks do not establish weight provenance; actual isolation, digest, license, quality and capacity qualification remain required. See [independent AI profile](docs/INDEPENDENT-AI-PROFILE.md). No live configuration is changed. An explicit China cloud candidate permits the existing qualified direct DeepSeek route with disclosure and cost authorization, while offline mode takes precedence. Other Chinese cloud adapters require separate qualification.
+Follow the [independent AI profile and China cloud candidate](docs/INDEPENDENT-AI-PROFILE.md) for the current source configuration, adapter inventory, offline precedence and qualification gates. No live configuration or production qualification is implied.
 
-## Local-only inference migration profile
+### Local-only inference migration profile
 
-Set `ORQEVIA_LOCAL_ONLY=1` in an isolated candidate installation to block cloud provider selection, cloud queue execution, direct external inference and HF QA. Existing local Ollama inference remains governed by capacity and authorization checks. Use only the loopback or Compose Ollama endpoint at port 11434 and reviewed locally installed model weights. This is a migration profile, not removal of legacy code from every installation. Configure Ollama cloud features off and enforce OS/container egress restrictions; a hostname check alone is not network isolation. Do not change live hardware settings or replace models before measuring memory, thermal and quality limits. Existing integrations outside inference require separate review. Test with `python -m unittest discover -s tests -p test_local_inference_policy.py -v`.
+The [same profile](docs/INDEPENDENT-AI-PROFILE.md) contains isolation, model review and verification instructions. This is an isolated migration candidate, not removal of legacy code from all installations.
 
 ## Independent local execution laboratory
 
@@ -78,6 +82,8 @@ python -m scripts.public_execution_lab --quantity 800 --units 70
 python -m scripts.public_execution_lab --serve
 python -m unittest discover -s tests -p test_public_execution_lab.py -v
 ```
+
+The first command has an expected result of 12 batches and 40 unused units. The lab checks receipt integrity and rejects a modified receipt. External reviewers can reproduce this baseline without an AI account; it does not establish external AI interoperability.
 
 Open `http://127.0.0.1:8765/` for the optional local browser interface. It runs a bounded synthetic batch calculation, invokes the actual portable evidence SDK in a new temporary SQLite ledger, checks the receipt and chain, and rejects an altered receipt. The calculation is local and the receipt is unsigned, with PARTIAL verification. No private workspace, host tasks, production records or trusted signer are accessed. The loopback server is not a public deployment and must not be exposed to the network. The demonstration proves only the scoped local calculation and integrity checks, not independent operation of all ORQEVIA capabilities.
 
@@ -91,7 +97,7 @@ Authority Engine's [browser audit pipeline (PR #181)](https://github.com/AndrewL
 
 **Decision/data flow:** Task envelope → authority and scope checks → capability selection → execution → verification and artifact receipt → durable decision history.
 
-**Inspect the implementation:** [System architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md), [current source state](ORQEVIA-CURRENT-STATE.md), [status pointer](STATUS.md), [PWA](clients/pwa/README.md).
+**Inspect the implementation:** [Current architecture and source state](ORQEVIA-CURRENT-STATE.md), [status pointer](STATUS.md), [PWA](clients/pwa/README.md).
 
 [Public CI history](https://github.com/AndrewLamSingapore/orqevia/actions) · [Historical reviewed source revision](https://github.com/AndrewLamSingapore/orqevia/tree/2bebfe715e89918ea6bc83061fbebb6b695a7998). Source, CI, deployment and independent outcomes are distinct. Public algorithms and tests are inspectable; private records, secrets and protected runtime contents remain protected. AI-assisted development is not a claim of unaided authorship.
 
@@ -110,16 +116,11 @@ identity; historical portfolio manifests and generated checkpoints do not grant
 runtime authority or gate the current release.
 
 The live ABEX handoff is the workspace-root `ORQEVIA-CURRENT-STATE.md`; deployment receipts establish what is running.
+Historical records and parked experiments are not active architecture; consult the lifecycle boundaries in the current source state.
 
 ## Start here
 
-| You want to… | Go to |
-| --- | --- |
-| Explore the product | [Public walkthrough](https://authority-engine-app.vercel.app/orqevia); the operational workspace requires authenticated access |
-| Understand the source | [System map](#system-map), [architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md) and [PWA guide](clients/pwa/README.md) |
-| Inspect evidence | [Source state and status pointers](STATUS.md) and [local verification](#local-verification); source and CI do not establish current deployment |
-
-[Browse the project and source directory](https://github.com/AndrewLamSingapore/AndrewLamSingapore#selected-work) · [About Andrew](https://authority-engine-app.vercel.app/about)
+[System map](#system-map) · [Local verification](#local-verification) · [PWA guide](clients/pwa/README.md) · [Project directory](https://github.com/AndrewLamSingapore/AndrewLamSingapore#selected-work) · [About Andrew](https://authority-engine-app.vercel.app/about)
 
 ## Operational boundaries
 
