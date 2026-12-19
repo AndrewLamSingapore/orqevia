@@ -25,3 +25,6 @@ label { display: flex; flex-direction: column; gap: 8px; }
 .empty { color: var(--oq-muted); }
 @media(max-width:760px) { .projects-header { flex-wrap: wrap; } .form-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } .agent-directory { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media(max-width:639px) { .projects-header, .projects-shell { width: calc(100% - 32px); } .projects-header { gap: 12px; padding: 20px 0; } .form-grid { grid-template-columns: 1fr; } .inline-form { flex-direction: column; align-items: stretch; } .projects-shell { padding-top: 20px; } .agent-directory { grid-template-columns: 1fr; } }
+
+#record-fields { display: grid; gap: 12px; border: 0; padding: 0; margin: 0; min-width: 0; }
+#conditioning-profile { white-space: pre-wrap; overflow-wrap: anywhere; }

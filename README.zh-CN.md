@@ -1,4 +1,4 @@
-[![ORQEVIA — 协调工作。保留证据。](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
+[![ORQEVIA — 让智能服务于人类](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
 
 # ORQEVIA · 奥启维亚
 
@@ -12,18 +12,15 @@
 
 ## 初次访问
 
-ORQEVIA 的设计目标是将人的需求转化为可核验的成果。模型上下文协议（MCP）为 AI 连接工具与资源提供标准接口，命令行接口（CLI）支持明确的工程任务；连接本身并不授予执行权限。架构包括 ORQEVIA Core、21 个已登记智能体身份、36 个 Fabric 契约、Academy、Library、God’s Eye、Trust Fabric、DOT 和 ORQEVIA Studio。拟议的成果即服务（RaaS）模式以约定并验收的成果为计费依据，而非模型调用次数；商业运营尚未建立，完整生产 MCP 互操作仍需验证。
+ORQEVIA 是一个 Python 框架和经认证的工作空间，旨在将人的目标转化为可核验的成果。以经过验证的智能为核心：模型是可替换的资源，智能体协调工作，应用由智能能力组合而成。
 
-[战略方向](https://github.com/AndrewLamSingapore/orqevia/blob/main/docs/STRATEGIC-MISSION.md) · [MCP 与 CLI 验证范围](https://github.com/AndrewLamSingapore/orqevia/blob/main/docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md)。
-
-ORQEVIA（奥启维亚）用于协调经授权的任务，并查看结果背后的执行证据。可先体验公开演示中的任务规划、决策分析或本地示例应用；开发者也可运行无需 API 密钥的 Python 执行实验室。私有执行需获得授权。
+规划任务、审视决策或创建本地示例应用。查看成果、执行证据和仍待验证的事项。
 
 [公开演示](https://authority-engine-app.vercel.app/orqevia) · [本地执行实验室](README.md#independent-local-execution-laboratory) · [系统架构](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
 
-**当前边界：** 公开演示为说明性体验；本地合成实验可独立运行。私有执行需要授权；独立云端验收尚未确立。
+公开演示仅为说明性体验；本地合成实验无需 API 密钥即可运行。私有执行需获授权。独立云端验收和商业运营尚未确立。
 
-[浏览完整作品集](https://github.com/AndrewLamSingapore/AndrewLamSingapore/blob/main/README.zh-CN.md#精选项目)。
-
+[MCP 与 CLI 验证范围](docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md) · [战略使命与成果即服务方向](docs/STRATEGIC-MISSION.md)
 
 ## 体验 MCP 执行与验证
 

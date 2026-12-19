@@ -207,6 +207,89 @@ def _timestamp(value):
     return parsed.astimezone(timezone.utc).isoformat()
 
 
+def _forecast_composition(task_id, revision, steps):
+    """Observe current-revision, owner-scoped workflow receipts, not model text."""
+    if not isinstance(steps, list):
+        return None
+    template = "world-unemployment-forecast.v1"
+    selected = [step for step in steps if isinstance(step, dict) and step.get("revision") == revision
+                and (step.get("capability") == "workflow." + template
+                     or isinstance(step.get("workflow"), dict) and step["workflow"].get("template") == template)]
+    if not selected:
+        return None
+    base = {"template": template, "status": "INVALID_RECEIPT", "qualification": "UNAVAILABLE",
+            "authority_engine_attestation": "NOT_ESTABLISHED", "stages": [], "artifact": None,
+            "qualification_evidence": None, "scope": "STORED_WORKFLOW_RECEIPT_NOT_INDEPENDENT_VERIFICATION"}
+    try:
+        if len(selected) != 1:
+            raise ValueError
+        step = selected[0]
+        workflow = step.get("dispatch", {}).get("workflow", step.get("workflow"))
+        from .forecast_workflow import tasks
+        graph = tasks()
+        if (not isinstance(workflow, dict) or workflow.get("workflow_run_id") != task_id
+                or workflow.get("template") != template
+                or workflow.get("authority_engine_attestation") != "NOT_ESTABLISHED"
+                or set(workflow["tasks"]) != {task.id for task in graph}):
+            raise ValueError
+        stages = []
+        for task in graph:
+            stage = workflow["tasks"][task.id]
+            status = stage["status"]
+            if (stage["agent"] != task.agent or status not in {"COMPLETED", "FAILED", "BLOCKED"}
+                    or (status == "BLOCKED") != any(workflow["tasks"][dep]["status"] != "COMPLETED" for dep in task.dependencies)):
+                raise ValueError
+            row = {"name": task.id, "agent": task.agent, "status": status}
+            if status != "BLOCKED":
+                seconds = stage["seconds"]
+                if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
+                    raise ValueError
+                row["elapsed_seconds"] = seconds
+            if status == "FAILED":
+                error = stage.get("error")
+                row["failure_code"] = error if error in {"ValueError", "ResearchUnavailable", "TimeoutError",
+                                                         "OSError", "FileNotFoundError"} else "STAGE_FAILED"
+            elif status == "BLOCKED":
+                row["failure_code"] = "DEPENDENCY_FAILED"
+            stages.append(row)
+        completed = all(row["status"] == "COMPLETED" for row in stages)
+        if workflow["status"] != ("COMPLETED" if completed else "COMPLETED_WITH_FAILURES"):
+            raise ValueError
+        if not completed:
+            if (workflow.get("qualification") != "UNAVAILABLE" or workflow.get("validation") != "UNAVAILABLE"
+                    or workflow.get("artifacts") != [] or workflow.get("qualification_evidence") is not None):
+                raise ValueError
+            return {**base, "status": "COMPLETED_WITH_FAILURES", "stages": stages}
+        validation, qualification = workflow["validation"], workflow["qualification"]
+        if (validation, qualification) not in {("PASS", "PROVISIONAL_HISTORICAL_ONLY"),
+                                                ("FAIL", "HISTORICAL_GATE_FAILED")}:
+            raise ValueError
+        artifact, = workflow["artifacts"]
+        evidence = workflow["qualification_evidence"]
+        if (artifact["task_id"] != task_id or not re.fullmatch(r"[a-f0-9]{32}", artifact["artifact_id"])
+                or not re.fullmatch(r"[a-f0-9]{64}", artifact["sha256"]) or artifact["type"] != "json"
+                or set(evidence) != {"target_year", "historical_cutoff", "holdout_count", "holdout_coverage_count",
+                                     "holdout_mae_pp", "drift_comparator_holdout_mae_pp", "source_origin",
+                                     "snapshot_sha256", "arithmetic"}
+                or evidence["arithmetic"] != "LOCAL_RATIONAL_REPRODUCED"
+                or evidence["source_origin"] not in {"WORLD_BANK_HTTPS_RESPONSE", "CALLER_SUPPLIED_SNAPSHOT"}
+                or not re.fullmatch(r"[a-f0-9]{64}", evidence["snapshot_sha256"])
+                or any(type(evidence[key]) is not int for key in
+                       ("target_year", "historical_cutoff", "holdout_count", "holdout_coverage_count"))
+                or not 1 <= evidence["target_year"] - evidence["historical_cutoff"] <= 3
+                or evidence["holdout_count"] != 10 or not 0 <= evidence["holdout_coverage_count"] <= 10
+                or (evidence["holdout_coverage_count"] >= 8) != (validation == "PASS")
+                or any(type(evidence[key]) not in (int, float) or not 0 <= evidence[key] <= 100
+                       for key in ("holdout_mae_pp", "drift_comparator_holdout_mae_pp"))):
+            raise ValueError
+        return {**base, "status": "COMPLETED", "qualification": qualification, "stages": stages,
+                "artifact": {"artifact_id": artifact["artifact_id"], "sha256": artifact["sha256"],
+                             "integrity_scope": "RECORDED_READBACK_NOT_CURRENT_RECHECK"},
+                "qualification_evidence": dict(evidence)}
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        return base
+
+
 def _project(task_id, value):
     from .agent_registry import registered_agent_ids
 
@@ -262,6 +345,7 @@ def _project(task_id, value):
     fields = provenance.get("timestamp_fields", {})
     if not isinstance(fields, dict):
         raise ValueError("Invalid canonical timestamp provenance")
+    composition = _forecast_composition(task_id, revision, value.get("steps"))
     return {
         "id": task_id,
         "state": state,
@@ -270,6 +354,7 @@ def _project(task_id, value):
         "created_at": created,
         "updated_at": updated,
         "progress": None,
+        **({"composition": composition} if composition is not None else {}),
         "execution_evidence": {
             "source": _SOURCE,
             "state_provenance": provenance.get("state") if provenance.get("state") in _STATE_SOURCES else "UNAVAILABLE",

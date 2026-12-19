@@ -19,6 +19,7 @@ from .artifact_factory import ArtifactFactory
 from .client_auth import authenticate_owner
 from .connector_sdk import ConnectorRegistry, Sink
 from .workflow_engine import Task, execute
+from . import forecast_workflow
 
 router=APIRouter(prefix='/api/workflows',tags=['operational-workflows'])
 
@@ -42,19 +43,22 @@ def amount(value):
 
 
 def select_template(objective):
+    if forecast_workflow.objective_year(objective)[0]:
+        return forecast_workflow.TEMPLATE
     normalized=' '.join(objective.casefold().split()).rstrip('.')
     choices={'reconcile tabular totals':'tabular-reconciliation.v1',
              'reconcile the tabular totals':'tabular-reconciliation.v1',
              'validate inconsistent rows':'row-validation.v1',
              'validate the supplied rows':'row-validation.v1'}
     if normalized not in choices:
-        raise HTTPException(422,'Supported objectives: Reconcile tabular totals; Validate inconsistent rows. Code/build/test and arbitrary tool workflows are not implemented here.')
+        raise HTTPException(422,'Supported objectives: Reconcile tabular totals; Validate inconsistent rows; Forecast world unemployment. Code/build/test and arbitrary tool workflows are not implemented here.')
     return choices[normalized]
 
 
 def workflow_tasks(objective):
     """Canonical named task graph, shared by advisory preview and execution."""
-    select_template(objective)
+    if select_template(objective)==forecast_workflow.TEMPLATE:
+        return forecast_workflow.tasks()
     return (
         Task('normalize', (), canonical_agent_id('data'), 'normalize',
              input_keys=('rows',), output_keys=('valid', 'errors')),
@@ -71,6 +75,7 @@ def from_objective(objective, context):
 
     Other objectives/contexts remain on their existing route. No new wire fields.
     """
+    forecast = forecast_workflow.objective_year(objective)[0]
     try:
         select_template(objective)
         def unique(pairs):
@@ -81,22 +86,32 @@ def from_objective(objective, context):
             return value
         def invalid_constant(value):raise ValueError('Nonfinite context')
         value=json.loads(context,object_pairs_hook=unique,parse_constant=invalid_constant)
+        if forecast:
+            if type(value) is not dict or 'objective' in value:
+                raise ValueError('Forecast context must be an object')
+            return forecast_workflow.ForecastWorkflowRequest(objective=objective, **value)
         if isinstance(value,list):value={'rows':value}
         if not isinstance(value,dict) or set(value)-{'rows','expected_total'}:return None
         return WorkflowRequest(objective=objective,**value)
-    except (HTTPException,TypeError,ValueError):
+    except (HTTPException,TypeError,ValueError,RecursionError):
+        if forecast:
+            raise HTTPException(422,'Forecast requires explicit source_mode, target_year and historical_cutoff; no model fallback') from None
         return None
 
 
 @router.post('/objectives',status_code=201)
-def submit(body: WorkflowRequest,authorization: str | None=Header(None)):
+def submit(body: WorkflowRequest | forecast_workflow.ForecastWorkflowRequest,authorization: str | None=Header(None)):
     authenticate_owner(authorization)
     return execute_workflow(body)
 
 
-def execute_workflow(body: WorkflowRequest, *, parent_task_id=None):
+def execute_workflow(body: WorkflowRequest | forecast_workflow.ForecastWorkflowRequest, *, parent_task_id=None):
     """Application-internal execution; caller supplies existing parent identity."""
     template=select_template(body.objective)
+    if template==forecast_workflow.TEMPLATE:
+        if not isinstance(body,forecast_workflow.ForecastWorkflowRequest):
+            raise HTTPException(422,'Explicit typed forecast context required')
+        return forecast_workflow.run(body,run_id=parent_task_id or uuid.uuid4().hex)
     try:
         raw=json.dumps(body.rows,sort_keys=True,allow_nan=False).encode()
         if len(raw)>200000:raise ValueError('Oversized input')
