@@ -166,5 +166,10 @@ and result parity 67/67, malformed taxonomy denial 14/14 and malformed output or
 transport abstention 16/16. Existing lexical diagnostic only 4/24 exact matches;
 no general semantic competence claimed. Bayesian boolean priors, meta truthy
 availability and duplicate prediction timestamps remain recorded limitations,
-not qualified failure boundaries. Canonical CI pending for this candidate.
+not qualified failure boundaries. Initial #1058 canonical CI (run 50420800459)
+reported 7,530 passes, 522 passing subtests and two failures in the pre-existing
+native exact-operation instrumentation: it counted calls to the public parser
+rather than the shared decoder. The follow-up preserves the original single
+parse/no-cache/no-digest/no-model assertion, additionally checks bounds before
+decoding and oversized-input denial. Fresh canonical CI is required.
 No model, provider, host, deployment, permission or execution authority changed.
