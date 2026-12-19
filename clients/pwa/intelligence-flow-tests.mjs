@@ -247,7 +247,26 @@ test('authorized Command Center evidence uses visible sections, not collapsible 
   const source=readFileSync(new URL('./'+path+'.mjs',import.meta.url),'utf8');
   assert.doesNotMatch(source,/(?:createElement|create|make|node)\(['"](?:details|summary)['"]\s*[,)]/,path);
  }
- // Owner-only records and operation-dependent input remain protected.
+ // Owner-only records remain protected; inactive operation fields remain visible but disabled.
  assert.match(html,/<section id="private-knowledge" class="intel-panel" hidden>/);
- assert.match(html,/<div id="fabric-image-upload" hidden>/);
+ assert.match(html,/<div id="fabric-image-upload">/);
+ assert.match(html,/id="fabric-image-file" type="file" disabled/);
+});
+
+test('God’s Eye displays recorded composition, failed gate and absent external attestation directly',async()=>{
+ const f=await fixture(), original=globalThis.fetch;
+ globalThis.fetch=async(path,options)=>path.includes('telemetry')?new Response(JSON.stringify({
+   observed_at:new Date().toISOString(),freshness_seconds:60,agents:[],metrics:[],
+   work_observation:{status:'OBSERVED',tasks:[{id:'fixture-task',revision:0,composition:{
+     template:'world-unemployment-forecast.v1',status:'COMPLETED',qualification:'HISTORICAL_GATE_FAILED',
+     authority_engine_attestation:'NOT_ESTABLISHED',stages:[{name:'verify',agent:'a18',status:'COMPLETED'}],
+     qualification_evidence:{holdout_coverage_count:6,holdout_count:10}
+   }}]}
+ }),{status:200}):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/Recorded forecast compositions: 1/);
+ assert.match(f.text(),/HISTORICAL_GATE_FAILED/);
+ assert.match(f.text(),/NOT_ESTABLISHED/);
+ assert.match(f.text(),/"holdout_coverage_count": 6/);
+ f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
 });

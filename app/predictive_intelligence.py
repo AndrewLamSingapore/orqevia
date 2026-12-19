@@ -10,6 +10,7 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import Iterable
 
 
@@ -118,3 +119,51 @@ def evaluate_last_value_baseline(
         justified=True,
         reason="chronological hold-out evaluation completed",
     )
+
+def forecast_annual_rate(series, target_year):
+    """Fixed persistence method, horizon-matched calibration and untouched holdout.
+
+    The residual band is descriptive, not a probability guarantee for dependent
+    annual data or revised vintages. No model is selected on holdout outcomes.
+    """
+    rows = _chronological(series)
+    if type(target_year) is not int or not 25 <= len(rows) <= 100:
+        raise ValueError("25 to 100 annual estimates and integer target required")
+    years = [date.fromisoformat(stamp).year for stamp, _ in rows]
+    if (any(stamp != f"{year:04d}-01-01" for (stamp, _), year in zip(rows, years))
+            or years != list(range(years[0], years[-1] + 1))
+            or any(not 0 <= value <= 100 for _, value in rows)):
+        raise ValueError("contiguous annual percentage estimates required")
+    horizon = target_year - years[-1]
+    if not 1 <= horizon <= 3:
+        raise ValueError("forecast horizon must be one to three years")
+    evaluation = evaluate_last_value_baseline(rows, horizon=horizon, min_train=5)
+    errors = [abs(Decimal(str(p[1])) - Decimal(str(a[1])))
+              for p, a in zip(evaluation.predictions, evaluation.actuals)]
+    calibration, holdout = errors[:-(10 + horizon - 1)], errors[-10:]
+    if len(calibration) < 8:
+        raise ValueError("insufficient nonoverlapping calibration targets")
+    radius = sorted(calibration)[(4 * (len(calibration) + 1) + 4) // 5 - 1]
+    covered = sum(error <= radius for error in holdout)
+    values = [Decimal(str(value)) for _, value in rows]
+    point = values[-1]
+    drift = []
+    for i in range(len(values) - 10, len(values)):
+        origin = i - horizon
+        candidate = values[origin] + horizon * (values[origin] - values[0]) / origin
+        drift.append(abs(values[i] - min(Decimal(100), max(Decimal(0), candidate))))
+    return {
+        "method": "annual_rate_persistence_v1", "target_year": target_year,
+        "historical_cutoff": years[-1], "horizon_years": horizon,
+        "point_percent": float(point), "empirical_lower_percent": float(max(Decimal(0), point - radius)),
+        "empirical_upper_percent": float(min(Decimal(100), point + radius)),
+        "empirical_radius_pp": float(radius), "descriptive_coverage_target": 0.8,
+        "calibration_count": len(calibration),
+        "calibration_last_target": int(evaluation.actuals[len(calibration) - 1][0][:4]),
+        "holdout_first_target": int(evaluation.actuals[-10][0][:4]),
+        "holdout_count": 10, "holdout_coverage_count": covered,
+        "holdout_mae_pp": float(sum(holdout) / 10),
+        "drift_comparator_holdout_mae_pp": float(sum(drift) / 10),
+        "historical_gate": "PASS" if covered >= 8 else "FAIL",
+        "future_accuracy": "NOT_COMPARED", "probability_guarantee": False,
+    }

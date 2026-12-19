@@ -6,6 +6,11 @@ function showConditioning(profile) {
   if (!profile || typeof profile.enabled !== 'boolean' || typeof profile.profile_id !== 'string' || !['balanced','analytical','empathetic'].includes(profile.decision_style) || !['constructive','skeptical','none'].includes(profile.challenge_style) || !['verbosity','directness','exploration','collaboration'].every(key => typeof profile[key] === 'number' && Number.isFinite(profile[key]) && profile[key] >= 0 && profile[key] <= 1) || (profile.mbti_tag !== null && typeof profile.mbti_tag !== 'string')) throw new Error('Conditioning profile unavailable or invalid.');
   const fields = $("conditioning-form").elements;
   for (const key of ['decision_style','challenge_style','verbosity','mbti_tag']) fields[key].value = String(profile[key] ?? '');
+  $("conditioning-profile").textContent = JSON.stringify({
+    profile_id: profile.profile_id, enabled: profile.enabled, decision_style: profile.decision_style,
+    challenge_style: profile.challenge_style, directness: profile.directness, exploration: profile.exploration,
+    collaboration: profile.collaboration, verbosity: profile.verbosity, mbti_tag: profile.mbti_tag
+  }, null, 2);
   selectedProfile = profile;
   $("conditioning-state").textContent = profile.enabled ? 'Enabled' : 'Disabled';
   $("conditioning-state").className = 'pill ' + (profile.enabled ? 'warn' : '');
@@ -274,7 +279,9 @@ async function openNotebook(agentId, button) {
   button?.classList.add("active");
   $("notebook-title").textContent = agentId.toUpperCase();
   $("export-notebook").disabled = true;
-  $("record-form").classList.add("hidden");
+  $("record-fields").disabled = true;
+  $("record-availability").textContent = "Select an available notebook to write memory.";
+  $("conditioning-profile").textContent = "Loading selected profile…";
   $("notebook-records").replaceChildren();
   $("conditioning-state").textContent = "Loading";
   $("conditioning-state").className = "pill";
@@ -288,10 +295,12 @@ async function openNotebook(agentId, button) {
     renderRecords(value.records || []);
     notebookReady = true;
     $("export-notebook").disabled = false;
-    $("record-form").classList.remove("hidden");
+    $("record-fields").disabled = false;
+    $("record-availability").textContent = "Ready to write to the selected notebook.";
     notebookMessage("");
   } catch {
     if (!currentNotebook(agentId, generation)) return;
+    $("conditioning-profile").textContent = "Selected profile unavailable.";
     $("conditioning-state").textContent = "Unavailable";
     $("conditioning-state").className = "pill bad";
     notebookMessage("Notebook unavailable. Select it again to retry.");

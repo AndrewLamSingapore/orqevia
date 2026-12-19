@@ -237,3 +237,28 @@ and duplicate key inputs fail closed. No new router, service, model, agent,
 provider execution or authority. Isolated resource regressions as well as
 improvements are recorded; no general semantic, production forecast or MVP
 acceptance claim. ABEX and DELL stay parked.
+
+## Lean MVP and qualification candidate · 19 December 2026
+
+Canonical source checkpoints: [#1060](https://github.com/AndrewLamSingapore/orqevia/pull/1060)
+closed the specified atomic input/routing regressions (24/24 original routing
+cases, 119/119 extended first-party cases; 2,662 exact Bayesian reference checks;
+strict meta availability and time-normalized duplicate rejection).
+These are scoped source results, not independent general intelligence measures.
+[#1061](https://github.com/AndrewLamSingapore/orqevia/pull/1061) and
+[#1063](https://github.com/AndrewLamSingapore/orqevia/pull/1063) aligned the
+Greater Vision and repository banner: Intelligence in Service of Humanity.
+Maximise human benefit. Minimise human cost.
+
+This candidate connects the forecast to the existing DAG, guarded objective
+entrypoint, artifact factory and owned God's Eye observation. The measured
+historical interval gate failed (6/10 vs 8/10), so no prediction qualification
+or independent external attestation is asserted. See
+[atomic qualification](docs/ATOMIC-INTELLIGENCE-QUALIFICATION.md).
+Authorized operation inputs and notebook conditioning fields are shown directly;
+inapplicable controls are disabled with reasons, preserving private-access
+boundaries. Public introductions share the same philosophy and practical value.
+No new orchestration layer, agent, provider, database, or endpoint is introduced.
+Independent product delivery (#548), physical-host acceptance and live service
+qualification remain open; ABEX and DELL remain parked. No owner Verified
+classification, paid execution or deployment change.

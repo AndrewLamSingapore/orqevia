@@ -122,6 +122,13 @@ if(typeof document!=='undefined'){
     const t=telemetry.value,at=Date.parse(t.observed_at), ttl=t.freshness_seconds*1000, fresh=Number.isFinite(at)&&at<=Date.now()+5000&&ttl>0&&ttl<=60000&&Date.now()-at<=ttl;
     op.append(node('p',`Telemetry: ${fresh?'OBSERVED':'STALE / UNKNOWN'} · ${Number.isFinite(at)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(at))+' SGT':(t.observed_at||'unknown time')}. Registration is separate from agent availability.`));
     for(const m of t.metrics||[])record(op,m.metric_id,m);
+    const ownWork=t.work_observation;
+    if(ownWork?.status==='OBSERVED'&&Array.isArray(ownWork.tasks)){
+     const compositions=ownWork.tasks.filter(task=>task?.composition);
+     op.append(node('p',`Recorded forecast compositions: ${compositions.length} on this owned-work page. Execution, historical qualification and external verification are separate.`));
+     for(const task of compositions)record(op,`Forecast composition · ${task.id} · revision ${task.revision}`,task.composition);
+     if(ownWork.has_more)op.append(node('p','Additional owned work is available in Missions.'));
+    }else{op.append(node('p','Owned composition observation unavailable. No qualification inferred.'));}
     const agents=(t.agents||[]).map(a=>({a,detail:record(op,`${a.agent_id} · ${a.availability||'UNKNOWN'}`,a)}));
     void request('/pwa/agent-readiness.json',{timeout:5000,signal:controller.signal}).then(rj=>{if(epoch!==generation||controller.signal.aborted)return;const readyMap=rj&&rj.agents&&!Array.isArray(rj.agents)?rj.agents:null;for(const {a,detail} of agents){const signed=readyMap?.[a.agent_id]?.initialization_signed;if(signed)detail.children[0].textContent+=` · INITIALIZATION SIGNED (${signed})`;}}).catch(()=>{});
    }else{op.append(node('p',`Operational telemetry unavailable: ${telemetry.reason.message}. Intelligence remains independently usable.`));failures++;}

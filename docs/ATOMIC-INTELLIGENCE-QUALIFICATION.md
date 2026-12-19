@@ -499,3 +499,32 @@ Remaining: independent multilingual evaluation, real qualified model digests,
 actual cross-capability production execution and end-to-end MVP acceptance
 through #548, uncertainty calibration on real task evidence. ABEX and DELL
 remain parked. No additional architectural layer was created.
+
+## Composed intelligence qualification · 19 December 2026
+
+The existing operational DAG composes four registered responsibilities (research,
+data quality, forecasting and verification) into five stages, ending in a
+read-back artifact. No new engine, identity, authority or model call is required.
+The known objective and strict typed inputs select this bounded workflow; this
+is not general semantic routing.
+
+A retrospective 1991–2025 world unemployment series (rounded, supplied from
+[Invokely's WDI/ILO table](https://invokely.ai/en/unemployment-rate/world),
+dated 8 October 2026) yields a 2027 persistence point estimate of 4.79% and
+a descriptive empirical band of 4.34–5.24%. The fixed calibration uses 18
+residuals through 2014; 2015 is embargoed and 2016–2025 are ten held-out targets.
+The band covers 6/10, below the pre-set 8/10 gate; holdout MAE is 0.496
+percentage points (drift comparator 0.529). Execution completed, local rational
+arithmetic was reproduced, but historical qualification **failed**. The
+estimate is not a qualified forecast or a probability guarantee. Future
+accuracy, live World Bank acquisition and external factual verification have
+not been established. The fixed World Bank API adapter is tested using wire
+fixtures only; it does not silently substitute the supplied snapshot.
+Synthetic constant-series passing cases remain provisional.
+
+The owned-work observation exposes current-revision composition receipts,
+including failed qualification and absence of external Authority Engine
+attestation, in God's Eye. Foreign work remains protected. A recorded source
+receipt does not establish current host readiness. Reproduce the bounded
+workflow with `python -m unittest discover -s tests -p test_forecast_workflow.py -v`.
+Independent evaluation and the actual product acceptance in #548 remain open.

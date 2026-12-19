@@ -253,6 +253,11 @@ def submit(body: Objective,x_client_id: str | None=Header(None),authorization: s
                 exists=None
             if not exists:raise HTTPException(409,'Dispatch outcome requires reconciliation; no automatic replay')
             return {'task_id':prior[1],'state':'RECEIVED','idempotent_replay':True}
+        # Validate explicit named forecasts before reserving a request ID.
+        if body.deterministic_operation is None:
+            from .operational_workflows import forecast_workflow, from_objective
+            if forecast_workflow.objective_year(body.objective)[0]:
+                from_objective(body.objective,body.context)
         import uuid
         task_id=str(uuid.uuid4())
         db.execute('INSERT INTO requests VALUES(?,?,?,?)',(client,body.idempotency_key,digest,task_id))

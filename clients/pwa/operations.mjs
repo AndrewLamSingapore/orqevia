@@ -89,6 +89,8 @@ function clearFabricImage(){fabricImageSequence++;if($('fabric-image-file'))$('f
 function fabricControls(){
  if(!fabricRun&&!fabricRequest)updateSafe();
  const connected=Boolean(active&&session?.role==='OWNER'&&navigator.onLine);
+ if($('fabric-image-file'))$('fabric-image-file').disabled=!connected||!fabricImageOperation()||Boolean(fabricRun);
+ if(!fabricImageOperation()&&$('fabric-image-state'))$('fabric-image-state').textContent='Available for image inspection and measurement only.';
  if($('fabric-inputs'))$('fabric-inputs').disabled=!connected||!fabricCatalog.length||Boolean(fabricRun);
  if($('fabric-run'))$('fabric-run').disabled=!connected||!selectedOperation()||Boolean(fabricRun)||['DISABLED','UNAVAILABLE'].includes(selectedFabric()?.state);
  if($('fabric-read'))$('fabric-read').disabled=!connected||Boolean(fabricRun)||!executionId.test($('fabric-execution-id')?.value.trim().toLowerCase()||'');
@@ -101,7 +103,7 @@ function clearFabricResult(){
 }
 function clearFabricConsole(){
  fabricSequence++;fabricRunSequence++;fabricRequest?.abort();fabricRun?.abort();fabricRequest=null;fabricRun=null;fabricCatalog=[];
- clearFabricResult();clearFabricImage();if($('fabric-image-upload'))$('fabric-image-upload').hidden=true;for(const id of ['fabric-select','fabric-operation','fabric-contract'])$(id)?.replaceChildren();
+ clearFabricResult();clearFabricImage();for(const id of ['fabric-select','fabric-operation','fabric-contract'])$(id)?.replaceChildren();
  for(const id of ['fabric-input-schema','fabric-output-schema','fabric-summary'])if($(id))$(id).textContent='';
  if($('fabric-parameters'))$('fabric-parameters').value='{}';
  if($('fabric-execution-id'))$('fabric-execution-id').value='';
@@ -110,7 +112,7 @@ function clearFabricConsole(){
 }
 function drawFabricContract(){
  const item=selectedFabric(),operation=selectedOperation(),root=$('fabric-contract');if(!root)return;root.replaceChildren();
- if($('fabric-image-upload'))$('fabric-image-upload').hidden=!fabricImageOperation();
+ if($('fabric-image-state'))$('fabric-image-state').textContent=fabricImageOperation()?'Select a PNG up to 512 KB. Its original bytes populate the declared image input; select Run to execute.':'Available for image inspection and measurement only.';
  if(!item){root.append(element('p','No fabric contracts are available. Refresh the catalog to retry.'));$('fabric-input-schema').textContent='No executable input schema.';$('fabric-output-schema').textContent='No executable output schema.';fabricControls();return;}
  const verification=item.verification||{},expires=Date.parse(verification.expires_at||'');
  const expired=Number.isFinite(expires)&&expires<=Date.now();
