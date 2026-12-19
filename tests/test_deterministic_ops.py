@@ -219,3 +219,53 @@ def test_valid_unicode_json_reuses_only_matching_text_cache():
     assert ops.metrics["hits"] == 0
     assert ops.execute("json_format", text) == expected
     assert ops.metrics["hits"] == 1
+
+
+@pytest.mark.parametrize("operation", ["json_validate", "json_format"])
+@pytest.mark.parametrize("content,expected_text", [
+    ('{"z":1,"a":"中文"}', '{\n  "a": "中文",\n  "z": 1\n}'),
+    ('{"z":1,"a":"中文"}'.encode("utf-16"), '{\n  "a": "中文",\n  "z": 1\n}'),
+    ('{"z":1,"a":"中文"}'.encode("utf-32"), '{\n  "a": "中文",\n  "z": 1\n}'),
+])
+def test_exact_decoder_keeps_text_and_binary_contract(operation, content, expected_text):
+    from app.deterministic_ops import execute_native
+
+    expected = True if operation == "json_validate" else expected_text
+    ops = DeterministicOps(source_version="fixture", max_entries=1)
+    assert execute_native(operation, content) == expected
+    assert ops.execute(operation, content) == expected
+    assert ops.execute(operation, content) == expected
+    assert ops.metrics["hits"] == 1
+
+
+@pytest.mark.parametrize("operation", ["json_validate", "json_format"])
+def test_exact_decoder_preserves_utf8_byte_budget(operation):
+    from app.deterministic_ops import execute_native, parse_strict_json
+
+    body = '"' + "中" * 666_666 + '"'
+    assert len(body.encode("utf-8")) == 2_000_000
+    ops = DeterministicOps(source_version="fixture")
+    for content in (body, body.encode("utf-8")):
+        expected = True if operation == "json_validate" else body
+        assert execute_native(operation, content) == expected
+        assert ops.execute(operation, content) == expected
+    before = dict(ops.metrics)
+    for oversized in (body + " ", (body + " ").encode("utf-8")):
+        with pytest.raises(ValueError, match="Bounded input required"):
+            execute_native(operation, oversized)
+        with pytest.raises(ValueError, match="Bounded input required"):
+            ops.execute(operation, oversized)
+        with pytest.raises(ValueError, match="Bounded"):
+            parse_strict_json(oversized)
+    assert ops.metrics == before
+
+
+def test_public_strict_decoder_retains_independent_bounds():
+    from app.deterministic_ops import parse_strict_json
+
+    with pytest.raises(ValueError, match="Bounded text required"):
+        parse_strict_json(" " * 2_000_001)
+    with pytest.raises(ValueError, match="Bounded bytes required"):
+        parse_strict_json(b" " * 2_000_001)
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        parse_strict_json('{"nested":{"x":1,"x":2}}')
