@@ -4,15 +4,11 @@
 
 > 简体中文：[README.zh-CN.md](README.zh-CN.md)
 
-## The Greater Vision — Intelligence in Service of Humanity
+## Intelligence in Service of Humanity
 
 **Maximise human benefit. Minimise human cost.**
 
-ORQEVIA's purpose is to advance humanity through qualified intelligence: expand human potential, reduce avoidable burdens and preserve human dignity, agency and safety. Models are qualified resources, agents coordinate intelligence, and applications compose it. Human benefit is the purpose; independently accepted outcomes are the measure of delivery.
-
-*The true measure of intelligence is not its power, but the good it enables.*
-
-[Read the governing Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity). This is a strategic commitment, not a claim of verified humanitarian impact.
+[The Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)
 
 ## First-time visitor
 
