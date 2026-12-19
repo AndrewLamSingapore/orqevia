@@ -11,6 +11,13 @@ security, resource doctrine, exclusions and provenance. The definitive
 milestone is actual authorized end-to-end independent product delivery;
 source, synthetic tests, runtime and independent verification remain distinct.
 
+Treat qualified intelligence as the architectural unit: models are replaceable
+resources only after comparable task qualification, agents coordinate within
+existing responsibilities, and applications compose capabilities while retaining
+their independent product ownership. Demonstrate reliable routing, composition
+and independently verified accepted outcomes; an isolated atom pass does not
+establish end-to-end performance.
+
 Use the mission's [guiding posts](docs/STRATEGIC-MISSION.md#guiding-posts-for-every-engineering-decision--19-december-2026)
 as engineering decision criteria, not another governance process. For each
 material change, identify the accepted outcome sought, reuse the simplest

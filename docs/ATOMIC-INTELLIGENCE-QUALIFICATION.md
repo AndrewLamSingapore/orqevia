@@ -8,7 +8,8 @@ cloud inference, automatic activation, or production deployment is authorized he
 
 ## Definition and objective
 
-An atom is one bounded capability with a versioned input/output contract, an owning
+Qualified intelligence is ORQEVIA's architectural unit; the accepted outcome
+remains its unit of value. An atom is one bounded capability with a versioned input/output contract, an owning
 implementation, explicit unsupported-input behavior and an independently testable oracle.
 An atom need not be neural. Optimize useful verified results per resource unit, not model
 count, nominal parameter count or the appearance of multi-agent consensus. Preserve
@@ -253,3 +254,106 @@ non-boolean numeric typing, meta availability type, forecasting timestamp
 identity, independently authored multilingual semantic holdout, and per-atom
 real resource and failure-boundary qualification. No keyword fitting to the
 24-case diagnostic and no live model promotion without the required evidence.
+
+
+## Routing, composition and input-boundary qualification follow-up — 19 December 2026
+
+Baseline is canonical `fb13bfc75d956d76bcf415371bddb53a46852e92` (#1058).
+This follow-up closes the reproduced narrow input defects in source, not
+general semantic competence or production acceptance. It uses the same owning
+router, engines and forecast evaluator; no additional model, scheduler, service,
+registry or execution authority.
+
+### Route and compose
+
+The 24-case diagnostic alone is insufficient. Added a 48-case first-party
+contrast corpus (authored before the revised cues; JSON corpus SHA-256
+`7e8e105b04db947b166d1119477967b08db0701a8702aed2f4cbb231a0d78619`)
+spanning English/Chinese paraphrases, mixed capabilities and unrelated requests.
+The initial candidate missed an inverted conditional (47/48); a general
+inversion cue and a 12-case follow-up boundary corpus
+(`1f37a58c8efa19e1634f9eb88c6cc38fbcba8077c87f05ce641ba9feaf6b4e0a`)
+exercise explicit negation, ordinary past-perfect text and mixed clauses.
+These are first-party development/regression cases, not independently authored
+blind holdout data. Keep both the adverse first-pass evidence and test scope.
+
+| Corpus | Exact label-set matches before → after | TP/FP/FN labels before → after |
+| --- | ---: | --- |
+| Original diagnostic | 4/24 → 24/24 | 4/0/21 → 25/0/0 |
+| Contrast | 12/48 → 48/48 | 9/4/34 → 43/0/0 |
+| Failure boundary | 4/12 → 12/12 | 5/5/3 → 8/0/0 |
+
+The actual `AdaptiveInferenceRouter.route` produced all 84 expected sets,
+each with the exact union of its required capabilities and bounded selected
+channels. All 84 evidence-free situations escalated with verified=false,
+no model or tool receipts and no external action. A typed integer constraint
+route composed direct search with an independent predicate verifier; the
+correct witness passed and the deliberately reversed witness failed. This
+verifies a bounded mathematical composition, not an external factual outcome.
+The lexical cues remain advisory; ambiguous content nouns now abstain where
+no positive cue is present. The negation rule handles explicit clause-leading
+directives, not arbitrary pragmatic intent, and English/Chinese cues do not
+qualify other languages. Semantic shadow still has no routing authority.
+
+Reproduce with `python -m scripts.evaluate_semantic_routing --corpus diagnostic --limit 24`,
+`--corpus contrast --limit 48` and `--corpus failure_boundary --limit 12`.
+Do not use `--live-local` on parked hosts; source fixture results do not establish
+a real model's capability.
+
+### Typed atoms and composed forecast boundary
+
+| Atom | Valid oracle / parity | Invalid input rejection before → after | Boundary |
+| --- | ---: | ---: | --- |
+| Bayesian | 250/250 exact Fraction posterior/undefined evidence; identical result data | 24/33 → 33/33 | Exact JSON int/float, finite [0,1], observed bool; impossible evidence remains undefined |
+| Meta strategy | 49/49 gain/cost availability oracles; same result data | 11/25 → 25/25 | Availability must be boolean if supplied; absent defaults true, false skips disabled strategies; finite numeric gain/cost and finite ratio |
+| Last-value evaluation | 30/30 dates/UTC series; same result data | 1/15 → 15/15 | Date-only series or timezone-aware instant series (max six fractional digits); reject duplicate identities including equal UTC offsets, mixed precision, naive/unknown-offset and invalid dates; no real predictive skill |
+
+A separate distinct-offset case corrected chronological predictions and MAE
+to 8.5 (source timestamp labels retained). The existing bounded observation
+API previously attempted magnitude access for weather observations; it now
+selects earthquake records, exposes read/included/excluded counts, and returns
+explicit unjustified status with no MAE/predictions on invalid or duplicate
+time. Two direct exact endpoint-function + scratch SQLite cases passed,
+including preservation of all original observations; the actual HTTP integration
+test is included for canonical CI. Reject rather than deduplicate silently:
+upstream must resolve coincident observations explicitly.
+
+### Resource measurements and honest boundary
+
+Off-host CPython 3.12.16, no provider/model calls. Nine alternating paired
+process trials; 3 passes across each 84-case corpus, 2,268 timed route calls
+per revision. All figures warm microseconds p50/p95. Before the empty-evidence optimization, the all-case CPU time
+159.850/816.699 → 110.620/1230.969 and wall 159.119/1025.267 →
+109.612/1592.355. Correctly selected channels now perform more work on some
+previously missed labels, so whole-route p95 is worse, not a speedup claim.
+On the 20 previously matched cases CPU 164.812/1056.543 →
+108.605/1055.553, wall 163.994/1385.694 → 107.965/1501.064.
+Typed constraint route CPU 121.281/152.149 → 121.788/150.485.
+For each numerical atom, 23 warm 100-call batch averages per process trial:
+Bayesian 11.879/30.794 → 15.765/36.141, meta 12.988/33.284 →
+14.230/31.963, 20-instant forecast 9.161/28.733 → 47.648/70.454.
+Stricter timestamp parsing and the type guards have measurable cost; preserve
+correctness. No production latency, RAM, energy, or end-to-end business-cost
+claim. To remove the observed route tail overhead, the final candidate uses the existing
+synchronous generator path also for the direct + retrieval-grounded pair
+when both evidence and hypotheses are empty. Both channel results and their
+individual exception behavior are preserved; the independent verifier still runs.
+Routes with evidence, hypotheses or additional generators retain their prior
+parallel path. Comparing the pre-optimization and final candidates, 252/252
+actual route result objects were byte-equivalent after excluding the generated
+trace identity (84 each empty low-complexity, supplied evidence, and medium
+complexity). Explicit injected channel failures retained the other channel's
+result; a thread-pool guard enforces the narrow no-worker path.
+
+Repeated the same paired timing recipe on the final candidate: all-case CPU
+163.430/795.753 → 99.336/341.011, wall 162.735/878.203 → 98.656/338.979;
+on previously matching cases CPU 178.731/1168.018 → 97.893/314.526,
+wall 177.968/1483.376 → 97.201/312.990. Typed constraint composition CPU
+117.387/186.693 → 124.494/201.586. Final numerical timings: Bayesian
+11.941/24.567 → 13.696/26.661, meta 14.268/36.506 → 13.984/25.237,
+20-instant forecasting 10.085/23.641 → 42.180/68.310. This removes the
+reproduced empty-evidence thread overhead, not all latency regressions.
+Remaining: measure comparable real whole-chain workloads and tail latency;
+independent multilingual semantic holdout; exact runtime/model and downstream
+composition coverage; actual independent MVP product delivery, failure and
+recovery evidence. No claim of full qualification or promotion.
