@@ -262,3 +262,23 @@ No new orchestration layer, agent, provider, database, or endpoint is introduced
 Independent product delivery (#548), physical-host acceptance and live service
 qualification remain open; ABEX and DELL remain parked. No owner Verified
 classification, paid execution or deployment change.
+
+## Bayesian probability integrity candidate · 19 December 2026
+
+Candidate branch `fix/p0-bayesian-probability-integrity` from
+`adc60b7e2969d514b8fed516521c1f6dd2ff91c7`: binary conditional event
+probabilities use exact arithmetic for represented inputs, with full-precision
+posterior and complement, explicit unassessed confidence and impossible-event
+abstention. Supplied evidence identities are validated and overlap with prior
+evidence is rejected; source grounding and dependency knowledge remain caller
+responsibilities. Distribution entropy requires explicitly normalized mass.
+Brier and calibration error retain precision; binary logarithmic loss preserves
+impossible-event penalties. Existing privacy-safe observation spans record
+computed/abstained status, not private inputs.
+
+Local focused Python 3.12 tests: 128 passed, 3,318 subtests passed, two warnings,
+including 1,000 generated Decimal oracle cases, synthetic contingency calibration
+and in-memory telemetry export. The initial local full regression was started
+but did not establish a passing result; CI, independent real-outcome calibration,
+cross-platform runtime and live God's Eye acceptance are outstanding. This is
+candidate source evidence only, not production qualification.
