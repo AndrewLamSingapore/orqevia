@@ -377,13 +377,15 @@ explicit negation and cross-clause false phrases. Preserve literal quotation
 boundaries, clause identities, and explicitly negated directives. Match only
 existing lexical cue forms; no general intent inference or model promotion.
 
-The Owner independently suggested a 2037 job-market prediction challenge.
+The Owner independently suggested a job-market prediction challenge and corrected
+the target year to 2027 (next year). The earlier 2037 wording was replaced;
+the corrected five-case challenge was re-run against both revisions.
 The actual simple request selected forecast; a multi-capability paraphrase
 using "comparing" missed comparison. The source candidate normalizes common
 inflections of selected existing action verbs, not arbitrary text stemming.
 Follow-up tests include the original prediction, two explicit multi-capability
 phrases, a further inflected phrase and a Chinese composition. These are
-routing checks; they do not predict actual 2037 outcomes. The first-party
+routing checks; they do not predict actual 2027 outcomes. The first-party
 variants are not a blind holdout.
 
 | Existing and newly authored corpus | Before → after | Label TP/FP/FN before → after |
@@ -392,7 +394,7 @@ variants are not a blind holdout.
 | Contrast | 48/48 → 48/48 | 43/0/0 → 43/0/0 |
 | Failure boundary | 12/12 → 12/12 | 8/0/0 → 8/0/0 |
 | Context boundary | 10/30 → 30/30 | 21/27/0 → 21/0/0 |
-| 2037 job-market routing | 3/5 → 5/5 | 12/0/3 → 15/0/0 |
+| 2027 job-market routing | 3/5 → 5/5 | 12/0/3 → 15/0/0 |
 
 All **119/119** actual advisory route calls selected the expected label sets,
 associated capability unions and bounded channel selections; all requests
@@ -405,7 +407,7 @@ quotes, not nested/escaped discourse or arbitrary pragmatic negation; a
 quoted-only objective abstains. The inverted conditional scope and morphology
 remain lexical. Unknown general semantic competence stays unqualified.
 
-A real 2037 job-market outlook requires dated labour-market evidence, defined
+A real 2027 job-market outlook requires dated labour-market evidence, defined
 geography/occupations and assumptions, an appropriate modelling method,
 multiple scenarios, uncertainty sensitivity and historical out-of-sample
 validation. Forecast statements must not be mistaken for future observed
@@ -467,8 +469,8 @@ authority. The direct dispatch now also requires exact enabled flags and a
 measured fallback to belong to the eligible set. No provider invocation,
 spending, activation, host or permission change.
 
-Final seven alternating paired process trials, 3 passes over the 119
-objectives per trial (2,499 actual advisory calls per revision). Warm CPU µs
+Seven alternating paired process trials before the target-year correction,
+3 passes over the 119 objectives per trial (2,499 actual advisory calls per revision). Warm CPU µs
 p50/p95: total 102.583/314.252 → 107.919/305.182;
 original 84 98.734/283.651 → 107.969/294.993.
 Wall p50/p95 102.884/315.392 → 108.101/311.227.
@@ -483,6 +485,15 @@ capability 5.778/17.036 → 5.758/18.596; skill 151.032/196.289 →
 41.073/70.020. These are isolated source-level resource measurements,
 not real model latency, admission throughput, production cost or host
 acceptance. Strict validation costs useful work, not grounds to remove it.
+
+The same paired recipe was repeated after replacing 2037 with 2027.
+Corrected all-case CPU p50/p95 107.692/909.130 → 109.261/1030.752;
+original 84 104.648/735.321 → 109.255/1108.140; wall
+107.910/915.939 → 109.397/1032.613. This second trial has much noisier
+tails and shows a tail regression, not a universal performance improvement.
+The 119/119 corrected routing fixtures, 1,639 paired route decisions and
+numeric boundary results remained unchanged. Production latency and actual
+workload efficiency remain unqualified.
 
 Remaining: independent multilingual evaluation, real qualified model digests,
 actual cross-capability production execution and end-to-end MVP acceptance

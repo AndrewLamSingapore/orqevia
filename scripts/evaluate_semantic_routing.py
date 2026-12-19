@@ -143,11 +143,11 @@ CONTEXT_BOUNDARY_CASES = (
 # Owner-supplied real-world challenge, followed by explicit composition and
 # grammatical variants. These check routing only, not forecast accuracy.
 JOB_MARKET_CASES = (
-    ("j1", "Make a prediction on the job market in 2037.", ("forecast",)),
-    ("j2", "Forecast the job market in 2037 by comparing plausible scenarios, identifying causal drivers, and assessing risks.", ("forecast", "comparison", "causal", "risk")),
-    ("j3", "Forecast the job market in 2037; compare plausible scenarios, identify causal drivers, and assess uncertainty and risks.", ("forecast", "comparison", "causal", "risk")),
-    ("j4", "Comparing wage outcomes, forecasting demand and mitigating workforce risks.", ("comparison", "forecast", "risk")),
-    ("j5", "请预测2037年的就业市场，比较不同情景并评估风险。", ("forecast", "comparison", "risk")),
+    ("j1", "Make a prediction on the job market in 2027.", ("forecast",)),
+    ("j2", "Forecast the job market in 2027 by comparing plausible scenarios, identifying causal drivers, and assessing risks.", ("forecast", "comparison", "causal", "risk")),
+    ("j3", "Forecast the job market in 2027; compare plausible scenarios, identify causal drivers, and assess uncertainty and risks.", ("forecast", "comparison", "causal", "risk")),
+    ("j4", "Comparing wage outcomes, forecasting demand and mitigating workforce risks in 2027.", ("comparison", "forecast", "risk")),
+    ("j5", "请预测2027年的就业市场，比较不同情景并评估风险。", ("forecast", "comparison", "risk")),
 )
 
 CORPORA = {"diagnostic": CASES, "contrast": CONTRAST_CASES,

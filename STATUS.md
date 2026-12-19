@@ -220,7 +220,7 @@ post-merge CI (50423397066) recorded 7,542 passed, 965 subtests passed,
 two skipped, eight warnings. Source integration does not establish acceptance.
 
 The next source candidate extends the [existing qualification register](docs/ATOMIC-INTELLIGENCE-QUALIFICATION.md):
-84/84 prior plus 30/30 context-boundary and 5/5 2037 job-market routing
+84/84 prior plus 30/30 context-boundary and 5/5 2027 job-market routing
 fixtures, all 119 advisory capability unions and evidence-free escalations
 passed; prior 84 results unchanged apart from trace ID. A new exact Fraction
 oracle for extremes exposed 65 incorrect or undefined Bayesian posteriors;
