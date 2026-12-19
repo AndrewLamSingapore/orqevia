@@ -90,8 +90,8 @@ def test_revision_admits_prior_conclusion_wrong():
 
 def test_brier_and_ece_are_measured():
     rows = [(1, True), (.8, True), (.2, False), (0, False)]
-    assert brier_score(rows) == .02
-    assert expected_calibration_error(rows, 5) == .1
+    assert brier_score(rows) == pytest.approx(.02)
+    assert expected_calibration_error(rows, 5) == pytest.approx(.1)
 
 
 @pytest.mark.parametrize("rows", [[], [(float("nan"), True)], [(1.1, True)]])

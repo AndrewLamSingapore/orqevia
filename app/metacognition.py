@@ -266,7 +266,7 @@ def _validated_predictions(predictions: Iterable[tuple[float, bool]]) -> list[tu
     rows = list(predictions)
     if not rows:
         raise ValueError("at least one scored prediction is required")
-    if any(type(p) not in (int, float) or not math.isfinite(p) or not 0 <= p <= 1
+    if any(type(p) not in (int, float) or not 0 <= p <= 1
            or type(outcome) is not bool for p, outcome in rows):
         raise ValueError("predictions require finite probabilities and boolean outcomes")
     return rows
@@ -274,7 +274,18 @@ def _validated_predictions(predictions: Iterable[tuple[float, bool]]) -> list[tu
 
 def brier_score(predictions: Iterable[tuple[float, bool]]) -> float:
     rows = _validated_predictions(predictions)
-    return round(sum((p - float(outcome)) ** 2 for p, outcome in rows) / len(rows), 6)
+    return math.fsum((p - float(outcome)) ** 2 for p, outcome in rows) / len(rows)
+
+
+def logarithmic_loss(predictions: Iterable[tuple[float, bool]]) -> float:
+    """Binary proper log loss; impossible observed outcomes score infinity."""
+    rows = _validated_predictions(predictions)
+    losses = []
+    for p, outcome in rows:
+        if (outcome and p == 0) or (not outcome and p == 1):
+            return math.inf
+        losses.append(-math.log(p) if outcome else -math.log1p(-p))
+    return math.fsum(losses) / len(rows)
 
 
 def expected_calibration_error(predictions: Iterable[tuple[float, bool]], bins: int = 10) -> float:
@@ -289,7 +300,7 @@ def expected_calibration_error(predictions: Iterable[tuple[float, bool]], bins: 
             confidence = sum(p for p, _ in group) / len(group)
             accuracy = sum(bool(y) for _, y in group) / len(group)
             error += len(group) / total * abs(confidence - accuracy)
-    return round(error, 6)
+    return error
 
 
 def revise(previous: Belief, evidence: Iterable[Evidence]) -> Belief:

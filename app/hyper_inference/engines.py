@@ -13,11 +13,12 @@ deterministic fallback is conservative rather than over-confident.
 from __future__ import annotations
 
 import math
-import sys
 from dataclasses import asdict, dataclass, field
+from fractions import Fraction
 from typing import Any, Callable
 
 from app.general_intelligence import deduce, summarize_induction
+from app.observability import span
 
 
 @dataclass(frozen=True)
@@ -98,13 +99,13 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "reasoning.bayesian": {
         "name": "Bayesian reasoning",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "family": "bayesian",
         "capabilities": ("belief_update", "posterior"),
         "implementation_kind": "deterministic",
         "evidence_contract": _evidence_contract(
             ("prior", "likelihood_positive", "likelihood_negative", "evidence_observed"),
-            ("posterior", "evidence_ratio"),
+            ("posterior", "posterior_complement", "probability_kind", "confidence_kind"),
         ),
         "cost": 0.0001,
         "latency_ms": 1,
@@ -112,7 +113,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "reasoning.probabilistic": {
         "name": "Probabilistic reasoning",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "family": "probabilistic",
         "capabilities": ("distribution", "summary_statistics"),
         "implementation_kind": "deterministic",
@@ -382,60 +383,99 @@ def _causal(payload: dict[str, Any]) -> EngineResult:
 
 
 def _bayesian(payload: dict[str, Any]) -> EngineResult:
+    """One binary observation, conditional on caller-supplied parameters."""
     _require(payload, "prior", "likelihood_positive", "likelihood_negative", "evidence_observed")
     probabilities = tuple(payload[key] for key in ("prior", "likelihood_positive", "likelihood_negative"))
     if any(type(value) not in (int, float) or not 0.0 <= value <= 1.0 for value in probabilities):
         raise ValueError("bayesian probabilities must be finite numeric values within [0,1]")
-    prior, lik_pos, lik_neg = map(float, probabilities)
     observed = payload["evidence_observed"]
     if type(observed) is not bool:
         raise ValueError("evidence_observed must be boolean")
-    pos, neg = (lik_pos, lik_neg) if observed else (1.0 - lik_pos, 1.0 - lik_neg)
-    numerator = prior * pos
-    other = (1.0 - prior) * neg
-    denominator = numerator + other
-    # Only rare subnormal products need exact arithmetic. A rounded-to-zero
-    # product is not evidence of mathematical impossibility; a subnormal
-    # product can also distort a nonzero posterior. Retain the ordinary path.
-    if (
-        (prior > 0 and pos > 0 and numerator < sys.float_info.min)
-        or (prior < 1 and neg > 0 and other < sys.float_info.min)
-    ):
-        from fractions import Fraction
 
-        p, positive, negative = map(Fraction, (prior, lik_pos, lik_neg))
-        if not observed:
-            positive, negative = 1 - positive, 1 - negative
-        weighted_positive = p * positive
-        total = weighted_positive + (1 - p) * negative
-        posterior = float(weighted_positive / total) if total else None
-    else:
-        posterior = numerator / denominator if denominator else None
-    if posterior is None:
-        return EngineResult("reasoning.bayesian", False, {"posterior": None, "evidence_observed": observed}, 0.0,
-                            uncertainties=("zero_probability_evidence",), trace=("undefined_bayes_update",))
-    conclusion = {"posterior": round(posterior, 4), "evidence_observed": observed}
-    return EngineResult("reasoning.bayesian", True, conclusion, round(posterior, 4),
-                        trace=("bayes_update",))
+    # A single update never multiplies independent likelihoods. If a caller
+    # supplies prior provenance, reject explicit reuse of the same observation.
+    def evidence_ids(key: str) -> tuple[str, ...]:
+        ids = payload.get(key, ())
+        if not isinstance(ids, (list, tuple)) or any(
+            not isinstance(item, str) or not item or item.strip() != item for item in ids
+        ) or len(set(ids)) != len(ids):
+            raise ValueError("evidence identifiers must be unique nonempty strings")
+        return tuple(ids)
+
+    current_ids = evidence_ids("evidence_ids")
+    prior_ids = evidence_ids("prior_evidence_ids")
+    if set(current_ids).intersection(prior_ids):
+        raise ValueError("observation already included in prior evidence")
+
+    prior, lik_pos, lik_neg = map(float, probabilities)
+    # Exact arithmetic over bounded binary64 inputs avoids underflow, loss in
+    # complementary likelihoods and accidental certainty from decimal rounding.
+    p, positive, negative = map(Fraction, (prior, lik_pos, lik_neg))
+    if not observed:
+        positive, negative = 1 - positive, 1 - negative
+    numerator = p * positive
+    other = (1 - p) * negative
+    total = numerator + other
+    posterior = float(numerator / total) if total else None
+    complement = float(other / total) if total else None
+    conclusion = {
+        "posterior": posterior,
+        "posterior_complement": complement,
+        "probability_kind": "conditional_event_probability",
+        "confidence_kind": "not_assessed",
+        "prior": prior,
+        "likelihood_positive": lik_pos,
+        "likelihood_negative": lik_neg,
+        "evidence_observed": observed,
+        "prior_evidence_ids": prior_ids,
+    }
+    uncertainties = ["parameter_grounding_and_calibration_unverified"]
+    if not current_ids:
+        uncertainties.append("observation_provenance_missing")
+    if not prior_ids:
+        uncertainties.append("prior_provenance_missing")
+    if not total:
+        uncertainties.append("zero_probability_evidence")
+    elif (numerator and posterior in (0.0, 1.0) and other) or (other and complement in (0.0, 1.0) and numerator):
+        uncertainties.append("binary64_boundary_rounding")
+    return EngineResult(
+        "reasoning.bayesian", bool(total), conclusion, 0.0,
+        evidence_ids=current_ids, uncertainties=tuple(uncertainties),
+        trace=("bayes_update" if total else "undefined_bayes_update",),
+    )
 
 
 def _probabilistic(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "values")
-    values = [float(value) for value in payload["values"]]
-    if not values or any(not math.isfinite(value) for value in values):
-        raise ValueError("probabilistic reasoning requires finite values")
-    mean = sum(values) / len(values)
-    variance = sum((value - mean) ** 2 for value in values) / len(values)
+    raw = payload["values"]
+    if not isinstance(raw, (list, tuple)) or not raw or any(type(value) not in (int, float) for value in raw):
+        raise ValueError("probabilistic reasoning requires numeric values")
+    try:
+        values = list(map(float, raw))
+        if any(not math.isfinite(value) for value in values):
+            raise ValueError("probabilistic reasoning requires finite values")
+        mean = math.fsum(value / len(values) for value in values)
+        variance = math.fsum((value - mean) ** 2 / len(values) for value in values)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError("summary statistics exceed finite range or have invalid values") from exc
     if not math.isfinite(mean) or not math.isfinite(variance):
         raise ValueError("summary statistics exceed finite range")
-    entropy = 0.0
-    if min(values) >= 0.0 and abs(sum(values) - 1.0) < 1e-6:
-        entropy = -sum(value * math.log(value) for value in values if value > 0)
+    method = payload.get("method", "summary_statistics")
+    if method not in ("summary_statistics", "distribution"):
+        raise ValueError("unknown probabilistic reasoning method")
+    entropy = None
+    if method == "distribution":
+        if any(not 0 <= value <= 1 for value in values) or not math.isclose(
+            math.fsum(values), 1.0, rel_tol=0.0, abs_tol=1e-12
+        ):
+            raise ValueError("distribution requires normalized probabilities")
+        entropy = -math.fsum(value * math.log(value) for value in values if value > 0)
     conclusion = {"mean": round(mean, 4), "variance": round(variance, 4),
-                  "entropy": round(entropy, 4), "sample_size": len(values)}
-    confidence = round(1.0 - math.sqrt(min(1.0, variance)), 4)
-    return EngineResult("reasoning.probabilistic", True, conclusion, confidence,
-                        trace=("summary_statistics",))
+                  "entropy": entropy, "sample_size": len(values),
+                  "value_kind": "probability_mass" if method == "distribution" else "descriptive_sample",
+                  "confidence_kind": "not_assessed"}
+    return EngineResult("reasoning.probabilistic", True, conclusion, 0.0,
+                        uncertainties=("calibration_not_assessed",), trace=("summary_statistics",))
 
 
 def _analogical(payload: dict[str, Any]) -> EngineResult:
@@ -699,5 +739,11 @@ def run_engine(engine_id: str, payload: dict[str, Any]) -> EngineResult:
     runner = _DISPATCH.get(engine_id)
     if runner is None:
         raise NotImplementedError(f"no deterministic implementation for {engine_id}")
-    result = runner(payload)
-    return result
+    if engine_id == "reasoning.bayesian":
+        # Existing privacy-bounded observation path; never export inputs, IDs
+        # or probabilities to operational telemetry.
+        with span("orqevia.reasoning.bayesian", {"component": "inference", "operation": "bayesian"}) as observation:
+            result = runner(payload)
+            observation.set_attribute("status", "computed" if result.ok else "abstained")
+            return result
+    return runner(payload)
