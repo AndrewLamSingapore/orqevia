@@ -13,6 +13,7 @@ deterministic fallback is conservative rather than over-confident.
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
@@ -389,13 +390,26 @@ def _bayesian(payload: dict[str, Any]) -> EngineResult:
     observed = payload["evidence_observed"]
     if type(observed) is not bool:
         raise ValueError("evidence_observed must be boolean")
-    if observed:
-        numerator = prior * lik_pos
-        denominator = numerator + (1.0 - prior) * lik_neg
-        posterior = numerator / denominator if denominator else None
+    pos, neg = (lik_pos, lik_neg) if observed else (1.0 - lik_pos, 1.0 - lik_neg)
+    numerator = prior * pos
+    other = (1.0 - prior) * neg
+    denominator = numerator + other
+    # Only rare subnormal products need exact arithmetic. A rounded-to-zero
+    # product is not evidence of mathematical impossibility; a subnormal
+    # product can also distort a nonzero posterior. Retain the ordinary path.
+    if (
+        (prior > 0 and pos > 0 and numerator < sys.float_info.min)
+        or (prior < 1 and neg > 0 and other < sys.float_info.min)
+    ):
+        from fractions import Fraction
+
+        p, positive, negative = map(Fraction, (prior, lik_pos, lik_neg))
+        if not observed:
+            positive, negative = 1 - positive, 1 - negative
+        weighted_positive = p * positive
+        total = weighted_positive + (1 - p) * negative
+        posterior = float(weighted_positive / total) if total else None
     else:
-        numerator = prior * (1.0 - lik_pos)
-        denominator = numerator + (1.0 - prior) * (1.0 - lik_neg)
         posterior = numerator / denominator if denominator else None
     if posterior is None:
         return EngineResult("reasoning.bayesian", False, {"posterior": None, "evidence_observed": observed}, 0.0,
@@ -615,18 +629,29 @@ def _constraint(payload: dict[str, Any]) -> EngineResult:
 
 def _meta(payload: dict[str, Any]) -> EngineResult:
     _require(payload, "objective", "strategies")
-    strategies = list(payload["strategies"])
-    if not strategies:
-        raise ValueError("meta-reasoning requires at least one strategy")
-    alternatives: list[dict[str, Any]] = []
+    strategies = payload["strategies"]
+    if type(strategies) not in (list, tuple) or not strategies:
+        raise ValueError("meta-reasoning requires a nonempty strategy array")
+    scored: list[tuple[float, str, Any]] = []
+    seen: set[str] = set()
     for strategy in strategies:
         if not isinstance(strategy, dict):
             raise ValueError("strategy must be an object")
+        name = strategy.get("name")
+        if type(name) is not str or not name or name != name.strip() or not name.isprintable() or name in seen:
+            raise ValueError("strategy identity must be nonblank and unique")
+        seen.add(name)
         available = strategy.get("available", True)
         if type(available) is not bool:
             raise ValueError("strategy availability must be boolean")
         if not available:
             continue
+        requires = strategy.get("requires", ())
+        if (type(requires) not in (list, tuple)
+                or any(type(item) is not str or not item or item != item.strip() or not item.isprintable()
+                       for item in requires)
+                or len(set(requires)) != len(requires)):
+            raise ValueError("strategy requirements must contain unique nonblank identifiers")
         gain, cost = strategy.get("expected_information_gain", 0.0), strategy.get("cost", 1.0)
         if type(gain) not in (int, float) or type(cost) not in (int, float):
             raise ValueError("strategy gain and cost must be finite numeric values")
@@ -639,16 +664,17 @@ def _meta(payload: dict[str, Any]) -> EngineResult:
         score = gain / cost
         if not math.isfinite(score):
             raise ValueError("strategy score exceeds finite range")
-        alternatives.append({"name": strategy["name"], "score": round(score, 4),
-                             "requires": strategy.get("requires", ())})
-    alternatives.sort(key=lambda item: (-item["score"], item["name"]))
+        scored.append((score, name, requires))
+    # Never let presentation rounding change the actual strategy selection.
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    alternatives = [{"name": name, "score": round(score, 4), "requires": requires}
+                    for score, name, requires in scored]
     selected = alternatives[0] if alternatives else None
     conclusion = {"selected_strategy": selected, "alternatives": alternatives}
     confidence = round(min(1.0, selected["score"]), 4) if selected else 0.0
     uncertainties = ("no_available_strategy",) if not selected else ()
     return EngineResult("reasoning.meta", True, conclusion, confidence,
                         uncertainties=uncertainties, trace=("strategy_selection",))
-
 
 _DISPATCH: dict[str, Callable[[dict[str, Any]], EngineResult]] = {
     "reasoning.deductive": _deduce,

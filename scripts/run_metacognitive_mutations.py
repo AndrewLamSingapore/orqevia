@@ -11,10 +11,11 @@ import tempfile
 MUTATIONS = {
     "allow_model_fact": ('"model_inference": .35', '"model_inference": 1.0'),
     "allow_assertion_fact": ('"unsupported_assertion": 0.0', '"unsupported_assertion": 1.0'),
-    "erase_contradiction": ('if positive and negative:', 'if False and positive and negative:'),
+    "erase_contradiction": ('if pos > 0 and neg > 0:', 'if False and pos > 0 and neg > 0:'),
     "create_authority": ('grants_authority=False, may_trigger_consequential_tool=False)', 'grants_authority=True, may_trigger_consequential_tool=True)'),
     "disable_loop_stop": ('len(recent) == 3 and len(set(recent)) == 1', 'False'),
     "ignore_failed_strategy": ('and s.name not in failed', 'and True'),
+    "coerce_availability": ('if type(s.available) is not bool:', 'if False:'),
 }
 
 
@@ -28,6 +29,12 @@ def catches(module, mutation):
         "disable_loop_stop": lambda: module.should_stop(module.ControlState("x", observations=["x"]*3))[0],
         "ignore_failed_strategy": lambda: module.select_strategy([module.Strategy("failed", frozenset(), 1, 1), module.Strategy("ok", frozenset(), .5, 1)], set(), 2, {"failed"}).name == "ok",
     }
+    if mutation == "coerce_availability":
+        try:
+            module.select_strategy([module.Strategy("invalid", frozenset(), 1, 1, "false")], set(), 1)
+        except ValueError:
+            return False
+        return True
     return not checks[mutation]()
 
 

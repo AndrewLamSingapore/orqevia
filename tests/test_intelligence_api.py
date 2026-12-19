@@ -59,6 +59,8 @@ def test_predictive_baseline_discloses_mixed_observations_and_duplicate_time(mon
             assert response.status_code == 200
             result = response.json()
             assert result["observations_read"] == 7
+            assert result["observation_limit"] == 500
+            assert result["sample_may_be_truncated"] is False
             assert result["earthquake_observations"] == 6
             assert result["other_observations_excluded"] == 1
             assert result["justified"] and result["mae"] == 1
@@ -76,3 +78,22 @@ def test_predictive_baseline_discloses_mixed_observations_and_duplicate_time(mon
             assert store.query(limit=500) == before
     finally:
         store._conn.close()
+
+
+def test_predictive_baseline_marks_bounded_sample_when_limit_reached(monkeypatch):
+    class BoundedStore:
+        def query(self, *, limit):
+            assert limit == 500
+            return [{"kind": "weather"} for _ in range(limit)]
+
+    monkeypatch.setattr(ia, "OBSERVATIONS", BoundedStore())
+    api = FastAPI()
+    api.include_router(ia.router)
+    with TestClient(api) as client:
+        response = client.get("/api/orqevia/intelligence/predictive/baseline")
+    assert response.status_code == 200
+    result = response.json()
+    assert result["observation_limit"] == result["observations_read"] == 500
+    assert result["sample_may_be_truncated"] is True
+    assert result["other_observations_excluded"] == 500
+    assert not result["justified"] and result["mae"] is None

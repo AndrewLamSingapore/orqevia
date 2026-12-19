@@ -119,31 +119,70 @@ _TASK_CAPABILITIES.update({
 })
 
 
+# Normalize only common inflections of existing action verbs. Do not stem
+# arbitrary nouns or collapse already registered lexical cues; the latter
+# would change existing scores. This stays a bounded advisory grammar.
+_ACTION_CUES = (
+    "deduce", "prove", "induce", "generalize", "generalise", "explain", "diagnose",
+    "affect", "influence", "forecast", "predict", "assign", "allocate", "schedule",
+    "satisfy", "compare", "contrast", "resemble", "recover", "mitigate",
+)
+_REGISTERED_ENGLISH_CUES = frozenset(term for terms in _TASK_KEYWORDS.values() for term in terms)
+_INFLECTED_CUES = {}
+for _verb in _ACTION_CUES:
+    if _verb.endswith("e"):
+        _forms = (_verb + "s", _verb + "d", _verb[:-1] + "ing")
+    elif _verb.endswith("y"):
+        _forms = (_verb[:-1] + "ies", _verb[:-1] + "ied", _verb + "ing")
+    else:
+        _forms = (_verb + "s", _verb + "ed", _verb + "ing")
+    for _form in _forms:
+        if _form not in _REGISTERED_ENGLISH_CUES:
+            _INFLECTED_CUES[_form] = _verb
+
+
+# Quoted text is data, not an independently requested capability. Keep
+# explicit reasoning directives outside quotes; a quoted-only objective
+# abstains. This is a lexical boundary for balanced single-line quotations.
+_QUOTED_ROUTING_TEXT = re.compile(
+    r'"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|「[^」\n]*」|『[^』\n]*』'
+    r"|(?<!\w)'[^\n]*?'(?!\w)"
+)
+_CLAUSE_BOUNDARY = re.compile(r"[;,.!?。；，！？]+|\bbut\b|但是|而是")
+_NEGATED_CLAUSE = re.compile(
+    r"^\s*(?:(?:please\s+)?(?:do not|don['’]t|no need to)\b"
+    r"|not\s+(?:compare|forecast|predict|assess|prove|diagnose|allocate|explain)\b"
+    r"|(?:请)?(?:不要|无需|不必|不用|别))"
+)
+# Require an inverted conditional and modal in the same sentence-like
+# segment. A separate sentence beginning "would" is not a conditional.
+_INVERTED_CONDITIONAL = re.compile(
+    r"(?:^|[;.!?。；！？])\s*had\b[^;.!?。；！？]*\b(?:would|could|might)\b"
+)
+
+
 def classify_tasks(objective: str) -> tuple[str, ...]:
     """Return multilingual advisory cues, not verified natural-language intent."""
     text = unicodedata.normalize("NFKC", objective).casefold()
-    # Ignore explicitly negated directives at clear clause boundaries, not
-    # negation within reasoning premises. This is a narrow lexical rule.
-    clauses = re.split(r"[;,.!?。；，！？]+|\bbut\b|但是|而是", text)
-    positive = " ".join(
-        part for part in clauses if not re.match(
-            r"^\s*(?:(?:please\s+)?(?:do not|don['’]t)\b|(?:请)?(?:不要|无需|不必))", part
-        )
-    )
-    # On normalized ASCII tokens, padded literal phrase matching is equivalent
-    # to the former word-boundary search, without a regex search per keyword.
-    tokens = " " + " ".join(re.findall(r"[a-z0-9]+", positive)) + " "
+    text = _QUOTED_ROUTING_TEXT.sub(";", text)
+    # Keep boundaries instead of synthesizing phrases across unrelated clauses.
+    positive = [part for part in _CLAUSE_BOUNDARY.split(text) if not _NEGATED_CLAUSE.match(part)]
+    chinese_text = " ".join(positive)
+    tokens = " " + " | ".join(
+        " ".join(_INFLECTED_CUES.get(word, word) for word in re.findall(r"[a-z0-9]+", part))
+        for part in positive
+    ) + " "
+    inverted = bool(_INVERTED_CONDITIONAL.search(text))
     scores = {}
     for task_class, keywords in _TASK_KEYWORDS.items():
         english = sum(f" {term} " in tokens for term in keywords)
-        chinese = sum(term in positive for term in _TASK_CHINESE.get(task_class, ()))
-        # Inverted conditional: "Had ... would/could/might ..." is a
-        # counterfactual cue, unlike a stand-alone past-perfect statement.
-        if task_class == "counterfactual" and tokens.startswith(" had "):
-            english += int(any(f" {modal} " in tokens for modal in ("would", "could", "might")))
+        chinese = sum(term in chinese_text for term in _TASK_CHINESE.get(task_class, ()))
+        if task_class == "counterfactual" and inverted:
+            english += 1
         if english or chinese:
             scores[task_class] = english + chinese
     return tuple(sorted(scores, key=lambda key: -scores[key])) or ("unknown",)
+
 
 def classify_task(objective: str) -> str:
     return classify_tasks(objective)[0]

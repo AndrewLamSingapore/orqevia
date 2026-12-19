@@ -179,3 +179,35 @@ def test_evidence_attestation_requires_literal_boolean(flag, value):
         assess("p", [evidence])
     with pytest.raises(ValueError, match="flags must be boolean"):
         compete_hypotheses([Hypothesis("h", "p", .5, ("malformed",))], [evidence])
+
+
+@pytest.mark.parametrize("available", ["false", "true", 0, 1, None, [], {}])
+def test_strategy_availability_cannot_be_truthy_or_falsy_metadata(available):
+    with pytest.raises(ValueError, match="availability must be boolean"):
+        select_strategy([Strategy("bad", frozenset(), 1, 1, available)], set(), 1)
+
+
+@pytest.mark.parametrize("strategy", [
+    Strategy("bad", "cpu", 1, 1),
+    Strategy("bad", frozenset(), True, 1),
+    Strategy("bad", frozenset(), .5, True),
+    Strategy("bad", frozenset(), float("nan"), 1),
+    Strategy("bad", frozenset(), .5, 10**500),
+    Strategy("bad", frozenset(), 1, 5e-324),
+    Strategy("", frozenset(), 1, 1),
+])
+def test_metacognitive_selection_rejects_malformed_strategy(strategy):
+    with pytest.raises(ValueError):
+        select_strategy([strategy], set(), 1)
+
+
+def test_conflicting_availability_for_same_identity_is_rejected():
+    with pytest.raises(ValueError, match="unique"):
+        select_strategy([Strategy("same", frozenset(), 1, 1, False),
+                         Strategy("same", frozenset(), .5, 1, True)], set(), 1)
+
+
+@pytest.mark.parametrize("budget", [True, "1", None, -1, float("inf"), 10**500])
+def test_metacognitive_budget_rejects_invalid_types(budget):
+    with pytest.raises(ValueError, match="budget"):
+        select_strategy([Strategy("ok", frozenset(), 1, 1)], set(), budget)

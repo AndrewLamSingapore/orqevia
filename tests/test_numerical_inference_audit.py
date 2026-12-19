@@ -1,6 +1,8 @@
 """Regression coverage for bounded numerical and simulation inference."""
 
 import unittest
+import math
+import sys
 from fractions import Fraction
 from itertools import product
 
@@ -146,6 +148,48 @@ class NumericalInferenceAuditTests(unittest.TestCase):
             "strategies": [{"name": "disabled", "available": False, "cost": "irrelevant"}],
         })
         self.assertIsNone(result.conclusion["selected_strategy"])
+
+    def test_bayesian_extreme_valid_probabilities_against_exact_oracle(self):
+        probabilities = [0, 5e-324, 1e-323, 1e-310, sys.float_info.min,
+                         1e-10, .25, .5, .75, math.nextafter(1, 0), 1]
+        for prior, positive, negative, observed in product(
+            probabilities, probabilities, probabilities, (False, True)
+        ):
+            with self.subTest(prior=prior, positive=positive, negative=negative, observed=observed):
+                p, a, b = map(Fraction, (prior, positive, negative))
+                if not observed:
+                    a, b = 1 - a, 1 - b
+                numerator = p * a
+                denominator = numerator + (1 - p) * b
+                expected = round(float(numerator / denominator), 4) if denominator else None
+                result = run_engine("reasoning.bayesian", {
+                    "prior": prior, "likelihood_positive": positive,
+                    "likelihood_negative": negative, "evidence_observed": observed,
+                })
+                self.assertEqual(result.conclusion["posterior"], expected)
+                self.assertEqual(result.ok, expected is not None)
+                self.assertFalse(result.grants_authority)
+
+    def test_meta_rejects_ambiguous_strategy_identity_and_requirements(self):
+        invalid = [
+            None, 1, "strategy", {"x": {"available": True}},
+            [{"available": True}], [{"name": False, "available": True}],
+            [{"name": " "},], [{"name": " x"}],
+            [{"name": "x"}, {"name": "x", "available": False}],
+            [{"name": "x", "requires": "read"}], [{"name": "x", "requires": [{}]}],
+            [{"name": "x", "requires": ["a", "a"]}],
+        ]
+        for strategies in invalid:
+            with self.subTest(strategies=strategies), self.assertRaises(ValueError):
+                run_engine("reasoning.meta", {"objective": "test", "strategies": strategies})
+
+    def test_meta_selects_using_unrounded_scores(self):
+        result = run_engine("reasoning.meta", {"objective": "test", "strategies": [
+            {"name": "a", "expected_information_gain": .100041},
+            {"name": "z", "expected_information_gain": .100049},
+        ]})
+        self.assertEqual(result.conclusion["selected_strategy"]["name"], "z")
+        self.assertEqual(result.conclusion["selected_strategy"]["score"], .1)
 
 
 if __name__ == "__main__":

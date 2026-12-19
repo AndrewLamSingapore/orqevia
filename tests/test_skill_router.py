@@ -98,3 +98,22 @@ class SkillDispatchTests(HarnessApiTests):
         finally:
             os.environ.pop("ORQEVIA_REGISTRY_V1_ENABLED", None)
             os.environ.pop("ORQEVIA_SKILL_PACKS_ENABLED", None)
+
+
+def test_duplicate_registry_key_cannot_erase_authority_metadata(tmp_path):
+    source = SKILL_REGISTRY_PATH.read_text(encoding="utf-8")
+    candidate = tmp_path / "skills.json"
+    candidate.write_text(source.replace('"authority_required": "advisory_only"',
+        '"authority_required": "admin", "authority_required": "advisory_only"', 1), encoding="utf-8")
+    with patch("app.skill_router.SKILL_REGISTRY_PATH", candidate):
+        with pytest.raises(SkillRegistryError, match="unavailable"):
+            load_skill_registry()
+
+
+def test_skill_metadata_reports_inventory_not_runtime_qualification():
+    pack = select_skill_pack("a17", "planning", Tier.MINI)
+    assert pack["advisory_fabric"]["status"] == "SOURCE_INVENTORY_ONLY"
+    assert pack["advisory_fabric"]["authority"] == "ADVISORY_ONLY"
+    assert pack["tool_grants"] == []
+    with pytest.raises(SkillRegistryError, match="invalid task"):
+        select_skill_pack("a17", [], Tier.MINI)

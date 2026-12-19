@@ -68,3 +68,68 @@ def test_minimum_selection_preserves_ties_and_data_residency(saturated, classifi
         assert selected.backend is (remote if external else local)
         assert selected.state == ('QUEUED' if saturated and not external else 'READY')
         assert not selected.grants_execution_authority
+
+
+@pytest.mark.parametrize('flag', ['local_saturated', 'provider_authorized',
+                                  'disclosure_authorized', 'cost_authorized'])
+@pytest.mark.parametrize('value', ['false', 'true', 1, 0, None, [], {}])
+def test_route_denies_non_boolean_availability_or_authorization(flag, value):
+    options = dict(local_saturated=True, provider_authorized=True,
+                   disclosure_authorized=True, cost_authorized=True)
+    options[flag] = value
+    result = route(**options)
+    assert result.state == 'DENIED' and result.backend is None
+    assert not result.grants_execution_authority
+
+
+@pytest.mark.parametrize('backend', [
+    Backend('a', 'bad', Tier.NANO, 'local', 'false'),
+    Backend('a', 'bad', Tier.NANO, 'local', 1),
+    Backend('a', 'bad', 0, 'local'),
+    Backend('a', '', Tier.NANO, 'local'),
+    Backend(' a ', 'bad', Tier.NANO, 'local'),
+    None,
+])
+def test_malformed_backend_cannot_outrank_valid_backend(backend):
+    from app.tier_router import select_direct_route
+    good = Backend('z', 'valid', Tier.MINI, 'local')
+    options = dict(minimum_tier=Tier.NANO, classification='LOCAL_ONLY', text='public')
+    for selector in (select_route, select_direct_route):
+        result = selector((backend, good), **options)
+        assert result.backend is good and not result.grants_execution_authority
+        assert selector((backend,), **options).state == 'UNAVAILABLE'
+
+
+@pytest.mark.parametrize('kwargs', [{'local_saturated': 'false'}, {'classification': []}, {'text': None}])
+def test_direct_route_rejects_invalid_metadata(kwargs):
+    from app.tier_router import select_direct_route
+    args = dict(minimum_tier=Tier.NANO, classification='CLOUD_PERMITTED', text='public')
+    args.update(kwargs)
+    result = select_direct_route(BACKENDS, **args)
+    assert result.state == 'UNAVAILABLE' and result.backend is None
+
+
+@pytest.mark.parametrize('enabled', ['false', 'true', 1, None, []])
+def test_catalog_cannot_activate_untyped_provider(tmp_path, enabled):
+    import json
+    from app.compute_catalog import load_catalog, choose
+    item = dict(id='candidate', model='fixture', tier='NANO', location='local',
+                enabled=enabled, endpoint='http://127.0.0.1:11434', context_tokens=100, output_tokens=10)
+    path = tmp_path / 'catalog.json'
+    path.write_text(json.dumps({'models': [item]}), encoding='utf-8')
+    with pytest.raises(ValueError, match='enabled flag'):
+        load_catalog(path)
+    assert choose([item], Tier.NANO, 'LOCAL_ONLY', 'public') == []
+
+
+def test_catalog_rejects_duplicate_enabled_field_and_keeps_false_inactive(tmp_path):
+    from app.compute_catalog import load_catalog, choose
+    import json
+    item = dict(id='candidate', model='fixture', tier='NANO', location='local',
+                enabled=False, endpoint='http://127.0.0.1:11434', context_tokens=100, output_tokens=10)
+    path = tmp_path / 'catalog.json'
+    path.write_text(json.dumps({'models': [item]}), encoding='utf-8')
+    assert choose(load_catalog(path), Tier.NANO, 'LOCAL_ONLY', 'public') == []
+    path.write_text(path.read_text().replace('"enabled": false', '"enabled": false, "enabled": true'), encoding='utf-8')
+    with pytest.raises(ValueError, match='Duplicate JSON key'):
+        load_catalog(path)

@@ -771,7 +771,7 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
     if china_cloud():
         configured=[x for x in configured if x['location']=='local' or (x['id']==body.preferred_provider and body.data_classification=='CLOUD_PERMITTED' and body.max_cost_usd>0)]
     selected=next((x for x in configured if x['id']==body.preferred_provider),None) if body.preferred_provider else None
-    if body.preferred_provider and (selected is None or not selected.get('enabled') or selected['id'] not in available):
+    if body.preferred_provider and (selected is None or selected.get('enabled') is not True or selected['id'] not in available):
         raise HTTPException(422,'Selected provider is unavailable')
     if selected and selected.get('provider_kind')=='huggingface' and (
         body.data_classification!='CLOUD_PERMITTED' or body.max_cost_usd<=0
@@ -779,7 +779,7 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
         raise HTTPException(422,'Hugging Face requires explicit disclosure and cost opt-in')
     tier=max(Tier[body.minimum_tier],task_tier(body.objective,body.task_class),required_tier(body.objective,body.context))
     backends=local_model_backends()+tuple(Backend(x['id'],x['model'],Tier[x['tier']],x['location']) for x in configured
-        if x.get('enabled') and x['id'] in available and
+        if x.get('enabled') is True and x['id'] in available and
         (x.get('provider_kind')!='huggingface' or x['id']==body.preferred_provider))
     if body.preferred_provider:
         backends=tuple(x for x in backends if x.name==body.preferred_provider)
@@ -792,7 +792,7 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
     # Use a measured alternative only when every eligible available backend is
     # measured. Unknown performance is never treated as slower by assumption.
     eligible={b.name for b in backends if b.tier>=tier and (b.location=='local' or body.data_classification=='CLOUD_PERMITTED')}
-    if measured and eligible.issubset({x['id'] for x in measured}):
+    if measured and measured[0]['id'] in eligible and eligible.issubset({x['id'] for x in measured}):
         item=measured[0]
         route=Route('READY','Fastest measured sufficient backend within data locality',Backend(item['id'],item['model'],Tier[item['tier']],item['location']))
     model_selection_ms=(time.perf_counter()-selection_started)*1000
