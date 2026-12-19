@@ -124,6 +124,24 @@ An isolated exact-source comparison preserved 432 valid route decisions and
 rejected 52 malformed evidence/metadata cases. Warm synthetic assessment CPU
 medians were 1.985 versus 4.608 microseconds per route (10 alternating 10,000-call
 trials); correctness costs approximately 2.6 microseconds here, not a measured
-live inference speedup. Repository CI remains required. No model, process,
+live inference speedup. [PR #1056](https://github.com/AndrewLamSingapore/orqevia/pull/1056)
+merged at `d2f4d3da7cc450e4ca39550c1499b5e9c7b59d32`; all five observed PR and
+post-merge workflows passed. No model, process,
 agent, provider activation, firmware, credentials, physical host or deployment
 changed. See the existing [atomic qualification register](docs/ATOMIC-INTELLIGENCE-QUALIFICATION.md).
+
+## MVP terminal evidence candidate · 19 December 2026
+
+The existing #548 inventory handoff now has a source-level integration regression
+candidate joining authenticated local-only zero-cost dispatch to the existing
+worker, strict response parser, durable terminal receipts and the same fixed
+inventory compiler. Source-level isolated checks previously exercised the actual
+SQLite queue and mock HTTP transport, preserving rejected duplicate-key output,
+one attempt with no terminal replay, and request provenance; the disposable CLI
+oracle detected an injected stock-threshold equality fault and a fresh-directory
+repair restored the expected result without changing stored data. The joined
+regression additionally checks request and schema hashes, denied unauthenticated
+reads, and the original candidate's bytes. Repository CI remains required for
+this integrated test. No new runtime path, role, provider, deployment, paid
+inference or independent live-agent certification is implied. ABEX/DELL remain
+parked; #548 and its actual MVP acceptance gates remain open.
