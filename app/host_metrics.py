@@ -1,4 +1,4 @@
-"""Read the host-owned Windows receipt without inventing live measurements.
+"""Read a host-owned receipt without inventing live measurements.
 
 The existing sampler runs about every 60 seconds. A 150-second receipt window
 allows scheduling and collection jitter; original field timestamps and ages are
@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 import json
 import math
 import os
+import platform
+import socket
 from pathlib import Path
 import re
 import time
@@ -17,6 +19,16 @@ import time
 
 RECEIPT_SCHEMA = 'orqevia.host-metrics.v1'
 COLLECTOR_ID = 'abex-host-metrics-v1'
+PORTABLE_COLLECTOR_ID = 'orqevia-portable-host-metrics-v1'
+PORTABLE_SYSTEMS = ('Windows', 'Linux', 'Darwin')
+PORTABLE_SCOPE = 'OS_VISIBLE_RESOURCES_NOT_PHYSICAL_ATTESTATION'
+PORTABLE_SOURCES = {
+    'cpu': 'psutil.cpu_percent/cpu_count',
+    'memory': 'psutil.virtual_memory/available',
+    'disk': 'psutil.disk_usage/free',
+    'network': 'NOT_COLLECTED',
+    'network_latency': 'NOT_COLLECTED',
+}
 MAX_AGE_SECONDS = 150
 MAX_RECEIPT_BYTES = 131072
 FIELDS = ('cpu_percent', 'memory_percent', 'disk_percent', 'network_latency_ms')
@@ -120,10 +132,25 @@ def _measurement(value, *, raw, source, stamp, receipt_stamp, now, integer=False
     return None, _meta(status, reason, source, stamp)
 
 
+def _sources(sample):
+    collector = sample.get('collector_id')
+    if collector == COLLECTOR_ID:
+        return SOURCES
+    if collector == PORTABLE_COLLECTOR_ID and sample.get('system') in PORTABLE_SYSTEMS:
+        return PORTABLE_SOURCES
+    return dict.fromkeys(SOURCES, 'SOURCE_UNAVAILABLE')
+
+
 def _empty(configured, reason, now, *, sample=None, status='UNAVAILABLE'):
     sample = sample if isinstance(sample, dict) else {}
     stamp = _number(sample.get('captured_at'))
-    source = {'system': 'Windows',
+    sources = _sources(sample)
+    system = ('Windows' if sample.get('collector_id') == COLLECTOR_ID else
+              sample.get('system') if sample.get('collector_id') == PORTABLE_COLLECTOR_ID
+              and sample.get('system') in PORTABLE_SYSTEMS else 'UNKNOWN')
+    source = {'system': system,
+              'scope': PORTABLE_SCOPE if sample.get('collector_id') == PORTABLE_COLLECTOR_ID
+              else 'RECORDED_HOST_RECEIPT' if system == 'Windows' else 'UNAVAILABLE',
               'host_id': _text(sample.get('host_id')),
               'boot_id': _text(sample.get('boot_id')),
               'collector_id': _text(sample.get('collector_id')),
@@ -133,7 +160,7 @@ def _empty(configured, reason, now, *, sample=None, status='UNAVAILABLE'):
               'captured_at': stamp, 'captured_at_utc': _utc(stamp),
               'age_seconds': round(now - stamp, 3) if stamp is not None else None,
               'read_at': _utc(now), 'max_age_seconds': MAX_AGE_SECONDS,
-              'cadence_seconds': 60, 'values': {field: None for field in FIELDS},
+              'cadence_seconds': 60 if sample.get('collector_id') == COLLECTOR_ID else None, 'values': {field: None for field in FIELDS},
               'field_status': {}}
     raw_fields = sample.get('field_status')
     raw_fields = raw_fields if isinstance(raw_fields, dict) else {}
@@ -142,12 +169,12 @@ def _empty(configured, reason, now, *, sample=None, status='UNAVAILABLE'):
         raw = raw if isinstance(raw, dict) else {}
         group = 'network_latency' if field == 'network_latency_ms' else field.removesuffix('_percent')
         field_stamp = _number(raw.get('captured_at', stamp))
-        result['field_status'][field] = _meta(status, reason, _text(raw.get('source')) or SOURCES[group], field_stamp)
+        result['field_status'][field] = _meta(status, reason, _text(raw.get('source')) or sources[group], field_stamp)
     for name, fields in DETAIL_FIELDS.items():
         raw = sample.get(name)
         raw = raw if isinstance(raw, dict) else {}
         group_stamp = _number(raw.get('captured_at', stamp))
-        group_source = _text(raw.get('source')) or SOURCES[name]
+        group_source = _text(raw.get('source')) or sources[name]
         group = {field: None for field in fields}
         group.update(_meta(status, reason, group_source, group_stamp))
         group['field_status'] = {field: _meta(status, reason, group_source, group_stamp) for field in fields}
@@ -158,10 +185,10 @@ def _empty(configured, reason, now, *, sample=None, status='UNAVAILABLE'):
     raw_network = raw_network if isinstance(raw_network, dict) else {}
     network_stamp = _number(raw_network.get('captured_at', stamp))
     result['network'] = {
-        **_meta(status, reason, SOURCES['network'], network_stamp), 'interfaces': [],
+        **_meta(status, reason, sources['network'], network_stamp), 'interfaces': [],
         'interfaces_status': status, 'interfaces_reason': reason,
         'latency_ms': None, 'latency_status': status, 'latency_reason': reason,
-        'latency_source': SOURCES['network_latency'], 'latency_captured_at': stamp,
+        'latency_source': sources['network_latency'], 'latency_captured_at': stamp,
         'field_status': {'latency_ms': result['field_status']['network_latency_ms']},
     }
     return result
@@ -170,7 +197,7 @@ def _empty(configured, reason, now, *, sample=None, status='UNAVAILABLE'):
 def _detail_group(sample, name, legacy, legacy_meta, now):
     raw = sample.get(name)
     raw = raw if isinstance(raw, dict) else {}
-    source = _text(raw.get('source')) or SOURCES[name]
+    source = _text(raw.get('source')) or _sources(sample)[name]
     stamp = _number(raw.get('captured_at', sample['captured_at']))
     fields = {}
     result = {**_meta('UNAVAILABLE', None, source, stamp)}
@@ -195,6 +222,8 @@ def _detail_group(sample, name, legacy, legacy_meta, now):
                 fields[field] = _meta('UNAVAILABLE', 'INCONSISTENT_BYTE_TOTALS', source, stamp)
     if name == 'disk':
         result['device'] = _text(raw.get('device'))
+        if sample.get('collector_id') == PORTABLE_COLLECTOR_ID:
+            result['volume_id'] = _integer(raw.get('volume_id'))
     result['field_status'] = fields
     result['collection_status'], result['reason'] = _summarize(list(fields.values()))
     return result
@@ -203,7 +232,7 @@ def _detail_group(sample, name, legacy, legacy_meta, now):
 def _network(sample, legacy, legacy_meta, now):
     raw = sample.get('network')
     raw = raw if isinstance(raw, dict) else {}
-    source = _text(raw.get('source')) or SOURCES['network']
+    source = _text(raw.get('source')) or _sources(sample)['network']
     stamp = _number(raw.get('captured_at', sample['captured_at']))
     result = {**_meta('UNAVAILABLE', None, source, stamp),
               'latency_ms': legacy, 'latency_status': legacy_meta['collection_status'],
@@ -225,7 +254,7 @@ def _network(sample, legacy, legacy_meta, now):
             continue
         seen.add(index)
         row_stamp = _number(row.get('captured_at', stamp))
-        row_source = _text(row.get('source')) or source
+        row_source = source if sample.get('collector_id') == PORTABLE_COLLECTOR_ID else _text(row.get('source')) or source
         item = {key: _text(row.get(key)) for key in ('description', 'status', 'link_speed')}
         item.update({'name': name, 'interface_index': index,
                      'hardware_interface': row.get('hardware_interface') if type(row.get('hardware_interface')) is bool else None,
@@ -264,9 +293,16 @@ def _network(sample, legacy, legacy_meta, now):
 
 
 def host_metrics(*, now: float | None = None) -> dict:
-    """Return validated v1 scalars plus Windows details and original provenance."""
+    """Return the configured host observation, not the API process's own OS."""
+    return read_host_metrics(os.getenv('ORQEVIA_HOST_METRICS_RECEIPT', ''),
+                             os.getenv('ORQEVIA_HOST_METRICS_EXPECTED_HOST_ID', '').strip(),
+                             expected_system=os.getenv('ORQEVIA_HOST_METRICS_EXPECTED_SYSTEM', '').strip(),
+                             now=now)
+
+
+def read_host_metrics(path, expected_host='', *, expected_system='', now=None):
+    """Use one bounded receipt parser for observation and admission."""
     now = time.time() if now is None else now
-    path = os.getenv('ORQEVIA_HOST_METRICS_RECEIPT', '')
     if not path:
         return _empty(False, 'HOST_COLLECTOR_NOT_CONFIGURED', now)
     if not Path(path).is_absolute():
@@ -290,7 +326,9 @@ def host_metrics(*, now: float | None = None) -> dict:
 
     result = _empty(True, None, now, sample=sample)
     captured = result['captured_at']
-    expected_host = os.getenv('ORQEVIA_HOST_METRICS_EXPECTED_HOST_ID', '').strip()
+    collector = result['source']['collector_id']
+    portable = collector == PORTABLE_COLLECTOR_ID
+    sources = _sources(sample)
     reason = None
     if sample.get('schema') != RECEIPT_SCHEMA:
         reason = 'RECEIPT_SCHEMA_MISMATCH'
@@ -300,8 +338,21 @@ def host_metrics(*, now: float | None = None) -> dict:
         reason = 'HOST_ID_MISMATCH'
     elif result['source']['boot_id'] is None:
         reason = 'BOOT_ID_MISSING'
-    elif result['source']['collector_id'] != COLLECTOR_ID:
+    elif collector not in (COLLECTOR_ID, PORTABLE_COLLECTOR_ID):
         reason = 'COLLECTOR_ID_MISMATCH'
+    elif portable and (not expected_host or not expected_system):
+        reason = 'PORTABLE_HOST_BINDING_REQUIRED'
+    elif portable and (sample.get('system') not in PORTABLE_SYSTEMS
+                       or sample.get('scope') != PORTABLE_SCOPE):
+        reason = 'PORTABLE_PROVENANCE_INVALID'
+    elif expected_system and result['source']['system'] != expected_system:
+        reason = 'HOST_SYSTEM_MISMATCH'
+    elif portable and any(
+            not isinstance(sample.get(name), dict) or sample[name].get('source') != sources[name]
+            for name in (*DETAIL_FIELDS, 'network')):
+        reason = 'PORTABLE_SOURCE_MISMATCH'
+    elif portable and sample['network'].get('interfaces') not in (None, []):
+        reason = 'PORTABLE_NETWORK_NOT_COLLECTED'
     elif captured is None or _utc(captured) is None:
         reason = 'RECEIPT_TIMESTAMP_INVALID'
     elif captured > now + 5:
@@ -321,8 +372,11 @@ def host_metrics(*, now: float | None = None) -> dict:
         raw_meta = raw_fields.get(field)
         raw_meta = raw_meta if isinstance(raw_meta, dict) else {}
         name = 'network_latency' if field == 'network_latency_ms' else field.removesuffix('_percent')
-        source = _text(raw_meta.get('source')) or SOURCES[name]
+        source = sources[name] if portable else _text(raw_meta.get('source')) or sources[name]
         stamp = _number(raw_meta.get('captured_at', captured))
+        if portable and (field == 'network_latency_ms' or raw_meta.get('source') != sources[name]):
+            raw_meta = {'collection_status': 'UNAVAILABLE', 'reason': 'NOT_COLLECTED' if
+                        field == 'network_latency_ms' else 'PORTABLE_SOURCE_MISMATCH'}
         value, meta = _measurement(sample.get(field), raw=raw_meta, source=source,
                                    stamp=stamp, receipt_stamp=captured, now=now,
                                    maximum=None if field == 'network_latency_ms' else 100)
@@ -337,3 +391,87 @@ def host_metrics(*, now: float | None = None) -> dict:
     if result['collection_status'] == 'PARTIAL':
         result['reason'] = 'PARTIAL_COLLECTION'
     return result
+
+
+def collect_portable(volume):
+    """Sample the local OS environment with the already-pinned psutil dependency.
+
+    No network request, privileged command, daemon, model or physical-host claim.
+    """
+    import psutil
+
+    system = platform.system()
+    if system not in PORTABLE_SYSTEMS:
+        raise ValueError('Unsupported host operating system')
+    volume = Path(volume)
+    if not volume.is_absolute() or not volume.exists():
+        raise ValueError('An existing absolute volume path is required')
+    boot = _number(psutil.boot_time())
+    host_id = socket.gethostname()
+    if boot is None or _text(host_id) is None:
+        raise ValueError('Host identity observation unavailable')
+    sample = {'schema': RECEIPT_SCHEMA, 'collector_id': PORTABLE_COLLECTOR_ID,
+              'host_id': host_id, 'boot_id': f'psutil-boot-time:{int(boot)}',
+              'system': system, 'scope': PORTABLE_SCOPE, 'field_status': {}}
+    for name, call in (
+        ('cpu', lambda: {'percent': psutil.cpu_percent(interval=0.25),
+                         'logical_processors': psutil.cpu_count(logical=True)}),
+        ('memory', psutil.virtual_memory),
+        ('disk', lambda: _disk_capacity(psutil.disk_usage(str(volume)))),
+    ):
+        source = PORTABLE_SOURCES[name]
+        try:
+            if name == 'memory':
+                memory = call()
+                values = _capacity(memory.total, memory.available)
+            else:
+                values = call()
+            fields = _meta('OBSERVED', None, source, time.time())
+        except (OSError, ValueError, psutil.Error):
+            values = {}
+            fields = _meta('UNAVAILABLE', 'COLLECTION_FAILED', source, time.time())
+        sample[name] = {**fields, **values}
+        if name == 'disk':
+            sample[name]['device'] = 'collector volume'
+            sample[name]['volume_id'] = volume.stat().st_dev
+        key = name + '_percent'
+        sample[key] = values.get('percent')
+        sample['field_status'][key] = dict(fields)
+    stamp = time.time()
+    sample['network_latency_ms'] = None
+    sample['field_status']['network_latency_ms'] = _meta('UNAVAILABLE', 'NOT_COLLECTED',
+                                                         PORTABLE_SOURCES['network_latency'], stamp)
+    # No network RTT, rates or interface observations are inferred from CPU or memory.
+    sample['network'] = {**_meta('UNAVAILABLE', 'NOT_COLLECTED', PORTABLE_SOURCES['network'], stamp),
+                         'interfaces': []}
+    sample['captured_at'] = time.time()
+    return sample
+
+
+def _capacity(total, available):
+    if type(total) is not int or type(available) is not int or total <= 0 or not 0 <= available <= total:
+        raise ValueError('Invalid capacity measurement')
+    unavailable = total - available
+    return {'total_bytes': total, 'available_bytes': available,
+            'used_bytes': unavailable, 'percent': 100 * unavailable / total}
+
+
+def _disk_capacity(usage):
+    return _capacity(usage.total, usage.free)
+
+
+def main():
+    import argparse
+    from .atomic_json import write_json
+
+    parser = argparse.ArgumentParser(description='Collect one native OS-visible host receipt')
+    parser.add_argument('--receipt', required=True, type=Path)
+    args = parser.parse_args()
+    if not args.receipt.is_absolute() or not args.receipt.parent.is_dir():
+        parser.error('Receipt must be an absolute file path in an existing directory')
+    receipt = collect_portable(args.receipt.parent)
+    write_json(args.receipt, receipt, allow_nan=False, separators=(',', ':'))
+
+
+if __name__ == '__main__':
+    main()

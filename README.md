@@ -12,7 +12,7 @@
 
 ## First-time visitor
 
-ORQEVIA is a Python framework and authenticated workspace designed to turn human objectives into accountable results. Qualified intelligence comes first: models are interchangeable resources, agents coordinate work, and applications compose intelligence.
+ORQEVIA is a Python framework and authenticated workspace designed to turn human objectives into accountable results. Qualified intelligence comes first: models are interchangeable resources, agents coordinate work, and applications compose intelligence. ORQEVIA uses qualified operating-system capabilities rather than becoming an operating system.
 
 Plan a task, review a decision or create a local sample application. See the result, the evidence behind it and what remains unverified.
 

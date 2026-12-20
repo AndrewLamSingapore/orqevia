@@ -122,6 +122,16 @@ if(typeof document!=='undefined'){
     const t=telemetry.value,at=Date.parse(t.observed_at), ttl=t.freshness_seconds*1000, fresh=Number.isFinite(at)&&at<=Date.now()+5000&&ttl>0&&ttl<=60000&&Date.now()-at<=ttl;
     op.append(node('p',`Telemetry: ${fresh?'OBSERVED':'STALE / UNKNOWN'} · ${Number.isFinite(at)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(at))+' SGT':(t.observed_at||'unknown time')}. Registration is separate from agent availability.`));
     for(const m of t.metrics||[])record(op,m.metric_id,m);
+    const host=t.host;
+    if(host&&typeof host==='object'&&!Array.isArray(host)){
+     const system=host.source?.system==='Darwin'?'macOS':host.source?.system||'UNKNOWN';
+     record(op,`Recorded host resource observation · ${system} · ${fresh?host.collection_status||'UNKNOWN':'STALE / UNKNOWN'}`,host);
+    }else op.append(node('p','Host resource observation unavailable.'));
+    const operations=t.host_operations;
+    if(operations&&typeof operations==='object'&&!Array.isArray(operations)){
+     record(op,'Recorded host operations · not live health or physical-host attestation',operations);
+    }else op.append(node('p','Recorded host operations unavailable.'));
+
     const ownWork=t.work_observation;
     if(ownWork?.status==='OBSERVED'&&Array.isArray(ownWork.tasks)){
      const compositions=ownWork.tasks.filter(task=>task?.composition);
