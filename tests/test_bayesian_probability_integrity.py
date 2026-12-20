@@ -1,4 +1,5 @@
 """Conditional probability correctness; synthetic calibration is not field evidence."""
+
 import math
 import random
 import unittest
@@ -10,10 +11,16 @@ from app.metacognition import brier_score, expected_calibration_error, logarithm
 
 
 def update(p, a, b, observed=True, **metadata):
-    return run_engine("reasoning.bayesian", dict(
-        prior=p, likelihood_positive=a, likelihood_negative=b,
-        evidence_observed=observed, **metadata,
-    ))
+    return run_engine(
+        "reasoning.bayesian",
+        dict(
+            prior=p,
+            likelihood_positive=a,
+            likelihood_negative=b,
+            evidence_observed=observed,
+            **metadata,
+        ),
+    )
 
 
 class ProbabilityIntegrityTests(unittest.TestCase):
@@ -26,11 +33,11 @@ class ProbabilityIntegrityTests(unittest.TestCase):
                 observed = rng.choice((True, False))
                 d, u, v = map(Decimal.from_float, (p, a, b))
                 if not observed:
-                    u, v = 1-u, 1-v
-                x, y = d*u, (1-d)*v
+                    u, v = 1 - u, 1 - v
+                x, y = d * u, (1 - d) * v
                 result = update(p, a, b, observed)
-                self.assertEqual(result.conclusion["posterior"], float(x/(x+y)))
-                self.assertEqual(result.conclusion["posterior_complement"], float(y/(x+y)))
+                self.assertEqual(result.conclusion["posterior"], float(x / (x + y)))
+                self.assertEqual(result.conclusion["posterior_complement"], float(y / (x + y)))
                 self.assertAlmostEqual(sum(result.conclusion[k] for k in ("posterior", "posterior_complement")), 1)
                 self.assertEqual(result.confidence, 0)
                 self.assertFalse(result.grants_authority)
@@ -38,7 +45,7 @@ class ProbabilityIntegrityTests(unittest.TestCase):
                 self.assertEqual(update(p, a, a, observed).conclusion["posterior"], p)
 
     def test_small_nonzero_and_boundary_rounding(self):
-        result = update(1e-10, .9, .1)
+        result = update(1e-10, 0.9, 0.1)
         self.assertGreater(result.conclusion["posterior"], 0)
         result = update(5e-324, 5e-324, 1)
         self.assertEqual(result.conclusion["posterior"], 0)
@@ -46,24 +53,27 @@ class ProbabilityIntegrityTests(unittest.TestCase):
         self.assertEqual(result.conclusion["confidence_kind"], "not_assessed")
 
     def test_evidence_identity_integrity_and_reproducible_receipt(self):
-        result = update(.2, .8, .1, evidence_ids=["new"], prior_evidence_ids=["old"])
+        result = update(0.2, 0.8, 0.1, evidence_ids=["new"], prior_evidence_ids=["old"])
         self.assertEqual(result.evidence_ids, ("new",))
         self.assertEqual(result.conclusion["prior_evidence_ids"], ("old",))
-        self.assertEqual(result.conclusion["prior"], .2)
-        for metadata in ({"evidence_ids": ["dup", "dup"]},
-                         {"evidence_ids": ["dup"], "prior_evidence_ids": ["dup"]},
-                         {"evidence_ids": "bad"}, {"evidence_ids": [" "]}):
+        self.assertEqual(result.conclusion["prior"], 0.2)
+        for metadata in (
+            {"evidence_ids": ["dup", "dup"]},
+            {"evidence_ids": ["dup"], "prior_evidence_ids": ["dup"]},
+            {"evidence_ids": "bad"},
+            {"evidence_ids": [" "]},
+        ):
             with self.assertRaises(ValueError):
-                update(.2, .8, .1, **metadata)
+                update(0.2, 0.8, 0.1, **metadata)
         self.assertIn("parameter_grounding_and_calibration_unverified", result.uncertainties)
 
     def test_synthetic_calibration_and_proper_scoring(self):
         # Independent contingency counts: 100 H, 900 not-H; of those 80 and 90
         # observe E. The other 20 and 810 observe not-E.
-        yes = update(.1, .8, .1).conclusion["posterior"]
-        no = update(.1, .8, .1, False).conclusion["posterior"]
-        rows = [(yes, True)]*80 + [(yes, False)]*90 + [(no, True)]*20 + [(no, False)]*810
-        baseline = [(.1, outcome) for _, outcome in rows]
+        yes = update(0.1, 0.8, 0.1).conclusion["posterior"]
+        no = update(0.1, 0.8, 0.1, False).conclusion["posterior"]
+        rows = [(yes, True)] * 80 + [(yes, False)] * 90 + [(no, True)] * 20 + [(no, False)] * 810
+        baseline = [(0.1, outcome) for _, outcome in rows]
         self.assertAlmostEqual(expected_calibration_error(rows), 0, places=14)
         self.assertLess(brier_score(rows), brier_score(baseline))
         self.assertLess(logarithmic_loss(rows), logarithmic_loss(baseline))
@@ -76,23 +86,25 @@ class ProbabilityIntegrityTests(unittest.TestCase):
                 metric([(10**500, True)])
 
     def test_distribution_requires_explicit_normalized_mass(self):
-        sample = run_engine("reasoning.probabilistic", {"values": [.5, .5]})
+        sample = run_engine("reasoning.probabilistic", {"values": [0.5, 0.5]})
         self.assertIsNone(sample.conclusion["entropy"])
         self.assertEqual(sample.confidence, 0)
-        mass = run_engine("reasoning.probabilistic", {"values": [.5, .5], "method": "distribution"})
+        mass = run_engine("reasoning.probabilistic", {"values": [0.5, 0.5], "method": "distribution"})
         self.assertAlmostEqual(mass.conclusion["entropy"], math.log(2))
-        for values in ([.5, .6], [True, False], ["1"], [-1, 2]):
+        for values in ([0.5, 0.6], [True, False], ["1"], [-1, 2]):
             with self.assertRaises(ValueError):
                 run_engine("reasoning.probabilistic", {"values": values, "method": "distribution"})
 
     def test_existing_observation_path_only_exports_status(self):
         with patch("app.hyper_inference.engines.span") as span:
-            update(.2, .8, .1, evidence_ids=["private"])
-            update(.2, 0, 0)
+            update(0.2, 0.8, 0.1, evidence_ids=["private"])
+            update(0.2, 0, 0)
         self.assertEqual(span.call_count, 2)
         observation = span.return_value.__enter__.return_value
-        self.assertEqual([call.args for call in observation.set_attribute.call_args_list],
-                         [("status", "computed"), ("status", "abstained")])
+        self.assertEqual(
+            [call.args for call in observation.set_attribute.call_args_list],
+            [("status", "computed"), ("status", "abstained")],
+        )
         self.assertNotIn("private", repr(span.mock_calls))
 
     def test_exported_span_preserves_privacy(self):
@@ -107,12 +119,13 @@ class ProbabilityIntegrityTests(unittest.TestCase):
         provider.add_span_processor(SimpleSpanProcessor(exporter))
         self.addCleanup(provider.shutdown)
         with patch.object(observability, "_TRACER", provider.get_tracer("fixture")):
-            update(.231, .821, .112, evidence_ids=["private-evidence-sentinel"])
-            update(.2, 0, 0)
+            update(0.231, 0.821, 0.112, evidence_ids=["private-evidence-sentinel"])
+            update(0.2, 0, 0)
         spans = exporter.get_finished_spans()
         self.assertEqual(len(spans), 2)
         for receipt, status in zip(spans, ("computed", "abstained")):
-            self.assertEqual(dict(receipt.attributes),
-                             {"component": "inference", "operation": "bayesian", "status": status})
+            self.assertEqual(
+                dict(receipt.attributes), {"component": "inference", "operation": "bayesian", "status": status}
+            )
             self.assertNotIn("private-evidence-sentinel", receipt.to_json())
             self.assertFalse(receipt.events)
