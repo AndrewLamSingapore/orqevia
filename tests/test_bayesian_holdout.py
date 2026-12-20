@@ -1,0 +1,41 @@
+"""Holdout scorer contract; fixtures are synthetic, not independent evidence."""
+import unittest
+from datetime import datetime, timezone
+
+from scripts.score_bayesian_holdout import score
+
+
+class HoldoutTests(unittest.TestCase):
+    def setUp(self):
+        self.cutoff = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        self.forecasts = [{"id": "a", "issued_at": "2026-01-01T00:00:00Z",
+                           "posterior": 0.75, "baseline": 0.5}]
+        self.outcomes = [{"id": "a", "resolved_at": "2026-01-03T00:00:00Z", "outcome": True}]
+
+    def test_scores_and_no_self_certification(self):
+        report = score(self.forecasts, self.outcomes, self.cutoff)
+        self.assertEqual(report["posterior"]["brier"], 0.0625)
+        self.assertEqual(report["baseline"]["brier"], 0.25)
+        self.assertEqual(sum(b["count"] for b in report["posterior"]["bins"]), 1)
+        self.assertFalse(report["independent_acceptance"])
+
+    def test_invalid_join_and_temporal_order(self):
+        for forecasts, outcomes in [
+            (self.forecasts * 2, self.outcomes),
+            (self.forecasts, self.outcomes * 2),
+            (self.forecasts, []),
+            (self.forecasts, [{**self.outcomes[0], "id": "b"}]),
+            (self.forecasts, [{**self.outcomes[0], "resolved_at": "2026-01-02T00:00:00Z"}]),
+            ([{**self.forecasts[0], "issued_at": "2026-01-03T00:00:00Z"}], self.outcomes),
+            (self.forecasts, [{**self.outcomes[0], "outcome": 1}]),
+        ]:
+            with self.subTest(forecasts=forecasts, outcomes=outcomes), self.assertRaises(ValueError):
+                score(forecasts, outcomes, self.cutoff)
+
+    def test_invalid_probability_and_infinite_loss(self):
+        for value in (True, "0.5", float("nan"), float("inf"), -1, 2):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                score([{**self.forecasts[0], "posterior": value}], self.outcomes, self.cutoff)
+        report = score([{**self.forecasts[0], "posterior": 0}], self.outcomes, self.cutoff)
+        self.assertIsNone(report["posterior"]["log_loss"])
+        self.assertTrue(report["posterior"]["infinite_log_loss"])
