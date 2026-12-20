@@ -109,7 +109,7 @@ class RoutingPolicy:
 
 
 def policy_manifest() -> dict[str, Any]:
-    """Return the public, read-only contract exposed by PRIME."""
+    """Return the public, read-only contract exposed by ORQEVIA."""
     return {
         "version": POLICY_VERSION,
         "sequence": list(ROUTING_SEQUENCE),

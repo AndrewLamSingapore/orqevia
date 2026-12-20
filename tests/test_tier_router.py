@@ -133,3 +133,22 @@ def test_catalog_rejects_duplicate_enabled_field_and_keeps_false_inactive(tmp_pa
     path.write_text(path.read_text().replace('"enabled": false', '"enabled": false, "enabled": true'), encoding='utf-8')
     with pytest.raises(ValueError, match='Duplicate JSON key'):
         load_catalog(path)
+
+
+@pytest.mark.parametrize('field,value', [
+    ('output_tokens', True), ('output_tokens', 1.5), ('context_tokens', '100'),
+    ('concurrency', True), ('concurrency', 1.5), ('concurrency', '2'),
+    ('expected_seconds', True), ('expected_cost_usd', '0.01'),
+    ('expected_seconds', 10**400), ('expected_cost_usd', 10**400),
+])
+def test_catalog_rejects_coerced_capacity_and_measurements(tmp_path, field, value):
+    import json
+    from app.compute_catalog import load_catalog
+    item = dict(id='candidate', model='fixture', tier='NANO', location='local',
+                enabled=True, endpoint='http://127.0.0.1:11434',
+                context_tokens=100, output_tokens=10)
+    item[field] = value
+    path = tmp_path / 'catalog.json'
+    path.write_text(json.dumps({'models': [item]}), encoding='utf-8')
+    with pytest.raises(ValueError, match='Invalid'):
+        load_catalog(path)

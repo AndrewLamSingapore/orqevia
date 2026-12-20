@@ -121,11 +121,13 @@ def load_catalog(path=None):
             if item.get('enabled') and any(item.get(field) is None for field in ('input_usd_million','output_usd_million')):
                 raise ValueError('Hugging Face model requires explicit current price limits')
             if item.get('enabled'):model_spec(item)
-        if not 1<=int(item['output_tokens'])<int(item['context_tokens']):raise ValueError('Invalid model context limits')
+        if (type(item.get('output_tokens')) is not int or type(item.get('context_tokens')) is not int
+                or not 1 <= item['output_tokens'] < item['context_tokens']):
+            raise ValueError('Invalid model context limits')
         for field in ('expected_seconds','expected_cost_usd'):
-            if field in item and (not math.isfinite(float(item[field])) or float(item[field])<0):
+            if field in item and (type(item[field]) not in (int, float) or item[field]<0 or item[field]>1.7976931348623157e308 or not math.isfinite(item[field])):
                 raise ValueError('Invalid measurement')
-        if not 1<=int(item.get('concurrency',1))<=16:raise ValueError('Invalid concurrency')
+        if type(item.get('concurrency',1)) is not int or not 1<=item.get('concurrency',1)<=16:raise ValueError('Invalid concurrency')
     return entries
 
 

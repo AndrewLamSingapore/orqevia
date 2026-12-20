@@ -17,7 +17,7 @@ from .agent_registry import RegistryError, agent_record, responsibility_owner
 from .settings import SETTINGS
 from .deterministic_ops import DeterministicOps
 from .product_identity import PRODUCT_NAME, IDENTITY_CONTRACT
-from .tier_router import Backend, Tier, Route, select_direct_route, required_tier
+from .tier_router import Backend, Tier, Route, select_direct_route, required_tier, classify_for_cloud
 
 router = APIRouter(prefix='/api/agents', tags=['registry-v1'])
 deterministic_ops = DeterministicOps(source_version='next-v1')
@@ -791,7 +791,8 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
         and (not body.preferred_provider or x['id']==body.preferred_provider)],tier,body.data_classification,body.objective+'\n'+body.context)
     # Use a measured alternative only when every eligible available backend is
     # measured. Unknown performance is never treated as slower by assumption.
-    eligible={b.name for b in backends if b.tier>=tier and (b.location=='local' or body.data_classification=='CLOUD_PERMITTED')}
+    eligible={b.name for b in backends if b.tier>=tier and (b.location=='local' or (
+        b.location=='cloud' and classify_for_cloud(body.data_classification, body.objective+'\n'+body.context)))}
     if measured and measured[0]['id'] in eligible and eligible.issubset({x['id'] for x in measured}):
         item=measured[0]
         route=Route('READY','Fastest measured sufficient backend within data locality',Backend(item['id'],item['model'],Tier[item['tier']],item['location']))
