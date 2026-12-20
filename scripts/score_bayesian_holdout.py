@@ -1,4 +1,5 @@
 """Offline scoring of frozen forecasts against separately supplied outcomes."""
+
 import argparse
 import hashlib
 import json
@@ -42,21 +43,29 @@ def score(forecasts, outcomes, cutoff):
         if type(label["outcome"]) is not bool:
             raise ValueError("Boolean outcome required")
         rows.append((probability(forecast["posterior"]), probability(forecast["baseline"]), label["outcome"]))
+
     def metrics(column):
         pairs = [(row[column], row[2]) for row in rows]
-        losses = [-math.log(p if y else 1-p) if (p if y else 1-p) > 0 else math.inf for p, y in pairs]
+        losses = [-math.log(p if y else 1 - p) if (p if y else 1 - p) > 0 else math.inf for p, y in pairs]
         bins = []
         for index in range(10):
-            group = [(p, y) for p, y in pairs if min(int(p*10), 9) == index]
-            bins.append({"bin": index, "count": len(group),
-                         "mean_prediction": sum(p for p, _ in group)/len(group) if group else None,
-                         "observed_rate": sum(y for _, y in group)/len(group) if group else None})
-        return {"brier": sum((p-y)**2 for p,y in pairs)/len(pairs),
-                "log_loss": sum(losses)/len(pairs) if all(math.isfinite(x) for x in losses) else None,
-                "infinite_log_loss": any(not math.isfinite(x) for x in losses),
-                "bins": bins}
-    return {"count": len(rows), "posterior": metrics(0), "baseline": metrics(1),
-            "independent_acceptance": False}
+            group = [(p, y) for p, y in pairs if min(int(p * 10), 9) == index]
+            bins.append(
+                {
+                    "bin": index,
+                    "count": len(group),
+                    "mean_prediction": sum(p for p, _ in group) / len(group) if group else None,
+                    "observed_rate": sum(y for _, y in group) / len(group) if group else None,
+                }
+            )
+        return {
+            "brier": sum((p - y) ** 2 for p, y in pairs) / len(pairs),
+            "log_loss": sum(losses) / len(pairs) if all(math.isfinite(x) for x in losses) else None,
+            "infinite_log_loss": any(not math.isfinite(x) for x in losses),
+            "bins": bins,
+        }
+
+    return {"count": len(rows), "posterior": metrics(0), "baseline": metrics(1), "independent_acceptance": False}
 
 
 def main():
@@ -71,8 +80,9 @@ def main():
         raise ValueError("Frozen forecast digest mismatch")
     labels = args.outcomes.read_bytes()
     report = score(json.loads(raw), json.loads(labels), timestamp(args.cutoff))
-    report.update(forecast_sha256=args.forecast_sha256, outcome_sha256=hashlib.sha256(labels).hexdigest(),
-                  cutoff=args.cutoff)
+    report.update(
+        forecast_sha256=args.forecast_sha256, outcome_sha256=hashlib.sha256(labels).hexdigest(), cutoff=args.cutoff
+    )
     print(json.dumps(report, allow_nan=False, indent=2))
 
 
