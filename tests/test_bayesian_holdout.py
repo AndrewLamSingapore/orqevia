@@ -3,7 +3,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from scripts.score_bayesian_holdout import score
+from scripts.score_bayesian_holdout import score, strict_json
 
 
 class HoldoutTests(unittest.TestCase):
@@ -39,3 +39,10 @@ class HoldoutTests(unittest.TestCase):
         report = score([{**self.forecasts[0], "posterior": 0}], self.outcomes, self.cutoff)
         self.assertIsNone(report["posterior"]["log_loss"])
         self.assertTrue(report["posterior"]["infinite_log_loss"])
+
+    def test_ambiguous_evidence_rejected(self):
+        for raw in ('{"id":"a","id":"b"}', '[{"posterior":NaN}]', '[{"posterior":Infinity}]'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                strict_json(raw)
+        with self.assertRaises(ValueError):
+            score([{**self.forecasts[0], "id": " a"}], self.outcomes, self.cutoff)
