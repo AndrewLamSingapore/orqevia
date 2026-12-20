@@ -21,11 +21,30 @@ def probability(value):
     return float(value)
 
 
+def strict_json(raw):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON field")
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError(f"Nonfinite JSON constant: {value}")
+
+    return json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
+
+
 def indexed(rows):
+    if not isinstance(rows, list):
+        raise ValueError("Evidence must be a JSON array")
     result = {}
     for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Evidence row must be an object")
         key = row["id"]
-        if not isinstance(key, str) or not key.strip() or key in result:
+        if not isinstance(key, str) or not key.strip() or key != key.strip() or key in result:
             raise ValueError("Invalid or duplicate case ID")
         result[key] = row
     return result
@@ -79,7 +98,7 @@ def main():
     if hashlib.sha256(raw).hexdigest() != args.forecast_sha256:
         raise ValueError("Frozen forecast digest mismatch")
     labels = args.outcomes.read_bytes()
-    report = score(json.loads(raw), json.loads(labels), timestamp(args.cutoff))
+    report = score(strict_json(raw), strict_json(labels), timestamp(args.cutoff))
     report.update(
         forecast_sha256=args.forecast_sha256, outcome_sha256=hashlib.sha256(labels).hexdigest(), cutoff=args.cutoff
     )
