@@ -125,7 +125,7 @@ def load_catalog(path=None):
                 or not 1 <= item['output_tokens'] < item['context_tokens']):
             raise ValueError('Invalid model context limits')
         for field in ('expected_seconds','expected_cost_usd'):
-            if field in item and (type(item[field]) not in (int, float) or not math.isfinite(item[field]) or item[field]<0):
+            if field in item and (type(item[field]) not in (int, float) or item[field]<0 or item[field]>1.7976931348623157e308 or not math.isfinite(item[field])):
                 raise ValueError('Invalid measurement')
         if type(item.get('concurrency',1)) is not int or not 1<=item.get('concurrency',1)<=16:raise ValueError('Invalid concurrency')
     return entries
