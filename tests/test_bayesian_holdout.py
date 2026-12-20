@@ -1,4 +1,5 @@
 """Holdout scorer contract; fixtures are synthetic, not independent evidence."""
+
 import unittest
 from datetime import datetime, timezone
 
@@ -8,8 +9,7 @@ from scripts.score_bayesian_holdout import score
 class HoldoutTests(unittest.TestCase):
     def setUp(self):
         self.cutoff = datetime(2026, 1, 2, tzinfo=timezone.utc)
-        self.forecasts = [{"id": "a", "issued_at": "2026-01-01T00:00:00Z",
-                           "posterior": 0.75, "baseline": 0.5}]
+        self.forecasts = [{"id": "a", "issued_at": "2026-01-01T00:00:00Z", "posterior": 0.75, "baseline": 0.5}]
         self.outcomes = [{"id": "a", "resolved_at": "2026-01-03T00:00:00Z", "outcome": True}]
 
     def test_scores_and_no_self_certification(self):
