@@ -139,6 +139,7 @@ def test_catalog_rejects_duplicate_enabled_field_and_keeps_false_inactive(tmp_pa
     ('output_tokens', True), ('output_tokens', 1.5), ('context_tokens', '100'),
     ('concurrency', True), ('concurrency', 1.5), ('concurrency', '2'),
     ('expected_seconds', True), ('expected_cost_usd', '0.01'),
+    ('expected_seconds', 10**400), ('expected_cost_usd', 10**400),
 ])
 def test_catalog_rejects_coerced_capacity_and_measurements(tmp_path, field, value):
     import json
