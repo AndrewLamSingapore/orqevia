@@ -313,6 +313,31 @@ jobs:
               raise AssertionError('unauthenticated identity accepted')
           print(json.dumps({'uid':10001,'tls_certificate_verified':True,'untrusted_certificate_denied':True,'unauthenticated_identity_denied':True,'scope':'synthetic HTTPS fixture; no production identity, tenant or CA qualification'}))
           PY
+      - name: Bind evidence to runner and source
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path("evidence")
+          files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in sorted(root.iterdir()) if p.is_file() and p.name != "manifest.json"}
+          receipt = {
+              "schema": "orqevia.offhost.evidence.v1",
+              "workflow_revision": os.environ["GITHUB_SHA"],
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "architecture": os.environ["EXPECTED_ARCH"],
+              "runtime_revision": "87f442db772f9e0b45877e49b4cdad181b6c145b",
+              "files_sha256": files,
+              "independent_acceptance": False,
+              "scope": "unsigned hosted runner evidence inventory; not physical host attestation",
+          }
+          (root / "manifest.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+          PY
       - name: Preserve scoped evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
