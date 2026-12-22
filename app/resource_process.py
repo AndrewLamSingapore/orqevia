@@ -9,8 +9,10 @@ from __future__ import annotations
 from dataclasses import asdict
 from contextlib import contextmanager
 import hashlib
+import math
 import json
 import os
+import platform
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -94,6 +96,10 @@ def run_guarded(
         raise ValueError("Explicit logical workflow identity required")
     if type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 86400:
         raise ValueError("Finite execution deadline required")
+    if "host_system" in guardian.profile.data:
+        volume = Path(guardian.profile.data["host_metrics_path"]).parent
+        if Path(cwd or os.getcwd()).resolve().stat().st_dev != volume.stat().st_dev:
+            raise ValueError("Tool working directory is outside the qualified volume")
     request = {
         "argv": list(command),
         "workload": asdict(workload),
@@ -177,7 +183,9 @@ def run_guarded(
     cpu_seconds = 0.0
     affinity_applied = False
     observed_samples = 0
-    receipt = {"permit_id": permit, "status": "FAILED_TO_START", "replayed": False, "command_sha256": digest}
+    receipt = {"permit_id": permit, "status": "FAILED_TO_START", "replayed": False, "command_sha256": digest,
+               "executor_system": platform.system(), "execution_scope": "EXECUTOR_OS_NOT_PHYSICAL_HOST",
+               "process_started": False}
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         process = subprocess.Popen(
@@ -189,6 +197,7 @@ def run_guarded(
             creationflags=flags,
             start_new_session=os.name != "nt",
         )
+        receipt["process_started"] = True
         try:
             owned = psutil.Process(process.pid)
             process_started = owned.create_time()
@@ -250,6 +259,7 @@ def run_guarded(
             receipt["status"] = "CANCELLATION_PENDING"
         receipt.update(
             elapsed_seconds=time.perf_counter() - started,
+            recorded_at=time.time(),
             peak_process_tree_rss_bytes=peak_rss if observed_samples else None,
             sampled_process_tree_cpu_seconds=cpu_seconds if observed_samples else None,
             cpu_affinity_applied=affinity_applied,
@@ -268,3 +278,72 @@ def run_guarded(
                 (json.dumps(receipt, separators=(",", ":")), key),
             )
     return receipt
+
+def recorded_operations(path, *, now=None):
+    """Bounded, read-only summary of existing host-owned tool/build receipts."""
+    now = time.time() if now is None else now
+    result = {"status": "UNAVAILABLE", "scope": "RECORDED_GUARDED_OPERATIONS_NOT_LIVE_HEALTH",
+              "reason": "OPERATION_STORE_UNAVAILABLE", "records": [], "unqualified_records": 0,
+              "has_more": False}
+    path = Path(path)
+    if not path.is_file():
+        return result
+    db = None
+    try:
+        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        deadline = time.monotonic() + 0.2
+        db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
+        rows = db.execute(
+            """SELECT p.id,p.lane,p.state,CASE WHEN length(k.receipt_json)<=8192 THEN k.receipt_json END
+               FROM compute_resource_process_keys k JOIN compute_resource_permits p ON p.id=k.permit_id
+               WHERE p.lane IN ('tools','build') AND k.receipt_json IS NOT NULL
+               ORDER BY p.created_at DESC,p.id DESC LIMIT 17"""
+        ).fetchall()
+    except (OSError, ValueError, sqlite3.Error):
+        return result
+    finally:
+        if db is not None:
+            db.close()
+    result.update(status="OBSERVED", reason=None, has_more=len(rows)>16)
+    from .host_metrics import _unique_json
+
+    for permit, lane, state, raw in rows[:16]:
+        try:
+            receipt = _unique_json(raw)
+            status = receipt["status"]
+            started = receipt["process_started"]
+            recorded_at = receipt["recorded_at"]
+            elapsed = receipt["elapsed_seconds"]
+            samples = receipt["observed_process_samples"]
+            exit_code = receipt.get("exit_code")
+            if (receipt["permit_id"] != permit or receipt["execution_scope"] != "EXECUTOR_OS_NOT_PHYSICAL_HOST"
+                    or receipt["executor_system"] not in ("Windows", "Linux", "Darwin")
+                    or status not in ("COMPLETED", "FAILED", "FAILED_TO_START", "CANCELLED",
+                                      "EXECUTION_TIMEOUT", "DECLARED_MEMORY_BUDGET_EXCEEDED", "CANCELLATION_PENDING")
+                    or state != ("RUNNING" if status == "CANCELLATION_PENDING" else status)
+                    or type(started) is not bool or type(receipt["cpu_affinity_applied"]) is not bool
+                    or type(recorded_at) not in (int, float) or not 0 < recorded_at <= now+5
+                    or type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0
+                    or type(samples) is not int or samples < 0
+                    or exit_code is not None and type(exit_code) is not int
+                    or status == "COMPLETED" and (not started or exit_code != 0)):
+                raise ValueError("Invalid recorded execution")
+            rss = receipt.get("peak_process_tree_rss_bytes")
+            cpu = receipt.get("sampled_process_tree_cpu_seconds")
+            if (samples == 0 and (rss is not None or cpu is not None)
+                    or samples > 0 and (type(rss) is not int or rss < 0 or type(cpu) not in (int,float)
+                                        or not math.isfinite(cpu) or cpu < 0)):
+                raise ValueError("Invalid sampled capacity")
+            result["records"].append({
+                "lane": lane, "status": status, "executor_system": receipt["executor_system"],
+                "execution_scope": receipt["execution_scope"], "process_started": started,
+                "recorded_at": recorded_at, "elapsed_seconds": elapsed, "exit_code": exit_code,
+                "observed_process_samples": samples, "peak_process_tree_rss_bytes": rss,
+                "sampled_process_tree_cpu_seconds": cpu, "cpu_affinity_applied": receipt["cpu_affinity_applied"],
+            })
+        except (TypeError, KeyError, ValueError, OverflowError, RecursionError):
+            result["unqualified_records"] += 1
+    if result["unqualified_records"]:
+        result["status"] = "PARTIAL"
+        result["reason"] = "LEGACY_OR_INVALID_RECEIPT"
+    return result

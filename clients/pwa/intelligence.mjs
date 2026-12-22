@@ -31,7 +31,7 @@ if(typeof document!=='undefined'){
  const node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;};
  const status=(state,text)=>{const n=$('intelligence-state');n.dataset.state=state;n.textContent=text;};
  function panel(title){const p=node('section');p.className='intel-panel';p.append(node('h3',title));root.append(p);return p;}
- function record(p,label,value){const d=node('details');d.append(node('summary',label),node('pre',JSON.stringify(value,null,2)));p.append(d);return d;}
+ function record(p,label,value){const d=node('section');d.className='visible-record';d.append(node('h4',label),node('pre',JSON.stringify(value,null,2)));p.append(d);return d;}
  function source(p,label,url){const href=safeSource(url);if(!href)return;const a=node('a',label);a.href=href;a.target='_blank';a.rel='noopener noreferrer';p.append(a);}
  async function request(path,{body,signal,timeout=12000,recovered=false}={}){
   const deadline=boundedAbortSignal(timeout,signal);
@@ -65,20 +65,11 @@ if(typeof document!=='undefined'){
   const collected=rows.map(r=>Date.parse(r.ingested_at)).filter(Number.isFinite).sort((a,b)=>b-a)[0];p.append(node('p',`${rows.length} stored observations · collected ${Number.isFinite(collected)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(collected))+' SGT':'time unknown'} · public USGS data; not global live coverage.${Number.isFinite(collected)&&Date.now()-collected>86400000?' An authorized owner can sync the source collection.':''}`));drawMap(p,rows);
   if(!rows.length)p.append(node('p','No observations stored. Refresh after an authorized ingestion run.'));
   if(rows.length){
-   const list=node('div'),count=node('p'),more=node('button','Show more observations');more.type='button';
-   count.setAttribute('aria-live','polite');count.setAttribute('role','status');
-   let shown=0;const batchSize=20;
-   const appendBatch=()=>{
-    const end=Math.min(shown+batchSize,rows.length);
-    for(const r of rows.slice(shown,end)){
-     const d=record(list,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);
-    }
-    shown=end;count.textContent=`Showing ${shown} of ${rows.length} returned observations`;
-    // Move focus before hiding the exhausted control.
-    if(shown>=rows.length&&document.activeElement===more){count.tabIndex=-1;count.focus?.();}
-    more.hidden=shown>=rows.length;
-   };
-   more.addEventListener('click',appendBatch);p.append(count,list,more);appendBatch();
+   const list=node('div'),count=node('p',`Showing all ${rows.length} returned observations`);
+   for(const r of rows){
+    const d=record(list,`${r.place||r.event_id} · M${r.magnitude} · ${agoLabel(r.observed_at)}`,r);source(d,'Original provider evidence',r.source_url);
+   }
+   p.append(count,list);
   }
  }
  function retrieval(){
@@ -131,6 +122,23 @@ if(typeof document!=='undefined'){
     const t=telemetry.value,at=Date.parse(t.observed_at), ttl=t.freshness_seconds*1000, fresh=Number.isFinite(at)&&at<=Date.now()+5000&&ttl>0&&ttl<=60000&&Date.now()-at<=ttl;
     op.append(node('p',`Telemetry: ${fresh?'OBSERVED':'STALE / UNKNOWN'} · ${Number.isFinite(at)?new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'}).format(new Date(at))+' SGT':(t.observed_at||'unknown time')}. Registration is separate from agent availability.`));
     for(const m of t.metrics||[])record(op,m.metric_id,m);
+    const host=t.host;
+    if(host&&typeof host==='object'&&!Array.isArray(host)){
+     const system=host.source?.system==='Darwin'?'macOS':host.source?.system||'UNKNOWN';
+     record(op,`Recorded host resource observation · ${system} · ${fresh?host.collection_status||'UNKNOWN':'STALE / UNKNOWN'}`,host);
+    }else op.append(node('p','Host resource observation unavailable.'));
+    const operations=t.host_operations;
+    if(operations&&typeof operations==='object'&&!Array.isArray(operations)){
+     record(op,'Recorded host operations · not live health or physical-host attestation',operations);
+    }else op.append(node('p','Recorded host operations unavailable.'));
+
+    const ownWork=t.work_observation;
+    if(ownWork?.status==='OBSERVED'&&Array.isArray(ownWork.tasks)){
+     const compositions=ownWork.tasks.filter(task=>task?.composition);
+     op.append(node('p',`Recorded forecast compositions: ${compositions.length} on this owned-work page. Execution, historical qualification and external verification are separate.`));
+     for(const task of compositions)record(op,`Forecast composition · ${task.id} · revision ${task.revision}`,task.composition);
+     if(ownWork.has_more)op.append(node('p','Additional owned work is available in Missions.'));
+    }else{op.append(node('p','Owned composition observation unavailable. No qualification inferred.'));}
     const agents=(t.agents||[]).map(a=>({a,detail:record(op,`${a.agent_id} · ${a.availability||'UNKNOWN'}`,a)}));
     void request('/pwa/agent-readiness.json',{timeout:5000,signal:controller.signal}).then(rj=>{if(epoch!==generation||controller.signal.aborted)return;const readyMap=rj&&rj.agents&&!Array.isArray(rj.agents)?rj.agents:null;for(const {a,detail} of agents){const signed=readyMap?.[a.agent_id]?.initialization_signed;if(signed)detail.children[0].textContent+=` · INITIALIZATION SIGNED (${signed})`;}}).catch(()=>{});
    }else{op.append(node('p',`Operational telemetry unavailable: ${telemetry.reason.message}. Intelligence remains independently usable.`));failures++;}
@@ -166,7 +174,7 @@ if(typeof document!=='undefined'){
    const eventsReady=requests.get('events').then(events=>{if(epoch!==generation||controller.signal.aborted)return;filterPanel.replaceChildren(node('h3','Geographic filter'));geoPanel.replaceChildren(node('h3',"God's Eye · Geospatial observations"));if(events.status==='fulfilled')renderObservations(events.value,filterPanel,geoPanel);else{filterPanel.append(node('p','Geographic tools unavailable. Refresh to retry.'));geoPanel.append(node('p',`Unavailable: ${events.reason.message}`));failures++;}});
    mountIntegrationPanels(panel('Integration availability'),{request,owner:session?.role==='OWNER',readOnly:session?.role!=='OWNER',node,record,source,isCurrent:()=>epoch===generation});
    await Promise.all([healthReady,telemetryReady,eventsReady,...secondary]);if(epoch!==generation)return;if(controller.signal.aborted)throw new Error('Service deadline exceeded');
-   status(failures?'error':'ready',failures?`Loaded with ${failures} unavailable service(s). See each panel; Refresh retries recovery.`:'Observations loaded. Open records for evidence.');
+   status(failures?'error':'ready',failures?`Loaded with ${failures} unavailable service(s). See each panel; Refresh retries recovery.`:'Observations loaded. Evidence is displayed with each record.');
   }catch(e){if(epoch===generation)status('error',`Unable to load: ${e.message}. Press Refresh to recover.`);}
   finally{clearTimeout(timer);if(pending===controller)pending=null;}
  }

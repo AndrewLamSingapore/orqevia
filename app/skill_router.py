@@ -7,11 +7,11 @@ tool eligibility. Runtime competence still requires separate execution proof.
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 
 from .agent_registry import agent_record, canonical_agent_id, registered_agent_ids
 from .tier_router import Tier
+from .deterministic_ops import parse_strict_json
 
 
 SKILL_REGISTRY_PATH = Path(__file__).resolve().parent.parent / "config" / "capability_guidance.json"
@@ -29,9 +29,10 @@ def load_skill_registry() -> tuple[dict, str]:
     # The registry is small. Read it for each selection so the returned digest
     # always identifies the guidance actually loaded, even after a file update.
     try:
-        raw = SKILL_REGISTRY_PATH.read_bytes()
-        data = json.loads(raw)
-    except (OSError, json.JSONDecodeError) as exc:
+        with SKILL_REGISTRY_PATH.open("rb") as stream:
+            raw = stream.read(2_000_001)
+        data = parse_strict_json(raw)
+    except (OSError, ValueError, UnicodeError) as exc:
         raise SkillRegistryError("advisory skill registry unavailable") from exc
     digest = hashlib.sha256(raw).hexdigest()
     if (not isinstance(data, dict) or data.get("schema_version") != "1.0"
@@ -63,10 +64,12 @@ def load_skill_registry() -> tuple[dict, str]:
         if (not isinstance(item["task_classes"], list)
                 or not item["task_classes"]
                 or any(not isinstance(task_class, str) for task_class in item["task_classes"])
+                or len(set(item["task_classes"])) != len(item["task_classes"])
                 or not set(item["task_classes"]) <= ALLOWED_TASK_CLASSES):
             raise SkillRegistryError("invalid task class")
         if (not isinstance(item["dependencies"], list)
-                or any(not isinstance(dependency, str) for dependency in item["dependencies"])):
+                or any(not isinstance(dependency, str) for dependency in item["dependencies"])
+                or len(set(item["dependencies"])) != len(item["dependencies"])):
             raise SkillRegistryError("invalid skill dependency")
     for item in data["skills"]:
         if not set(item["dependencies"]) <= ids or item["skill_id"] in item["dependencies"]:
@@ -96,7 +99,7 @@ def select_skill_pack(agent_id: str, task_class: str, tier: Tier) -> dict:
     actor = canonical_agent_id(agent_id)
     if actor not in registered_agent_ids(include_orchestrator=False):
         raise SkillRegistryError("skill packs are for registered specialist agents")
-    if task_class not in ALLOWED_TASK_CLASSES or not isinstance(tier, Tier):
+    if type(task_class) is not str or task_class not in ALLOWED_TASK_CLASSES or not isinstance(tier, Tier):
         raise SkillRegistryError("invalid task class or tier")
     agent_record(actor)  # Fail closed if the canonical registry is inconsistent.
     registry, digest = load_skill_registry()
@@ -114,7 +117,7 @@ def select_skill_pack(agent_id: str, task_class: str, tier: Tier) -> dict:
         advisory_fabric = {
             "engine_families": sorted({spec["family"] for spec in ENGINE_SPECS.values()}),
             "channel_ids": sorted(CHANNEL_SPECS),
-            "status": "QUALIFIED",
+            "status": "SOURCE_INVENTORY_ONLY",
             "authority": "ADVISORY_ONLY",
         }
     except Exception:

@@ -32,7 +32,7 @@ if(typeof document!=='undefined'){
   if(result.answer)output.append(make('p',result.answer));
   if(result.disclosure)output.append(make('p',result.disclosure));
   if(result.diagnostics)output.append(make('pre',JSON.stringify(result.diagnostics,null,2)));
-  for(const r of result.results||[]){const d=make('details');d.append(make('summary',`${r.citation} ${r.source} · page ${r.page??'not applicable'} · similarity ${Number.isFinite(r.similarity)?r.similarity.toFixed(3):'observation'}`),make('pre',r.passage),make('small',`Passage SHA-256: ${r.sha256} · document version ${r.document_version??'observation'} · untrusted reference data`));output.append(d);}
+  for(const r of result.results||[]){const d=make('section');d.className='visible-record';d.append(make('h4',`${r.citation} ${r.source} · page ${r.page??'not applicable'} · similarity ${Number.isFinite(r.similarity)?r.similarity.toFixed(3):'observation'}`),make('pre',r.passage),make('small',`Passage SHA-256: ${r.sha256} · document version ${r.document_version??'observation'} · untrusted reference data`));output.append(d);}
   if(!result.results?.length)output.append(make('p','No relevant source evidence was retrieved. No unsupported answer is claimed.'));
  }
  $('knowledge-refresh').addEventListener('click',()=>action(load));

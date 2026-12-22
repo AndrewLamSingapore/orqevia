@@ -907,6 +907,7 @@ def continue_objective(task_id, body, expected_revision, idempotency_key, author
         current=get(task_id,authorization)
         if current.get('revision',0)!=expected_revision:raise HTTPException(409,'Task revision conflict')
         if current['state'] not in {'COMPLETED','COMPLETED_WITH_FAILURES'}:raise HTTPException(409,'Current task turn is not terminal')
+        workflow=automatic_operational_workflow(body)
         revision=expected_revision+1
         created=utcnow()
         db.execute('INSERT INTO objective_turns VALUES(?,?,?,?,?,?)',(task_id,revision,idempotency_key,digest,'dispatching','[]'))
@@ -914,7 +915,6 @@ def continue_objective(task_id, body, expected_revision, idempotency_key, author
         store_runtime(db,task_id,revision)
         db.commit()
         from .operational_workflows import execute_workflow
-        workflow=automatic_operational_workflow(body)
         if workflow is not None:
             try:
                 outcome=execute_workflow(workflow,parent_task_id=task_id)

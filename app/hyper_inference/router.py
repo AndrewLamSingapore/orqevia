@@ -50,16 +50,34 @@ class RouterResult:
         return asdict(self)
 
 
+# Explicit task-family cues: advisory lexical evidence, not inferred intent.
+# Avoid ambiguous stand-alone content nouns (sample, pattern, map, safe).
 _TASK_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "deduction": ("deduce", "deductive", "prove", "if then", "syllogism", "logic"),
-    "induction": ("induce", "generalize", "pattern", "sample", "inductive"),
-    "abduction": ("explain", "diagnose", "root cause", "why", "best explanation"),
-    "causal": ("cause", "effect", "causal", "because"),
-    "forecast": ("forecast", "predict", "probability", "bayes"),
-    "spatial": ("near", "distance", "contained", "spatial", "map"),
-    "constraint": ("constraint", "schedule", "assign", "satisfy"),
-    "comparison": ("compare", "analogy", "similar"),
-    "risk": ("risk", "failure", "recover", "safe"),
+    "deduction": ("deduce", "deductive", "prove", "proof", "if then", "if every", "if all",
+                  "syllogism", "logic", "logical", "premise", "premises", "entailment", "implication",
+                  "necessarily follows", "derive the conclusion", "logical conclusion"),
+    "induction": ("induce", "inductive", "generalize", "generalise", "generalization",
+                  "representative sample", "sample evidence", "population tendency", "population trend",
+                  "repeated observations", "repeated measurements", "recurring regularity",
+                  "recurring pattern", "general pattern"),
+    "abduction": ("explain", "explanation", "explanations", "diagnose", "diagnosis", "root cause",
+                  "why", "hypothesis", "hypotheses", "accounts for", "account for",
+                  "likely cause", "likely causes"),
+    "causal": ("causal", "causation", "cause and effect", "cause of a change",
+               "causes a change", "produces a change", "leads to", "affect", "affects",
+               "influence", "influences", "due to", "intervention effect"),
+    "forecast": ("forecast", "predict", "prediction", "probability", "bayes", "likelihood",
+                 "chances", "project future", "projected demand", "future trend"),
+    "spatial": ("near", "distance", "contained", "containment", "spatial", "coordinates",
+                "coordinate", "circle", "radius", "separation of", "map location", "map coordinates"),
+    "constraint": ("constraint", "constraints", "schedule", "scheduling", "assign", "assignment",
+                   "satisfy", "allocate", "allocation", "subject to", "feasible arrangement",
+                   "resource limits", "capacity constraint"),
+    "comparison": ("compare", "comparison", "analogy", "similar", "similarity", "similarities",
+                   "differences", "contrast", "resemble", "trade offs"),
+    "risk": ("risk", "risks", "failure", "failures", "failing", "recover", "hazard", "hazards",
+             "mitigation", "mitigate", "threat", "threats", "vulnerability", "vulnerabilities",
+             "reduce harm"),
 }
 
 _TASK_CAPABILITIES: dict[str, tuple[str, ...]] = {
@@ -76,22 +94,24 @@ _TASK_CAPABILITIES: dict[str, tuple[str, ...]] = {
 
 
 _TASK_CHINESE: dict[str, tuple[str, ...]] = {
-    "deduction": ("演绎", "证明", "逻辑推理"),
-    "induction": ("归纳", "样本", "概括"),
-    "abduction": ("诊断", "根本原因", "最佳解释"),
-    "causal": ("因果", "导致", "因果关系"),
-    "forecast": ("预测", "概率", "贝叶斯"),
-    "spatial": ("距离", "空间", "地图"),
-    "constraint": ("约束", "排程", "分配"),
-    "comparison": ("比较", "类比", "相似"),
-    "risk": ("风险", "故障", "恢复"),
-    "temporal": ("时间顺序", "时间线", "时序"),
-    "counterfactual": ("反事实", "假如"),
+    "deduction": ("演绎", "证明", "逻辑推理", "前提", "必然成立", "必然结论", "命题推导"),
+    "induction": ("归纳", "样本", "概括", "普遍规律", "共同规律", "重复观测", "多组实验"),
+    "abduction": ("诊断", "根本原因", "最佳解释", "合理的解释", "解释", "解释假设"),
+    "causal": ("因果", "导致", "引起", "造成", "因果关系"),
+    "forecast": ("预测", "概率", "贝叶斯", "可能性", "推测", "未来趋势"),
+    "spatial": ("距离", "空间", "地图位置", "坐标", "圆内", "半径", "间距"),
+    "constraint": ("约束", "排程", "分配", "排班", "安排班次", "可行方案", "资源配置", "预算上限"),
+    "comparison": ("比较", "类比", "相似", "异同", "差异", "对照", "优缺点"),
+    "risk": ("风险", "故障", "恢复", "危险", "缓解", "隐患", "防范", "失效"),
+    "temporal": ("时间顺序", "时间线", "时序", "发生先后", "发生顺序", "发生的早晚"),
+    "counterfactual": ("反事实", "假如", "如果当时", "若当初", "要是没有"),
 }
 
 _TASK_KEYWORDS.update({
-    "temporal": ("timeline", "chronology", "temporal", "sequence of events"),
-    "counterfactual": ("counterfactual", "what if", "intervention"),
+    "temporal": ("timeline", "chronology", "chronological", "chronologically", "temporal",
+                 "sequence of events", "precedence", "earliest to latest", "order of events"),
+    "counterfactual": ("counterfactual", "what if", "would have", "might have occurred",
+                       "in the absence of", "otherwise would"),
 })
 _TASK_CAPABILITIES.update({
     "temporal": ("ordering", "interval_consistency"),
@@ -99,15 +119,66 @@ _TASK_CAPABILITIES.update({
 })
 
 
+# Normalize only common inflections of existing action verbs. Do not stem
+# arbitrary nouns or collapse already registered lexical cues; the latter
+# would change existing scores. This stays a bounded advisory grammar.
+_ACTION_CUES = (
+    "deduce", "prove", "induce", "generalize", "generalise", "explain", "diagnose",
+    "affect", "influence", "forecast", "predict", "assign", "allocate", "schedule",
+    "satisfy", "compare", "contrast", "resemble", "recover", "mitigate",
+)
+_REGISTERED_ENGLISH_CUES = frozenset(term for terms in _TASK_KEYWORDS.values() for term in terms)
+_INFLECTED_CUES = {}
+for _verb in _ACTION_CUES:
+    if _verb.endswith("e"):
+        _forms = (_verb + "s", _verb + "d", _verb[:-1] + "ing")
+    elif _verb.endswith("y"):
+        _forms = (_verb[:-1] + "ies", _verb[:-1] + "ied", _verb + "ing")
+    else:
+        _forms = (_verb + "s", _verb + "ed", _verb + "ing")
+    for _form in _forms:
+        if _form not in _REGISTERED_ENGLISH_CUES:
+            _INFLECTED_CUES[_form] = _verb
+
+
+# Quoted text is data, not an independently requested capability. Keep
+# explicit reasoning directives outside quotes; a quoted-only objective
+# abstains. This is a lexical boundary for balanced single-line quotations.
+_QUOTED_ROUTING_TEXT = re.compile(
+    r'"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|「[^」\n]*」|『[^』\n]*』'
+    r"|(?<!\w)'[^\n]*?'(?!\w)"
+)
+_CLAUSE_BOUNDARY = re.compile(r"[;,.!?。；，！？]+|\bbut\b|但是|而是")
+_NEGATED_CLAUSE = re.compile(
+    r"^\s*(?:(?:please\s+)?(?:do not|don['’]t|no need to)\b"
+    r"|not\s+(?:compare|forecast|predict|assess|prove|diagnose|allocate|explain)\b"
+    r"|(?:请)?(?:不要|无需|不必|不用|别))"
+)
+# Require an inverted conditional and modal in the same sentence-like
+# segment. A separate sentence beginning "would" is not a conditional.
+_INVERTED_CONDITIONAL = re.compile(
+    r"(?:^|[;.!?。；！？])\s*had\b[^;.!?。；！？]*\b(?:would|could|might)\b"
+)
+
+
 def classify_tasks(objective: str) -> tuple[str, ...]:
-    """Deterministic multilingual lexical routing hints, not a semantic model."""
+    """Return multilingual advisory cues, not verified natural-language intent."""
     text = unicodedata.normalize("NFKC", objective).casefold()
-    tokens = " ".join(re.findall(r"[a-z0-9]+", text))
+    text = _QUOTED_ROUTING_TEXT.sub(";", text)
+    # Keep boundaries instead of synthesizing phrases across unrelated clauses.
+    positive = [part for part in _CLAUSE_BOUNDARY.split(text) if not _NEGATED_CLAUSE.match(part)]
+    chinese_text = " ".join(positive)
+    tokens = " " + " | ".join(
+        " ".join(_INFLECTED_CUES.get(word, word) for word in re.findall(r"[a-z0-9]+", part))
+        for part in positive
+    ) + " "
+    inverted = bool(_INVERTED_CONDITIONAL.search(text))
     scores = {}
     for task_class, keywords in _TASK_KEYWORDS.items():
-        english = sum(bool(re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", tokens))
-                      for term in keywords)
-        chinese = sum(term in text for term in _TASK_CHINESE.get(task_class, ()))
+        english = sum(f" {term} " in tokens for term in keywords)
+        chinese = sum(term in chinese_text for term in _TASK_CHINESE.get(task_class, ()))
+        if task_class == "counterfactual" and inverted:
+            english += 1
         if english or chinese:
             scores[task_class] = english + chinese
     return tuple(sorted(scores, key=lambda key: -scores[key])) or ("unknown",)
@@ -461,17 +532,23 @@ class AdaptiveInferenceRouter:
         """Avoid allocating a worker when there is no parallel work to perform.
 
         The built-in direct advisory channel is synchronous and has no provider
-        or external tool access. Preserve ordering, failure containment and the
-        separate mandatory verifier for all routes.
+        or external tool access. Empty evidence ranking is also synchronous and
+        has no useful parallel work. Preserve both results, ordering, individual
+        failure containment and the separate mandatory verifier.
         """
         if not generators:
             return []
-        if generators == ["channel.direct"]:
-            try:
-                return [run_channel("channel.direct", task)]
-            except Exception as exc:
-                return [ChannelResult("channel.direct", False, {"error": type(exc).__name__}, 0.0)]
         results = []
+        if generators == ["channel.direct"] or (
+            generators == ["channel.direct", "channel.retrieval-grounded"]
+            and not task.get("evidence") and not task.get("hypotheses")
+        ):
+            for channel_id in generators:
+                try:
+                    results.append(run_channel(channel_id, task))
+                except Exception as exc:
+                    results.append(ChannelResult(channel_id, False, {"error": type(exc).__name__}, 0.0))
+            return results
         with ThreadPoolExecutor(max_workers=len(generators)) as pool:
             futures = {pool.submit(run_channel, channel_id, task): channel_id
                        for channel_id in generators}

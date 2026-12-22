@@ -53,7 +53,9 @@ test('the registry exposes all 36 scoped contracts without executing on discover
  await expect(page.locator('#fabric-operation')).toHaveValue('distance_km');
  await expect(page.locator('#fabric-contract')).toContainText('Spherical distance only');
  await expect(page.locator('#fabric-contract')).toContainText('Fixture verification scope only');
+ await expect(page.locator('#fabric-input-schema')).toBeVisible();
  await expect(page.locator('#fabric-input-schema')).toContainText('"required"');
+ await expect(page.locator('#fabric-output-schema')).toBeVisible();
  await expect(page.locator('#fabric-output-schema')).toContainText('"object"');
  await page.locator('#fabric-select').selectOption('f18');
  expect(seen.posts).toHaveLength(0);
@@ -94,9 +96,9 @@ for(const kind of ['wrong-mime','invalid-base64','wrong-container','oversized','
 });
 
 test('the PNG picker preserves original bytes and submits only after explicit Run',async({page})=>{
- const raw=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==','base64'),seen=await fixture(page);await expect(page.locator('#fabric-select option')).toHaveCount(36);await expect(page.locator('#fabric-image-upload')).toBeHidden();await page.locator('#fabric-select').selectOption('f32');await expect(page.locator('#fabric-image-upload')).toBeVisible();
+ const raw=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==','base64'),seen=await fixture(page);await expect(page.locator('#fabric-select option')).toHaveCount(36);await expect(page.locator('#fabric-image-upload')).toBeVisible();await expect(page.locator('#fabric-image-file')).toBeDisabled();await page.locator('#fabric-select').selectOption('f32');await expect(page.locator('#fabric-image-upload')).toBeVisible();await expect(page.locator('#fabric-image-file')).toBeEnabled();
  await page.locator('#fabric-image-file').setInputFiles({name:'pixels.png',mimeType:'image/png',buffer:raw});await expect(page.locator('#fabric-image-state')).toContainText(createHash('sha256').update(raw).digest('hex'));expect(JSON.parse(await page.locator('#fabric-parameters').inputValue())).toEqual({image_base64:raw.toString('base64')});expect(seen.posts).toHaveLength(0);
- await page.locator('#fabric-run').click();await expect(page.locator('#fabric-state')).toContainText('persisted receipt was read back');expect(seen.posts[0].body.parameters).toEqual({image_base64:raw.toString('base64')});await page.locator('#fabric-select').selectOption('f31');await expect(page.locator('#fabric-image-upload')).toBeHidden();await expect(page.locator('#fabric-image-file')).toHaveValue('');await expect(page.locator('#fabric-parameters')).toHaveValue('{}');
+ await page.locator('#fabric-run').click();await expect(page.locator('#fabric-state')).toContainText('persisted receipt was read back');expect(seen.posts[0].body.parameters).toEqual({image_base64:raw.toString('base64')});await page.locator('#fabric-select').selectOption('f31');await expect(page.locator('#fabric-image-upload')).toBeVisible();await expect(page.locator('#fabric-image-file')).toBeDisabled();await expect(page.locator('#fabric-image-file')).toHaveValue('');await expect(page.locator('#fabric-parameters')).toHaveValue('{}');
 });
 
 test('PNG selection rejects wrong MIME, non-PNG content and oversized files without a request',async({page})=>{
@@ -117,7 +119,7 @@ test('an explicit operation uses CSRF/session transport and shows actual persist
  expect(seen.posts[0].body.execution_id).toMatch(/^[a-f0-9-]{36}$/);expect(seen.reads).toEqual([seen.posts[0].body.execution_id]);
  await expect(page.locator('#fabric-result img')).toHaveCount(0);expect(await page.evaluate(()=>globalThis.fabricInjection)).toBeUndefined();
  await page.locator('#fabric-read').click();await expect.poll(()=>seen.reads.length).toBe(2);expect(seen.posts).toHaveLength(1);
- await expect(page.locator('#operations-observation-form')).toBeAttached();await expect(page.locator('#operations-challenge-form')).toBeAttached();
+ for(const id of ['operations-observation-form','operations-claim-form','operations-challenge-form','operations-puzzle-form'])await expect(page.locator('#'+id)).toBeVisible();
 });
 
 test('malformed, array and nonfinite JSON are rejected before any operation request',async({page})=>{

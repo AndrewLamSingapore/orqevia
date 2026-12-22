@@ -147,20 +147,37 @@ def test_authenticated_cognitive_api_dispatches_exact_operation(engine, monkeypa
 def test_one_shot_json_uses_native_computation_without_cache_or_digest(engine, monkeypatch, operation, context, expected):
     from app import deterministic_ops
 
-    original = deterministic_ops.parse_strict_json
+    validate = deterministic_ops._validate_exact_input
+    decode = deterministic_ops._decode_bounded_json
     calls = []
 
-    def observed(content):
-        calls.append(content)
-        return original(content)
+    def observed_validation(kind, content):
+        calls.append(("validate", kind, content))
+        return validate(kind, content)
 
-    monkeypatch.setattr(deterministic_ops, "parse_strict_json", observed)
+    def observed_decode(content):
+        calls.append(("decode", content))
+        return decode(content)
+
+    monkeypatch.setattr(deterministic_ops, "_validate_exact_input", observed_validation)
+    monkeypatch.setattr(deterministic_ops, "_decode_bounded_json", observed_decode)
     monkeypatch.setattr(deterministic_ops.DeterministicOps, "__init__", forbidden)
     monkeypatch.setattr(deterministic_ops.hashlib, "sha256", forbidden)
     result = engine.execute(intent=operation, context=context, deterministic_operation=operation)
     assert result["result"]["data"] == expected
-    assert calls == [context]
+    assert calls == [("validate", operation, context), ("decode", context)]
     assert result["result"]["usage"]["model_calls"] == 0
+
+
+@pytest.mark.parametrize("operation", ["json_validate", "json_format"])
+def test_oversized_one_shot_json_never_reaches_shared_decoder(engine, monkeypatch, operation):
+    from app import deterministic_ops
+
+    monkeypatch.setattr(deterministic_ops, "_decode_bounded_json", forbidden)
+    context = '"' + "中" * 666_667 + '"'
+    with pytest.raises(ValueError):
+        engine.execute(intent=operation, context=context, deterministic_operation=operation)
+    assert not engine.receipts
 
 
 def test_one_shot_digest_needs_no_cache(engine, monkeypatch):

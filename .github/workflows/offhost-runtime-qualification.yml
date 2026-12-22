@@ -32,8 +32,8 @@ jobs:
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
           git -c credential.helper= clone --no-checkout https://github.com/AndrewLamSingapore/orqevia.git "$RUNNER_TEMP/runtime-source"
-          git -C "$RUNNER_TEMP/runtime-source" checkout --detach 04edd64cd85d68ef21835b9f1f6f39ec7251ec66
-          test "$(git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD)" = 04edd64cd85d68ef21835b9f1f6f39ec7251ec66
+          git -C "$RUNNER_TEMP/runtime-source" checkout --detach 87f442db772f9e0b45877e49b4cdad181b6c145b
+          test "$(git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD)" = 87f442db772f9e0b45877e49b4cdad181b6c145b
           mkdir -p evidence
           test "$(uname -m)" = "$EXPECTED_MACHINE"
           printf 'native_runner_architecture=%s\n' "$(uname -m)" > evidence/platform.txt
@@ -41,7 +41,7 @@ jobs:
             echo 'runtime_limit=2 CPUs, 10 GiB (qualification headroom, not an OCI measurement)' >> evidence/platform.txt
           fi
           git -C "$RUNNER_TEMP/runtime-source" rev-parse HEAD > evidence/source.txt
-          docker build --build-arg ORQEVIA_RUNTIME_REVISION=04edd64cd85d68ef21835b9f1f6f39ec7251ec66 -t orqevia:offhost "$RUNNER_TEMP/runtime-source"
+          docker build --build-arg ORQEVIA_RUNTIME_REVISION=87f442db772f9e0b45877e49b4cdad181b6c145b -t orqevia:offhost "$RUNNER_TEMP/runtime-source"
           docker image inspect orqevia:offhost --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' >> evidence/source.txt
           test "$(docker image inspect orqevia:offhost --format '{{.Architecture}}')" = "$EXPECTED_ARCH"
           docker image inspect orqevia:offhost --format '{{.Os}}/{{.Architecture}}' >> evidence/platform.txt
@@ -312,6 +312,31 @@ jobs:
           else:
               raise AssertionError('unauthenticated identity accepted')
           print(json.dumps({'uid':10001,'tls_certificate_verified':True,'untrusted_certificate_denied':True,'unauthenticated_identity_denied':True,'scope':'synthetic HTTPS fixture; no production identity, tenant or CA qualification'}))
+          PY
+      - name: Bind evidence to runner and source
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path("evidence")
+          files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in sorted(root.iterdir()) if p.is_file() and p.name != "manifest.json"}
+          receipt = {
+              "schema": "orqevia.offhost.evidence.v1",
+              "workflow_revision": os.environ["GITHUB_SHA"],
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "architecture": os.environ["EXPECTED_ARCH"],
+              "runtime_revision": "87f442db772f9e0b45877e49b4cdad181b6c145b",
+              "files_sha256": files,
+              "independent_acceptance": False,
+              "scope": "unsigned hosted runner evidence inventory; not physical host attestation",
+          }
+          (root / "manifest.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
           PY
       - name: Preserve scoped evidence
         if: always()

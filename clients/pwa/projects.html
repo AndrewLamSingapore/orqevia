@@ -93,8 +93,10 @@
         </form>
         <div id="notebook-search-results" class="results"></div>
         <div id="notebook-records" class="notebook-records"></div>
-        <form id="record-form" class="record-form hidden">
+        <form id="record-form" class="record-form">
           <h3>Add a memory</h3>
+          <p id="record-availability" class="muted">Select an available notebook to write memory.</p>
+          <fieldset id="record-fields" disabled>
           <div class="form-grid">
             <label>Section
               <select name="section">
@@ -112,6 +114,7 @@
           </div>
           <label>Content<textarea name="content" required maxlength="20000" rows="4"></textarea></label>
           <button class="primary" type="submit">Write durable memory</button>
+          </fieldset>
         </form>
       </article>
       <article class="card">
@@ -123,6 +126,7 @@
           <span id="conditioning-state" class="pill">Disabled by default</span>
         </div>
         <p class="muted">Behavioral style is subordinate to role, safety, permissions, evidence and task instructions. MBTI is an optional research tag, not a performance claim.</p>
+        <pre id="conditioning-profile" class="visible-record">Select a notebook to inspect its stored profile.</pre>
         <form id="conditioning-form">
           <div class="form-grid">
             <label>Decision style

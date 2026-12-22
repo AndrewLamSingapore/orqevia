@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,28 +39,53 @@ def _valid_latency(value: object) -> bool:
         return False
 
 
+def _valid_identifier(value: object) -> bool:
+    return type(value) is str and bool(value) and value == value.strip() and value.isprintable()
+
+
+def _valid_capability(value: object) -> bool:
+    return _valid_identifier(value) and value == value.lower()
+
+
+def _capabilities(value: object) -> frozenset[str]:
+    if type(value) is not list or not all(_valid_capability(item) for item in value):
+        raise ValueError("invalid capability evidence")
+    labels = frozenset(value)
+    if len(labels) != len(value):
+        raise ValueError("duplicate capability evidence")
+    return labels
+
+
 def load_capability_profiles(path: Path = PROFILE_PATH) -> tuple[CapabilityBackend, ...]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("schema_version") != "1.0" or data.get("privacy") != "LOCAL_ONLY":
+    from .deterministic_ops import parse_strict_json
+
+    with path.open("r", encoding="utf-8") as stream:
+        data = parse_strict_json(stream.read(2_000_001))
+    if (not isinstance(data, dict) or data.get("schema_version") != "1.0"
+            or data.get("privacy") != "LOCAL_ONLY"):
         raise ValueError("unsupported or unsafe capability profile")
+    rows = data.get("profiles")
+    if type(rows) is not list or not rows:
+        raise ValueError("at least one measured capability profile is required")
     profiles = []
     seen = set()
-    for raw in data.get("profiles", []):
-        if raw.get("location") != "local":
-            raise ValueError("v1 measured profiles must be local")
-        name, model = str(raw.get("name", "")).strip(), str(raw.get("model", "")).strip()
-        capabilities = frozenset(str(item).strip() for item in raw.get("verified_capabilities", []) if str(item).strip())
-        failed = frozenset(str(item).strip() for item in raw.get("failed_capabilities", []) if str(item).strip())
-        if not name or not model or not capabilities or capabilities & failed or (name, model) in seen:
+    for raw in rows:
+        if not isinstance(raw, dict) or raw.get("location") != "local":
+            raise ValueError("v1 measured profiles must be local objects")
+        name, model = raw.get("name"), raw.get("model")
+        capabilities = _capabilities(raw.get("verified_capabilities"))
+        failed = _capabilities(raw.get("failed_capabilities", []))
+        if (not _valid_identifier(name) or not _valid_identifier(model) or not capabilities
+                or capabilities & failed or (name, model) in seen):
             raise ValueError("invalid capability profile")
+        available = raw.get("available", True)
+        if type(available) is not bool:
+            raise ValueError("capability profile availability must be boolean")
         latency = raw.get("median_latency_seconds")
         if not _valid_latency(latency):
             raise ValueError("capability profile requires finite measured positive latency")
-        latency = float(latency)
         seen.add((name, model))
-        profiles.append(CapabilityBackend(name, model, "local", latency, capabilities))
-    if not profiles:
-        raise ValueError("at least one measured capability profile is required")
+        profiles.append(CapabilityBackend(name, model, "local", float(latency), capabilities, available))
     return tuple(profiles)
 
 
@@ -72,18 +96,25 @@ def select_capability_route(
     classification: str,
     local_saturated: bool = False,
 ) -> CapabilityRoute:
-    wanted = capability.strip().lower()
-    if not wanted:
-        return CapabilityRoute("DENIED", wanted, "Capability is required")
-    if classification not in {"LOCAL_ONLY", "CLOUD_PERMITTED", "SENSITIVE", "RESTRICTED"}:
+    wanted = capability.strip().lower() if type(capability) is str else ""
+    if not _valid_capability(wanted):
+        return CapabilityRoute("DENIED", wanted, "Valid capability is required")
+    if type(classification) is not str or classification not in {"LOCAL_ONLY", "CLOUD_PERMITTED", "SENSITIVE", "RESTRICTED"}:
         return CapabilityRoute("DENIED", wanted, "Unknown data classification")
+    if type(local_saturated) is not bool:
+        return CapabilityRoute("DENIED", wanted, "Invalid local capacity observation")
     local = min(
         (
             backend
             for backend in backends
-            if backend.location == "local"
-            and backend.available
+            if isinstance(backend, CapabilityBackend)
+            and backend.location == "local"
+            and backend.available is True
+            and _valid_identifier(backend.name)
+            and _valid_identifier(backend.model)
+            and type(backend.verified_capabilities) is frozenset
             and wanted in backend.verified_capabilities
+            and all(_valid_capability(item) for item in backend.verified_capabilities)
             and _valid_latency(backend.median_latency_seconds)
         ),
         key=lambda backend: (backend.median_latency_seconds, backend.name),
@@ -119,10 +150,11 @@ def select_runtime_capability_candidate(
         or type(observed_models) is not tuple
         or any(type(model) is not str or not model.strip() for model in configured_models + observed_models)
     ):
-        return CapabilityRoute("DENIED", capability, "Invalid runtime eligibility metadata")
+        return CapabilityRoute("DENIED", capability if type(capability) is str else "", "Invalid runtime eligibility metadata")
     eligible = tuple(
         backend for backend in backends
-        if backend.model in configured_models and backend.model in observed_models
+        if isinstance(backend, CapabilityBackend)
+        and backend.model in configured_models and backend.model in observed_models
         and backend.available is True
     )
     return select_capability_route(

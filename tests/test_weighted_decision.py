@@ -96,3 +96,30 @@ def test_excessive_decimal_exponent_is_rejected_before_integer_allocation():
     extreme = raw.replace(b"1e-999999999", b"1e9999999999999999999")
     with pytest.raises(ValueError):
         solve_from_context(extreme)
+
+
+def test_seeded_exact_integer_weighted_sums_against_independent_oracle():
+    import random
+
+    rng = random.Random(548)
+    ties = 0
+    for index in range(128):
+        weights = {f"c{k}": rng.randint(0, 5) for k in range(4)}
+        weights["c0"] = max(1, weights["c0"])
+        rows = [
+            {"option": f"o{k}", **{c: rng.randint(-9, 9) for c in weights}}
+            for k in range(3)
+        ]
+        if index % 8 == 0:
+            rows[1] = {**rows[0], "option": "o1"}
+        expected = {
+            row["option"]: sum(row[c] * weights[c] for c in weights)
+            for row in rows
+        }
+        winners = sorted(k for k, score in expected.items() if score == max(expected.values()))
+        result = solve(request(weights=weights, options=rows))
+        assert result["scores"] == expected
+        assert result["winners"] == winners
+        assert result["decision"] == (winners[0] if len(winners) == 1 else "TIE")
+        ties += len(winners) > 1
+    assert ties == 12

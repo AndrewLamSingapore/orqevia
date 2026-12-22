@@ -12,6 +12,26 @@ milestone is actual authorized end-to-end independent product delivery;
 source, synthetic tests, runtime and independent verification remain distinct.
 Read the [source lifecycle boundaries](ORQEVIA-CURRENT-STATE.md#source-lifecycle-boundaries) before using dated architecture, parked work or qualification records. Their presence does not confer production status or execution authority.
 
+Treat qualified intelligence as the architectural unit: models are replaceable
+resources only after comparable task qualification, agents coordinate within
+existing responsibilities, and applications compose capabilities while retaining
+their independent product ownership. Demonstrate reliable routing, composition
+and independently verified accepted outcomes; an isolated atom pass does not
+establish end-to-end performance.
+
+Use the mission's [guiding posts](docs/STRATEGIC-MISSION.md#guiding-posts-for-every-engineering-decision--19-december-2026)
+as engineering decision criteria, not another governance process. For each
+material change, identify the accepted outcome sought, reuse the simplest
+qualified owning capability, remove proven complexity, preserve an
+objective-first accessible experience and demonstrate actual interoperability,
+regression and recovery evidence. Recorded agent/Fabric counts are not quotas;
+historical evidence and active contracts still require safe migration. Use the
+existing issue/PR and acceptance evidence; prioritize the [minimum viable
+outcome](docs/STRATEGIC-MISSION.md#orqevia-mvp--minimum-viable-outcome-not-minimum-viable-demonstration)
+through the existing reference mission before expanding scope; report unknowns
+and distinguish source/off-host qualification from deployment. Continue independent work when a
+host is parked; do not resume parked hosts or change authority without the Owner.
+
 # Current Owner supersession - 6 November 2026
 
 The Owner resumed all authorized engineering and production after reboot and

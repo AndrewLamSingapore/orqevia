@@ -89,6 +89,14 @@ class Profile:
             raise ValueError("Unsupported resource profile")
         if data.get("mode") not in MODES or not data.get("evidence"):
             raise ValueError("Explicit mode and measurement evidence required")
+        if "host_system" in data:
+            from .host_metrics import PORTABLE_SYSTEMS
+
+            if (data["host_system"] not in PORTABLE_SYSTEMS
+                    or not isinstance(data.get("host_id"), str) or not data["host_id"].strip()
+                    or not isinstance(data.get("host_metrics_path"), str)
+                    or not Path(data["host_metrics_path"]).is_absolute()):
+                raise ValueError("Portable profile requires a native system, host identity and absolute receipt path")
         self.data = data
         hardware = data["hardware"]
         for key in ("logical_processors", "host_memory_bytes", "runtime_memory_bytes", "disk_bytes"):
@@ -206,6 +214,10 @@ class Profile:
             state = recovering if recovery is None else recovery
             return Decision(allowed, mode, "Recovery" if state else mode, reason, limit, state, unknown)
 
+        if workload.inference and "host_system" in self.data:
+            return decision(False, "PORTABLE_INFERENCE_UNQUALIFIED")
+        if "host_system" in self.data and observation.disk_available_bytes is None:
+            return decision(False, "PORTABLE_DISK_CAPACITY_UNKNOWN", True)
         if workload.inference and owner_paused and workload.priority < 50:
             return decision(False, "OWNER_BACKGROUND_PAUSED")
         if (
@@ -323,6 +335,8 @@ class Profile:
 def capture(profile):
     """Read existing host telemetry plus immediate process/VM memory headroom."""
     data = profile.data
+    if "host_system" in data:
+        return capture_portable(profile)
     raw = Path(data["host_metrics_path"]).read_bytes()
     if len(raw) > 131072:
         raise ValueError("Oversized host receipt")
@@ -433,6 +447,56 @@ def capture(profile):
         cpu_source=cpu_source,
     )
 
+
+
+def capture_portable(profile):
+    """Native tools/build only; an OS-visible sample cannot qualify inference."""
+    import platform
+    import socket
+    import psutil
+
+    from .host_metrics import PORTABLE_COLLECTOR_ID, read_host_metrics
+
+    data = profile.data
+    path = Path(data["host_metrics_path"])
+    system = data["host_system"]
+    if platform.system() != system or socket.gethostname().casefold() != data["host_id"].casefold():
+        raise ValueError("Portable profile does not identify this executor")
+    observed = read_host_metrics(path, data["host_id"], expected_system=system)
+    if (observed["source"]["collector_id"] != PORTABLE_COLLECTOR_ID
+            or observed["source"]["identity_check"] != "MATCHED"
+            or observed["collection_status"] not in ("OBSERVED", "PARTIAL")):
+        raise ValueError("Portable receipt unavailable or mismatched")
+    memory, disk, cpu = (observed[name] for name in ("memory", "disk", "cpu"))
+    # Native sample plus immediate conservative capacity check. Boot time is
+    # a recorded estimate, not an attested unique physical-host identifier.
+    boot = observed["source"]["boot_id"]
+    if not isinstance(boot, str) or not re.fullmatch(r"psutil-boot-time:[0-9]+", boot):
+        raise ValueError("Portable boot observation unavailable")
+    if abs(int(boot.split(":")[1]) - psutil.boot_time()) > 2:
+        raise ValueError("Portable receipt refers to a different boot")
+    try:
+        live_memory = psutil.virtual_memory()
+        live_disk = psutil.disk_usage(str(path.parent))
+    except psutil.Error as exc:
+        raise ValueError("Portable live capacity unavailable") from exc
+    hardware = data["hardware"]
+    if (cpu["logical_processors"] != psutil.cpu_count(logical=True)
+            or cpu["logical_processors"] != hardware["logical_processors"]
+            or memory["total_bytes"] != live_memory.total
+            or memory["total_bytes"] != hardware["host_memory_bytes"]
+            or disk["total_bytes"] != live_disk.total
+            or disk["total_bytes"] != hardware["disk_bytes"]
+            or disk.get("volume_id") != path.parent.stat().st_dev
+            or memory["available_bytes"] is None or disk["available_bytes"] is None
+            or observed["values"]["cpu_percent"] is None
+            or cpu["percent"] != observed["values"]["cpu_percent"]):
+        raise ValueError("Portable capacity or configured volume binding mismatch")
+    return Observation(
+        observed["captured_at"], min(memory["available_bytes"], live_memory.available),
+        cpu["percent"], disk_available_bytes=min(disk["available_bytes"], live_disk.free),
+        host_boot_id=boot, cpu_source=cpu["source"],
+    )
 
 def capture_runtime_identity(profile):
     """Revalidate model/runtime/token pins at admission, including after startup."""

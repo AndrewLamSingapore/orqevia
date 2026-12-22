@@ -79,7 +79,7 @@ def test_profile_loader_rejects_invalid_latency_evidence(tmp_path, latency):
     }
     path = tmp_path / "profiles.json"
     path.write_text(json.dumps(profile), encoding="utf-8")
-    with pytest.raises(ValueError, match="finite measured positive latency"):
+    with pytest.raises(ValueError, match="finite measured positive latency|Non-finite JSON constant"):
         load_capability_profiles(path)
 
 
@@ -155,3 +155,126 @@ def test_capability_selection_preserves_stable_rank_and_local_boundary():
         assert route.backend is first
         assert route.state == ("QUEUED" if saturated else "READY")
         assert not route.grants_execution_authority
+
+
+@pytest.mark.parametrize("override", [
+    {"name": 7}, {"name": " local "}, {"model": True}, {"model": ""},
+    {"verified_capabilities": "coding"}, {"verified_capabilities": {"coding": True}},
+    {"verified_capabilities": [7]}, {"verified_capabilities": ["coding", 7]},
+    {"verified_capabilities": ["coding", "coding"]}, {"verified_capabilities": ["Coding"]},
+    {"verified_capabilities": [" coding"]}, {"verified_capabilities": []},
+    {"failed_capabilities": "coding"}, {"failed_capabilities": [None]},
+    {"failed_capabilities": ["coding"]}, {"failed_capabilities": ["reasoning", "reasoning"]},
+])
+def test_profile_loader_does_not_coerce_qualification_evidence(tmp_path, override):
+    row = {"name": "local", "model": "candidate", "location": "local",
+           "median_latency_seconds": 1, "verified_capabilities": ["coding"],
+           "failed_capabilities": []}
+    row.update(override)
+    path = tmp_path / "profiles.json"
+    path.write_text(json.dumps({"schema_version": "1.0", "privacy": "LOCAL_ONLY",
+                               "profiles": [row]}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_capability_profiles(path)
+
+
+@pytest.mark.parametrize("rows", [None, {}, "profile", [], [None], [1]])
+def test_profile_loader_rejects_invalid_profile_container(tmp_path, rows):
+    path = tmp_path / "profiles.json"
+    path.write_text(json.dumps({"schema_version": "1.0", "privacy": "LOCAL_ONLY",
+                               "profiles": rows}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_capability_profiles(path)
+
+
+def test_duplicate_key_cannot_erase_failed_capability_evidence(tmp_path):
+    raw = ('{"schema_version":"1.0","privacy":"LOCAL_ONLY","profiles":['
+           '{"name":"local","model":"candidate","location":"local","median_latency_seconds":1,'
+           '"verified_capabilities":["coding"],"failed_capabilities":["coding"],'
+           '"failed_capabilities":[]}]}')
+    path = tmp_path / "profiles.json"
+    path.write_text(raw, encoding="utf-8")
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        load_capability_profiles(path)
+
+
+@pytest.mark.parametrize("backend", [
+    CapabilityBackend("local", "candidate", "local", .1, "not_coding"),
+    CapabilityBackend("local", "candidate", "local", .1, frozenset({"coding"}), available="false"),
+    CapabilityBackend("local", "candidate", "local", .1, frozenset({"coding"}), available=1),
+    CapabilityBackend(7, "candidate", "local", .1, frozenset({"coding"})),
+    CapabilityBackend("local", " ", "local", .1, frozenset({"coding"})),
+    CapabilityBackend("local", "candidate", "local", .1, frozenset({"coding", 7})),
+    None,
+])
+def test_invalid_in_memory_evidence_cannot_outrank_qualified_backend(backend):
+    from app.capability_router import select_runtime_capability_candidate
+    qualified = CapabilityBackend("good", "verified", "local", 2.0, frozenset({"coding"}))
+    for route in (
+        select_capability_route((backend, qualified), capability="coding", classification="LOCAL_ONLY"),
+        select_runtime_capability_candidate(
+            (backend, qualified), capability="coding", classification="LOCAL_ONLY",
+            configured_models=("candidate", "verified"), observed_models=("candidate", "verified")),
+    ):
+        assert route.state == "READY"
+        assert route.backend is qualified
+        assert not route.grants_execution_authority
+    rejected = select_capability_route((backend,), capability="coding", classification="LOCAL_ONLY")
+    assert rejected.state == "UNAVAILABLE"
+    assert rejected.backend is None
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"capability": None}, {"capability": 1}, {"classification": []},
+    {"classification": True}, {"local_saturated": "false"}, {"local_saturated": 1},
+])
+def test_invalid_selection_metadata_is_denied(kwargs):
+    arguments = {"capability": "coding", "classification": "LOCAL_ONLY"}
+    arguments.update(kwargs)
+    route = select_capability_route(profiles(), **arguments)
+    assert route.state == "DENIED"
+    assert route.backend is None
+    assert not route.grants_execution_authority
+
+
+@pytest.mark.parametrize("root", [None, [], 0, "bad"])
+def test_profile_loader_rejects_non_object_root(tmp_path, root):
+    path = tmp_path / "profiles.json"
+    path.write_text(json.dumps(root), encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_capability_profiles(path)
+
+
+def test_profile_loader_enforces_existing_strict_json_byte_budget(tmp_path):
+    path = tmp_path / "profiles.json"
+    path.write_text(" " * 2_000_001, encoding="utf-8")
+    with pytest.raises(ValueError, match="Bounded text required"):
+        load_capability_profiles(path)
+
+
+def test_profile_loader_rejects_duplicate_model_identity(tmp_path):
+    row = {"name": "local", "model": "candidate", "location": "local",
+           "median_latency_seconds": 1, "verified_capabilities": ["coding"]}
+    path = tmp_path / "profiles.json"
+    path.write_text(json.dumps({"schema_version": "1.0", "privacy": "LOCAL_ONLY",
+                               "profiles": [row, row]}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_capability_profiles(path)
+
+
+@pytest.mark.parametrize("available", [False, "false", "true", 1, 0, None, []])
+def test_profile_availability_cannot_be_ignored_or_coerced(tmp_path, available):
+    row = {"name": "local", "model": "candidate", "location": "local",
+           "median_latency_seconds": 1, "verified_capabilities": ["coding"],
+           "available": available}
+    path = tmp_path / "profiles.json"
+    path.write_text(json.dumps({"schema_version": "1.0", "privacy": "LOCAL_ONLY",
+                               "profiles": [row]}), encoding="utf-8")
+    if available is False:
+        backends = load_capability_profiles(path)
+        assert backends[0].available is False
+        assert select_capability_route(backends, capability="coding",
+                                       classification="LOCAL_ONLY").state == "UNAVAILABLE"
+    else:
+        with pytest.raises(ValueError, match="availability must be boolean"):
+            load_capability_profiles(path)

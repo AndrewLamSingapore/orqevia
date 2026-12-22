@@ -40,7 +40,7 @@ test('live health separates verified core and critical facts from incomplete or 
    critical_issues:{schema_version:'orqevia.operational-incidents.v1',observed_at:stale?old:stamp,last_success_at:last,coverage_complete:true,store_status:'OBSERVED',critical_count:0,known_critical_count:stale?2:0,incidents:[],reason:stale?'COLLECTOR_RECEIPT_STALE':'CRITICAL_MONITORING_COMPLETE'}};
   return route.fulfill({status:200,contentType:'application/json',headers:{'X-ORQEVIA-Protocol':'orqevia.interface.v1','Cache-Control':'no-store'},body:JSON.stringify(value)});
  });
- await page.goto('/pwa/?view=live-systems');await waitForSession(page);await expect(page.locator('#core-services-count')).toHaveText('HEALTHY');await expect(page.locator('#critical-count')).toHaveText('0');await expect(page.locator('#service-health-list')).toContainText('Broader monitoring coverage: INCOMPLETE');await expect(page.locator('#service-health-list')).toContainText('NO_QUALIFIED_OFF_DEVICE_DESTINATION_OR_CLEAN_HOST_RESTORE_EVIDENCE');
+ await page.goto('/pwa/?view=live-systems');await waitForSession(page);await expect(page.locator('#core-services-count')).toHaveText('HEALTHY');await expect(page.locator('#critical-count')).toHaveText('0');await expect(page.locator('#service-health-list')).toBeVisible();await expect(page.locator('#metric-cpu-detail')).toBeVisible();await expect(page.locator('#service-health-list')).toContainText('Broader monitoring coverage: INCOMPLETE');await expect(page.locator('#service-health-list')).toContainText('NO_QUALIFIED_OFF_DEVICE_DESTINATION_OR_CLEAN_HOST_RESTORE_EVIDENCE');
  stale=true;await page.reload();await waitForSession(page);await expect(page.locator('#core-services-count')).toHaveText('STALE');await expect(page.locator('#core-services-count')).toHaveAttribute('data-collection-status','STALE');await expect(page.locator('#critical-count')).toHaveText('STALE');await expect(page.locator('#critical-count')).toHaveAttribute('data-collection-status','STALE');await expect(page.locator('#critical-detail')).toContainText('known critical records 2');await expect(page.locator('#critical-detail')).toContainText('COLLECTOR_RECEIPT_STALE');
 });
 
@@ -92,19 +92,19 @@ test('mobile metric status labels fit their own cards without hidden clipping',a
  for(const width of [320,390]){await page.setViewportSize({width,height:844});await expectNoHorizontalOverflow(page);const clipped=await page.locator('.operations-metric strong').evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth+1).map(node=>({text:node.textContent,scroll:node.scrollWidth,client:node.clientWidth})));expect(clipped).toEqual([]);}
 });
 
-test('saved experiment summaries wrap complete 64-character identifiers on compact screens',async({page})=>{
+test('saved experiment evidence is visible and wraps complete 64-character identifiers on compact screens',async({page})=>{
  const runID='0123456789abcdef'.repeat(4);
  await mockSession(page);
  await page.route('**/api/orqevia/evolution/experiments',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({experiments:[{run_id:runID,observed_at_utc:'2026-11-05T03:00:00Z',evidence_scope:'HELD_OUT_SYNTHETIC'}],read_only:true})}));
  await page.goto('/pwa/?view=evolution');await waitForSession(page);
- const summary=page.locator('#evolution-history summary');await expect(summary).toContainText(runID);
+ const summary=page.locator('#evolution-history .visible-record > h4');await expect(summary).toContainText(runID);
  for(const width of [320,390]){
   await page.setViewportSize({width,height:844});
   await expectNoHorizontalOverflow(page);
   const measured=await summary.evaluate((node,id)=>({complete:node.textContent.includes(id),client:node.clientWidth,scroll:node.scrollWidth,wrap:getComputedStyle(node).overflowWrap,ellipsis:getComputedStyle(node).textOverflow==='ellipsis'}),runID);
   expect(measured.complete).toBe(true);expect(measured.ellipsis).toBe(false);expect(measured.wrap).toBe('anywhere');expect(measured.scroll).toBeLessThanOrEqual(measured.client+1);
  }
- await summary.click();await expect(page.locator('#evolution-history pre')).toBeVisible();await expect(page.locator('#evolution-history pre')).toContainText(runID);await expectNoHorizontalOverflow(page);
+ await expect(page.locator('#evolution-history pre')).toBeVisible();await expect(page.locator('#evolution-history pre')).toContainText(runID);await expectNoHorizontalOverflow(page);
 });
 
 test('Chinese intelligence and permission copy switches without altering draft or dispatching a write',async({page})=>{

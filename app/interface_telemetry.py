@@ -410,6 +410,23 @@ def role_observation(agent, record, *, collector_available, now, max_age_seconds
     }
 
 
+def host_operation_observation(role):
+    """Host-wide evidence is owner-only; never show commands or foreign task data."""
+    unavailable = {"status": "UNAVAILABLE", "reason": "OPERATION_STORE_UNAVAILABLE", "records": [],
+                   "scope": "RECORDED_GUARDED_OPERATIONS_NOT_LIVE_HEALTH"}
+    if role != "OWNER":
+        return {**unavailable, "status": "NOT_AUTHORIZED", "reason": "OWNER_REQUIRED"}
+    try:
+        root = Path(os.getenv("ORQEVIA_DATA_DIR", "/data")).resolve()
+        path = Path(os.getenv("ORQEVIA_COMPUTE_QUEUE_DB", str(root/"compute-queue.db"))).resolve()
+        if not path.is_relative_to(root):
+            return unavailable
+        from .resource_process import recorded_operations
+        return recorded_operations(path)
+    except (OSError, ValueError, RuntimeError):
+        return unavailable
+
+
 def snapshot(client_id, role, *, model_runtime_probe=None, work_observation=None):
     observed = datetime.now(timezone.utc).isoformat()
     registry = load_agent_registry()
@@ -501,6 +518,7 @@ def snapshot(client_id, role, *, model_runtime_probe=None, work_observation=None
             'source': {'system': 'ORQEVIA', 'instance': instance, 'revision': revision},
             'metrics': metrics,
             'host': host,
+            'host_operations': host_operation_observation(role),
             'ready_agent_count': ready,
             'confirmed_readiness_count': ready,
             'observed_agent_count': observed_count,

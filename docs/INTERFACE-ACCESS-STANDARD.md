@@ -43,8 +43,10 @@ and existing records without treating legacy names as current architecture.
 
 Apply the atomic efficiency doctrine to the interface: prioritize the user's
 next action and verified results, remove repeated or unsupported promotional
-copy, and reveal technical detail on demand. Keep critical warnings, provenance,
-permissions and recovery controls accessible. Test the existing core journeys in
+copy, and show all authorized fields and evidence directly in the active view.
+Do not conceal or collapse fields; show inapplicable inputs disabled with a reason.
+Keep critical warnings, provenance, permissions and recovery controls visible.
+Authentication, access isolation, secrets and inactive navigation remain protected. Test the existing core journeys in
 English and Simplified Chinese on desktop and mobile, including keyboard access,
 focus, screen readers, 320px reflow, text scaling and reduced motion. Compare
 completion, errors, unnecessary steps and responsiveness against the baseline;

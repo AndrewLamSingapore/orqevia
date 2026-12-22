@@ -23,6 +23,7 @@ test('Ideas persist through shared API and draft handoff does not execute an obj
 });
 test('Build and Test use fixed backend operations and display measured results',async()=>{
  const f=await fixture('build');await f.owner();const root=f.nodes.get('workflow-module');root.children.find(n=>n.tag==='input').value='Reviewable';await root.children.find(n=>n.tag==='button').handlers.get('click')();assert.equal(JSON.parse(f.requests.at(-1).options.body).kind,'project');assert.match(root.children[0].textContent,/not executed or deployed/);
+ const [receipt,file]=root.children.at(-1).children;assert.equal(receipt.tag,'section');assert.match(receipt.children[1].textContent,/"execution_performed": false/);assert.equal(file.tag,'section');assert.equal(file.className,'visible-record');assert.equal(file.children[0].textContent,'backend/app.py');assert.equal(file.children[1].textContent,'candidate');
  f.events.get('orqevia-view')({detail:{name:'workspace',requested:'test'}});await settle();await root.children.at(-1).handlers.get('click')();assert.ok(f.requests.at(-1).path.endsWith('/validate'));assert.match(root.children[0].textContent,/Regression execution: PASS/);
  globalThis.fetch=async()=>new Response('{}',{status:503});f.events.get('orqevia-view')({detail:{name:'workspace',requested:'architecture'}});await settle();assert.match(root.children[0].textContent,/503/);
 });

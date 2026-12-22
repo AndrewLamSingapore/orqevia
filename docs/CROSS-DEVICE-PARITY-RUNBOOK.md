@@ -36,6 +36,56 @@ equal facts. Local task notifications request another authenticated observation.
 They never populate shared execution evidence. Unknown critical issue and core
 service counts stay UNKNOWN. Empty observed work differs from unavailable work.
 
+## Native operating-system qualification
+
+Keep the legacy Windows collector unchanged. The same host metrics receipt
+accepts a portable collector on Windows, Linux and macOS (Darwin), using the
+already pinned psutil library. On an authorized, independently qualified native
+executor, use an existing directory on the measured work volume:
+
+```sh
+python -m app.host_metrics --receipt /absolute/path/host-metrics.json
+```
+
+Use the equivalent absolute local path on Windows. The command is a one-shot
+read-only measurement with an atomic receipt write; it installs no scheduled
+job, service or remote access. Set the existing
+`ORQEVIA_HOST_METRICS_RECEIPT` and `ORQEVIA_HOST_METRICS_EXPECTED_HOST_ID`, plus
+`ORQEVIA_HOST_METRICS_EXPECTED_SYSTEM` to the exact native system (Windows,
+Linux or Darwin). Portable observations include sampled CPU, logical CPUs,
+memory and available disk on the receipt volume. Used capacity means total
+minus available; it is not uniquely attributable process usage. Network RTT,
+network interfaces, GPU and thermal measurements are not collected by this
+portable MVP. A missing receipt does not establish an operating system.
+The OS-visible environment may be a guest/container; identity and boot-time
+binding do not attest the physical host or writer ACLs.
+
+To opt in to the same existing resource profile and guarded tools/build adapter,
+set `host_system`, `host_id` and `host_metrics_path` in an independently measured
+profile for that native executor and volume. The retained schema name is a
+compatibility identifier. The sampler validates the platform, hostname, boot,
+freshness, volume, logical CPU count and memory/disk totals; it also checks
+immediate memory/disk headroom. The working directory must be on the qualified
+volume. No portable model inference, arbitrary remote administration, OS
+installation, virtual-machine orchestration, or new execution authority is
+granted. Unsupported CPU affinity remains explicitly false, not enforced.
+Never reuse ABEX capacity assumptions on another OS.
+
+The existing God’s Eye telemetry shows host resource observations and owner-only
+recorded tool/build operations in the existing queue ledger (bounded latest
+16 receipts). Status, executor OS, timestamps, elapsed time, sampled process
+resources, exit status and failure boundaries are visible; commands, paths,
+credentials and foreign task content are excluded. Legacy or malformed receipts
+are counted as unqualified rather than presented as successful. The view is not
+a live process monitor. If the configured canonical queue is unavailable or the
+caller is not the owner, the observation is explicitly unavailable.
+
+The existing canonical CI runs a narrow native qualification on Linux,
+Windows and macOS when these contracts change: actual observation, guarded
+deterministic process, idempotent replay, conflict denial, timeout and
+owner-scoped receipt projection. Source CI is not device or production
+acceptance. No parked host may be restarted by these tests.
+
 ## Navigation and layout
 
 Home exposes System Overview, Live System Health, Active Tasks and Live Activity

@@ -57,6 +57,36 @@ class WorkflowObjectiveIntegrationTests(unittest.TestCase):
         assert self.client.get('/interface/v1/tasks/'+task+'/events',headers=self.headers()).status_code==200
         assert self.client.post('/interface/v1/tasks/'+task+'/cancel',headers=self.headers()).status_code==200
 
+    def test_named_forecast_preserves_provisional_gate_and_owned_artifact(self):
+        from app.workspace_observation import _project
+        objective='Forecast world unemployment in 2027'
+        raw={'target_year':2027,'historical_cutoff':2025,'source_mode':'supplied_snapshot',
+             'snapshot':{'source_url':'https://example.test/fixture','vintage_date':'2026-10-08',
+                         'rows':[{'year':year,'value':5.0} for year in range(1991,2026)]}}
+        body={'objective':objective,'context':'{}','idempotency_key':'forecast'}
+        assert self.submit(body=body).status_code==422
+        body['context']=json.dumps(raw)
+        with patch.object(objective_api,'dispatch_request',side_effect=AssertionError('No inference allowed')) as inference:
+            response=self.submit(body=body)
+        assert response.status_code==202,response.text
+        assert inference.call_count==0
+        task=response.json()['task_id']
+        status=self.client.get('/interface/v1/tasks/'+task,headers=self.headers()).json()
+        assert status['state']=='COMPLETED'
+        workflow=status['steps'][0]['dispatch']['workflow']
+        assert workflow['qualification']=='PROVISIONAL_HISTORICAL_ONLY'
+        artifact=workflow['artifacts'][0]
+        downloaded=self.client.get('/interface/v1/artifacts/'+artifact['artifact_id'],headers=self.headers())
+        assert downloaded.status_code==200
+        assert downloaded.json()['accepted_operational_outcome'] is False
+        assert hashlib.sha256(downloaded.content).hexdigest()==artifact['sha256']
+        assert self.client.get('/interface/v1/artifacts/'+artifact['artifact_id'],headers=self.headers('phone')).status_code==404
+        canonical=objective_api.get(task,'Bearer workflow-owner-fixture')
+        composition=_project(task,canonical)['composition']
+        assert composition['qualification']=='PROVISIONAL_HISTORICAL_ONLY'
+        assert composition['authority_engine_attestation']=='NOT_ESTABLISHED'
+        assert composition['qualification_evidence']['holdout_coverage_count']==10
+
     def test_replay_and_concurrent_client_task_isolation(self):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results=list(pool.map(self.submit,('dell','phone')))

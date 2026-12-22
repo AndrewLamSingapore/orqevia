@@ -144,7 +144,7 @@ test('malformed secondary responses preserve raw evidence and independent panels
  for(const title of ['Alerts, exceptions and anomalies','Historical event feed','Providers and provenance']){
   const p=root.children.find(n=>n.children[0]?.textContent===title);
   assert.ok(p.children.some(n=>n.textContent==='Observation status unknown: invalid response shape.'));
-  assert.ok(p.children.some(n=>n.tag==='details'&&n.children[0]?.textContent==='Inspect underlying records'));
+  assert.ok(p.children.some(n=>n.className==='visible-record'&&n.children[0]?.textContent==='Inspect underlying records'));
  }
  assert.match(f.text(),/Fixture only/);assert.match(f.text(),/Telemetry: OBSERVED/);assert.doesNotMatch(f.text(),/No alerts have fired/);
  assert.match(f.nodes.get('intelligence-state').textContent,/3 unavailable service/);assert.doesNotMatch(f.nodes.get('intelligence-state').textContent,/Unable to load/);
@@ -181,12 +181,12 @@ test('alert review prioritizes recorded severity without downgrading unknown evi
  globalThis.fetch=(path,options)=>path.endsWith('/alerts')?Promise.resolve(new Response(JSON.stringify({alerts}),{status:200})):original(path,options);
  f.session();await settle();await settle();
  const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent==='Alerts, exceptions and anomalies');
- const labels=panel.children.filter(n=>n.tag==='details').map(n=>n.children[0].textContent);
+ const labels=panel.children.filter(n=>n.className==='visible-record').map(n=>n.children[0].textContent);
  assert.deepEqual(labels.map(l=>l.split(' · ')[1]),['critical','high-fresh','high-no-source','high-unknown','high-stale','unknown','medium','low',undefined]);
  assert.match(labels[1],/observation FRESH · source reported \(not independently verified\)/);
  assert.match(labels[4],/observation STALE/);assert.match(labels[5],/UNKNOWN · unknown · observation UNKNOWN · source unknown/);
  assert.match(f.text(),/not a current hazard assessment or execution instruction/);
- const raw=panel.children.filter(n=>n.tag==='details').at(-1).children[1].textContent;
+ const raw=panel.children.filter(n=>n.className==='visible-record').at(-1).children[1].textContent;
  assert.deepEqual(JSON.parse(raw).alerts,alerts);
 });
 test('alert priority ties preserve input order and future observations are unknown',async()=>{
@@ -199,7 +199,7 @@ test('alert priority ties preserve input order and future observations are unkno
  assert.equal(JSON.stringify(alerts),before);
 });
 
-test('knowledge retrieval presents atomic cited passages before optional raw evidence',async()=>{
+test('knowledge retrieval presents atomic cited passages before directly visible raw evidence',async()=>{
  const f=await fixture();const original=globalThis.fetch;
  const result={status:'GROUNDED',results:[{passage:'Observed temperature: 26 C',source:'https://example.org/evidence',observed_at:'2026-12-18T12:00:00Z',doc_version:2,content_is_authority:false},{passage:'<script>untrusted</script>',source:'javascript:alert(1)'}]};
  globalThis.fetch=(path,options)=>path.endsWith('/rag/retrieve')?Promise.resolve(new Response(JSON.stringify(result),{status:200})):original(path,options);
@@ -211,7 +211,7 @@ test('knowledge retrieval presents atomic cited passages before optional raw evi
  assert.match(items[0].children[2].textContent,/Version: 2/);assert.equal(items[0].children.find(n=>n.tag==='a').href,'https://example.org/evidence');
  assert.equal(items[1].children[1].textContent,'<script>untrusted</script>');assert.ok(!items[1].children.some(n=>n.tag==='a'));
  assert.ok(!out.children.some(n=>n.tag==='pre'));
- const raw=out.children.at(-1);assert.equal(raw.tag,'details');assert.deepEqual(JSON.parse(raw.children[1].textContent),result);
+ const raw=out.children.at(-1);assert.equal(raw.tag,'section');assert.equal(raw.children[0].tag,'h4');assert.equal(raw.className,'visible-record');assert.deepEqual(JSON.parse(raw.children[1].textContent),result);
 });
 
 test('invalid and empty retrieval responses do not claim verified evidence',async()=>{
@@ -226,17 +226,63 @@ test('invalid and empty retrieval responses do not claim verified evidence',asyn
  payload={status:'INSUFFICIENT_EVIDENCE',results:[]};await submit();assert.match(f.text(),/No accessible evidence matches this query/);
 });
 
-test('observation list reveals every returned record in bounded batches',async()=>{
+test('all returned observations and their original fields render without a disclosure or batching control',async()=>{
  const f=await fixture(),original=globalThis.fetch;
- const records=Array.from({length:45},(_,i)=>({event_id:'fixture-'+i,place:'Observation '+i,magnitude:4,location:{lat:1,lon:2},source_url:'https://example.org/'+i,ingested_at:new Date().toISOString()}));
+ const records=Array.from({length:500},(_,i)=>({event_id:'fixture-'+i,place:'Observation '+i,magnitude:4,location:{lat:1,lon:2},source_url:'https://example.org/'+i,ingested_at:new Date().toISOString()}));
  globalThis.fetch=(path,options)=>path.includes('/geo/events')?Promise.resolve(new Response(JSON.stringify({records}),{status:200})):original(path,options);
  f.session();await settle();await settle();
  const panel=f.nodes.get('intelligence-content').children.find(p=>p.children[0]?.textContent==="God's Eye · Geospatial observations");
- const more=panel.children.find(n=>n.textContent==='Show more observations');
- const list=panel.children.find(n=>n.tag==='div'&&n.children.some(c=>c.tag==='details'));
- assert.equal(list.children.length,20);assert.match(f.text(),/Showing 20 of 45 returned observations/);assert.equal(more.hidden,false);
- more.listeners.get('click')();assert.equal(list.children.length,40);
- more.listeners.get('click')();assert.equal(list.children.length,45);assert.equal(more.hidden,true);
- assert.match(f.text(),/Showing 45 of 45 returned observations/);
- assert.deepEqual(list.children.map(d=>JSON.parse(d.children[1].textContent).event_id),records.map(r=>r.event_id));
+ const list=panel.children.find(n=>n.tag==='div'&&n.children.some(c=>c.className==='visible-record'));
+ assert.equal(list.children.length,500);
+ assert.match(f.text(),/Showing all 500 returned observations/);
+ assert.ok(!panel.children.some(n=>n.textContent==='Show more observations'));
+ assert.ok(list.children.every(n=>n.tag==='section'&&n.children[0].tag==='h4'&&n.children[1].tag==='pre'));
+ assert.deepEqual(list.children.map(d=>JSON.parse(d.children[1].textContent)),records);
+});
+
+test('authorized Command Center evidence uses visible sections, not collapsible disclosure controls',()=>{
+ const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+ assert.doesNotMatch(html,/<\/?(?:details|summary)\b/i);
+ for(const path of ['academy','command-center','activity-pockets','intelligence-capabilities','workspace-tools','knowledge','intelligence']){
+  const source=readFileSync(new URL('./'+path+'.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/(?:createElement|create|make|node)\(['"](?:details|summary)['"]\s*[,)]/,path);
+ }
+ // Owner-only records remain protected; inactive operation fields remain visible but disabled.
+ assert.match(html,/<section id="private-knowledge" class="intel-panel" hidden>/);
+ assert.match(html,/<div id="fabric-image-upload">/);
+ assert.match(html,/id="fabric-image-file" type="file" disabled/);
+});
+
+test('God’s Eye displays recorded composition, failed gate and absent external attestation directly',async()=>{
+ const f=await fixture(), original=globalThis.fetch;
+ globalThis.fetch=async(path,options)=>path.includes('telemetry')?new Response(JSON.stringify({
+   observed_at:new Date().toISOString(),freshness_seconds:60,agents:[],metrics:[],
+   work_observation:{status:'OBSERVED',tasks:[{id:'fixture-task',revision:0,composition:{
+     template:'world-unemployment-forecast.v1',status:'COMPLETED',qualification:'HISTORICAL_GATE_FAILED',
+     authority_engine_attestation:'NOT_ESTABLISHED',stages:[{name:'verify',agent:'a18',status:'COMPLETED'}],
+     qualification_evidence:{holdout_coverage_count:6,holdout_count:10}
+   }}]}
+ }),{status:200}):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/Recorded forecast compositions: 1/);
+ assert.match(f.text(),/HISTORICAL_GATE_FAILED/);
+ assert.match(f.text(),/NOT_ESTABLISHED/);
+ assert.match(f.text(),/"holdout_coverage_count": 6/);
+ f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
+});
+
+test('God’s Eye shows host operating system, failure boundaries and recorded operation evidence directly',async()=>{
+ const f=await fixture(), original=globalThis.fetch;
+ globalThis.fetch=async(path,options)=>path.includes('telemetry')?new Response(JSON.stringify({
+  observed_at:new Date().toISOString(),freshness_seconds:60,agents:[],metrics:[],
+  host:{collection_status:'PARTIAL',source:{system:'Darwin',writer_trust:'NOT_ATTESTED'},values:{network_latency_ms:null}},
+  host_operations:{status:'OBSERVED',scope:'RECORDED_GUARDED_OPERATIONS_NOT_LIVE_HEALTH',records:[
+   {executor_system:'Linux',status:'COMPLETED',exit_code:0},{executor_system:'Windows',status:'EXECUTION_TIMEOUT'},
+   {executor_system:'Darwin',status:'COMPLETED',cpu_affinity_applied:false}]}
+ }),{status:200}):original(path,options);
+ f.session();await settle();await settle();
+ assert.match(f.text(),/Recorded host resource observation · macOS · PARTIAL/);
+ assert.match(f.text(),/NOT_ATTESTED/);assert.match(f.text(),/EXECUTION_TIMEOUT/);
+ assert.match(f.text(),/"executor_system": "Linux"/);assert.match(f.text(),/"cpu_affinity_applied": false/);
+ f.session(null);assert.equal(f.nodes.get('intelligence-content').children.length,0);
 });

@@ -116,6 +116,69 @@ class EngineRegistryTests(unittest.TestCase):
         self.assertEqual(result.conclusion["relation"], "indirect")
 
 
+    def test_all_registered_engines_against_bounded_expected_results(self):
+        """Independent fixture predicates; no model, tools or authority grants."""
+        import itertools
+        import math
+        import random
+
+        cases={k:[] for k in ENGINE_SPECS}
+        def add(name,payload,oracle):cases['reasoning.'+name].append((payload,oracle))
+        for rule,ante,cons,valid,value in [('modus_ponens',True,None,True,'B'),('modus_ponens',False,None,False,None),('modus_tollens',None,False,True,'not (A)'),('modus_tollens',None,True,False,None),('affirming_consequent',None,True,False,None),('denying_antecedent',False,None,False,None)]:
+            add('deductive',dict(antecedent='A',consequent='B',rule=rule,antecedent_true=ante,consequent_true=cons),lambda r,v=valid,x=value:r.ok and r.conclusion['valid']==v and r.conclusion['conclusion']==x and not r.conclusion['premise_verified'])
+        for observations in itertools.product([True,False,None],repeat=3):
+            rows=[{'supports':x,'group':str(i%2)} for i,x in enumerate(observations)]
+            add('inductive',dict(proposition='P',observations=rows),lambda r,y=observations:r.ok and r.conclusion['support']==y.count(True) and r.conclusion['counterexamples']==y.count(False) and r.conclusion['unknown']==y.count(None) and r.conclusion['sample_size']==3)
+        for n in range(1,9):
+            rows=list(range(n))
+            hs=[{'id':'all','explains':rows,'prior':.9},{'id':'none','explains':[],'prior':.1}]
+            add('abductive',dict(observations=rows,hypotheses=hs),lambda r:r.ok and r.conclusion['best_explanation']['id']=='all' and not r.conclusion['underdetermined'])
+        add('abductive',dict(observations=['x'],hypotheses=[{'id':'a','explains':[0]},{'id':'b','explains':[0]}]),lambda r:r.ok and r.conclusion['underdetermined'])
+        for cause,effect,want in [('a','b','direct'),('a','c','indirect'),('c','a','absent'),('a','a','absent'),('a','d','absent')]:
+            add('causal',dict(model={'nodes':['a','b','c','d'],'edges':[('a','b'),('b','c')]},claim={'cause':cause,'effect':effect}),lambda r,w=want:r.ok and r.conclusion['relation']==w and r.conclusion['consistent']==(w!='absent'))
+        for p,x,y,obs in itertools.product([.2,.5,.8],[.25,.75],[.2,.6],[True,False]):
+            l1,l0=(x,y) if obs else (1-x,1-y);want=round(p*l1/(p*l1+(1-p)*l0),4)
+            add('bayesian',dict(prior=p,likelihood_positive=x,likelihood_negative=y,evidence_observed=obs),lambda r,w=want:r.ok and math.isclose(r.conclusion['posterior'],w))
+        add('bayesian',dict(prior=.5,likelihood_positive=0,likelihood_negative=0,evidence_observed=True),lambda r:not r.ok and r.conclusion['posterior'] is None)
+        for mean0 in range(-4,5):
+            add('probabilistic',dict(values=[mean0-2,mean0,mean0+2]),lambda r,m=mean0:r.ok and r.conclusion['mean']==m and r.conclusion['variance']==2.6667 and r.conclusion['sample_size']==3)
+        for s,t,want in [({'a':1},{'a':1},1),({'a':1},{'b':1},0),({'a':1},{'a':2},.6),({'a':1,'b':2},{'a':1,'c':3},.6),({}, {},0)]:
+            add('analogical',dict(source=s,target=t),lambda r,w=want:r.ok and r.conclusion['similarity']==w)
+        for i in range(6):
+            add('counterfactual',dict(world={'a':i,'b':1},intervention={'a':i+1},query='a'),lambda r,i=i:r.ok and r.conclusion['counterfactual_value']==i+1 and not r.conclusion['causal_effect_established'])
+            add('counterfactual',dict(world={'a':i,'b':1},intervention={'a':i+1},query='b'),lambda r:not r.ok and not r.conclusion['causal_effect_established'])
+        for left,right in itertools.product(range(3),repeat=2):
+            add('temporal',dict(events=[{'id':'a','at':left,'before':'b'},{'id':'b','at':right}]),lambda r,w=left<right:r.ok and r.conclusion['consistent']==w)
+        add('temporal',dict(events=[{'id':'a','before':'b','at':1},{'id':'b'}]),lambda r:r.ok and r.conclusion['consistent'] is None)
+        add('temporal',dict(events=[{'id':'a','before':'b'},{'id':'b','before':'a'}]),lambda r:r.ok and r.conclusion['consistent'] is False)
+        for t in range(2,9):
+            for kind in ['near','far','contained']:
+                add('spatial',dict(points={'a':[0,0],'b':[3,4]},relation={'a':'a','b':'b','kind':kind,'threshold':t}),lambda r,w=(5>t if kind=='far' else 5<=t):r.ok and r.conclusion['satisfied']==w and r.conclusion['distance']==5)
+        rng=random.Random(1056)
+        for i in range(128):
+            variables=['a','b','c'];domains={v:sorted(rng.sample(range(4),rng.randint(1,4))) for v in variables}
+            c=[{'vars':list(rng.sample(variables,2)),'type':rng.choice(['eq','neq','lt'])} for _ in range(rng.randint(0,4))]
+            witnesses=[]
+            for values in itertools.product(*(domains[v] for v in variables)):
+                d=dict(zip(variables,values))
+                if all((d[z['vars'][0]]==d[z['vars'][1]] if z['type']=='eq' else d[z['vars'][0]]!=d[z['vars'][1]] if z['type']=='neq' else d[z['vars'][0]]<d[z['vars'][1]]) for z in c):witnesses.append(d)
+            add('constraint',dict(variables=variables,domains=domains,constraints=c),lambda r,w=witnesses:r.ok and r.conclusion['satisfiable']==bool(w) and (r.conclusion['assignment'] in w if w else r.conclusion['assignment'] is None))
+        add('constraint',dict(variables=['a','b'],domains={'a':[0,1],'b':[0,1]},constraints=[{'vars':['a','b'],'type':'neq'}],max_nodes=1),lambda r:not r.ok and r.conclusion['satisfiable'] is None and 'search_budget_exhausted' in r.uncertainties)
+        for a,b in itertools.product([.2,.4,.6],repeat=2):
+            add('meta',dict(objective='fixture',strategies=[{'name':'a','cost':1,'expected_information_gain':a},{'name':'b','cost':2,'expected_information_gain':b}]),lambda r,w=('a' if a>=b/2 else 'b'):r.ok and r.conclusion['selected_strategy']['name']==w)
+        add('meta',dict(objective='fixture',strategies=[{'name':'a','available':False}]),lambda r:r.ok and r.conclusion['selected_strategy'] is None and 'no_available_strategy' in r.uncertainties)
+        self.assertEqual(set(cases), set(ENGINE_SPECS))
+        self.assertEqual(sum(map(len, cases.values())), 269)
+        for name, rows in cases.items():
+            with self.subTest(engine=name, missing_fields=True):
+                with self.assertRaises(ValueError):
+                    run_engine(name, {})
+            for index, (payload, oracle) in enumerate(rows):
+                with self.subTest(engine=name, case=index):
+                    result = run_engine(name, payload)
+                    self.assertFalse(result.grants_authority)
+                    self.assertTrue(oracle(result), result)
+
 class ChannelRegistryTests(unittest.TestCase):
     def test_ten_channels_are_registered(self):
         self.assertEqual(len(CHANNEL_SPECS), 10)

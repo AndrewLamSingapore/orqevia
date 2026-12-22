@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..deterministic_ops import parse_strict_json
+
 
 class LocalSemanticClassifier:
     def __init__(self, gateway: Any) -> None:
@@ -17,7 +19,12 @@ class LocalSemanticClassifier:
     def classify(self, objective: str, *, allowed_labels: tuple[str, ...], task_id: str) -> dict[str, Any]:
         if not isinstance(objective, str) or not objective.strip() or len(objective) > 4096:
             return {"status": "abstained", "labels": [], "reason": "objective_outside_input_budget"}
-        if not allowed_labels or len(allowed_labels) > 32:
+        if (type(allowed_labels) not in (tuple, list)
+                or not 1 <= len(allowed_labels) <= 32
+                or any(type(label) is not str or not label or len(label) > 64
+                       or label != label.strip() or not label.isprintable()
+                       for label in allowed_labels)
+                or len(set(allowed_labels)) != len(allowed_labels)):
             return {"status": "abstained", "labels": [], "reason": "invalid_taxonomy"}
         payload = json.dumps({"objective": objective, "allowed_labels": list(allowed_labels)}, ensure_ascii=False)
         prompt = (
@@ -37,7 +44,7 @@ class LocalSemanticClassifier:
             raw = result.text
             if not isinstance(raw, str) or len(raw) > 4096:
                 raise ValueError("invalid output budget")
-            obj = json.loads(raw)
+            obj = parse_strict_json(raw)
             if not isinstance(obj, dict) or set(obj) != {"labels"} or not isinstance(obj["labels"], list):
                 raise ValueError("invalid classification schema")
             labels = obj["labels"]

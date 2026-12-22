@@ -282,9 +282,21 @@ def test_public_navigation_content_theme_and_transport(environment):
             response = client.get(path)
             assert response.status_code == 200 and 'href="/pwa/"' in response.text
             assert response.text.count('aria-current="page"') == 1
+            for destination in ("/", "/intelligence", "/capabilities", "/architecture", "/trust", "/access"):
+                assert f'href="{destination}"' in response.text
+            assert response.text.count('Open Command Center') == 1
+            assert '<nav id="public-navigation"' in response.text
+            assert 'aria-expanded=' not in response.text and '<script' not in response.text
+            assert 'capability-number' not in response.text and 'principle-strip' not in response.text
+            if path in {"/", "/intelligence", "/architecture"}:
+                assert "Model-generated output requires verification." in response.text
             assert "host.docker.internal" not in response.text and TOKEN not in response.text
         assert client.get("/design/tokens.css").status_code == 200
-        assert client.get("/public-assets/site.mjs").status_code == 200
+        stylesheet = client.get("/public-assets/site.css")
+        assert stylesheet.status_code == 200
+        css = stylesheet.text.replace(" ", "")
+        assert "display:none" not in css and "visibility:hidden" not in css
+        assert client.get("/public-assets/site.mjs").status_code == 404
         assert client.get("http://testserver/trust").status_code == 426
         assert client.get("/interface/v1/osip/status").status_code == 401
         assert client.get("/unavailable-public-page").status_code == 404

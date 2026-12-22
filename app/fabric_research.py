@@ -7,7 +7,7 @@ The HTTP payload cannot select a client, transport, header, proxy or executable.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -298,7 +298,7 @@ def _extract(raw, content_type):
     return _plain(title)[:256], excerpt, len(excerpt.split()), len(excerpt) < len(normalized)
 
 
-async def _retrieve(url, transport, seconds):
+async def _retrieve(url, transport, seconds, *, world_bank_cutoff=None):
     deadline = time.monotonic() + seconds
     async with asyncio.timeout(seconds):
         async with httpx.AsyncClient(
@@ -318,7 +318,7 @@ async def _retrieve(url, transport, seconds):
                 async with client.stream("GET", current) as response:
                     status = response.status_code
                     if status in {301, 302, 303, 307, 308}:
-                        if hop == MAX_REDIRECTS:
+                        if world_bank_cutoff is not None or hop == MAX_REDIRECTS:
                             raise ResearchUnavailable("PRIMARY_SOURCE_REDIRECT_LIMIT")
                         location = _url_text(response.headers.get("location", ""))
                         following = _approved_url(urljoin(current, location))
@@ -347,6 +347,16 @@ async def _retrieve(url, transport, seconds):
                         body.extend(chunk)
                     if not body:
                         raise ResearchUnavailable("PRIMARY_SOURCE_EMPTY_BODY")
+                    if world_bank_cutoff is not None:
+                        if mime != "application/json":
+                            raise ResearchUnavailable("WORLD_BANK_JSON_REQUIRED")
+                        result = _world_bank_observations(bytes(body), world_bank_cutoff)
+                        result["source"].update(source_url=original,
+                            retrieved_at=datetime.now(timezone.utc).isoformat(),
+                            raw_sha256=hashlib.sha256(body).hexdigest())
+                        if time.monotonic() > deadline:
+                            raise ResearchUnavailable("PRIMARY_SOURCE_TOTAL_TIMEOUT")
+                        return result
                     title, excerpt, words, truncated = _extract(bytes(body), content_type)
                     if time.monotonic() > deadline:
                         raise ResearchUnavailable("PRIMARY_SOURCE_TOTAL_TIMEOUT")
@@ -395,3 +405,55 @@ def execute(fabric_id, operation, payload):
     if not isinstance(payload, dict) or set(payload) != {"url"}:
         raise ValueError("PRIMARY_SOURCE_FIELDS_INVALID")
     return _fetch_primary_source(payload["url"])
+
+WORLD_UNEMPLOYMENT_INDICATOR = "SL.UEM.TOTL.ZS"
+
+
+def _world_bank_observations(raw, cutoff):
+    """Admit only a complete, contiguous WDI world historical indicator response."""
+    try:
+        text, _ = _json_text(raw.decode("utf-8"))
+        value = json.loads(text)
+        metadata, observations = value
+        if (type(value) is not list or type(metadata) is not dict or type(observations) is not list
+                or type(metadata.get("page")) is not int or metadata["page"] != 1
+                or type(metadata.get("pages")) is not int or metadata["pages"] != 1
+                or type(metadata.get("total")) is not int or metadata["total"] != len(observations)
+                or str(metadata.get("sourceid")) != "2"):
+            raise ValueError
+        vintage = date.fromisoformat(metadata["lastupdated"])
+        if not cutoff < vintage.year or vintage > datetime.now(timezone.utc).date():
+            raise ValueError
+        rows = []
+        for item in observations:
+            if (item["indicator"]["id"] != WORLD_UNEMPLOYMENT_INDICATOR
+                    or item["countryiso3code"] != "WLD" or item["obs_status"] != ""
+                    or not re.fullmatch(r"[0-9]{4}", item["date"])
+                    or type(item["value"]) not in (int, float) or not 0 <= item["value"] <= 100):
+                raise ValueError
+            rows.append({"year": int(item["date"]), "value": item["value"]})
+        rows.sort(key=lambda item: item["year"])
+        if [row["year"] for row in rows] != list(range(1991, cutoff + 1)):
+            raise ValueError
+        return {"rows": rows, "source": {"origin": "WORLD_BANK_HTTPS_RESPONSE",
+            "indicator": WORLD_UNEMPLOYMENT_INDICATOR, "geography": "WLD",
+            "vintage_date": vintage.isoformat(), "data_kind": "ILO_MODELLED_HISTORICAL_ESTIMATES",
+            "external_fact_verification": "NOT_ESTABLISHED"}}
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError, UnicodeError):
+        raise ResearchUnavailable("WORLD_BANK_HISTORY_INVALID_OR_INCOMPLETE") from None
+
+
+def fetch_world_unemployment(cutoff, *, _transport=None):
+    """Fixed public endpoint; same bounded HTTPS transport, no user URL or redirects."""
+    if type(cutoff) is not int or not 2015 <= cutoff < min(2091, datetime.now(timezone.utc).year):
+        raise ValueError("invalid historical cutoff")
+    url = ("https://api.worldbank.org/v2/country/WLD/indicator/SL.UEM.TOTL.ZS"
+           f"?date=1991:{cutoff}&format=json&per_page=100&source=2")
+    try:
+        return asyncio.run(_retrieve(url, _transport, TOTAL_SECONDS, world_bank_cutoff=cutoff))
+    except TimeoutError:
+        raise ResearchUnavailable("PRIMARY_SOURCE_TOTAL_TIMEOUT") from None
+    except httpx.TimeoutException:
+        raise ResearchUnavailable("PRIMARY_SOURCE_NETWORK_TIMEOUT") from None
+    except httpx.HTTPError:
+        raise ResearchUnavailable("PRIMARY_SOURCE_NETWORK_UNAVAILABLE") from None

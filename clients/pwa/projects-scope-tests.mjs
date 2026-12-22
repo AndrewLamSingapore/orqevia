@@ -28,6 +28,7 @@ test('out-of-order notebook reads never overwrite the selected agent',async()=>{
   const f=fixture();
   const a=f.open('a'),b=f.open('b');
   assert.equal(f.get('export-notebook').disabled,true);
+  assert.equal(f.get('record-fields').disabled,true);
   f.take('/pwa/api/notebooks/b?limit=100').resolve({records:[record('b')]});
   await flush();
   f.take('/pwa/api/notebooks/conditioning/b').resolve({profile:profile()});
@@ -40,6 +41,7 @@ test('out-of-order notebook reads never overwrite the selected agent',async()=>{
   assert.equal(f.get('notebook-records').children[0],rendered);
   assert.equal(f.pending.length,0);
   assert.equal(f.get('export-notebook').disabled,false);
+  assert.equal(f.get('record-fields').disabled,false);
 });
 test('a failed selection clears old records and keeps export unavailable',async()=>{
   const f=fixture(),a=f.open('a');
@@ -47,6 +49,7 @@ test('a failed selection clears old records and keeps export unavailable',async(
   await a;
   assert.equal(f.get('notebook-records').children.length,0);
   assert.equal(f.get('export-notebook').disabled,true);
+  assert.equal(f.get('record-fields').disabled,true);
   assert.match(f.get('notebook-search-results').textContent,/unavailable/i);
 });
 test('a pending draft is not transferred to a different notebook',async()=>{
@@ -70,7 +73,7 @@ test('JSON mutations preserve content type, same-origin credentials and no-store
   f.take('/pwa/api/notebooks/search').resolve({});await call;
 });
 
-test('conditioning hydrates the selected profile and preserves undisplayed settings',async()=>{
+test('conditioning displays the complete profile and preserves read-only settings',async()=>{
   const f=fixture(),a=f.open('a');
   f.take('/pwa/api/notebooks/a?limit=100').resolve({records:[]});await flush();
   const saved=profile({profile_id:'existing',enabled:true,decision_style:'analytical',challenge_style:'skeptical',verbosity:0.7,directness:0.8,exploration:0.2,collaboration:0.9,mbti_tag:'INTJ'});
@@ -79,6 +82,7 @@ test('conditioning hydrates the selected profile and preserves undisplayed setti
   assert.equal(fields.decision_style.value,'analytical');
   assert.equal(fields.verbosity.value,'0.7');
   assert.equal(fields.mbti_tag.value,'INTJ');
+  assert.deepEqual(JSON.parse(f.get('conditioning-profile').textContent),saved);
   fields.verbosity.value='0.6';
   const write=vm.runInContext('setConditioning(true)',f.context);
   const body=JSON.parse(f.calls.at(-1).options.body);

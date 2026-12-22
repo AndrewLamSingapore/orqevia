@@ -29,7 +29,7 @@ if (typeof document !== 'undefined' && document.getElementById('depot-view')) {
       const deps=Array.isArray(item.dependencies)?item.dependencies.map(x=>typeof x==='string'?x:x?.name||x?.id||'Unspecified').join(', '):'Not reported';
       fields(card,[['Kind',item.kind],['Version',item.version],['Availability',item.available===true?'Available':item.available===false?'Unavailable':'Not reported'],['Dependencies',deps||'None declared']]);
       if(item.resources && typeof item.resources==='object') {
-        const details=make('details');details.append(make('summary','Resource requirements'),make('pre',JSON.stringify(item.resources,null,2)));card.append(details);
+        const details=make('section');details.className='visible-record';details.append(make('h4','Resource requirements'),make('pre',JSON.stringify(item.resources,null,2)));card.append(details);
       }
       if(Array.isArray(item.operations)&&item.operations.length)card.append(make('p','Supported operations: '+item.operations.map(x=>typeof x==='string'?x:x?.name||x?.id||'Unspecified').join(', ')));
       const destinations={'activity-pockets':'workspace','local-inference':'missions','local-knowledge':'knowledge','agent-capabilities':'agents','predictive-intelligence':'console','model-efficiency':'console','durable-memory':'workspace','offline-continuity':'live-systems',knowledge:'knowledge', memory:'workspace', agents:'agents', inference:'intelligence', models:'intelligence', fabric:'console', academy:'evolution', resource_guardian:'live-systems'};
@@ -69,7 +69,7 @@ if (typeof document !== 'undefined' && document.getElementById('depot-view')) {
       const response=await fetch('/api/orqevia/evolution/experiments',{credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json','X-ORQEVIA-PWA':'1'},signal:controller.signal});
       if(!response.ok)throw new Error(`Saved runs unavailable (${response.status}).`);
       const value=await response.json();if(generation!==epoch||controller.signal.aborted)return;
-      $('evolution-history').replaceChildren();for(const record of Array.isArray(value.experiments)?value.experiments:[]){const details=make('details');details.append(make('summary',`${record.run_id||record.experiment_id||'Saved experiment'} ? ${record.observed_at_utc||'time not reported'}`),make('pre',JSON.stringify(record,null,2)));$('evolution-history').append(details);}
+      $('evolution-history').replaceChildren();for(const record of Array.isArray(value.experiments)?value.experiments:[]){const details=make('section');details.className='visible-record';details.append(make('h4',`${record.run_id||record.experiment_id||'Saved experiment'} ? ${record.observed_at_utc||'time not reported'}`),make('pre',JSON.stringify(record,null,2)));$('evolution-history').append(details);}
       $('evolution-history-state').textContent=$('evolution-history').children.length?'Saved evidence loaded. Expand a run to inspect its recorded scope.':'No saved experiment records were returned.';
     } catch(error) {if(generation===epoch)$('evolution-history-state').textContent=controller.signal.aborted?'Saved-run request timed out. Refresh to retry.':error.message;}
     finally {clearTimeout(timer);if(historyPending===controller)historyPending=null;}

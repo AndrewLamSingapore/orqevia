@@ -1,22 +1,26 @@
-[![ORQEVIA — Coordinate work. Preserve the evidence.](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
+[![ORQEVIA — Intelligence in Service of Humanity](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
 
 # ORQEVIA · 奥启维亚
 
 > 简体中文：[README.zh-CN.md](README.zh-CN.md)
 
+## Intelligence in Service of Humanity
+
+**Maximise human benefit. Minimise human cost.**
+
+[The Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)
+
 ## First-time visitor
 
-ORQEVIA is a Python framework and authenticated workspace designed to turn a human objective into an accountable result. It coordinates AI models, authorised tools and independent applications, with evidence of the work. Model Context Protocol (MCP) provides a standard way to connect AI to tools and resources; command-line interfaces (CLI) support explicit engineering tasks. Neither grants authority by itself. The existing F09 tool contract and bounded MCP qualification are distinct from general production MCP connectivity.
+ORQEVIA is a Python framework and authenticated workspace designed to turn human objectives into accountable results. Qualified intelligence comes first: models are interchangeable resources, agents coordinate work, and applications compose intelligence. ORQEVIA uses qualified operating-system capabilities rather than becoming an operating system.
 
-The architecture identifies ORQEVIA Core, 21 registered agent identities, 36 Fabric contracts, Academy, Library, God’s Eye, Trust Fabric, DOT and ORQEVIA Studio. Results as a Service (RaaS) is the proposed commercial direction: agree on the outcome and acceptance criteria, verify delivery, and charge for accepted outcomes rather than model calls. Commercial operation is not established.
+Plan a task, review a decision or create a local sample application. See the result, the evidence behind it and what remains unverified.
 
-[Strategic mission](docs/STRATEGIC-MISSION.md) · [MCP and CLI qualification](docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md).
+[Public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Local execution lab](#independent-local-execution-laboratory) · [Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
 
-ORQEVIA helps coordinate authorised work and inspect the evidence behind a result. Start with the public walkthrough to plan a task, review a decision or create a local sample application; developers can run the Python execution lab without API keys. Private execution requires authorised access.
+The walkthrough is illustrative; the local synthetic lab runs without API keys. Private execution requires authorization. Independent cloud acceptance and commercial operation are not established.
 
-[See the public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Try the local execution lab](#independent-local-execution-laboratory) · [Architecture](ORQEVIA-CURRENT-STATE.md)
-
-**Source and deployment boundary:** The public walkthrough is illustrative; the local synthetic lab is independently runnable. Private execution requires authorization; independent cloud acceptance is not established.
+[MCP and CLI qualification](docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md) · [Strategic mission and Results as a Service direction](docs/STRATEGIC-MISSION.md)
 
 ## Reproducible MCP tests
 
