@@ -154,7 +154,7 @@ jobs:
           docker run --rm --network none --entrypoint python orqevia:acceptance -m pip check
           docker run --rm --network none --entrypoint python orqevia:acceptance -c "import sys, ssl, sqlite3, platform, pandas, psutil, cryptography, wasmtime; assert sys.version_info[:2] == (3, 12); c=sqlite3.connect(':memory:'); assert c.execute('pragma integrity_check').fetchone() == ('ok',); print(platform.libc_ver(), ssl.OPENSSL_VERSION, sqlite3.sqlite_version)"
           test "$(docker image inspect orqevia:acceptance --format '{{.Config.User}}')" = 1001
-          docker run --rm --network none --entrypoint rpm orqevia:acceptance -q expat-2.11.0-1.amzn2023.0.1
+          docker run --rm --network none --entrypoint rpm orqevia:acceptance -q expat-2.11.0-1.amzn2023.0.2
           docker run --rm --network none --entrypoint python orqevia:acceptance -c "import pyexpat, xml.etree.ElementTree as ET; assert ET.fromstring('<fixture>ok</fixture>').text == 'ok'; print(pyexpat.EXPAT_VERSION)"
           docker run --rm --network none --entrypoint rpm orqevia:acceptance -qa | sort
       - name: Verify non-root migration of copied legacy SQLite data

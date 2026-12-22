@@ -125,7 +125,7 @@ pydantic-core==2.50.4
     # via pydantic
 pygments==2.21.0
     # via rich
-pypdf==6.21.4
+pypdf==7.4.2
     # via -r work/build-main-20261031/requirements-local-intelligence.txt
 python-docx==1.2.0
     # via -r work/build-main-20261031/requirements-local-intelligence.txt
