@@ -4,8 +4,16 @@ import argparse
 import hashlib
 import json
 import math
+import sys
 from datetime import datetime
 from pathlib import Path
+
+# Preserve direct CLI execution from any working directory.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.deterministic_ops import parse_strict_json as strict_json
+from app.metacognition import brier_score, logarithmic_loss
 
 
 def timestamp(value):
@@ -19,21 +27,6 @@ def probability(value):
     if type(value) not in (int, float) or not 0 <= value <= 1:
         raise ValueError("Invalid probability")
     return float(value)
-
-
-def strict_json(raw):
-    def unique_object(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Duplicate JSON field")
-            result[key] = value
-        return result
-
-    def reject_constant(value):
-        raise ValueError(f"Nonfinite JSON constant: {value}")
-
-    return json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
 
 
 def indexed(rows):
@@ -65,7 +58,7 @@ def score(forecasts, outcomes, cutoff):
 
     def metrics(column):
         pairs = [(row[column], row[2]) for row in rows]
-        losses = [-math.log(p if y else 1 - p) if (p if y else 1 - p) > 0 else math.inf for p, y in pairs]
+        loss = logarithmic_loss(pairs)
         bins = []
         for index in range(10):
             group = [(p, y) for p, y in pairs if min(int(p * 10), 9) == index]
@@ -73,14 +66,14 @@ def score(forecasts, outcomes, cutoff):
                 {
                     "bin": index,
                     "count": len(group),
-                    "mean_prediction": sum(p for p, _ in group) / len(group) if group else None,
+                    "mean_prediction": math.fsum(p for p, _ in group) / len(group) if group else None,
                     "observed_rate": sum(y for _, y in group) / len(group) if group else None,
                 }
             )
         return {
-            "brier": sum((p - y) ** 2 for p, y in pairs) / len(pairs),
-            "log_loss": sum(losses) / len(pairs) if all(math.isfinite(x) for x in losses) else None,
-            "infinite_log_loss": any(not math.isfinite(x) for x in losses),
+            "brier": brier_score(pairs),
+            "log_loss": loss if math.isfinite(loss) else None,
+            "infinite_log_loss": not math.isfinite(loss),
             "bins": bins,
         }
 

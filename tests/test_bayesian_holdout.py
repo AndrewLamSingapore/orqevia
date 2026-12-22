@@ -1,6 +1,7 @@
 """Holdout scorer contract; fixtures are synthetic, not independent evidence."""
 
 import unittest
+import math
 from datetime import datetime, timezone
 
 from scripts.score_bayesian_holdout import score, strict_json
@@ -39,6 +40,13 @@ class HoldoutTests(unittest.TestCase):
         report = score([{**self.forecasts[0], "posterior": 0}], self.outcomes, self.cutoff)
         self.assertIsNone(report["posterior"]["log_loss"])
         self.assertTrue(report["posterior"]["infinite_log_loss"])
+
+    def test_tiny_negative_outcome_loss_preserves_precision(self):
+        forecasts = [{**self.forecasts[0], "posterior": 1e-20}]
+        outcomes = [{**self.outcomes[0], "outcome": False}]
+        report = score(forecasts, outcomes, self.cutoff)
+        self.assertGreater(report["posterior"]["log_loss"], 0)
+        self.assertEqual(report["posterior"]["log_loss"], -math.log1p(-1e-20))
 
     def test_ambiguous_evidence_rejected(self):
         for raw in ('{"id":"a","id":"b"}', '[{"posterior":NaN}]', '[{"posterior":Infinity}]'):
