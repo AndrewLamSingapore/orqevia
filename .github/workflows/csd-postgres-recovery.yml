@@ -38,8 +38,8 @@ jobs:
             rm -rf -- "$lab"
           }
           trap cleanup EXIT
-          docker pull postgres:17
-          image="$(docker image inspect --format '{{index .RepoDigests 0}}' postgres:17)"
+          docker pull postgres:17-alpine
+          image="$(docker image inspect --format '{{index .RepoDigests 0}}' postgres:17-alpine)"
           [[ "$image" =~ ^(docker.io/library/)?postgres@sha256:[a-f0-9]{64}$ ]]
           echo "PostgreSQL image: $image"
           admin_password="$(openssl rand -hex 24)"
