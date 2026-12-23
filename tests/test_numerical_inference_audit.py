@@ -110,7 +110,7 @@ class NumericalInferenceAuditTests(unittest.TestCase):
                     b, c = 1 - b, 1 - c
                 numerator = a * b
                 denominator = numerator + (1 - a) * c
-                expected = round(float(numerator / denominator), 4) if denominator else None
+                expected = float(numerator / denominator) if denominator else None
                 result = run_engine("reasoning.bayesian", {
                     "prior": prior, "likelihood_positive": positive,
                     "likelihood_negative": negative, "evidence_observed": observed,
@@ -161,7 +161,7 @@ class NumericalInferenceAuditTests(unittest.TestCase):
                     a, b = 1 - a, 1 - b
                 numerator = p * a
                 denominator = numerator + (1 - p) * b
-                expected = round(float(numerator / denominator), 4) if denominator else None
+                expected = float(numerator / denominator) if denominator else None
                 result = run_engine("reasoning.bayesian", {
                     "prior": prior, "likelihood_positive": positive,
                     "likelihood_negative": negative, "evidence_observed": observed,
