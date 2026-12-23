@@ -141,7 +141,8 @@ class ModelGateway:
         started = time.monotonic()
         try:
             with local_inference_permit(model, self.ollama_url, context_tokens=self.settings.context_tokens,
-                                        output_tokens=self.settings.max_output_tokens, timeout_seconds=timeout) as complete:
+                                        output_tokens=self.settings.max_output_tokens, timeout_seconds=timeout) as (dispatch, complete):
+                dispatch()
                 data = self._post(
                     f"{self.ollama_url}/api/generate",
                     {

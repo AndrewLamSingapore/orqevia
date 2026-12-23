@@ -79,9 +79,16 @@ def test_runtime_drift_cannot_borrow_previously_qualified_memory(monkeypatch):
 
     @contextmanager
     def response(url, **kwargs):
-        yield io.BytesIO(json.dumps(runtime).encode())
+        result = io.BytesIO(json.dumps(runtime).encode())
+        result.status = 200
+        yield result
 
-    monkeypatch.setattr("urllib.request.urlopen", response)
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "urllib.request.build_opener",
+        lambda *handlers: SimpleNamespace(open=lambda request, **kwargs: response(request.full_url, **kwargs)),
+    )
     assert capture_runtime_identity(policy) is True
     runtime["models"][0]["digest"] = "b" * 64
     assert capture_runtime_identity(policy) is False
@@ -230,6 +237,37 @@ def resident_fixture():
     return p, model, resident_credit
 
 
+@pytest.mark.parametrize("malformed", [False, True])
+def test_resident_capture_uses_bounded_strict_wire_and_preserves_full_budget(tmp_path, monkeypatch, malformed):
+    import io
+    from types import SimpleNamespace
+    from app import settings
+    from app.resource_guardian import capture_resident_credit
+
+    p, model, _ = resident_fixture()
+    data = copy.deepcopy(p.data)
+    data["resident_memory_path"] = str(tmp_path)
+    p = Profile(data)
+    (tmp_path / "memory.current").write_text(str(5 * GIB + 384 * MIB), encoding="ascii")
+    (tmp_path / "memory.stat").write_text(f"inactive_file {256 * MIB}\n", encoding="ascii")
+    monkeypatch.setattr(settings, "SETTINGS", SimpleNamespace(context_tokens=8192, ollama_base_url="http://ollama:11434"))
+    raw = json.dumps({"models": model}).encode()
+    payloads = [raw, b'{"models":[],' + raw[1:] if malformed else raw]
+    calls = []
+
+    def open_response(request, timeout):
+        assert request.full_url == "http://ollama:11434/api/ps" and timeout == 0.5
+        response = io.BytesIO(payloads[len(calls)])
+        response.status = 200
+        calls.append(request.full_url)
+        return response
+
+    monkeypatch.setattr("urllib.request.build_opener", lambda *handlers: SimpleNamespace(open=open_response))
+    expected = (None, 0) if malformed else ("gemma3:12b", 5 * GIB)
+    assert capture_resident_credit(p) == expected
+    assert len(calls) == 2
+
+
 def test_verified_warm_model_is_not_counted_twice_or_credited_to_other_work():
     p, model, validate = resident_fixture()
     name, credit = validate(p, model, model, 5 * GIB + 384 * MIB, {"inactive_file": 256 * MIB})
@@ -359,16 +397,18 @@ def test_direct_resource_waiter_runs_when_capacity_is_released(tmp_path, monkeyp
     attempted, completed = threading.Event(), threading.Event()
     stop = threading.Event()
 
-    def dispatch(identifier):
+    def run(identifier):
         claimed = queue.claim_direct(identifier, [provider])
         attempted.set()
         if claimed:
             queue.finish(identifier, result="deterministic fixture result")
             completed.set()
+        return bool(claimed)
 
     monkeypatch.setattr(api, "queue", queue)
     monkeypatch.setattr(api, "_direct_stop", stop)
-    monkeypatch.setattr(api, "dispatch", dispatch)
+    monkeypatch.setattr(api, "_direct_launch_active", False)
+    monkeypatch.setattr(api, "_run_direct", run)
     worker = threading.Thread(target=api._direct_reap_loop)
     worker.start()
     try:
@@ -659,9 +699,16 @@ def test_runtime_identity_rejects_ambiguous_inventory(monkeypatch, invalid):
 
     @contextmanager
     def response(url, **kwargs):
-        yield io.BytesIO(json.dumps(runtime).encode())
+        result = io.BytesIO(json.dumps(runtime).encode())
+        result.status = 200
+        yield result
 
-    monkeypatch.setattr("urllib.request.urlopen", response)
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "urllib.request.build_opener",
+        lambda *handlers: SimpleNamespace(open=lambda request, **kwargs: response(request.full_url, **kwargs)),
+    )
     assert capture_runtime_identity(policy) is False
 
 
@@ -768,7 +815,8 @@ def test_offqueue_and_queue_share_one_guarded_inference_slot(tmp_path, monkeypat
     provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
     job = queue.submit(agent="a17", prompt="fixture", model=provider.model, priority="high", ram_mb=128)
     args = (provider.model, SETTINGS.ollama_base_url)
-    with local_inference_permit(*args, context_tokens=4096) as complete:
+    with local_inference_permit(*args, context_tokens=4096) as (dispatch, complete):
+        dispatch()
         assert queue.claim_direct(job["id"], [provider]) is None
         with pytest.raises(PermissionError):
             with local_inference_permit(*args, context_tokens=4096):
@@ -780,7 +828,8 @@ def test_offqueue_and_queue_share_one_guarded_inference_slot(tmp_path, monkeypat
             pytest.fail("overlapping queue admission")
     queue.finish(job["id"], result="fixture")
     with pytest.raises(RuntimeError, match="fixture disconnect"):
-        with local_inference_permit(*args, context_tokens=4096):
+        with local_inference_permit(*args, context_tokens=4096) as (dispatch, _):
+            dispatch()
             raise RuntimeError("fixture disconnect")
     with queue.connect() as db:
         db.execute("UPDATE compute_resource_permits SET lease_until=0 WHERE lane='inference'")
@@ -871,7 +920,8 @@ def test_simultaneous_offqueue_admission_has_one_winner(tmp_path, monkeypatch):
     def contender():
         start.wait(timeout=10)
         try:
-            with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as complete:
+            with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as (dispatch, complete):
+                dispatch()
                 assert denied.wait(timeout=10), "competing admission did not deny"
                 complete()
                 return "admitted"
@@ -919,7 +969,8 @@ data = copy.deepcopy(fixture["profile"]().data)
 data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
 g = ResourceGuardian(Profile(data), sampler=lambda _: fixture["observation"]())
 ResourceGuardian.from_environment = classmethod(lambda cls: g)
-with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as (dispatch, _):
+    dispatch()
     Path(sys.argv[2]).touch()
     deadline = time.monotonic() + 30
     while not Path(sys.argv[3]).exists() and time.monotonic() < deadline:
@@ -978,7 +1029,8 @@ def test_offqueue_settlement_failure_preserves_reservation(tmp_path, monkeypatch
     monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
     monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
     with pytest.raises(sqlite3.IntegrityError, match="fixture settlement failure"):
-        with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as complete:
+        with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as (dispatch, complete):
+            dispatch()
             complete()
     with queue.connect() as db:
         assert len(g.status(db)["active_inference_permits"]) == 1
@@ -987,6 +1039,501 @@ def test_offqueue_settlement_failure_preserves_reservation(tmp_path, monkeypatch
         with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
             pytest.fail("failed settlement must not release the reservation")
 
+
+
+@pytest.mark.parametrize("payload,status,paused,expected", [
+    ({"response": "Fixture [1]", "done": True}, 200, False, "COMPLETED"),
+    ({"response": "Fixture [1]", "done": False}, 200, False, "RUNNING"),
+    ({"response": 123, "done": True}, 200, False, "RUNNING"),
+    ({"response": "Fixture [1]", "done": True}, 200, True, None),
+    (b'{"response":"Fixture [1]","done":false,"done":true}', 200, False, "RUNNING"),
+    (b'{"response":"Fixture [1]","done":true,"extra":NaN}', 200, False, "RUNNING"),
+    ({"response": "Fixture [1]", "done": True}, 302, False, "RUNNING"),
+])
+def test_document_generation_uses_shared_inference_ledger(tmp_path, monkeypatch, payload, status, paused, expected):
+    import io
+    from app import local_knowledge, compute_profile
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    if not paused:
+        with queue.connect() as db:
+            db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    monkeypatch.setattr(compute_profile, "require_compute_capacity", lambda *args, **kwargs: None)
+    monkeypatch.setattr(local_knowledge, "GENERATION_MODEL", "gemma3:12b")
+    monkeypatch.setattr(local_knowledge, "generation_base_url", lambda: SETTINGS.ollama_base_url)
+    engine = local_knowledge.KnowledgeEngine(tmp_path / "knowledge")
+    monkeypatch.setattr(engine, "retrieve", lambda *args: {"results": [
+        {"citation": "[1]", "source": "fixture", "passage": "Synthetic evidence"}
+    ]})
+    calls = []
+
+    class Opener:
+        def open(self, request, timeout):
+            calls.append(request.full_url)
+            with queue.connect() as db:
+                assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == "RUNNING"
+            response = io.BytesIO(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
+            response.status = status
+            return response
+
+    def opener(*handlers):
+        from app.settings import _NoRedirect
+
+        assert handlers[0].proxies == {}
+        assert isinstance(handlers[1], _NoRedirect)
+        assert handlers[1].redirect_request(None, None, 302, "", {}, "https://example.invalid") is None
+        return Opener()
+
+    monkeypatch.setattr(local_knowledge.urllib.request, "build_opener", opener)
+    if paused:
+        with pytest.raises(PermissionError):
+            engine.answer("fixture")
+        assert not calls
+    elif expected == "COMPLETED":
+        assert engine.answer("fixture")["citations_valid"]
+        assert len(calls) == 1
+    else:
+        with pytest.raises(RuntimeError, match="invalid or incomplete"):
+            engine.answer("fixture")
+        assert len(calls) == 1
+    with queue.connect() as db:
+        states = db.execute("SELECT state FROM compute_resource_permits").fetchall()
+        assert [row[0] for row in states] == ([] if expected is None else [expected])
+
+
+CPU_FIXTURE_IDENTITY = {"bundle_sha256": "b"*64, "runtime_versions": {
+    name: "fixture" for name in ("onnxruntime", "transformers", "tokenizers", "numpy")
+}}
+
+
+def test_cpu_embedding_shares_inference_slot_and_denies_unqualified_runtime(tmp_path, monkeypatch):
+    from app.resource_guardian import cpu_embedding_permit, local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024,
+                cpu_embedding={"model_sha256": "a"*64, "threads": 2, "memory_bytes": 128*MIB, **CPU_FIXTURE_IDENTITY})
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
+        with cpu_embedding_permit("a"*64, 2, **CPU_FIXTURE_IDENTITY):
+            pytest.fail("owner-paused CPU embedding admitted")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    for digest, threads in (("b"*64,2), ("a"*64,3)):
+        with pytest.raises(PermissionError, match="unqualified"):
+            with cpu_embedding_permit(digest,threads,**CPU_FIXTURE_IDENTITY):
+                pytest.fail("unqualified CPU embedding admitted")
+    for identity in ({}, {**CPU_FIXTURE_IDENTITY, "bundle_sha256": "c"*64},
+                     {**CPU_FIXTURE_IDENTITY, "runtime_versions": {}}):
+        with pytest.raises(PermissionError, match="unqualified"):
+            with cpu_embedding_permit("a"*64, 2, **identity):
+                pytest.fail("unqualified bundle admitted")
+    with cpu_embedding_permit("a"*64, 2, **CPU_FIXTURE_IDENTITY) as (dispatch, complete):
+        dispatch()
+        with queue.connect() as db:
+            assert tuple(db.execute("SELECT lane,memory_bytes,cpu_threads FROM compute_resource_permits").fetchone()) == ("inference",128*MIB,2)
+        with pytest.raises(PermissionError, match="QUALIFIED_LANE_CAPACITY"):
+            with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+                pytest.fail("overlapping Ollama admission")
+        complete()
+    with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096) as (dispatch, complete):
+        dispatch()
+        with pytest.raises(PermissionError, match="QUALIFIED_LANE_CAPACITY"):
+            with cpu_embedding_permit("a"*64,2,**CPU_FIXTURE_IDENTITY):
+                pytest.fail("overlapping CPU admission")
+        complete()
+    with queue.connect() as db:
+        assert not g.status(db)["active_inference_permits"]
+
+
+def test_document_cpu_embedding_acquires_permit_before_encoder_load(tmp_path, monkeypatch):
+    import numpy as np
+    from app import local_knowledge, compute_profile
+
+    data = copy.deepcopy(profile().data)
+    data["cpu_embedding"] = {"model_sha256":"a"*64, "threads":2, "memory_bytes":128*MIB, **CPU_FIXTURE_IDENTITY}
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setenv("ORQEVIA_MINILM_BACKEND", "onnx")
+    monkeypatch.setenv("ORQEVIA_MINILM_ONNX_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MINILM_ONNX_SHA256", "a"*64)
+    monkeypatch.setenv("ORQEVIA_MINILM_ONNX_THREADS", "2")
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    monkeypatch.setattr(compute_profile, "require_bounded_work_capacity", lambda: None)
+    engine = local_knowledge.KnowledgeEngine(tmp_path / "knowledge")
+    calls = []
+
+    class Encoder:
+        def encode(self, texts, **kwargs):
+            return np.asarray([[1.,0.] for _ in texts])
+
+    def load():
+        calls.append(True)
+        with queue.connect() as db:
+            assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == "RUNNING"
+        return Encoder()
+
+    from app import onnx_embedding
+    monkeypatch.setattr(onnx_embedding, "guarded_bundle_identity", lambda _: CPU_FIXTURE_IDENTITY)
+    monkeypatch.setattr(engine, "_encoder", load)
+    with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
+        engine._embed(["fixture"])
+    assert not calls
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    assert engine._embed(["fixture"]).shape == (1,2)
+    assert calls == [True]
+    with queue.connect() as db:
+        assert not g.status(db)["active_inference_permits"]
+
+
+@pytest.mark.parametrize("payload,expected", [
+    ({"embedding":[1,2]}, "COMPLETED"),
+    ({"embeddings":[[1,2]]}, "COMPLETED"),
+    ({"embeddings":[[1,2],[3,4]]}, "RUNNING"),
+    ({"embedding":[0,0]}, "RUNNING"),
+    ({"embedding":[True,2]}, "RUNNING"),
+])
+def test_shared_embedding_route_and_ambiguous_settlement(tmp_path, monkeypatch, payload, expected):
+    import io
+    from app.direct_stream import offqueue_embedding
+    from app.hybrid_memory import HybridMemory
+    from app import compute_profile
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    monkeypatch.setattr(compute_profile, "require_compute_capacity", lambda *args, **kwargs: None)
+    settings = replace(SETTINGS, context_tokens=4096)
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request.full_url)
+        assert request.full_url == settings.ollama_base_url + "/api/embeddings"
+        body = json.loads(request.data)
+        assert body["prompt"] == "fixture" and "input" not in body
+        with queue.connect() as db:
+            assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == "RUNNING"
+        return io.BytesIO(json.dumps(payload).encode())
+
+    def invoke():
+        return offqueue_embedding("fixture", "gemma3:12b", settings.ollama_base_url,
+                                  settings=settings, timeout=15, opener=opener,
+                                  validate=HybridMemory._validate_vector)
+
+    with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
+        invoke()
+    assert not calls
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    if expected == "COMPLETED":
+        assert invoke() == [1.,2.]
+    else:
+        with pytest.raises((ValueError, RuntimeError)):
+            invoke()
+    assert len(calls) == 1
+    with queue.connect() as db:
+        assert db.execute("SELECT state FROM compute_resource_permits").fetchone()[0] == expected
+
+
+def test_undispatched_expiry_fences_delayed_executor(tmp_path, monkeypatch):
+    from app.resource_guardian import local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    clock = [time.time()]
+    g = ResourceGuardian(Profile(data), sampler=lambda _: replace(observation(), captured_at=clock[0]), clock=lambda: clock[0])
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    args = ("gemma3:12b", SETTINGS.ollama_base_url)
+    with local_inference_permit(*args, context_tokens=4096, timeout_seconds=1) as (old_dispatch, old_complete):
+        clock[0] += 2
+        with local_inference_permit(*args, context_tokens=4096) as (dispatch, complete):
+            with pytest.raises(PermissionError, match="expired or already used"):
+                old_dispatch()
+            with pytest.raises(RuntimeError, match="settlement failed"):
+                old_complete()
+            dispatch()
+            complete()
+    with queue.connect() as db:
+        states = {row[0] for row in db.execute("SELECT state FROM compute_resource_permits")}
+        assert states == {"NOT_DISPATCHED", "COMPLETED"}
+
+
+def test_undispatched_exception_and_new_owner_pause_release_only_reserved(tmp_path, monkeypatch):
+    from app.resource_guardian import local_inference_permit
+    from app.settings import SETTINGS
+
+    data = copy.deepcopy(profile().data)
+    data.update(qualified_context_tokens=8192, qualified_output_tokens=1024)
+    g = ResourceGuardian(Profile(data), sampler=lambda _: observation())
+    path = tmp_path / "queue.db"
+    queue = JobQueue(path, QueuePolicy(coordinated=False), guardian=g)
+    BackgroundAdmission(path).install_paused(actor="TEST", reason="Fixture")
+    with queue.connect() as db:
+        db.execute("UPDATE compute_background_admission SET paused=0,generation=1 WHERE id=1")
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "fixture")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    monkeypatch.setattr(ResourceGuardian, "from_environment", classmethod(lambda cls: g))
+    args = ("gemma3:12b", SETTINGS.ollama_base_url)
+    with pytest.raises(ValueError, match="preparation failed"):
+        with local_inference_permit(*args, context_tokens=4096):
+            raise ValueError("preparation failed")
+    with local_inference_permit(*args, context_tokens=4096) as (dispatch, _):
+        with queue.connect() as db:
+            db.execute("UPDATE compute_background_admission SET paused=1,generation=2 WHERE id=1")
+        with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
+            dispatch()
+    with queue.connect() as db:
+        assert [row[0] for row in db.execute("SELECT state FROM compute_resource_permits")] == ["NOT_DISPATCHED", "NOT_DISPATCHED"]
+        assert not g.status(db)["active_inference_permits"]
+
+
+@pytest.mark.parametrize("kind", ["missing", "invalid_json", "invalid_profile", "oversized"])
+def test_configured_invalid_guardian_never_creates_unguarded_queue(tmp_path, monkeypatch, kind):
+    from app.resource_guardian import local_inference_permit, cpu_embedding_permit
+    from app.settings import SETTINGS
+
+    configured = tmp_path / "profile.json"
+    if kind == "invalid_json":
+        configured.write_text("{", encoding="utf-8")
+    elif kind == "invalid_profile":
+        configured.write_text('{"schema":"invalid"}', encoding="utf-8")
+    elif kind == "oversized":
+        configured.write_bytes(b" " * 131073)
+    path = tmp_path / "not-created" / "queue.db"
+    monkeypatch.setenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", str(configured))
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    with pytest.raises(PermissionError, match="Configured resource guardian unavailable"):
+        JobQueue(path, QueuePolicy(coordinated=False))
+    with pytest.raises(PermissionError, match="Configured resource guardian unavailable"):
+        with local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096):
+            pytest.fail("invalid configured guardian admitted Ollama")
+    with pytest.raises(PermissionError, match="Configured resource guardian unavailable"):
+        with cpu_embedding_permit("a"*64, 2):
+            pytest.fail("invalid configured guardian admitted CPU embedding")
+    assert not path.parent.exists()
+
+
+def test_unconfigured_guardian_retains_legacy_mode(tmp_path, monkeypatch):
+    monkeypatch.delenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", raising=False)
+    queue = JobQueue(tmp_path / "queue.db", QueuePolicy(coordinated=False))
+    assert queue.guardian is None
+
+
+def test_guarded_direct_launcher_has_no_duplicate_threads_or_memory_backlog(tmp_path, monkeypatch):
+    from app import compute_queue_api as api
+
+    queue = JobQueue(tmp_path / "launch.db", guardian=guardian())
+    monkeypatch.setattr(api, "queue", queue)
+    monkeypatch.setattr(api, "OUTPUT_QUEUE_MODE", "direct")
+    monkeypatch.setattr(api, "_direct_stop", threading.Event())
+    monkeypatch.setattr(api, "_direct_launch_active", False)
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+    original = api._run_guarded_direct
+    monkeypatch.setattr(queue, "iter_dispatchable_ids", lambda: iter(["first"]))
+
+    def run(job_id):
+        calls.append(job_id)
+        entered.set()
+        assert release.wait(5)
+        return True
+
+    def wrapped():
+        try:
+            original()
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(api, "_run_direct", run)
+    monkeypatch.setattr(api, "_run_guarded_direct", wrapped)
+    try:
+        api.dispatch("first")
+        assert entered.wait(2)
+        for index in range(500):
+            api.dispatch("first" if index % 2 else str(index))
+        assert calls == ["first"]
+        assert api._direct_launch_active
+    finally:
+        release.set()
+        assert finished.wait(5)
+    assert not api._direct_launch_active and queue.wake.is_set()
+
+
+def test_guarded_direct_denial_does_not_create_retry_spin(tmp_path, monkeypatch):
+    from app import compute_queue_api as api
+
+    queue = JobQueue(tmp_path / "denial.db", guardian=guardian())
+    monkeypatch.setattr(api, "queue", queue)
+    monkeypatch.setattr(api, "_direct_launch_active", True)
+    monkeypatch.setattr(api, "_direct_stop", threading.Event())
+    monkeypatch.setattr(queue, "iter_dispatchable_ids", lambda: iter(["denied"]))
+    monkeypatch.setattr(api, "_run_direct", lambda _: False)
+    queue.wake.clear()
+    api._run_guarded_direct()
+    assert not api._direct_launch_active
+    assert not queue.wake.is_set()
+
+
+def test_guarded_launcher_skips_blocked_head_and_pages_past_scan_limit(tmp_path, monkeypatch):
+    from app import compute_queue_api as api
+
+    queue = JobQueue(tmp_path / "priority.db", guardian=guardian())
+    # Synthetic queued identities; no provider or external work.
+    jobs = [queue.submit(agent="a17", prompt=f"fixture {i}", priority="high",
+                         idempotency_key=f"fixture-{i}")["id"] for i in range(501)]
+    assert list(queue.iter_dispatchable_ids()) == jobs
+    monkeypatch.setattr(api, "queue", queue)
+    monkeypatch.setattr(api, "_direct_stop", threading.Event())
+    monkeypatch.setattr(api, "_direct_launch_active", True)
+    calls = []
+
+    def run(identifier):
+        calls.append(identifier)
+        return identifier == jobs[-1]
+
+    monkeypatch.setattr(api, "_run_direct", run)
+    queue.wake.clear()
+    api._run_guarded_direct()
+    assert calls == jobs
+    assert queue.wake.is_set() and not api._direct_launch_active
+
+
+@pytest.mark.parametrize("failure", [None, "start", "recover"])
+def test_production_compute_lifecycle_has_one_owner_and_cleans_failed_start(monkeypatch, failure):
+    import asyncio
+    from app import direct_entry, production_entry
+    from app.activity_pockets import api as pocket_api, worker as pocket_worker
+
+    events = []
+
+    def start():
+        events.append("start")
+        if failure == "start":
+            raise RuntimeError("fixture startup failure")
+
+    class Workflows:
+        def recover_pending(self):
+            events.append("recover")
+            if failure == "recover":
+                raise RuntimeError("fixture recovery failure")
+
+    class Worker:
+        def __init__(self, factory):
+            pass
+
+        def start(self):
+            events.append("pocket_start")
+            return self
+
+        def stop(self):
+            events.append("pocket_stop")
+
+    def unexpected_start():
+        pytest.fail("production wrapper redundantly started compute")
+
+    monkeypatch.setattr(direct_entry, "start_compute_queue", start)
+    monkeypatch.setattr(direct_entry, "get_project_workflow_service", Workflows)
+    monkeypatch.setattr(direct_entry, "stop_compute_queue", lambda: events.append("stop"))
+    monkeypatch.setattr(direct_entry, "close_ledgers", lambda: events.append("close"))
+    monkeypatch.setattr(production_entry.compute_queue_api, "start_compute_queue", unexpected_start)
+    monkeypatch.setattr(pocket_api, "default_factory", lambda: None)
+    monkeypatch.setattr(pocket_worker, "Worker", Worker)
+
+    async def exercise():
+        async with production_entry._lifespan(production_entry.app):
+            events.append("ready")
+
+    if failure:
+        with pytest.raises(RuntimeError, match="fixture"):
+            asyncio.run(exercise())
+        assert events == (["start", "stop", "close"] if failure == "start"
+                          else ["start", "recover", "stop", "close"])
+    else:
+        asyncio.run(exercise())
+        assert events == ["start", "recover", "pocket_start", "ready", "pocket_stop", "stop", "close"]
+
+
+@pytest.mark.parametrize("denial", ["expired", "paused", "missing_owner_state"])
+def test_guarded_queue_wire_fence_rechecks_current_authority(tmp_path, denial):
+    queue = JobQueue(tmp_path / "wire.db", QueuePolicy(coordinated=False), guardian=guardian())
+    admission = BackgroundAdmission(queue.db_path)
+    state = admission.install_paused(actor="TEST", reason="Synthetic dispatch fixture")
+    admission.set_paused(False, expected_generation=state["generation"], actor="TEST", reason="Synthetic admission")
+    provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
+    job = queue.submit(agent="a17", prompt="fixture", model_role="deep", priority="background", ram_mb=128)
+    claimed = queue.claim_direct(job["id"], [provider])
+    assert claimed and claimed["attempts"] == 1
+    assert queue.enter_local_dispatch_protocol(job["id"], provider.name, expected_attempt=1)
+    if denial == "paused":
+        state = admission.state()
+        admission.set_paused(True, expected_generation=state["generation"], actor="TEST", reason="Synthetic pause")
+    else:
+        with queue.connect() as db:
+            if denial == "expired":
+                db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, job["id"]))
+            else:
+                db.execute("DELETE FROM compute_background_admission WHERE id=1")
+    receipt = {"route":"/api/chat","request_payload_sha256":"a"*64}
+    assert not queue.record_local_request_dispatch(job["id"], provider.name, receipt, expected_attempt=1)
+    with queue.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_events WHERE job_id=? AND event_type='local_request_dispatched'", (job["id"],)).fetchone()[0] == 0
+    queue.abort(job["id"], "fixture denied dispatch", expected_attempt=1)
+    queue.settle_local(job["id"], expected_attempt=1)
+    assert queue.get(job["id"])["local_inflight"] == 0
+
+
+def test_guarded_owner_pause_does_not_revoke_interactive_or_dispatched_authority(tmp_path):
+    queue = JobQueue(tmp_path / "wire.db", QueuePolicy(coordinated=False), guardian=guardian())
+    admission = BackgroundAdmission(queue.db_path)
+    admission.install_paused(actor="TEST", reason="Synthetic pause")
+    provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
+    job = queue.submit(agent="a17", prompt="fixture", model_role="deep", priority="high", ram_mb=128)
+    assert queue.claim_direct(job["id"], [provider])
+    assert queue.enter_local_dispatch_protocol(job["id"], provider.name, expected_attempt=1)
+    receipt = {"route":"/api/chat","request_payload_sha256":"a"*64}
+    assert queue.record_local_request_dispatch(job["id"], provider.name, receipt, expected_attempt=1)
+    with queue.connect() as db:
+        db.execute("UPDATE compute_jobs SET lease_until=? WHERE id=?", (time.time()-1, job["id"]))
+    assert queue.recover_expired() == 1
+    assert queue.get(job["id"])["local_inflight"] == 1
+    assert queue.record_local_request_completion(job["id"], provider.name, receipt, expected_attempt=1)
+    assert queue.recover_expired() == 1
+    assert queue.get(job["id"])["local_inflight"] == 0
 
 
 def test_shared_accounting_reads_active_queue_once_and_preserves_permit_budgets(tmp_path):
@@ -1059,6 +1606,13 @@ def test_guardian_identity_rejects_ambiguous_or_truncated_response(monkeypatch, 
         calls.append(url)
         return io.BytesIO(payload)
 
-    monkeypatch.setattr("urllib.request.urlopen", response)
+    from types import SimpleNamespace
+
+    def open_response(request, timeout):
+        result = response(request.full_url, timeout)
+        result.status = 200
+        return result
+
+    monkeypatch.setattr("urllib.request.build_opener", lambda *handlers: SimpleNamespace(open=open_response))
     assert capture_runtime_identity(policy) is False
     assert len(calls) == 1 and calls[0].endswith("/api/version")

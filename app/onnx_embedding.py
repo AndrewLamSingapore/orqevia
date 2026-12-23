@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+from importlib.metadata import PackageNotFoundError, version
+import json
 from pathlib import Path
 import re
 
@@ -118,6 +120,46 @@ def file_sha256(path: Path) -> str:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+CPU_RUNTIME_PACKAGES = ("onnxruntime", "transformers", "tokenizers", "numpy")
+
+
+def guarded_bundle_identity(directory):
+    """Measure the existing flat, operator-protected export before guarded load.
+
+    The graph is separately hash-pinned by the encoder. Bind all other files,
+    including tokenizer configuration and optional vocabulary, without loading
+    the model or adding a tokenizer implementation.
+    """
+    root = Path(directory).resolve()
+    required = {"model.onnx", "config.json", "tokenizer.json",
+                "tokenizer_config.json", "special_tokens_map.json"}
+    try:
+        entries = list(root.iterdir())
+        if len(entries) > 64 or not required <= {p.name for p in entries}:
+            raise OnnxEncoderError("Incomplete or oversized guarded ONNX bundle")
+        files = {}
+        remaining = 32 * 1024 * 1024
+        for path in sorted(entries):
+            if path.is_symlink() or not path.is_file():
+                raise OnnxEncoderError("Guarded ONNX bundle requires regular flat files")
+            if path.name == "model.onnx":
+                continue
+            # Bounded read also limits files that change after the stat.
+            with path.open("rb") as stream:
+                data = stream.read(remaining + 1)
+            remaining -= len(data)
+            if remaining < 0:
+                raise OnnxEncoderError("Guarded ONNX auxiliary bundle exceeds bound")
+            files[path.name] = hashlib.sha256(data).hexdigest()
+        return {
+            "bundle_sha256": hashlib.sha256(json.dumps(files, sort_keys=True,
+                separators=(",", ":")).encode()).hexdigest(),
+            "runtime_versions": {name: version(name) for name in CPU_RUNTIME_PACKAGES},
+        }
+    except (OSError, PackageNotFoundError) as error:
+        raise OnnxEncoderError("Guarded ONNX bundle or runtime unavailable") from error
 
 
 def local_tokenizer(model_dir: Path):

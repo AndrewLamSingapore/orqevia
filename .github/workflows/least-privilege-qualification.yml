@@ -7,6 +7,7 @@ on:
       - 'deploy/compose.cloud-candidate.yml'
       - 'docker-compose.yml'
       - 'scripts/qualify_cloud_candidate.sh'
+      - 'scripts/verify_model_store.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -56,6 +57,9 @@ jobs:
       - name: Exercise cloud candidate model-free startup and restart on Linux
         if: matrix.arch == 'amd64'
         run: bash scripts/qualify_cloud_candidate.sh
+      - name: Exercise candidate model mount on native ARM64
+        if: matrix.arch == 'arm64'
+        run: bash scripts/qualify_cloud_candidate.sh --model-mount-only
       - name: Verify non-root model-free gateway and persistence
         shell: bash
         run: |
@@ -181,7 +185,7 @@ jobs:
           test "$(docker inspect "$cid" --format '{{.State.Status}} {{.State.ExitCode}}')" = "exited 0"
           original_volume="$ORQEVIA_QUALIFICATION_VOLUME"
           test "$(docker volume inspect "$original_volume" --format '{{index .Labels "com.orqevia.qualification-run"}}')" = "$ORQEVIA_QUALIFICATION_RUN"
-          docker run --rm --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --mount "type=volume,source=$original_volume,target=/data,readonly,volume-nocopy" --entrypoint tar "$(cat evidence/image-id.txt)" -C /data -cf - . > "$backup"
+          docker run --rm --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --mount "type=volume,source=$original_volume,target=/data,readonly,volume-nocopy" --entrypoint python "$(cat evidence/image-id.txt)" -c 'import sys,tarfile; archive=tarfile.open(fileobj=sys.stdout.buffer,mode="w|"); archive.add("/data",arcname="."); archive.close()' > "$backup"
           test -s "$backup"
           digest="$(sha256sum "$backup" | cut -d ' ' -f 1)"
           printf '%s  %s\n' "$digest" "$backup" | sha256sum -c -
@@ -199,7 +203,7 @@ jobs:
           test "$(docker volume inspect orqevia-lp-restored --format '{{index .Labels "com.orqevia.qualification-run"}}')" = "$ORQEVIA_QUALIFICATION_RUN"
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-lp-restored,target=/data,volume-nocopy --entrypoint chown "$(cat evidence/image-id.txt)" 10001:10001 /data
           printf '%s  %s\n' "$digest" "$backup" | sha256sum -c -
-          docker run --rm -i --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --mount type=volume,source=orqevia-lp-restored,target=/data,volume-nocopy --entrypoint sh "$(cat evidence/image-id.txt)" -c 'test -z "$(ls -A /data)" && tar --no-same-owner -C /data -xf -' < "$backup"
+          docker run --rm -i --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges --mount type=volume,source=orqevia-lp-restored,target=/data,volume-nocopy --entrypoint python "$(cat evidence/image-id.txt)" -c 'import os,sys,tarfile; assert not os.listdir("/data"), "Restore volume is not empty"; archive=tarfile.open(fileobj=sys.stdin.buffer,mode="r|*"); archive.extractall("/data",filter="data"); archive.close()' < "$backup"
           old_cid="$cid"
           compose rm --force backend
           export ORQEVIA_QUALIFICATION_VOLUME=orqevia-lp-restored
@@ -208,6 +212,10 @@ jobs:
           verify_recovered | tee evidence/backup-restore.txt
           printf 'backup_sha256=%s\ncorruption_rejected=true\nseparate_volume=true\nuid=10001\n' "$digest" >> evidence/backup-restore.txt
           test "$(docker volume inspect "$original_volume" --format '{{index .Labels "com.orqevia.qualification-run"}}')" = "$ORQEVIA_QUALIFICATION_RUN"
+          # Recovery is complete. Do not keep a second runtime resident during
+          # the independent interface qualification; retain its data volume.
+          compose stop --timeout 30 backend
+          test "$(docker inspect "$cid" --format '{{.State.Status}} {{.State.ExitCode}}')" = "exited 0"
       - name: Verify restricted HTTPS interface with disposable credentials
         shell: bash
         run: |
@@ -224,14 +232,14 @@ jobs:
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-lp-interface,target=/data,volume-nocopy --entrypoint chown "$(cat evidence/image-id.txt)" 10001:10001 /data
           docker run -d --name orqevia-lp-interface --label "com.orqevia.qualification-run=$ORQEVIA_QUALIFICATION_RUN" --network none --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 \
-            --mount type=volume,source=orqevia-lp-interface,target=/data \
+            --mount type=volume,source=orqevia-lp-interface,target=/data,volume-nocopy \
             --mount "type=bind,source=$tls/server.crt,target=/run/orqevia-tls/server.crt,readonly" \
             --mount "type=bind,source=$tls/server.key,target=/run/orqevia-tls/server.key,readonly" \
             --mount "type=bind,source=$tls/server.crt,target=/run/orqevia-tls/ca.crt,readonly" \
             -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 \
             -e ORQEVIA_PWA_ORIGIN=https://127.0.0.1:8443 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only -e ORQEVIA_OTEL_ENABLED=0 \
             -e ORQEVIA_PWA_MAX_COST_USD=0 -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 \
-            "$(cat evidence/image-id.txt)" uvicorn app.interface_server:app --host 0.0.0.0 --port 8443 --no-proxy-headers \
+            "$(cat evidence/image-id.txt)" python -X faulthandler -m uvicorn app.interface_server:app --host 0.0.0.0 --port 8443 --no-proxy-headers \
               --ssl-keyfile /run/orqevia-tls/server.key --ssl-certfile /run/orqevia-tls/server.crt
           docker inspect orqevia-lp-interface | python3 -c '
           import json,sys
@@ -285,6 +293,16 @@ jobs:
               raise AssertionError("untrusted fixture certificate accepted")
           print("PASS: non-root HTTPS interface, scoped key, verified TLS, HSTS and unauthenticated denial")
           PY
+      - name: Retain restricted interface exit diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test "$(docker container inspect orqevia-lp-interface --format '{{index .Config.Labels "com.orqevia.qualification-run"}}' 2>/dev/null)" = "$ORQEVIA_QUALIFICATION_RUN"; then
+            docker inspect orqevia-lp-interface --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' | tee evidence/interface-exit.txt
+            # This container uses disposable fixture inputs only. Retain bounded startup stderr before cleanup.
+            docker logs --tail 80 orqevia-lp-interface > evidence/interface-startup.log 2>&1
+          fi
       - name: Preserve scoped evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

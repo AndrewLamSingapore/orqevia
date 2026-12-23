@@ -65,14 +65,14 @@ jobs:
           docker image inspect orqevia:worker-test --format '{{.Id}} {{.Architecture}}' >> evidence/source.txt
           test "$(docker image inspect orqevia:worker-test --format '{{.Architecture}}')" = "${{ matrix.arch }}"
           docker volume create orqevia-worker-test
-          docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-worker-test,target=/data --entrypoint chown orqevia:worker-test 10001:10001 /data
+          docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-worker-test,target=/data,volume-nocopy --entrypoint chown orqevia:worker-test 10001:10001 /data
       - name: Verify worker admission, zero budget and durable results
         shell: bash
         run: |
           set -euo pipefail
           run_worker() {
             docker run --rm -i --network none --cgroupns private --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
-              --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --mount type=volume,source=orqevia-worker-test,target=/data \
+              --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --mount type=volume,source=orqevia-worker-test,target=/data,volume-nocopy \
               -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_OTEL_ENABLED=0 \
               -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 \
               --entrypoint python orqevia:worker-test -
@@ -91,6 +91,13 @@ jobs:
           assert {n for _,n in socket.if_nameindex()}=={"lo"}
           assert os.statvfs("/").f_flag & os.ST_RDONLY, "root filesystem must be read-only"
           assert not (os.statvfs("/data").f_flag & os.ST_RDONLY), "disposable state must be writable"
+          # An empty named volume must not inherit the image's /data ownership on mount.
+          state=Path("/data")
+          assert state.stat().st_uid==os.getuid() and state.stat().st_gid==os.getgid(), "disposable state ownership mismatch"
+          probe=state/".worker-write-probe"
+          with probe.open("x") as stream:
+              stream.write("worker state writable")
+          probe.unlink()
           policy=QueuePolicy.from_env()
           assert policy.max_job_cost_usd==policy.daily_cost_ceiling_usd==0
           queue=JobQueue("/data/worker-test.db",policy)

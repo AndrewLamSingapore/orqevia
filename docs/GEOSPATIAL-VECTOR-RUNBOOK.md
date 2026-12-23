@@ -1,14 +1,15 @@
 # Geospatial/vector release and rollback
 
-This branch is a candidate. No production switch or deployment is implied.
+This optional database path is parked by the Owner on 23 December 2026. The legacy Debian development build has been retired; the schema, data contracts, existing FAISS/SQLite defaults and historical receipts remain. No production switch or deployment is implied.
 Read GEOSPATIAL-VECTOR-ASSESSMENT.md before provisioning.
 
 ## Dependencies and license
 
 - PostgreSQL 17; pgvector 0.8.7 and PostGIS 3.6.4 observed in isolated tests.
-  `deploy/geospatial/Dockerfile` pins the pgvector base digest and installs
-  PostGIS from the PostgreSQL package repository. Record the built image digest
-  at promotion; package updates are not a claim of reproducible binary bytes.
+  The former Debian build recipe remains in Git history only. Future reactivation
+  requires a separately reviewed immutable non-Debian PostgreSQL image with both
+  extensions, recorded provenance, native package advisory qualification and a
+  separately restored disposable backup. No such replacement is asserted.
 - Optional Python driver: `requirements-postgres.txt`. Install into the existing
   service's candidate environment, not globally. For the companion image build,
   pass `--build-arg ORQEVIA_POSTGRES_ENABLED=1`.
@@ -33,9 +34,12 @@ Read GEOSPATIAL-VECTOR-ASSESSMENT.md before provisioning.
 
 1. Create a random development database password file outside source. Set
    `ORQEVIA_DEV_DB_PASSWORD_FILE` to its absolute path; never log its contents.
-2. `docker compose -f deploy/geospatial/compose.yml up -d --build`
+2. **Parked: do not provision until the optional replacement is qualified.** Set
+   `ORQEVIA_GEOSPATIAL_IMAGE` to the reviewed immutable non-Debian image, then
+   `docker compose -f deploy/geospatial/compose.yml --profile geospatial up -d`
    creates only the separate development project, named volume and
    `127.0.0.1:55439` listener. It does not modify the live ORQEVIA services.
+   Preserve the previous data volume and verify a separate-target restore first.
 3. Apply `deploy/geospatial/001-intelligence.sql` with the migration identity.
    Reapplying is additive/idempotent. It installs both extensions, owned tables,
    row policies and spatial indexes in a transaction. Never grant the runtime

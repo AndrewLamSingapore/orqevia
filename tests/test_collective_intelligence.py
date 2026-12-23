@@ -1239,3 +1239,130 @@ def test_conclusive_challenge_requires_independent_creator_and_exact_version(boa
         evidence_ids=[independent["id"]],
     )
     assert resolved["state"] == "RESOLVED"
+
+
+def test_metrics_scoped_audit_aggregates_single_read(board, monkeypatch):
+    from contextlib import contextmanager
+
+    store, owner, _, _, _ = board
+    baseline = store.metrics(owner, verify_integrity=False)
+    observations = [
+        ("claim.contribute", "a01"), ("claim.contribute", "a01"),
+        ("claim.contribute", None), ("claim.contribute", "a02"),
+        ("challenge.open", "a03"), ("challenge.open", None),
+        ("gap.detect", "a04"), ("gap.duplicate_observation", "a04"),
+        ("gap.duplicate_observation", "a05"),
+        ("challenge.reopen", None), ("challenge.reopen", "a01"),
+        ("gap.reopen", None), ("puzzle.reopen", None),
+        ("claim.correct", None), ("record.create", None),
+    ]
+    # Synthetic audit rows isolate aggregate retrieval. They are not an
+    # attested history; this test must not request full audit verification.
+    rows = [
+        (owner.tenant_id, owner.owner_id, operation, agent)
+        for operation, agent in observations
+    ] + [
+        ("other-tenant", owner.owner_id, "claim.contribute", "a06"),
+        (owner.tenant_id, "other-owner", "gap.duplicate_observation", "a07"),
+        ("other-tenant", owner.owner_id, "challenge.reopen", None),
+        (owner.tenant_id, "other-owner", "claim.correct", None),
+    ]
+    with store.connect() as db:
+        db.executemany(
+            """INSERT INTO audit_events(tenant_id,owner_id,event_id,actor_id,agent_id,execution_id,
+            operation,subject_id,occurred_at,occurred_epoch,reason,evidence_json,body_json,
+            previous_hash,event_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            [(tenant, account, uuid.uuid4().hex, "fixture", agent, None, operation,
+              "fixture", "2026-10-27T00:00:00+00:00", 1, "fixture", "[]", "{}",
+              "a" * 64, "b" * 64) for tenant, account, operation, agent in rows],
+        )
+    statements = []
+    connect = store.connect
+
+    @contextmanager
+    def traced_connect():
+        with connect() as db:
+            db.set_trace_callback(statements.append)
+            yield db
+
+    monkeypatch.setattr(store, "connect", traced_connect)
+    result = store.metrics(owner, verify_integrity=False)
+    assert result["agents"]["contributing_agents_with_execution_attribution"] == 2
+    assert result["agents"]["questioning_tested_agents"] == 1
+    assert result["agents"]["gap_workflow_tested_agents"] == 2
+    assert result["agents"]["verified_contributing_agents"] == 0
+    assert result["resources"]["audit_events"] == baseline["resources"]["audit_events"] + len(observations)
+    assert result["challenges"]["reopened"] == 2
+    assert result["gaps"]["reopened"] == result["puzzles"]["reopened"] == 1
+    assert result["knowledge"]["corrections_accepted"] == 1
+    assert result["registry_health"] == "NOT_CHECKED"
+    assert result["integrity"]["pass"] is None
+    assert len([sql for sql in statements if "FROM audit_events" in sql]) == 1
+
+
+def test_bounded_evidence_batch_preserves_scope_order_and_validation(board):
+    store, owner, _, _, _ = board
+    records = [source(store, owner, value=f"Fixture evidence {i} 中") for i in range(20)]
+    ids = [record["id"] for record in records]
+    foreign_owner = CollectivePrincipal(owner.tenant_id, "foreign-owner", "fixture", roles=frozenset({"OWNER"}))
+    foreign_tenant = CollectivePrincipal("foreign-tenant", owner.owner_id, "fixture", roles=frozenset({"OWNER"}))
+    foreign_ids = [source(store, principal)["id"] for principal in (foreign_owner, foreign_tenant)]
+    with store.connect() as db:
+        assert store._evidence(db, owner, [], required=False) == []
+        with pytest.raises(CollectiveError, match="supporting evidence is required"):
+            store._evidence(db, owner, [])
+        for size in (1, 4, 5, 20):
+            keys = ids[:size][::-1]
+            expected = [store._get(db, owner, key, "evidence") for key in keys]
+            statements = []
+            db.set_trace_callback(statements.append)
+            assert store._evidence(db, owner, keys) == expected
+            db.set_trace_callback(None)
+            selects = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT")]
+            assert len(selects) == (size if size < 5 else 1)
+        keys = [ids[4], ids[0], ids[1], ids[4], ids[2], ids[3], ids[0]]
+        assert store._evidence(db, owner, keys) == [
+            store._get(db, owner, key, "evidence") for key in dict.fromkeys(keys)
+        ]
+        for invalid in ("missing-evidence", "agent:a01", *foreign_ids):
+            for keys in ([invalid], ids[:5] + [invalid], [invalid] + ids[:5]):
+                with pytest.raises(CollectiveNotFound, match="record is unavailable in this scope"):
+                    store._evidence(db, owner, keys)
+        with pytest.raises(CollectiveError, match="bounded list"):
+            store._evidence(db, owner, ids + [ids[0]])
+        with pytest.raises(CollectiveError, match="bounded list"):
+            store._evidence(db, owner, ids[:5] + [42])
+
+
+def test_audit_serializes_each_event_once_and_preserves_chain(board, monkeypatch):
+    import hashlib
+    import json
+
+    from app import collective_intelligence as module
+
+    store, owner, _, _, _ = board
+    with store.connect() as db:
+        before = db.execute("SELECT max(sequence) FROM audit_events").fetchone()[0]
+    canonical = module.canonical_json
+    serialized = {}
+
+    def track(value):
+        text = canonical(value)
+        if isinstance(value, dict) and {"event_id", "record", "previous_hash"} <= value.keys():
+            serialized.setdefault(value["event_id"], []).append(text)
+        return text
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "canonical_json", track)
+        source(store, owner, value="Unicode 中, quotes and newline\n" * 100)
+    with store.connect() as db:
+        rows = db.execute(
+            "SELECT event_id,body_json,event_hash FROM audit_events WHERE sequence>? ORDER BY sequence",
+            (before,),
+        ).fetchall()
+    assert rows and set(serialized) == {row["event_id"] for row in rows}
+    for row in rows:
+        assert serialized[row["event_id"]] == [row["body_json"]]
+        assert row["event_hash"] == hashlib.sha256(row["body_json"].encode("utf-8")).hexdigest()
+        assert row["event_hash"] == digest(json.loads(row["body_json"]))
+    assert store.integrity(owner)["pass"]

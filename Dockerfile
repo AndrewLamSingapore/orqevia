@@ -1,7 +1,12 @@
-FROM python:3.12-slim
+FROM public.ecr.aws/amazonlinux/amazonlinux@sha256:61651abb4788ccd16a5b9425e6f0827798b9750ec9d038b2e8c23181972edcfa AS python-runtime
+USER 0
+RUN dnf install -y --releasever=2023.12.20261218 python3.12 python3.12-pip expat-2.11.0-1.amzn2023.0.2 ca-certificates libgcc libstdc++ && dnf clean all && python3.12 -m venv /opt/orqevia-venv
+ENV PATH=/opt/orqevia-venv/bin:$PATH HOME=/home/orqevia
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
+
+FROM python-runtime AS runtime
 
 WORKDIR /app
 RUN mkdir -p /run/orqevia-tls
@@ -51,4 +56,6 @@ EXPOSE 8000
 
 # Fatal-fault diagnostics contain frame locations, not locals or source values.
 # No timer, signal injection, core dump or additional privilege is introduced.
+RUN mkdir -p /data /home/orqevia && chown 1001:0 /data /run/orqevia-tls /home/orqevia
+USER 1001
 CMD ["python", "-X", "faulthandler", "-m", "uvicorn", "app.production_entry:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]

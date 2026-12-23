@@ -223,6 +223,28 @@ def test_repair_rechecks_sql_content_before_committing_vector(memory, monkeypatc
     assert memory.search("emerald")[0]["value"]["record"]["summary"] == "current emerald"
 
 
+@pytest.mark.parametrize("value", [[], [True], ["1"], [0, 0], [float("nan")], [float("inf")], (1, 2)])
+def test_shared_memory_vector_validation_rejects_invalid_values(value):
+    from app.agent_notebooks import AgentNotebookStore
+
+    for validate in (HybridMemory._validate_vector, AgentNotebookStore._embedding_dimensions):
+        with pytest.raises(ValueError):
+            validate(value)
+
+
+def test_shared_memory_vector_operations():
+    from app.agent_notebooks import AgentNotebookStore
+    from app.memory import embedding_cosine, validate_embedding_vector
+
+    assert HybridMemory._validate_vector is AgentNotebookStore._embedding_dimensions is validate_embedding_vector
+    assert HybridMemory._cosine is embedding_cosine
+    assert validate_embedding_vector([3, 4]) == [3.0, 4.0]
+    assert embedding_cosine([1.0, 0.0], [-1.0, 0.0]) == -1.0
+    assert embedding_cosine([1.0], [1.0, 0.0]) == 0.0
+    assert embedding_cosine([0.0], [1.0]) == 0.0
+    assert embedding_cosine([1e300, 1e300], [1e300, 1e300]) == pytest.approx(1.0)
+
+
 def test_orphan_vectors_are_not_decoded_or_counted(memory, monkeypatch):
     write(memory, "current", "emerald")
     memory.index_pending()

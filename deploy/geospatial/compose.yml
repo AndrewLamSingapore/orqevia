@@ -1,8 +1,9 @@
 name: orqevia-geospatial-dev
 services:
   database:
-    build: .
-    image: orqevia:geospatial-dev
+    # Optional, parked: supply an independently qualified non-Debian image.
+    profiles: [geospatial]
+    image: ${ORQEVIA_GEOSPATIAL_IMAGE:?approved immutable non-Debian PostgreSQL image required}
     environment:
       POSTGRES_DB: orqevia_dev
       POSTGRES_USER: migration_owner

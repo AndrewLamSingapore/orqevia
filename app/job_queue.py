@@ -106,18 +106,18 @@ class JobQueue:
         self.db_path = str(db_path)
         self.policy = policy or QueuePolicy.from_env()
         self.backend_endpoint = os.getenv('OLLAMA_BASE_URL', 'http://ollama:11434').rstrip('/')
+        from .resource_guardian import ResourceGuardian
+        self.guardian = guardian if guardian is not None else ResourceGuardian.from_environment()
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self._init()
-        from .resource_guardian import ResourceGuardian
-        self.guardian = guardian if guardian is not None else ResourceGuardian.from_environment()
         if self.guardian is not None:
             with self.connect() as connection:
                 self.guardian.install(connection)
 
     @contextmanager
-    def connect(self, *, create: bool = False, read_only: bool = False) -> Iterator[sqlite3.Connection]:
+    def connect(self, *, create: bool = False, read_only: bool = False, busy_timeout_ms: int = 15000) -> Iterator[sqlite3.Connection]:
         """Open an existing queue; only explicit initialization may create it."""
         if create and read_only:
             raise ValueError("Cannot create a read-only queue")
@@ -126,7 +126,7 @@ class JobQueue:
                             uri=True, timeout=20, check_same_thread=False)
         try:
             c.row_factory = sqlite3.Row
-            c.execute("PRAGMA busy_timeout=15000")
+            c.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
             if read_only:
                 c.execute("PRAGMA query_only=ON")
             with c:
@@ -166,6 +166,7 @@ class JobQueue:
             CREATE TABLE IF NOT EXISTS compute_submission_keys(
               agent TEXT NOT NULL, key_sha256 TEXT NOT NULL, request_sha256 TEXT NOT NULL,
               job_id TEXT NOT NULL, PRIMARY KEY(agent,key_sha256));
+            CREATE INDEX IF NOT EXISTS compute_submission_job_idx ON compute_submission_keys(job_id);
             CREATE TABLE IF NOT EXISTS compute_cancelled_submissions(
               agent TEXT NOT NULL, key_sha256 TEXT NOT NULL, request_sha256 TEXT NOT NULL,
               cancelled_at TEXT NOT NULL, PRIMARY KEY(agent,key_sha256));
@@ -207,10 +208,17 @@ class JobQueue:
     def _validate_local_request_binding(receipt, expected_attempt):
         if (type(expected_attempt) is not int or expected_attempt < 1
                 or not isinstance(receipt, dict)
-                or set(receipt) != {'route', 'request_payload_sha256'}
+                or set(receipt) not in (
+                    {'route', 'request_payload_sha256'},
+                    {'route', 'request_payload_sha256', 'request_wire_sha256'},
+                )
                 or receipt['route'] not in ('/api/chat', '/api/embeddings')
                 or not isinstance(receipt['request_payload_sha256'], str)
-                or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_payload_sha256'])):
+                or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_payload_sha256'])
+                or ('request_wire_sha256' in receipt and (
+                    not isinstance(receipt['request_wire_sha256'], str)
+                    or not re.fullmatch(r'[0-9a-f]{64}', receipt['request_wire_sha256'])
+                ))):
             raise ValueError("invalid local request evidence")
 
     def _local_request_evidence(self, c, job_id, attempt, event):
@@ -240,6 +248,8 @@ class JobQueue:
         if not isinstance(dispatched, dict) or not isinstance(completed, dict):
             return 'UNCERTAIN'
         binding = {key: dispatched.get(key) for key in ('route','request_payload_sha256')}
+        if 'request_wire_sha256' in dispatched:
+            binding['request_wire_sha256'] = dispatched['request_wire_sha256']
         try:
             self._validate_local_request_binding(binding, row['attempts'])
         except ValueError:
@@ -305,10 +315,15 @@ class JobQueue:
         self._validate_local_request_binding(receipt, expected_attempt)
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            row = c.execute("SELECT attempts,status,provider,cloud_inflight FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
+            row = c.execute("SELECT attempts,status,provider,cloud_inflight,lease_until,priority,local_inflight FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
             if (row is None or row['attempts'] != expected_attempt or row['provider'] != provider
-                    or row['cloud_inflight'] or row['status'] != 'running'):
+                    or row['cloud_inflight'] or row['status'] != 'running'
+                    or row['lease_until'] is None or row['lease_until'] <= time.time()):
                 return False
+            if self.guardian is not None:
+                from .resource_guardian import background_paused
+                if not row['local_inflight'] or (row['priority'] < PRIORITIES['normal'] and background_paused(c)):
+                    return False
             if self._local_request_evidence(c, job_id, expected_attempt, 'local_request_dispatched') is not None:
                 return False
             # Single-flight is a qualification-only contract until the actual
@@ -437,7 +452,8 @@ class JobQueue:
                 prior=c.execute('SELECT request_sha256,job_id FROM compute_submission_keys WHERE agent=? AND key_sha256=?',(canonical_agent,key_hash)).fetchone()
                 if _single_flight_id is not None:
                     flight = c.execute(
-                        "SELECT state,source_job_id,request_json,expires_epoch FROM compute_single_flights WHERE id=?",
+                        "SELECT state,source_job_id,request_json,expires_epoch,fingerprint,expected_contract_json "
+                        "FROM compute_single_flights WHERE id=?",
                         (_single_flight_id,),
                     ).fetchone()
                     if prior:
@@ -456,7 +472,10 @@ class JobQueue:
                         # The persisted request must match the exact admitted input.
                         from inspect import signature
 
-                        pending = json.loads(flight["request_json"])
+                        try:
+                            pending = json.loads(flight["request_json"])
+                        except (TypeError, ValueError, RecursionError) as exc:
+                            raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT") from exc
                         if not isinstance(pending, dict) or any(
                             key in pending for key in (
                                 "self", "idempotency_key", "request_digest", "before_admission",
@@ -464,6 +483,15 @@ class JobQueue:
                             )
                         ):
                             raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT")
+                        # A changed pending payload must not inherit the original
+                        # reservation's expected request identity. Legacy pending
+                        # rows lack that evidence and must not be reconstructed.
+                        from .single_flight import pending_contract_matches
+
+                        if not pending_contract_matches(
+                            pending, flight["expected_contract_json"], flight["fingerprint"]
+                        ):
+                            raise ValueError("SINGLE_FLIGHT_REQUEST_CONTRACT_CONFLICT")
                         # Bind omitted fields to the queue's actual defaults.
                         # Subset matching would allow a caller to inject a
                         # different priority, cost cap or other omitted option.
@@ -623,7 +651,7 @@ class JobQueue:
             self._event(c,job_id,"approval_decision",{"decision":decision,"actor":actor,"reason":reason})
         return self.get(job_id)
 
-    def submission_receipt(self, *, agent: str, idempotency_key: str, request_sha256: str) -> dict | None:
+    def submission_receipt(self, *, agent: str, idempotency_key: str, request_sha256: str, busy_timeout_ms: int = 15000) -> dict | None:
         """Read an exact committed admission binding without creating or replaying work.
 
         Missing keys are unknown, not permission to resubmit. The caller must own
@@ -636,14 +664,17 @@ class JobQueue:
                 or not re.fullmatch(r'[0-9a-f]{64}', request_sha256)):
             raise ValueError('invalid submission receipt binding')
         key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
-        with self.connect(read_only=True) as c:
+        with self.connect(read_only=True, busy_timeout_ms=busy_timeout_ms) as c:
             row = c.execute(
-                'SELECT k.request_sha256,k.job_id,j.agent AS job_agent,j.status '
+                'SELECT k.request_sha256,k.job_id,j.agent AS job_agent,j.status, '
+                'EXISTS(SELECT 1 FROM compute_submission_keys other WHERE other.job_id=k.job_id '
+                'AND (other.agent<>k.agent OR other.key_sha256<>k.key_sha256)) AS conflicting_key '
                 'FROM compute_submission_keys k LEFT JOIN compute_jobs j ON j.id=k.job_id '
                 'WHERE k.agent=? AND k.key_sha256=?', (canonical, key_hash)).fetchone()
             if row is None:
                 return None
-            if row['request_sha256'] != request_sha256 or row['job_agent'] != canonical:
+            if (row['request_sha256'] != request_sha256 or row['job_agent'] != canonical
+                    or row['conflicting_key']):
                 raise ValueError('submission receipt binding conflict')
             return {'job_id': row['job_id'], 'agent': canonical,
                     'request_sha256': request_sha256, 'status': row['status']}
@@ -658,6 +689,11 @@ class JobQueue:
         if not isinstance(result, str) or len(result) > 128000:
             return False
         with self.lock, self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if self._single_flight_table_present(c) and c.execute(
+                "SELECT 1 FROM compute_single_flights WHERE source_job_id=?", (job_id,),
+            ).fetchone():
+                return False
             changed=c.execute(
                 "UPDATE compute_jobs SET result=?,updated_at=? WHERE id=? AND status='running' AND (? IS NULL OR attempts=?)",
                 (result,utcnow(),job_id,expected_attempt,expected_attempt),
@@ -681,6 +717,29 @@ class JobQueue:
                 (max(0, min(limit, 500)),),
             ).fetchall()
         return [row["id"] for row in rows]
+
+    def iter_dispatchable_ids(self):
+        """Page a finite priority scan without retaining a read lock during work."""
+        with self.connect(read_only=True) as c:
+            high = c.execute("SELECT COALESCE(MAX(rowid),0) FROM compute_jobs").fetchone()[0]
+        cursor = None
+        while True:
+            query = """SELECT id,priority,created_at,rowid FROM compute_jobs
+                WHERE status='queued' AND local_inflight=0 AND cloud_inflight=0 AND rowid<=?
+                AND NOT EXISTS (SELECT 1 FROM compute_agent_admission a WHERE a.held=1 AND a.agent=compute_jobs.agent)"""
+            params = [high]
+            if cursor is not None:
+                priority, created, rowid = cursor
+                query += """ AND (priority<? OR (priority=? AND
+                    (created_at>? OR (created_at=? AND rowid>?))))"""
+                params.extend([priority, priority, created, created, rowid])
+            with self.connect(read_only=True) as c:
+                rows = c.execute(query + " ORDER BY priority DESC,created_at,rowid LIMIT 500", params).fetchall()
+            if not rows:
+                return
+            cursor = tuple(rows[-1])[1:]
+            for row in rows:
+                yield row[0]
 
     def record_worker_heartbeat(self, source_revision: str, state: str) -> None:
         """Monotonic native worker tick with fixed vocabulary; no free text."""
@@ -1042,6 +1101,19 @@ class JobQueue:
                 self._event(c, job_id, 'terminal_cloud_execution_settled', {'cost_usd': cost})
                 return dict(c.execute('SELECT * FROM compute_jobs WHERE id=?', (job_id,)).fetchone())
             if row["status"]!="running": raise ValueError("job is not running")
+            # Qualification-only single-flight sources cannot dispatch.
+            # Neither successful nor failed finishes may persist model output.
+            single_flight_source = self._single_flight_table_present(c) and c.execute(
+                "SELECT 1 FROM compute_single_flights WHERE source_job_id=?",
+                (job_id,),
+            ).fetchone() is not None
+            if single_flight_source:
+                error = error or "SINGLE_FLIGHT_RUNTIME_BINDING_REQUIRED"
+                retryable = False
+                result = None
+                inference_receipt = None
+                if row["inference_receipt"] is not None:
+                    c.execute("UPDATE compute_jobs SET inference_receipt=NULL WHERE id=?", (job_id,))
             if self.policy.coordinated:
                 timing = json.loads(row['timings_json'] or '{}')
                 timing.update(timing_metrics or {})
@@ -1059,7 +1131,7 @@ class JobQueue:
             else: status="completed"
             # Streamed progress is already durable. A terminal exception with
             # no replacement answer must not erase that accepted partial output.
-            if error and not result and row['result']:
+            if not single_flight_source and error and not result and row['result']:
                 result = row['result']
             c.execute("""UPDATE compute_jobs SET status=?,result=?,error=?,actual_cost_usd=?,input_tokens=?,output_tokens=?,
                          provider=CASE WHEN ?='queued' THEN NULL ELSE provider END,cloud_inflight=0,local_inflight=0,lease_until=NULL,updated_at=?,completed_at=? WHERE id=?""",
@@ -1135,7 +1207,19 @@ class JobQueue:
                 WHERE local_inflight=1 AND cloud_inflight=0 AND status!='running'
                   AND (lifecycle_state='SETTLEMENT_REQUIRED' OR lease_until<?)""",
                 (time.time(),)).fetchall():
-                if self._local_request_state(c, row) != 'RESPONSE_OBSERVED':
+                request_state = self._local_request_state(c, row)
+                if request_state == 'PRE_DISPATCH' and row['status'] in TERMINAL:
+                    # Terminal status already fences a delayed wire dispatch.
+                    # Exact protocol evidence proves this attempt never sent.
+                    c.execute("""UPDATE compute_jobs SET local_inflight=0,lease_until=NULL,
+                        lifecycle_state=upper(status),updated_at=? WHERE id=? AND attempts=?""",
+                        (utcnow(),row['id'],row['attempts']))
+                    self._event(c,row['id'],'local_pre_dispatch_reconciled',{
+                        'attempt':row['attempts'],'scope':'NO_AUTHORIZED_REQUEST',
+                        'replay_authorized':False})
+                    reconciled += int(row['id'] not in expired_ids)
+                    continue
+                if request_state != 'RESPONSE_OBSERVED':
                     continue
                 ts = utcnow()
                 c.execute("""UPDATE compute_jobs SET local_inflight=0,lease_until=NULL,
@@ -1240,9 +1324,11 @@ class JobQueue:
 
 class WorkerPool:
     def __init__(self, queue: JobQueue, providers: list[Provider], execute: Callable[[dict,Provider],dict],
-                 on_complete: Callable[[str], None] | None = None):
+                 on_complete: Callable[[str], None] | None = None,
+                 on_reap: Callable[[], None] | None = None):
         self.queue,self.providers,self.execute=queue,providers,execute
         self.on_complete=on_complete
+        self.on_reap=on_reap
         try:
             self.pace=min(60.0,max(0.0,float(os.getenv("ORQEVIA_QUEUE_PACE_SECONDS","0"))))
         except (TypeError,ValueError):
@@ -1275,6 +1361,11 @@ class WorkerPool:
                 self.queue.recover_expired()
             except Exception:
                 record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
+            if self.on_reap is not None:
+                try:
+                    self.on_reap()
+                except Exception:
+                    record_counter('orqevia.objective.reconciliation_failures', 1, {'component': 'compute-queue'})
             self.stop_event.wait(15)
 
     def stop(self) -> None:

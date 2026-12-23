@@ -15,6 +15,64 @@ From the repository root, with the private env file and a new project name:
 
 Verify the actual image revision and authenticated health; test deterministic execution and negative inference behavior without Ollama. Start the reviewed model service with `--profile inference up -d ollama` using the same Compose invocation, then run `--profile model-check run --rm model-init`. Verify model availability, quality, capacity and data policy separately. Enable the existing HTTPS interface only after identity, token, TLS and private network qualification. Keep paid providers disabled during this stage. A cloud-hosted model is independent of ABEX, not independent of its hosting provider.
 
+## Immutable model execution acceptance (HOLD)
+
+The model-free recovery and synthetic read-only model-mount checks on native
+[AMD64 and ARM64](https://github.com/AndrewLamSingapore/orqevia/actions/runs/50053489468)
+passed for source revision `0e0f19f633509da7b97866d7e705bd6574c7638a`.
+They substitute a Python fixture for Ollama and execute zero model calls.
+They do not establish that the pinned Ollama runtime can start against the
+read-only store or that any real model is immutable during inference.
+
+The existing measured profile compares reported `/api/version` and
+`/api/tags` observations. This does not independently hash weights, attest
+the server, or eliminate the interval between inventory observation and use.
+A request digest also does not establish which model executed the request.
+The single-flight queue remains qualification-only: no wire authorization,
+partial output, successful shared result or savings may be derived solely
+from the caller's expected contract.
+
+Before any shared inference activation, retain independent evidence for all
+of the following, using the existing queue, transport and guardian:
+
+1. **Approved input:** dedicated disposable host/project, approved preexisting
+   model store and exact model tag/manifest digest, pinned runtime image digest
+   for the actual architecture, model license and authorized workload. No
+   implied download, paid call or access to the owner estate.
+2. **Store identity:** verify the manifest bytes and every referenced blob's
+   digest against a separately approved inventory; reject missing, mismatched,
+   unexpected or escaping references. Include required configuration,
+   tokenizer/template and identity files. Keep the inventory outside the
+   candidate's writable scope.
+   The offline diagnostic `python scripts/verify_model_store.py --root ... --manifest ... --expected-sha256 ... --max-total-bytes ...` checks the supplied manifest and referenced blob bytes on a trusted quiesced Linux model root. Supply the independently approved digest and byte budget; do not derive the trust anchor from the store under test. This is a bounded referenced-file check, not a complete directory inventory, real Ollama compatibility test, runtime attestation or execution permission.
+3. **Runtime binding:** inspect the running container's image, mount source and
+   read-only flags, including its effective model directory. Confirm no
+   concurrent writer or alternate model path, and no unauthorized egress or
+   mutation interface. Demonstrate actual runtime startup with prepared
+   identity files; do not relax mount protection to make startup pass.
+4. **Attempt binding:** associate the protected store generation and approved
+   model identity with the actual provider, exact final request/options/schema,
+   queue job, attempt, reservation, scope and freshness. Recheck the
+   authorization and cancellation boundary atomically before dispatch.
+   Canonical JSON equivalence is not proof of exact transport bytes or
+   declared field order. Runtime inventory is supporting evidence only.
+5. **Negative and recovery controls:** deny altered manifest/blob, tag mismatch,
+   stale attempt, changed provider, invalid scope, revoked admission, concurrent
+   replacement and ambiguous runtime identity. Verify that restart or rollback
+   cannot reuse a stale store-generation binding. Exercise real model startup,
+   a bounded authorized request and response, and separately observed
+   termination; verify the store inventory again after the experiment.
+6. **Collective qualification:** compare one authorized equivalent shared
+   execution against separate executions on the same frozen workload. Check
+   consumer cancellation, independent verification isolation, evidence
+   linkage, accuracy and measured physical calls/resource cost. Claim savings
+   only for actually avoided eligible calls, not coalesced queue reservations.
+
+Record exact revisions, image/manifest/blob digests, attempt receipts and
+negative-control results privately. Keep the existing owner pause, backup,
+independent review and actual-host acceptance gates. If evidence is missing,
+remain fail-closed; do not substitute synthetic fixtures for model proof.
+
 ## Persistence and recovery
 
 Do not split the existing shared application volume until every interface/backend/coaching read/write path has been inventoried and a compatible API boundary is tested. A single authorized backend worker pool does not imply every database has only one writer. Source inspection confirms `app/pwa_sessions.py` creates and writes `pwa-sessions.db` via routes mounted in both production and interface entrypoints; `app/interface_node.py` opens `interface.db`, and `app/interface_contract.py` plus `app/pwa_sessions.py` create/read artifacts under the shared root. The coaching Compose also explicitly points at the same compute queue. These are actual coupling points, not permission to delete or split the stores. The existing job queue uses WAL, bounded busy timeouts and immediate transactions; a local attached filesystem supports serialized SQLite writes across processes. Keep one compute worker authority and exclude coaching from the initial cloud candidate. Keep the existing SQLite store on a locally attached persistent block filesystem; do not mount the same SQLite databases across cloud hosts, use shared NFS, or run active-active copies. No second scheduler. PostgreSQL support is currently scoped to intelligence; do not claim general state migration.

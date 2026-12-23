@@ -130,3 +130,42 @@ def test_invalid_chinese_route_fails_closed(tmp_path, monkeypatch):
     )
     with pytest.raises(RegistryError, match="invalid Chinese"):
         selection.select_capability("architecture")
+
+
+@pytest.mark.parametrize(
+    "objective, expected",
+    [
+        ("data pipeline", "reasoning.specialist"),
+        ("DATA---PIPELINE", "reasoning.specialist"),
+        ("数据data管道pipeline", "reasoning.specialist"),
+        ("ＤＡＴＡ　ＰＩＰＥＬＩＮＥ", "reasoning.specialist"),
+        ("metadata pipeline", "reasoning.general"),
+        ("data pipelines", "reasoning.general"),
+        ("data2 pipeline", "reasoning.general"),
+        ("data other pipeline", "reasoning.general"),
+        ("", "reasoning.general"),
+    ],
+)
+def test_literal_route_matching_preserves_normalized_token_boundaries(tmp_path, monkeypatch, objective, expected):
+    monkeypatch.setattr(
+        selection,
+        "load_agent_registry",
+        lambda: {
+            "agents": [
+                {
+                    "lifecycle_status": "active",
+                    "capability_requirements": ["reasoning.general", "reasoning.specialist"],
+                }
+            ]
+        },
+    )
+    configure(
+        tmp_path,
+        monkeypatch,
+        {
+            "schema": "orqevia.task-capability-routes.v1",
+            "default": "reasoning.general",
+            "routes": [{"capability": "reasoning.specialist", "terms": ["data pipeline"]}],
+        },
+    )
+    assert selection.select_capability(objective) == expected

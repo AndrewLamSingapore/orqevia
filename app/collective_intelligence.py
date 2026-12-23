@@ -403,6 +403,7 @@ class CollectiveStore:
             "record": subject,
             "previous_hash": prior[0] if prior else "0" * 64,
         }
+        body_json = canonical_json(body)
         db.execute(
             "INSERT INTO audit_events(tenant_id,owner_id,event_id,actor_id,agent_id,execution_id,operation,subject_id,"
             "occurred_at,occurred_epoch,reason,evidence_json,body_json,previous_hash,event_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -419,9 +420,9 @@ class CollectiveStore:
                 body["occurred_epoch"],
                 reason,
                 canonical_json(body["evidence"]),
-                canonical_json(body),
+                body_json,
                 body["previous_hash"],
-                digest(body),
+                hashlib.sha256(body_json.encode("utf-8")).hexdigest(),
             ),
         )
 
@@ -432,7 +433,26 @@ class CollectiveStore:
             raise CollectiveError("evidence_ids must be a bounded list of scoped record identifiers")
         if required and not ids:
             raise CollectiveError("supporting evidence is required")
-        return [self._get(db, p, key, "evidence") for key in dict.fromkeys(ids)]
+        keys = list(dict.fromkeys(ids))
+        if len(keys) < 5:
+            return [self._get(db, p, key, "evidence") for key in keys]
+        placeholders = ",".join("?" for _ in keys)
+        rows = {
+            row["id"]: row
+            for row in db.execute(
+                f"SELECT * FROM registry_records WHERE tenant_id=? AND owner_id=? AND id IN ({placeholders})",
+                (*self._scope(p), *keys),
+            )
+        }
+        result = []
+        for key in keys:
+            row = rows.get(key)
+            if row is None or row["kind"] != "evidence":
+                raise CollectiveNotFound("record is unavailable in this scope")
+            record = dict(row)
+            record["data"] = json.loads(record.pop("body_json"))
+            result.append(record)
+        return result
 
     def _agent(self, db: sqlite3.Connection, p: CollectivePrincipal, agent_id: Any) -> str:
         if not isinstance(agent_id, str):
@@ -2113,20 +2133,23 @@ class CollectiveStore:
             counts: dict[str, dict[str, int]] = {}
             for row in rows:
                 counts.setdefault(row["kind"], {})[row["state"]] = row["total"]
-            participation = {}
-            for name, operation in (
-                ("contributing_agents_with_execution_attribution", "claim.contribute"),
-                ("questioning_tested_agents", "challenge.open"),
-                ("gap_workflow_tested_agents", "gap.detect"),
-            ):
-                participation[name] = db.execute(
-                    "SELECT count(DISTINCT agent_id) FROM audit_events WHERE tenant_id=? AND owner_id=? AND operation IN (?,?) AND agent_id IS NOT NULL",
-                    (
-                        *self._scope(p),
-                        operation,
-                        "gap.duplicate_observation" if operation == "gap.detect" else operation,
-                    ),
-                ).fetchone()[0]
+            audit = db.execute(
+                """SELECT
+                    count(DISTINCT CASE WHEN operation='claim.contribute' THEN agent_id END),
+                    count(DISTINCT CASE WHEN operation='challenge.open' THEN agent_id END),
+                    count(DISTINCT CASE WHEN operation IN ('gap.detect','gap.duplicate_observation') THEN agent_id END),
+                    count(*),
+                    count(CASE WHEN operation='challenge.reopen' THEN 1 END),
+                    count(CASE WHEN operation='gap.reopen' THEN 1 END),
+                    count(CASE WHEN operation='puzzle.reopen' THEN 1 END),
+                    count(CASE WHEN operation='claim.correct' THEN 1 END)
+                FROM audit_events WHERE tenant_id=? AND owner_id=?""",
+                self._scope(p),
+            ).fetchone()
+            participation = dict(zip(
+                ("contributing_agents_with_execution_attribution", "questioning_tested_agents",
+                 "gap_workflow_tested_agents"), audit[:3],
+            ))
             claims = db.execute(
                 "SELECT creator_agent,body_json FROM registry_records WHERE tenant_id=? AND owner_id=? AND kind='knowledge_claims' AND creator_agent IS NOT NULL",
                 self._scope(p),
@@ -2156,18 +2179,9 @@ class CollectiveStore:
                 "SELECT min(updated_at),max(updated_at) FROM registry_records WHERE tenant_id=? AND owner_id=? AND kind='knowledge_claims'",
                 self._scope(p),
             ).fetchone()
-            events = db.execute(
-                "SELECT count(*) FROM audit_events WHERE tenant_id=? AND owner_id=?", self._scope(p)
-            ).fetchone()[0]
-            reopened = db.execute(
-                "SELECT operation,count(*) FROM audit_events WHERE tenant_id=? AND owner_id=? AND operation IN ('challenge.reopen','gap.reopen','puzzle.reopen') GROUP BY operation",
-                self._scope(p),
-            ).fetchall()
-            reopen_counts = dict(reopened)
-            corrections = db.execute(
-                "SELECT count(*) FROM audit_events WHERE tenant_id=? AND owner_id=? AND operation='claim.correct'",
-                self._scope(p),
-            ).fetchone()[0]
+            events = audit[3]
+            reopen_counts = dict(zip(("challenge.reopen", "gap.reopen", "puzzle.reopen"), audit[4:7]))
+            corrections = audit[7]
         total = lambda kind: sum(counts.get(kind, {}).values())
         state = lambda kind, name: counts.get(kind, {}).get(name, 0)
         agents = total("agents")
