@@ -8,6 +8,7 @@ on:
       - 'scripts/gateway_config_preflight.py'
       - 'tests/test_gateway_config_preflight.py'
       - '.github/workflows/csd-infrastructure-execution.yml'
+      - 'Dockerfile'
   workflow_dispatch:
 permissions:
   contents: read
@@ -151,11 +152,13 @@ jobs:
           test "$(kubectl config current-context)" = kind-orqevia-csd-ci
           kubectl create namespace orqevia-csd-lab
           kubectl -n orqevia-csd-lab create configmap gateway-qualification-source --from-file=preflight=scripts/gateway_config_preflight.py --from-file=tests=tests/test_gateway_config_preflight.py
-          docker pull python:3.12-slim
-          image="$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)"
-          [[ "$image" =~ ^(docker.io/library/)?python@sha256:[a-f0-9]{64}$ ]]
-          echo "Resolved lab image: $image"
-          sed "s|image: python:3.12-slim|image: $image|" labs/csd/infrastructure/kubernetes/qualification.yaml > "$RUNNER_TEMP/qualification.yaml"
+          docker build --target python-runtime -t orqevia-python-runtime:qualification .
+          image="orqevia-python-runtime:qualification"
+          image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          "$kind" load docker-image "$image" --name orqevia-csd-ci
+          echo "Canonical Python layer: $image_id"
+          cp labs/csd/infrastructure/kubernetes/qualification.yaml "$RUNNER_TEMP/qualification.yaml"
           kubectl apply --dry-run=server -f "$RUNNER_TEMP/qualification.yaml"
           kubectl apply -f "$RUNNER_TEMP/qualification.yaml"
           kubectl -n orqevia-csd-lab wait --for=condition=complete job/gateway-config-qualification --timeout=240s || { kubectl -n orqevia-csd-lab describe job/gateway-config-qualification; kubectl -n orqevia-csd-lab logs job/gateway-config-qualification || true; exit 1; }

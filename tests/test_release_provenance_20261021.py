@@ -60,6 +60,8 @@ def test_release_acceptance_can_qualify_exact_registry_image_without_rebuild():
     evidence = steps["Verify installed OS advisories"]["run"]
     assert '"registry_manifest_digest": registry_digest' in evidence
     assert '"signature": None' in evidence
+    assert "if vulnerabilities:" in evidence
+    assert "python:3.12-slim" not in steps["Verify non-root migration of copied legacy SQLite data"]["run"]
 
 
 def test_checkpoint_and_volume_lookup_never_request_credentials(tmp_path):

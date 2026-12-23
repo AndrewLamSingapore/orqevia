@@ -1,10 +1,12 @@
-FROM public.ecr.aws/amazonlinux/amazonlinux@sha256:61651abb4788ccd16a5b9425e6f0827798b9750ec9d038b2e8c23181972edcfa
+FROM public.ecr.aws/amazonlinux/amazonlinux@sha256:61651abb4788ccd16a5b9425e6f0827798b9750ec9d038b2e8c23181972edcfa AS python-runtime
 USER 0
 RUN dnf install -y --releasever=2023.12.20261218 python3.12 python3.12-pip expat-2.11.0-1.amzn2023.0.2 ca-certificates libgcc libstdc++ && dnf clean all && python3.12 -m venv /opt/orqevia-venv
 ENV PATH=/opt/orqevia-venv/bin:$PATH HOME=/home/orqevia
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
+
+FROM python-runtime AS runtime
 
 WORKDIR /app
 RUN mkdir -p /run/orqevia-tls

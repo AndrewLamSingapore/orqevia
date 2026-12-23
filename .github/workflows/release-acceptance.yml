@@ -161,12 +161,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          legacy=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
-          docker pull "$legacy"
+          # Reproduce legacy root ownership with the same tested image, not
+          # a separate legacy OS build. Actual legacy data restore remains a host gate.
           docker volume create orqevia-legacy-fixture
           docker volume create orqevia-migrated-fixture
           trap 'docker volume rm orqevia-legacy-fixture orqevia-migrated-fixture >/dev/null 2>&1 || true' EXIT
-          docker run --rm -i --network none --user 0:0 -v orqevia-legacy-fixture:/data --entrypoint python "$legacy" - <<'PY'
+          docker run --rm -i --network none --user 0:0 -v orqevia-legacy-fixture:/data --entrypoint python orqevia:acceptance - <<'PY'
           import os, sqlite3
           path = "/data/legacy.db"
           with sqlite3.connect(path) as db:
@@ -392,8 +392,8 @@ jobs:
           print(json.dumps({"base": "al2023", "family": family, "packages": packages,
                             "severity": dict(counts), "total_matches": len(vulnerabilities),
                             "scope": "vendor OS advisory scan; not full runtime certification"}, sort_keys=True))
-          if any(counts[x] for x in ("CRITICAL", "HIGH", "UNKNOWN")):
-              raise SystemExit("Amazon Linux candidate has unresolved high, critical or unknown severity matches")
+          if vulnerabilities:
+              raise SystemExit("Amazon Linux candidate has unresolved vendor OS advisory matches")
           PY
       - name: Verify saved image remained unchanged
         run: |

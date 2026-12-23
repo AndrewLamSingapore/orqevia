@@ -1,11 +1,13 @@
 """Explicit, isolated development setup and real integration tests.
 
-Requires a running deploy/geospatial/compose.yml project, private password file,
+Parked until a reviewed non-Debian image is available. Requires a running
+deploy/geospatial/compose.yml project, private password file,
 psycopg, repository test dependencies and locally cached MiniLM. No production
 connection URL is accepted. Never prints credentials or database exceptions.
 """
 import argparse
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -15,6 +17,9 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--development',action='store_true',required=True)
     args=parser.parse_args()
+    image=os.environ.get('ORQEVIA_GEOSPATIAL_IMAGE','')
+    if not re.fullmatch(r'[^\s@]+@sha256:[0-9a-f]{64}',image):
+        sys.exit('Geospatial qualification parked: approved immutable replacement image required')
     import psycopg
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
