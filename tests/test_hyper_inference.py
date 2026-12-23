@@ -137,7 +137,7 @@ class EngineRegistryTests(unittest.TestCase):
         for cause,effect,want in [('a','b','direct'),('a','c','indirect'),('c','a','absent'),('a','a','absent'),('a','d','absent')]:
             add('causal',dict(model={'nodes':['a','b','c','d'],'edges':[('a','b'),('b','c')]},claim={'cause':cause,'effect':effect}),lambda r,w=want:r.ok and r.conclusion['relation']==w and r.conclusion['consistent']==(w!='absent'))
         for p,x,y,obs in itertools.product([.2,.5,.8],[.25,.75],[.2,.6],[True,False]):
-            l1,l0=(x,y) if obs else (1-x,1-y);want=round(p*l1/(p*l1+(1-p)*l0),4)
+            l1,l0=(x,y) if obs else (1-x,1-y);want=p*l1/(p*l1+(1-p)*l0)
             add('bayesian',dict(prior=p,likelihood_positive=x,likelihood_negative=y,evidence_observed=obs),lambda r,w=want:r.ok and math.isclose(r.conclusion['posterior'],w))
         add('bayesian',dict(prior=.5,likelihood_positive=0,likelihood_negative=0,evidence_observed=True),lambda r:not r.ok and r.conclusion['posterior'] is None)
         for mean0 in range(-4,5):
