@@ -55,7 +55,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17-alpine
         env:
           POSTGRES_DB: orqevia_integration_quota
           POSTGRES_USER: oq_quota_ci_admin
@@ -86,7 +86,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17-alpine
         env:
           POSTGRES_DB: orqevia_integration_quota
           POSTGRES_USER: oq_quota_ci_admin
@@ -145,7 +145,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17-alpine
         env:
           POSTGRES_DB: orqevia_integration_quota
           POSTGRES_USER: oq_quota_ci_admin
@@ -176,7 +176,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17-alpine
         env:
           POSTGRES_DB: orqevia_integration_quota
           POSTGRES_USER: oq_quota_ci_admin
