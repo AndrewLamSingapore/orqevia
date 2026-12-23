@@ -5,6 +5,14 @@ from app import compute_profile as cp
 from app.settings import SETTINGS
 
 
+def mock_runtime_opener(monkeypatch, responder):
+    def open_response(request, timeout):
+        response = responder(request.full_url, timeout)
+        response.status = 200
+        return response
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: SimpleNamespace(open=open_response))
+
+
 @pytest.fixture
 def measured(tmp_path,monkeypatch):
     raw=json.dumps({'schema':'abex.measured-compute.v1','normal_concurrency':1,
@@ -22,7 +30,7 @@ def measured(tmp_path,monkeypatch):
             return io.BytesIO(b'{"version":"fixture-ollama"}')
         assert url.endswith('/api/tags')
         return io.BytesIO(json.dumps({'models':[{'name':'gemma3:1b','digest':'a'*64}]}).encode())
-    monkeypatch.setattr(urllib.request, 'urlopen', urlopen)
+    mock_runtime_opener(monkeypatch, urlopen)
     yield path
     cp.load_compute_profile.cache_clear()
     cp.runtime_compute_profile.cache_clear()
@@ -99,13 +107,13 @@ def test_live_runtime_and_digest_mismatch_block_measured_start(measured, monkeyp
     def wrong_version(url, timeout):
         return io.BytesIO(b'{"version":"wrong"}' if url.endswith('/api/version') else
                           json.dumps({'models':[{'name':'gemma3:1b','digest':'a'*64}]}).encode())
-    monkeypatch.setattr(urllib.request, 'urlopen', wrong_version)
+    mock_runtime_opener(monkeypatch, wrong_version)
     with pytest.raises(RuntimeError, match='runtime differs'):
         cp.validate_configuration(settings,policy)
     def wrong_digest(url, timeout):
         return io.BytesIO(b'{"version":"fixture-ollama"}' if url.endswith('/api/version') else
                           json.dumps({'models':[{'name':'gemma3:1b','digest':'b'*64}]}).encode())
-    monkeypatch.setattr(urllib.request, 'urlopen', wrong_digest)
+    mock_runtime_opener(monkeypatch, wrong_digest)
     with pytest.raises(RuntimeError, match='digest differs'):
         cp.validate_configuration(settings,policy)
 
@@ -115,7 +123,7 @@ def test_claim_probe_timeout_is_bounded_and_fails_closed(measured, monkeypatch):
     def stalled(_url, timeout):
         observed.append(timeout)
         raise TimeoutError('fixture backend stalled')
-    monkeypatch.setattr(urllib.request, 'urlopen', stalled)
+    mock_runtime_opener(monkeypatch, stalled)
     with pytest.raises(RuntimeError, match='identity unavailable'):
         cp.verify_runtime_identity(cp.load_compute_profile(), 'http://fixture', timeout=1)
     assert observed == [1]
@@ -174,7 +182,7 @@ def test_ambiguous_runtime_inventory_rejected_at_admission(measured, monkeypatch
             {"version": "fixture-ollama"} if url.endswith("/api/version") else {"models": models}
         ).encode())
 
-    monkeypatch.setattr(urllib.request, "urlopen", response)
+    mock_runtime_opener(monkeypatch, response)
     with pytest.raises(RuntimeError, match="identity unavailable"):
         cp.require_compute_capacity("gemma3:1b", "http://fixture", context_tokens=8192, output_tokens=512)
     assert calls == [("http://fixture/api/version", 1), ("http://fixture/api/tags", 1)]
@@ -192,11 +200,22 @@ def test_measured_request_revalidates_explicit_endpoint(measured, monkeypatch):
             else {"models": [{"name": "gemma3:1b", "digest": "a" * 64}]}
         ).encode())
 
-    monkeypatch.setattr(urllib.request, "urlopen", response)
+    mock_runtime_opener(monkeypatch, response)
     cp.require_compute_capacity("gemma3:1b", "http://fixture", context_tokens=8192, output_tokens=512)
     version[0] = "drifted"
     with pytest.raises(RuntimeError, match="runtime differs"):
         cp.require_compute_capacity("gemma3:1b", "http://fixture", context_tokens=8192, output_tokens=512)
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"version":"fixture-ollama","version":"fixture-ollama"}',
+    b'{"version":"fixture-ollama","extra":NaN}',
+    b' ' * (cp.MAX_IDENTITY_RESPONSE_BYTES + 1),
+])
+def test_measured_runtime_wire_rejects_invalid_or_oversized_response(measured, monkeypatch, raw):
+    mock_runtime_opener(monkeypatch, lambda url, timeout: io.BytesIO(raw))
+    with pytest.raises(RuntimeError, match="identity unavailable"):
+        cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
 
 
 @pytest.mark.parametrize("payload", [
@@ -211,7 +230,7 @@ def test_invalid_version_response_is_bounded_and_never_requests_inventory(measur
         calls.append((url, timeout))
         return io.BytesIO(payload)
 
-    monkeypatch.setattr(urllib.request, "urlopen", response)
+    mock_runtime_opener(monkeypatch, response)
     with pytest.raises(RuntimeError, match="identity unavailable"):
         cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
     assert calls == [("http://fixture/api/version", 1)]
@@ -224,7 +243,7 @@ def test_mismatched_version_never_requests_model_inventory(measured, monkeypatch
         calls.append(url)
         return io.BytesIO(b'{"version":"wrong"}')
 
-    monkeypatch.setattr(urllib.request, "urlopen", response)
+    mock_runtime_opener(monkeypatch, response)
     with pytest.raises(RuntimeError, match="runtime differs"):
         cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
     assert calls == ["http://fixture/api/version"]
@@ -234,7 +253,58 @@ def test_identity_inventory_rejects_valid_prefix_with_oversized_suffix(measured,
     version = b'{"version":"fixture-ollama"}'
     models = json.dumps({"models": [{"name": "gemma3:1b", "digest": "a" * 64}]}).encode()
     payload = models.ljust(cp.MAX_IDENTITY_RESPONSE_BYTES, b' ') + b'x'
-    monkeypatch.setattr(urllib.request, "urlopen",
+    mock_runtime_opener(monkeypatch,
                         lambda url, timeout: io.BytesIO(version if url.endswith("/api/version") else payload))
     with pytest.raises(RuntimeError, match="identity unavailable"):
         cp.verify_runtime_identity(cp.load_compute_profile(), "http://fixture", timeout=1)
+
+
+@pytest.mark.parametrize("case,expected_error,expected_routes", [
+    ("match", None, ["/api/version", "/api/tags"]),
+    ("version_drift", "runtime differs", ["/api/version"]),
+    ("digest_drift", "digest differs", ["/api/version", "/api/tags"]),
+    ("missing_model", "digest differs", ["/api/version", "/api/tags"]),
+    ("malformed", "identity unavailable", ["/api/version", "/api/tags"]),
+    ("unavailable", "identity unavailable", ["/api/version"]),
+])
+def test_owned_reservation_revalidates_reported_runtime_without_second_ram_check(
+    measured, monkeypatch, case, expected_error, expected_routes
+):
+    calls = []
+
+    def no_second_ram_check():
+        pytest.fail("An existing reservation must not recheck free RAM")
+
+    monkeypatch.setattr(cp, "require_bounded_work_capacity", no_second_ram_check)
+
+    def response(url, timeout):
+        assert timeout == 1
+        route = url.removeprefix("http://fixture")
+        calls.append(route)
+        if case == "unavailable":
+            raise TimeoutError("fixture")
+        if route == "/api/version":
+            version = "wrong" if case == "version_drift" else "fixture-ollama"
+            return io.BytesIO(json.dumps({"version": version}).encode())
+        assert route == "/api/tags"
+        if case == "malformed":
+            return io.BytesIO(b'{"models": null}')
+        models = [] if case == "missing_model" else [
+            {"name": "gemma3:1b", "digest": ("b" if case == "digest_drift" else "a") * 64}
+        ]
+        return io.BytesIO(json.dumps({"models": models}).encode())
+
+    mock_runtime_opener(monkeypatch, response)
+
+    def admit():
+        cp.require_compute_capacity(
+            "gemma3:1b", "http://fixture", already_admitted=True,
+            context_tokens=8192, output_tokens=512,
+        )
+
+    if expected_error:
+        with pytest.raises(RuntimeError, match=expected_error):
+            admit()
+    else:
+        admit()
+    assert calls == expected_routes

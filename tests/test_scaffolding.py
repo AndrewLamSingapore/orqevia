@@ -27,6 +27,18 @@ from app.scaffolding import (
 )
 
 
+def test_generated_dockerfile_uses_canonical_pinned_python_recipe():
+    from pathlib import Path
+    from app.scaffolding import _SCAFFOLD_CONTAINER_HEADER
+
+    root = Path(__file__).resolve().parents[1]
+    docker = (root / "Dockerfile").read_text().splitlines()
+    expected = [docker[0].removesuffix(" AS python-runtime"), *docker[1:4]]
+    assert _SCAFFOLD_CONTAINER_HEADER.splitlines() == expected
+    result = generate_project({"name": "Pinned runtime"})
+    assert result.files["deploy/Dockerfile"].startswith(_SCAFFOLD_CONTAINER_HEADER)
+
+
 def test_project_generation_and_materialization(tmp_path):
     result = generate_project({"name": "Demo App", "port": 8080})
     assert result.kind == "project"
@@ -335,7 +347,7 @@ def test_generated_candidate_in_disposable_container(tmp_path):
     # The synthetic artifact root is initially private (mkdtemp).
     candidate.chmod(0o755)
     image = subprocess.run(
-        ["docker", "image", "inspect", "--format", "{{.Id}}", "python:3.12-slim"],
+        ["docker", "image", "inspect", "--format", "{{.Id}}", "orqevia-python-runtime:qualification"],
         check=True, capture_output=True, text=True, timeout=15,
     ).stdout.strip()
     assert image.startswith("sha256:") and len(image) == 71
@@ -590,7 +602,7 @@ def test_functional_inventory_in_disposable_container(tmp_path):
     materialize(generate_inventory_project(_inventory_spec()), str(candidate))
     candidate.chmod(0o755)
     image = subprocess.run(
-        ["docker", "image", "inspect", "--format", "{{.Id}}", "python:3.12-slim"],
+        ["docker", "image", "inspect", "--format", "{{.Id}}", "orqevia-python-runtime:qualification"],
         check=True, capture_output=True, text=True, timeout=15,
     ).stdout.strip()
     assert image.startswith("sha256:") and len(image) == 71

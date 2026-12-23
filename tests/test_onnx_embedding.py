@@ -94,3 +94,21 @@ def test_onnx_selection_requires_explicit_directory_and_digest(tmp_path, monkeyp
     monkeypatch.setenv("ORQEVIA_MINILM_BACKEND", "unsupported")
     with pytest.raises(ValueError, match="Unknown MiniLM embedding backend"):
         KnowledgeEngine(tmp_path)._encoder()
+
+
+def test_guarded_bundle_identity_binds_tokenizer_and_package_versions(tmp_path, monkeypatch):
+    from app import onnx_embedding
+
+    for name in ("model.onnx", "config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"):
+        (tmp_path / name).write_bytes(name.encode())
+    monkeypatch.setattr(onnx_embedding, "version", lambda name: "fixture-" + name)
+    first = onnx_embedding.guarded_bundle_identity(tmp_path)
+    assert set(first["runtime_versions"]) == set(onnx_embedding.CPU_RUNTIME_PACKAGES)
+    (tmp_path / "tokenizer.json").write_bytes(b"changed")
+    second = onnx_embedding.guarded_bundle_identity(tmp_path)
+    assert first["bundle_sha256"] != second["bundle_sha256"]
+    monkeypatch.setattr(onnx_embedding, "version", lambda name: "new-" + name)
+    assert onnx_embedding.guarded_bundle_identity(tmp_path)["runtime_versions"] != second["runtime_versions"]
+    (tmp_path / "unexpected-directory").mkdir()
+    with pytest.raises(OnnxEncoderError, match="regular flat files"):
+        onnx_embedding.guarded_bundle_identity(tmp_path)

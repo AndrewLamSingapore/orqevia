@@ -3,7 +3,7 @@
 Prepared 2026-12-09. AI-assisted source inspection; no fresh execution or independent interview certified.
 
 ## Technical description and architecture
-Governed AI orchestration with FastAPI compatibility shell and separate direct execution policy. [production_entry.py](app/production_entry.py) defines `local_request` and `local_authorization`: transport peer, Host and Origin checks precede local bearer access in default closed mode. See [source state](ORQEVIA-CURRENT-STATE.md) and [architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md).
+Governed AI orchestration with FastAPI compatibility shell and separate direct execution policy. [production_entry.py](app/production_entry.py) defines `local_request` and `local_authorization`: transport peer, Host and Origin checks precede local bearer access in default closed mode. See [current source architecture](ORQEVIA-CURRENT-STATE.md) and [runtime declaration](config/runtime-architecture.json).
 
 ## Reproduction
 Clone the public repository into a disposable checkout, record commit, OS, Python and exact dependencies, follow the owning README's setup and verification procedure, then run:

@@ -19,7 +19,7 @@ import subprocess
 import time
 import uuid
 
-from .resource_guardian import Workload, active_queue_memory_bytes
+from .resource_guardian import Workload, active_queue_memory_bytes, reconcile_undispatched_inference
 
 
 @contextmanager
@@ -137,6 +137,7 @@ def run_guarded(
                     else {"status": "IN_PROGRESS", "permit_id": prior["permit_id"]}
                 )
             return {**receipt, "replayed": True, "stdout_retained": False}
+        reconcile_undispatched_inference(db, guardian.clock())
         # Reconcile only owned permits. A deadline alone cannot prove that a
         # live orphan stopped. Never kill it or start an overlapping duplicate.
         rows = db.execute("SELECT * FROM compute_resource_permits WHERE state IN ('RESERVED','RUNNING')").fetchall()

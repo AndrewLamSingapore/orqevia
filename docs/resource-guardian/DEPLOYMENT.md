@@ -64,3 +64,12 @@ An uncertain tool permit is evidence to reconcile against its owned process and
 existing artifacts. Never clear a permit solely to increase concurrency or rerun
 the same logical-work identity after an ambiguous external effect. No new queue,
 deployment hold, cloud spending authority or blanket process-killing policy exists.
+
+
+### Explicit guardian configuration failure
+
+A missing, malformed or unreadable **configured** resource profile denies queue
+initialization and off-queue inference rather than falling back to baseline
+admission. An unset profile remains the explicit legacy mode. Repair the
+operator-owned profile and verify source identity and measured capacity before
+resuming; never unset the profile merely to bypass a configured denial.

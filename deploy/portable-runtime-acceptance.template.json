@@ -1,0 +1,58 @@
+{
+  "schema": "orqevia.portable-runtime-acceptance.v1",
+  "status": "HOLD",
+  "execution_authority": false,
+  "reference_synthetic_head": "ffebf89ca410060d54bfeddc591501270da5d255",
+  "source_revision": null,
+  "approval": {
+    "owner_decision_ref": null,
+    "host_scope_ref": null,
+    "workload_ref": null,
+    "budget_approval_ref": null,
+    "expires_utc": null
+  },
+  "host": {
+    "identity_ref": null,
+    "architecture": null,
+    "linux_version": null,
+    "docker_version": null,
+    "compose_version": null,
+    "project": null,
+    "data_volume": null,
+    "model_volume": null,
+    "independent_observer_ref": null
+  },
+  "runtime": {
+    "backend_image_digest": null,
+    "ollama_image_digest": null,
+    "architecture_image_id": null,
+    "egress_policy_ref": null,
+    "writer_inventory_ref": null,
+    "model_directory": "/root/.ollama/models",
+    "model_approval_inventory_ref": null,
+    "measured_compute_profile_sha256": null
+  },
+  "evidence": {
+    "resolved_compose_ref": null,
+    "model_store_preflight_ref": null,
+    "model_free_recovery_ref": null,
+    "network_negative_control_ref": null,
+    "runtime_generation_before_ref": null,
+    "process_socket_binding_ref": null,
+    "actual_model_load_ref": null,
+    "authorized_dispatch_ref": null,
+    "independent_transport_witness_ref": null,
+    "runtime_generation_after_ref": null,
+    "postflight_store_ref": null,
+    "negative_controls_ref": null,
+    "termination_ref": null,
+    "rollback_ref": null,
+    "independent_review_ref": null
+  },
+  "result": {
+    "actual_model_provenance": "UNVERIFIED",
+    "shared_inference": "DENIED",
+    "collective_qualification": "NOT_RUN",
+    "model_calls": null
+  }
+}

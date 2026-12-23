@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/csd-container-recovery.yml'
+      - 'Dockerfile'
       - 'app/gateway_receipts.py'
       - 'app/integration_records.py'
       - 'app/evidence_product.py'
@@ -44,13 +45,15 @@ jobs:
           if docker container inspect "$name" >/dev/null 2>&1; then exit 1; fi
           trap cleanup EXIT
           python -m pip install ansible-core==2.19.4
-          docker pull python:3.12-slim
-          base="$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)"
-          [[ "$base" =~ ^(docker.io/library/)?python@sha256:[a-f0-9]{64}$ ]]
+          docker build --target python-runtime -t orqevia-python-runtime:qualification .
+          base="orqevia-python-runtime:qualification"
+          image_id="$(docker image inspect --format '{{.Id}}' "$base")"
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "Canonical Python layer: $image_id"
           echo "Base image: $base"
           git archive "$sha" app/__init__.py app/evidence_product.py scripts/public_execution_lab.py | tar -x -C "$lab"
           cat > "$lab/Dockerfile" <<'DOCKER'
-          ARG BASE=python:3.12-slim
+          ARG BASE
           FROM $BASE
           WORKDIR /lab
           ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

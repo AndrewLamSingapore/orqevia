@@ -71,6 +71,15 @@ def test_cloud_candidate_resolved_configuration():
     assert services["model-init"]["profiles"] == ["model-check"]
     assert services["model-init"]["environment"]["ORQEVIA_LOCAL_ONLY"] == "1"
     assert services["ollama"]["environment"]["OLLAMA_NO_CLOUD"] == "1"
+    assert services["ollama"]["environment"]["OLLAMA_MODELS"] == "/root/.ollama/models"
+    model_mounts = services["ollama"]["volumes"]
+    assert len(model_mounts) == 1
+    assert model_mounts[0]["type"] == "volume"
+    assert model_mounts[0]["source"] == "orqevia-ollama-data"
+    assert model_mounts[0]["target"] == "/root/.ollama"
+    assert model_mounts[0]["read_only"] is True
+    assert model_mounts[0]["volume"]["nocopy"] is True
+    assert not services["model-init"].get("volumes")
     for service in (backend, interface):
         assert all(p["host_ip"] == "127.0.0.1" for p in service["ports"])
         assert service["environment"]["ORQEVIA_OPEN_ACCESS"] == "0"

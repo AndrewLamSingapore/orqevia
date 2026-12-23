@@ -125,9 +125,23 @@ def test_timeout_pull():
     ({"ORQEVIA_EMBED_MODEL": "fast"}, ["fast", "deep"]),
     ({"ORQEVIA_DEEP_MODEL": "fast", "ORQEVIA_EVALUATOR_MODEL": "fast", "ORQEVIA_EMBED_MODEL": "fast"}, ["fast"]),
     ({"ORQEVIA_EVALUATOR_MODEL": "judge"}, ["fast", "deep", "judge", "embed"]),
+    ({"ORQEVIA_EVALUATOR_MODEL": "fast", "ORQEVIA_EMBED_MODEL": "deep"}, ["fast", "deep"]),
+    ({"ORQEVIA_EVALUATOR_MODEL": "judge", "ORQEVIA_EMBED_MODEL": "fast"}, ["fast", "deep", "judge"]),
 ])
 def test_distinct_models_once_in_first_role_order(offline, roles, expected):
     p = run(ORQEVIA_LOCAL_ONLY=offline, **roles)
     verb = "show" if offline == "1" else "pull"
     assert p.returncode == 0
     assert p.stderr.splitlines() == [f"{verb} {model}" for model in expected]
+
+
+def test_model_initializer_preserves_compose_shell_variable_escaping():
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    service = compose.split("\n  model-init:\n", 1)[1].split("\n  integration-gateway:\n", 1)[0]
+    raw = service.split("    command:\n      - |\n", 1)[1].split("    depends_on:\n", 1)[0]
+    assert "$${ORQEVIA_FAST_MODEL}" in raw
+    assert "$${ORQEVIA_LOCAL_ONLY}" in raw
+    assert "$$model" in raw
+    assert "$$@" in raw
+    # Every shell dollar must survive Compose interpolation.
+    assert "$" not in raw.replace("$$", "")

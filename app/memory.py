@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import heapq
 import json
+import math
 import os
 import re
 import sqlite3
@@ -34,6 +35,26 @@ def now() -> str:
 
 def _tokens(text: str) -> set[str]:
     return set(TOKEN_RE.findall((text or "").lower()))
+
+
+def validate_embedding_vector(value: Any) -> list[float]:
+    """Reject malformed, nonfinite or zero-norm memory vectors."""
+    if type(value) is not list or not value or any(type(x) not in (int, float) for x in value):
+        raise ValueError("invalid embedding vector")
+    vector = [float(x) for x in value]
+    norm = math.hypot(*vector)
+    if not math.isfinite(norm) or norm <= 0:
+        raise ValueError("nonfinite or zero embedding vector")
+    return vector
+
+
+def embedding_cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    na, nb = math.hypot(*a), math.hypot(*b)
+    if not (math.isfinite(na) and math.isfinite(nb) and na > 0 and nb > 0):
+        return 0.0
+    return max(-1.0, min(1.0, math.fsum((x / na) * (y / nb) for x, y in zip(a, b))))
 
 
 class MemoryStore:

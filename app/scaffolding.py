@@ -276,6 +276,15 @@ _PROJECT_SCHEMA = {
 }
 
 
+# Standalone generated projects use the same pinned Python runtime recipe as
+# the repository Dockerfile; the regression test detects pin/recipe drift.
+_SCAFFOLD_CONTAINER_HEADER = (
+    "FROM public.ecr.aws/amazonlinux/amazonlinux@sha256:61651abb4788ccd16a5b9425e6f0827798b9750ec9d038b2e8c23181972edcfa\n"
+    "USER 0\n"
+    "RUN dnf install -y --releasever=2023.12.20261218 python3.12 python3.12-pip expat-2.11.0-1.amzn2023.0.2 ca-certificates libgcc libstdc++ && dnf clean all && python3.12 -m venv /opt/orqevia-venv\n"
+    "ENV PATH=/opt/orqevia-venv/bin:$PATH HOME=/home/orqevia\n"
+)
+
 def generate_project(spec: Mapping[str, Any]) -> ScaffoldResult:
     s = validate_spec(spec, _PROJECT_SCHEMA)
     name = s["name"]
@@ -394,7 +403,7 @@ def generate_project(spec: Mapping[str, Any]) -> ScaffoldResult:
         "        assert not worker.is_alive()\n"
     )
     files["deploy/Dockerfile"] = (
-        "FROM python:3.12-slim\n"
+        _SCAFFOLD_CONTAINER_HEADER +
         "WORKDIR /srv/app\n"
         "COPY . .\n"
         "EXPOSE " + str(port) + "\n"
@@ -918,7 +927,7 @@ def generate_infrastructure(spec: Mapping[str, Any]) -> ScaffoldResult:
     if not 1 <= port <= 65535:
         raise ScaffoldError("port must be in the range 1–65535")
     files = _files(
-        (f"{name}/Dockerfile", "FROM python:3.12-slim\nWORKDIR /srv/app\nCOPY . .\nEXPOSE " + str(port) + "\n"),
+        (f"{name}/Dockerfile", _SCAFFOLD_CONTAINER_HEADER + "WORKDIR /srv/app\nCOPY . .\nEXPOSE " + str(port) + "\n"),
         (
             f"{name}/docker-compose.yml",
             f"services:\n  {name}:\n    build: .\n    ports:\n      - \"{port}:{port}\"\n",

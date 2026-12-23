@@ -20,9 +20,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 from .agent_registry import RegistryError, canonical_agent_id, load_agent_registry, registered_agent_ids, orchestrator_id
+from .memory import validate_embedding_vector
 
 SCHEMA_VERSION = 1
 PENDING_INDEX_PREDICATE = "embedding_json IS NULL AND deleted_at IS NULL AND superseded_by IS NULL"
@@ -517,43 +518,17 @@ class AgentNotebookStore:
         item.pop("embedding_json", None)
         return item
 
-    def _embedding_dimensions(self, vector: list[float]) -> list[float]:
-        if type(vector) is not list or not vector or any(type(value) not in (int, float) for value in vector):
-            raise ValueError("embedding vector is empty or invalid")
-        result = [float(value) for value in vector]
-        norm = math.hypot(*result)
-        if not math.isfinite(norm) or norm <= 0:
-            raise ValueError("embedding vector is nonfinite or zero")
-        return result
+    _embedding_dimensions = staticmethod(validate_embedding_vector)
 
     def _default_embedder(self, text: str) -> list[float]:
-        from .compute_profile import require_compute_capacity
-        from .resource_guardian import local_inference_permit
+        from .direct_stream import offqueue_embedding
         from .settings import PrimeSettings
 
         settings = PrimeSettings.from_env()
-        base, model = settings.ollama_base_url, settings.embedding_model
-        require_compute_capacity(model, base, context_tokens=settings.context_tokens)
-        request = Request(
-            base + "/api/embed",
-            data=canonical_json({
-                "model": model, "input": text, "keep_alive": settings.keep_alive,
-                "options": {"num_ctx": settings.context_tokens},
-            }).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        timeout = int(os.getenv("EMBED_REQUEST_TIMEOUT_SECONDS", "20"))
-        with local_inference_permit(model, base, context_tokens=settings.context_tokens,
-                                    timeout_seconds=timeout) as complete:
-            with urlopen(request, timeout=timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-            embeddings = payload.get("embeddings") or []
-            if not embeddings:
-                raise RuntimeError("embedding service returned no vector")
-            vector = self._embedding_dimensions(embeddings[0])
-            complete()
-            return vector
+        return offqueue_embedding(text, settings.embedding_model, settings.ollama_base_url,
+                                  settings=settings,
+                                  timeout=int(os.getenv("EMBED_REQUEST_TIMEOUT_SECONDS", "20")),
+                                  opener=urlopen, validate=self._embedding_dimensions)
 
     def _embedding_identity(self) -> str:
         return os.getenv("ORQEVIA_EMBED_MODEL", "embeddinggemma:300m-qat-q4_0").strip() or "embeddinggemma:300m-qat-q4_0"

@@ -10,6 +10,7 @@ dependencies or introduce a competing coordinator. Preserve the existing authori
 security, resource doctrine, exclusions and provenance. The definitive
 milestone is actual authorized end-to-end independent product delivery;
 source, synthetic tests, runtime and independent verification remain distinct.
+Read the [source lifecycle boundaries](ORQEVIA-CURRENT-STATE.md#source-lifecycle-boundaries) before using dated architecture, parked work or qualification records. Their presence does not confer production status or execution authority.
 
 Treat qualified intelligence as the architectural unit: models are replaceable
 resources only after comparable task qualification, agents coordinate within

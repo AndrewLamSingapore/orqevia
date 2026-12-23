@@ -2,13 +2,36 @@ name: Release Acceptance
 
 on:
   workflow_dispatch:
+    inputs:
+      candidate_amd64_digest:
+        description: Immutable AMD64 registry candidate digest (both or neither)
+        type: string
+        default: ''
+      candidate_arm64_digest:
+        description: Immutable ARM64 registry candidate digest (both or neither)
+        type: string
+        default: ''
   workflow_call:
+    inputs:
+      candidate_amd64_digest:
+        type: string
+        default: ''
+      candidate_arm64_digest:
+        type: string
+        default: ''
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-acceptance.yml'
+      - 'Dockerfile'
+      - 'requirements*.txt'
 
 permissions:
   contents: read
 
 jobs:
   source-contract:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -63,26 +86,179 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.huggingface.yml config --quiet
 
   docker-acceptance:
-    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Build production image
-        run: docker build -t orqevia:acceptance --build-arg ORQEVIA_RUNTIME_REVISION="$GITHUB_SHA" .
+      - name: Validate release qualification mode
+        shell: bash
+        env:
+          AMD64_DIGEST: ${{ inputs.candidate_amd64_digest }}
+          ARM64_DIGEST: ${{ inputs.candidate_arm64_digest }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$AMD64_DIGEST" && -z "$ARM64_DIGEST" ]]; then
+            exit 0
+          fi
+          [[ "$AMD64_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$ARM64_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$GITHUB_REF_PROTECTED" == true ]]
+      - name: Read-only GHCR access for registry qualification
+        if: inputs.candidate_amd64_digest != '' && inputs.candidate_arm64_digest != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull exact native registry candidate without rebuilding
+        if: inputs.candidate_amd64_digest != '' && inputs.candidate_arm64_digest != ''
+        shell: bash
+        env:
+          AMD64_DIGEST: ${{ inputs.candidate_amd64_digest }}
+          ARM64_DIGEST: ${{ inputs.candidate_arm64_digest }}
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64; digest="$AMD64_DIGEST" ;;
+            aarch64) arch=arm64; digest="$ARM64_DIGEST" ;;
+            *) exit 1 ;;
+          esac
+          reference="ghcr.io/andrewlamsingapore/orqevia@$digest"
+          docker pull --platform "linux/$arch" "$reference"
+          docker image inspect "$reference" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -Fx "$reference"
+          test "$(docker image inspect "$reference" --format '{{.Architecture}}')" = "$arch"
+          test "$(docker image inspect "$reference" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+          docker tag "$reference" orqevia:acceptance
+          printf '%s\n' "$digest" > "$RUNNER_TEMP/acceptance-registry-digest.txt"
+      - name: Build canonical non-Debian runtime
+        if: inputs.candidate_amd64_digest == '' && inputs.candidate_arm64_digest == ''
+        run: |
+          docker build -t orqevia:acceptance --build-arg ORQEVIA_RUNTIME_REVISION="$GITHUB_SHA" .
+      - name: Bind qualification to the tested image identity
+        run: |
+          set -euo pipefail
+          docker image inspect orqevia:acceptance --format 'size={{.Size}} user={{.Config.User}}'
+          docker image inspect orqevia:acceptance --format '{{.Id}}' > "$RUNNER_TEMP/acceptance-image-id.txt"
+      - name: Verify installed runtime and native-library compatibility
+        run: |
+          docker run --rm --network none --entrypoint python orqevia:acceptance -m pip check
+          docker run --rm --network none --entrypoint python orqevia:acceptance -c "import sys, ssl, sqlite3, platform, pandas, psutil, cryptography, wasmtime; assert sys.version_info[:2] == (3, 12); c=sqlite3.connect(':memory:'); assert c.execute('pragma integrity_check').fetchone() == ('ok',); print(platform.libc_ver(), ssl.OPENSSL_VERSION, sqlite3.sqlite_version)"
+          test "$(docker image inspect orqevia:acceptance --format '{{.Config.User}}')" = 1001
+          docker run --rm --network none --entrypoint rpm orqevia:acceptance -q expat-2.11.0-1.amzn2023.0.2
+          docker run --rm --network none --entrypoint python orqevia:acceptance -c "import pyexpat, xml.etree.ElementTree as ET; assert ET.fromstring('<fixture>ok</fixture>').text == 'ok'; print(pyexpat.EXPAT_VERSION)"
+          docker run --rm --network none --entrypoint rpm orqevia:acceptance -qa | sort
+      - name: Verify non-root migration of copied legacy SQLite data
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Reproduce legacy root ownership with the same tested image, not
+          # a separate legacy OS build. Actual legacy data restore remains a host gate.
+          docker volume create orqevia-legacy-fixture
+          docker volume create orqevia-migrated-fixture
+          trap 'docker volume rm orqevia-legacy-fixture orqevia-migrated-fixture >/dev/null 2>&1 || true' EXIT
+          docker run --rm -i --network none --user 0:0 -v orqevia-legacy-fixture:/data --entrypoint python orqevia:acceptance - <<'PY'
+          import os, sqlite3
+          path = "/data/legacy.db"
+          with sqlite3.connect(path) as db:
+              db.execute("create table receipt (id integer primary key, evidence text not null)")
+              db.execute("insert into receipt values (1, 'synthetic legacy receipt')")
+          os.chmod(path, 0o600)
+          os.chmod("/data", 0o700)
+          assert os.stat(path).st_uid == 0
+          PY
+          docker run --rm -i --network none --user 0:0 -v orqevia-legacy-fixture:/legacy:ro -v orqevia-migrated-fixture:/data --entrypoint python orqevia:acceptance - <<'PY'
+          import hashlib, os, shutil
+          from pathlib import Path
+          source, target = Path("/legacy/legacy.db"), Path("/data/legacy.db")
+          assert not target.exists()
+          shutil.copy2(source, target)
+          assert hashlib.sha256(source.read_bytes()).digest() == hashlib.sha256(target.read_bytes()).digest()
+          os.chown(target, 1001, 0)
+          os.chown("/data", 1001, 0)
+          os.chmod("/data", 0o700)
+          PY
+          docker run --rm -i --network none -v orqevia-migrated-fixture:/data --entrypoint python orqevia:acceptance - <<'PY'
+          import os, sqlite3
+          assert os.getuid() == 1001
+          with sqlite3.connect("/data/legacy.db") as db:
+              assert db.execute("pragma integrity_check").fetchone() == ("ok",)
+              assert db.execute("select * from receipt").fetchall() == [(1, "synthetic legacy receipt")]
+              db.execute("insert into receipt values (2, 'synthetic migrated receipt')")
+          PY
+          docker run --rm -i --network none --user 0:0 -v orqevia-legacy-fixture:/legacy:ro -v orqevia-migrated-fixture:/data:ro --entrypoint python orqevia:acceptance - <<'PY'
+          import sqlite3
+          with sqlite3.connect("file:/legacy/legacy.db?mode=ro", uri=True) as source:
+              assert source.execute("select * from receipt").fetchall() == [(1, "synthetic legacy receipt")]
+          with sqlite3.connect("file:/data/legacy.db?mode=ro", uri=True) as target:
+              assert target.execute("select count(*) from receipt").fetchone() == (2,)
+              assert target.execute("pragma integrity_check").fetchone() == ("ok",)
+          print("Legacy fixture preserved and migrated copy writable as non-root")
+          PY
+      - name: Verify non-root TLS bind-mount permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          tls="$(mktemp -d)"
+          trap 'sudo rm -rf -- "$tls"' EXIT
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -keyout "$tls/server.key" -out "$tls/server.crt" 2>/dev/null
+          chmod 0400 "$tls/server.key"
+          chmod 0444 "$tls/server.crt"
+          sudo chown 0:0 "$tls/server.key"
+          run_tls() {
+            docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --mount "type=bind,source=$tls/server.key,target=/run/orqevia-tls/server.key,readonly" \
+              --mount "type=bind,source=$tls/server.crt,target=/run/orqevia-tls/server.crt,readonly" \
+              --entrypoint python orqevia:acceptance -
+          }
+          run_tls <<'PY'
+          import os, ssl
+          assert os.getuid() == 1001
+          try:
+              ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(
+                  "/run/orqevia-tls/server.crt", "/run/orqevia-tls/server.key")
+          except PermissionError:
+              pass
+          else:
+              raise AssertionError("root-only fixture key was readable by non-root runtime")
+          PY
+          sudo chown 1001:0 "$tls/server.key"
+          run_tls <<'PY'
+          import os, ssl, stat
+          from pathlib import Path
+          key = Path("/run/orqevia-tls/server.key")
+          cert = Path("/run/orqevia-tls/server.crt")
+          assert os.getuid() == 1001
+          assert key.stat().st_uid == os.getuid() and stat.S_IMODE(key.stat().st_mode) == 0o400
+          assert os.statvfs(key).f_flag & os.ST_RDONLY
+          context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+          context.load_cert_chain(str(cert), str(key))
+          print("PASS: restricted runtime loads scoped synthetic TLS key from read-only bind mount")
+          PY
       - name: Verify exact source and packaged certification reviewer
         run: |
           test "$(docker image inspect orqevia:acceptance --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
           docker run --rm --entrypoint python orqevia:acceptance -c "import os; from app import agent_cert_review_tool, agent_cert_role_review, agent_cert_transport; assert os.environ['ORQEVIA_RUNTIME_REVISION'] == '$GITHUB_SHA'"
       - name: Create isolated acceptance network
-        run: docker network create orqevia-acceptance
+        run: docker network create --internal orqevia-acceptance
       - name: Verify current production entrypoint, artifact, and restart
         run: |
           docker volume create orqevia-current-data
           docker run -d --name orqevia-current --network orqevia-acceptance \
             -v orqevia-current-data:/data -e ORQEVIA_DATA_DIR=/data \
             -e ORQEVIA_SPINE_TOKEN=acceptance-secret orqevia:acceptance
-          receipt=$(docker run --rm -i --network container:orqevia-current python:3.12-slim python - <<'PY'
+          receipt=$(docker run --rm -i --network container:orqevia-current --entrypoint python orqevia:acceptance - <<'PY'
           import hashlib, json, time, urllib.error, urllib.request
           base='http://127.0.0.1:8000'
           for _ in range(30):
@@ -128,7 +304,7 @@ jobs:
             -v orqevia-current-data:/data -e ORQEVIA_DATA_DIR=/data \
             -e ORQEVIA_SPINE_TOKEN=acceptance-secret orqevia:acceptance
           docker run --rm -i --network container:orqevia-current \
-            -e TASK_ID="$task_id" -e ARTIFACT_ID="$artifact_id" python:3.12-slim python - <<'PY'
+            -e TASK_ID="$task_id" -e ARTIFACT_ID="$artifact_id" --entrypoint python orqevia:acceptance - <<'PY'
           import hashlib, json, os, time, urllib.request
           base='http://127.0.0.1:8000'
           for _ in range(30):
@@ -147,7 +323,97 @@ jobs:
         run: |
           docker run --rm --network container:orqevia-current \
             --mount "type=bind,source=$GITHUB_WORKSPACE/benchmarks,target=/benchmarks,readonly" \
-            python:3.12-slim python /benchmarks/run_production_entrypoint.py --cases 50
+            --entrypoint python orqevia:acceptance /benchmarks/run_production_entrypoint.py --cases 50
+      - name: Verify installed OS advisories
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          case "$(uname -m)" in
+            x86_64) archive=trivy_0.77.0_Linux-64bit.tar.gz ;;
+            aarch64) archive=trivy_0.77.0_Linux-ARM64.tar.gz ;;
+            *) exit 1 ;;
+          esac
+          release=https://github.com/aquasecurity/trivy/releases/download/v0.77.0
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 "$release/trivy_0.77.0_checksums.txt" -o checksums.txt
+          echo '8bae635124385ea8e63dfbf5308ea30df8de6326a01be38368360b67de65977a  checksums.txt' | sha256sum -c -
+          curl --fail --silent --show-error --location --retry 2 --max-time 180 "$release/$archive" -o "$archive"
+          grep -F "  $archive" checksums.txt | sha256sum -c -
+          tar -xzf "$archive" trivy
+          ./trivy --version
+          test "$(docker image inspect orqevia:acceptance --format '{{.Id}}')" = "$(cat acceptance-image-id.txt)"
+          docker save "$(cat acceptance-image-id.txt)" -o acceptance-image.tar
+          sha256sum acceptance-image.tar > acceptance-image.sha256
+          ./trivy image --input acceptance-image.tar --format cyclonedx --output acceptance-sbom.cdx.json --timeout 8m
+          sha256sum -c acceptance-image.sha256
+          ./trivy image --input acceptance-image.tar --scanners vuln --pkg-types os --list-all-pkgs --ignorefile /dev/null --format json --output os-advisories.json --timeout 8m --exit-code 0
+          python - <<'PY'
+          import collections, hashlib, json, os, tarfile
+          from pathlib import Path
+          report = json.loads(Path("os-advisories.json").read_text())
+          sbom = json.loads(Path("acceptance-sbom.cdx.json").read_text())
+          image_id = Path("acceptance-image-id.txt").read_text().strip()
+          with tarfile.open("acceptance-image.tar", "r:") as archive:
+              entries = json.load(archive.extractfile("manifest.json"))
+              assert len(entries) == 1, "Expected one saved image"
+              config = archive.extractfile(entries[0]["Config"]).read()
+          assert image_id == "sha256:" + hashlib.sha256(config).hexdigest(), "Saved config does not match tested image"
+          image = json.loads(config)
+          assert image["os"] == "linux"
+          assert image["architecture"] == {"x86_64": "amd64", "aarch64": "arm64"}[os.uname().machine]
+          assert image["config"]["User"] == "1001"
+          assert image["config"]["Labels"]["org.opencontainers.image.revision"] == os.environ["GITHUB_SHA"]
+          assert sbom.get("bomFormat") == "CycloneDX" and sbom.get("specVersion")
+          components = sbom.get("components") or []
+          assert components and all(c.get("name") for c in components), "Missing SBOM components"
+          purls = {c.get("purl", "") for c in components}
+          assert any(p.startswith("pkg:rpm/") for p in purls), "Missing RPM inventory"
+          assert any(p.startswith("pkg:pypi/") for p in purls), "Missing Python inventory"
+          archive_digest = Path("acceptance-image.sha256").read_text().split()[0]
+          registry_file = Path("acceptance-registry-digest.txt")
+          registry_digest = registry_file.read_text().strip() if registry_file.is_file() else None
+          evidence = {"scope": "REGISTRY_DIGEST_QUALIFICATION_NOT_PROMOTED" if registry_digest else "DISPOSABLE_LOCAL_IMAGE_NOT_REGISTRY_MANIFEST",
+                      "source_revision": os.environ["GITHUB_SHA"], "architecture": image["architecture"],
+                      "image_config_id": image_id, "saved_archive_sha256": archive_digest,
+                      "scanner": "trivy-0.77.0", "sbom_components": len(components),
+                      "sbom_sha256": hashlib.sha256(Path("acceptance-sbom.cdx.json").read_bytes()).hexdigest(),
+                      "os_advisory_sha256": hashlib.sha256(Path("os-advisories.json").read_bytes()).hexdigest(),
+                      "registry_manifest_digest": registry_digest, "signature": None}
+          Path("acceptance-image-evidence.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
+          print(json.dumps(evidence, sort_keys=True))
+          family = report.get("Metadata", {}).get("OS", {}).get("Family")
+          expected = {"amazon"}
+          assert family in expected, f"Unsupported or unexpected OS: {family!r}"
+          results = [r for r in report.get("Results", []) if r.get("Class") == "os-pkgs"]
+          packages = sum(len(r.get("Packages") or []) for r in results)
+          assert packages > 0, "Missing OS inventory"
+          vulnerabilities = [v for r in results for v in (r.get("Vulnerabilities") or [])]
+          counts = collections.Counter(v.get("Severity", "UNKNOWN") for v in vulnerabilities)
+          print(json.dumps({"base": "al2023", "family": family, "packages": packages,
+                            "severity": dict(counts), "total_matches": len(vulnerabilities),
+                            "scope": "vendor OS advisory scan; not full runtime certification"}, sort_keys=True))
+          if vulnerabilities:
+              raise SystemExit("Amazon Linux candidate has unresolved vendor OS advisory matches")
+          PY
+      - name: Verify saved image remained unchanged
+        run: |
+          cd "$RUNNER_TEMP"
+          sha256sum -c acceptance-image.sha256
+          test "$(docker image inspect orqevia:acceptance --format '{{.Id}}')" = "$(cat acceptance-image-id.txt)"
+      - name: Preserve disposable OS advisory results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: os-advisories-al2023-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/os-advisories.json
+            ${{ runner.temp }}/acceptance-sbom.cdx.json
+            ${{ runner.temp }}/acceptance-image-evidence.json
+            ${{ runner.temp }}/acceptance-image-id.txt
+            ${{ runner.temp }}/acceptance-image.sha256
+            ${{ runner.temp }}/acceptance-registry-digest.txt
+          if-no-files-found: warn
+          retention-days: 14
       - name: Container logs on failure
         if: failure()
         run: |

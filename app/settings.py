@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import urllib.request
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -71,6 +72,28 @@ def read_ollama_object(endpoint: str, path: str, *, timeout: float, limit: int =
     if not isinstance(payload, dict):
         raise ValueError("Invalid model observation")
     return payload
+
+
+def read_runtime_identity(endpoint: str, *, timeout: float, limit: int, lowercase_digest: bool = False, expected_version: str | None = None):
+    """Read and validate runtime version and exact installed model identities."""
+    version = read_ollama_object(endpoint, "/api/version", timeout=timeout, limit=limit).get("version")
+    if not isinstance(version, str) or not version or version != version.strip():
+        raise ValueError("Invalid runtime version")
+    # Reject a mismatched runtime before requesting its inventory.
+    if expected_version is not None and version != expected_version:
+        return version, {}
+    payload = read_ollama_object(endpoint, "/api/tags", timeout=timeout, limit=limit)
+    models = validated_model_inventory(payload)
+    if any("name" not in row for row in payload["models"]):
+        raise ValueError("Missing exact installed model name")
+    pattern = r"[0-9a-f]{64}" if lowercase_digest else r"[0-9a-fA-F]{64}"
+    installed = {}
+    for model in models:
+        digest = model["digest"]
+        if not isinstance(digest, str) or re.fullmatch(pattern, digest) is None:
+            raise ValueError("Invalid installed model digest")
+        installed[model["name"]] = digest
+    return version, installed
 
 
 @dataclass(frozen=True)

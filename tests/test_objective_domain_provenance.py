@@ -330,3 +330,278 @@ def test_indeterminate_sibling_is_not_hidden_by_known_queue_state(domain, monkey
     assert metadata['completed_at'] is None
     assert metadata['jobs'][0]['state'] == status
 
+
+
+def test_proactive_receipt_scan_is_bounded_wraps_and_never_replays(domain, monkeypatch, tmp_path):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    q = JobQueue(tmp_path / 'proactive-receipts.db')
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+    tasks = [persist(domain, [cap], state='dispatching') for _ in range(3)]
+    for task in tasks:
+        db = domain.connect()
+        domain.store_inference_plan(db, task, 0, [cap])
+        db.commit(); db.close()
+        key, _ = objective_inference_identity(task, 0, cap)
+        q.submit(agent='a02', prompt=task, idempotency_key=key,
+            before_admission=lambda agent, k, digest: domain.record_inference_intent(
+                task, 0, cap, agent, k, digest))
+    before = saved_rows(domain)
+    monkeypatch.setattr(q, 'submit', lambda **_: pytest.fail('Reconciliation must never submit'))
+    cursor = domain.reconcile_interrupted_inference_batch(limit=2)
+    db = domain.connect(read_only=True)
+    assert db.execute('SELECT COUNT(*) FROM objective_inference_receipts').fetchone()[0] == 2
+    db.close()
+    cursor = domain.reconcile_interrupted_inference_batch(cursor, limit=2)
+    assert domain.reconcile_interrupted_inference_batch(cursor, limit=2) == 0
+    assert domain.reconcile_interrupted_inference_batch(limit=2) > 0
+    db = domain.connect(read_only=True)
+    assert db.execute('SELECT COUNT(*) FROM objective_inference_receipts').fetchone()[0] == 3
+    db.close()
+    assert len(q.list()) == 3
+    assert saved_rows(domain) == before
+
+
+def test_proactive_receipt_pin_rejects_later_remapping(domain, monkeypatch, tmp_path):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    q = JobQueue(tmp_path / 'proactive-remap.db')
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+    task = persist(domain, [cap], state='dispatching')
+    db = domain.connect()
+    domain.store_inference_plan(db, task, 0, [cap])
+    db.commit(); db.close()
+    key, _ = objective_inference_identity(task, 0, cap)
+    job = q.submit(agent='a02', prompt='original', idempotency_key=key,
+        before_admission=lambda agent, k, digest: domain.record_inference_intent(
+            task, 0, cap, agent, k, digest))
+    assert domain.reconcile_interrupted_inference_batch() > 0
+    assert domain.get_read_only(task, 'fixture-owner')['steps'][0]['job']['id'] == job['id']
+    other = q.submit(agent='a02', prompt='unrelated')
+    with q.connect() as db:
+        db.execute('UPDATE compute_submission_keys SET job_id=? WHERE job_id=?', (other['id'], job['id']))
+    before = saved_rows(domain)
+    domain.reconcile_interrupted_inference_batch()
+    value = domain.get_read_only(task, 'fixture-owner')
+    assert value['state'] == 'reconciliation_required'
+    assert value['steps'][0]['receipt_recovery'] == 'UNAVAILABLE_OR_CONFLICTING'
+    assert 'job' not in value['steps'][0]
+    db = domain.connect(read_only=True)
+    assert db.execute('SELECT job_id FROM objective_inference_receipts').fetchone()[0] == job['id']
+    db.close()
+    assert saved_rows(domain) == before
+
+
+def test_proactive_receipt_scan_revisits_missing_admission(domain, monkeypatch, tmp_path):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    q = JobQueue(tmp_path / 'proactive-missing.db')
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+    task = persist(domain, [cap], state='dispatching')
+    db = domain.connect()
+    domain.store_inference_plan(db, task, 0, [cap])
+    db.commit(); db.close()
+    key, _ = objective_inference_identity(task, 0, cap)
+    def interrupted(agent, k, digest):
+        domain.record_inference_intent(task, 0, cap, agent, k, digest)
+        raise RuntimeError('fixture interruption before admission')
+    with pytest.raises(RuntimeError, match='fixture interruption'):
+        q.submit(agent='a02', prompt='fixture', idempotency_key=key, before_admission=interrupted)
+    cursor = domain.reconcile_interrupted_inference_batch()
+    assert cursor > 0 and domain.reconcile_interrupted_inference_batch(cursor) == 0
+    assert domain.get_read_only(task, 'fixture-owner')['state'] == 'reconciliation_required'
+    assert q.list() == []
+    # Simulate the already-running original submitter eventually committing;
+    # the scanner itself never replays or reconstructs the request.
+    job = q.submit(agent='a02', prompt='fixture', idempotency_key=key)
+    assert domain.reconcile_interrupted_inference_batch() > 0
+    assert domain.get_read_only(task, 'fixture-owner')['steps'][0]['job']['id'] == job['id']
+    assert len(q.list()) == 1
+
+
+def test_recovery_rejects_job_pinned_to_another_objective_even_after_key_removal(domain, monkeypatch, tmp_path):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    q = JobQueue(tmp_path / 'proactive-cross-objective.db')
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+    tasks = [persist(domain, [cap], state='dispatching') for _ in range(2)]
+    jobs = []
+    for task in tasks:
+        db = domain.connect()
+        domain.store_inference_plan(db, task, 0, [cap])
+        db.commit(); db.close()
+        key, _ = objective_inference_identity(task, 0, cap)
+        jobs.append(q.submit(agent='a02', prompt=task, idempotency_key=key,
+            before_admission=lambda agent, k, digest: domain.record_inference_intent(
+                task, 0, cap, agent, k, digest)))
+    domain.reconcile_interrupted_inference_batch(limit=1)
+    # A single surviving key can pass reverse uniqueness but must not transfer
+    # an already pinned job to another objective.
+    with q.connect() as db:
+        db.execute('DELETE FROM compute_submission_keys WHERE job_id=?', (jobs[0]['id'],))
+        db.execute('UPDATE compute_submission_keys SET job_id=? WHERE job_id=?', (jobs[0]['id'], jobs[1]['id']))
+    before = saved_rows(domain)
+    domain.reconcile_interrupted_inference_batch()
+    value = domain.get_read_only(tasks[1], 'fixture-owner')
+    assert value['state'] == 'reconciliation_required'
+    assert value['steps'][0]['receipt_recovery'] == 'UNAVAILABLE_OR_CONFLICTING'
+    assert 'job' not in value['steps'][0]
+    db = domain.connect(read_only=True)
+    assert db.execute('SELECT task,job_id FROM objective_inference_receipts').fetchall() == [(tasks[0], jobs[0]['id'])]
+    db.close()
+    assert len(q.list()) == 2
+    assert saved_rows(domain) == before
+
+
+def test_persistent_receipt_scan_resumes_and_freezes_cycle_ceiling(domain, monkeypatch, tmp_path):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    q = JobQueue(tmp_path / 'durable-scan.db')
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+
+    def add():
+        task = persist(domain, [cap], state='dispatching')
+        db = domain.connect()
+        domain.store_inference_plan(db, task, 0, [cap])
+        db.commit(); db.close()
+        key, _ = objective_inference_identity(task, 0, cap)
+        q.submit(agent='a02', prompt=task, idempotency_key=key,
+            before_admission=lambda agent, k, digest: domain.record_inference_intent(
+                task, 0, cap, agent, k, digest))
+        return task
+
+    def scan_state():
+        db = domain.connect(read_only=True)
+        try:
+            return db.execute('SELECT cursor,ceiling,generation FROM objective_receipt_scan').fetchone()
+        finally:
+            db.close()
+
+    first, second = add(), add()
+    assert domain.reconcile_persistent_receipt_batch(limit=1)
+    assert scan_state() == (1, 2, 1)
+    third = add()
+    # No cursor argument or process memory is necessary on the next invocation.
+    assert domain.reconcile_persistent_receipt_batch(limit=1)
+    assert scan_state() == (0, 0, 2)
+    db = domain.connect(read_only=True)
+    assert {row[0] for row in db.execute('SELECT task FROM objective_inference_receipts')} == {first, second}
+    db.close()
+    assert domain.reconcile_persistent_receipt_batch()
+    assert scan_state() == (0, 0, 3)
+    db = domain.connect(read_only=True)
+    assert {row[0] for row in db.execute('SELECT task FROM objective_inference_receipts')} == {first, second, third}
+    db.close()
+    assert len(q.list()) == 3
+
+
+def test_persistent_receipt_scan_losing_concurrent_checkpoint_cannot_regress(domain, monkeypatch, tmp_path):
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    q = JobQueue(tmp_path / 'concurrent-checkpoint.db')
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+    for _ in range(3):
+        task = persist(domain, [cap], state='dispatching')
+        db = domain.connect()
+        domain.store_inference_plan(db, task, 0, [cap])
+        db.commit(); db.close()
+        key, _ = objective_inference_identity(task, 0, cap)
+        q.submit(agent='a02', prompt=task, idempotency_key=key,
+            before_admission=lambda agent, k, digest: domain.record_inference_intent(
+                task, 0, cap, agent, k, digest))
+    real = domain.reconcile_interrupted_inference_batch
+
+    def interleave(after, **kwargs):
+        monkeypatch.setattr(domain, 'reconcile_interrupted_inference_batch', real)
+        assert domain.reconcile_persistent_receipt_batch(limit=1)
+        assert domain.reconcile_persistent_receipt_batch(limit=1)
+        return real(after, **kwargs)
+
+    monkeypatch.setattr(domain, 'reconcile_interrupted_inference_batch', interleave)
+    assert domain.reconcile_persistent_receipt_batch(limit=1) is False
+    db = domain.connect(read_only=True)
+    assert db.execute('SELECT cursor,ceiling,generation FROM objective_receipt_scan').fetchone() == (2, 3, 2)
+    db.close()
+    assert domain.reconcile_persistent_receipt_batch(limit=1)
+    assert len(q.list()) == 3
+
+
+def test_persistent_receipt_scan_recovers_after_actual_process_exit(domain, monkeypatch, tmp_path):
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    from app.job_queue import JobQueue
+    from app.agent_dispatch_api import objective_inference_identity
+
+    queue_path = tmp_path / 'process-receipts.db'
+    q = JobQueue(queue_path)
+    monkeypatch.setattr(domain.compute_queue_api, 'queue', q)
+    cap = 'responsibility.a02'
+    tasks = [persist(domain, [cap], state='dispatching') for _ in range(2)]
+    for task in tasks:
+        db = domain.connect()
+        domain.store_inference_plan(db, task, 0, [cap])
+        db.commit(); db.close()
+        key, _ = objective_inference_identity(task, 0, cap)
+        q.submit(agent='a02', prompt=task, idempotency_key=key,
+            before_admission=lambda agent, k, digest: domain.record_inference_intent(
+                task, 0, cap, agent, k, digest))
+    original = saved_rows(domain)
+    program = """
+import os
+import sys
+from app import objective_api as domain
+
+def forbidden(**kwargs):
+    raise AssertionError('Reconciliation must not submit')
+domain.compute_queue_api.queue.submit = forbidden
+if sys.argv[1] == 'crash':
+    real = domain.reconcile_interrupted_inference_batch
+    def interrupt_after_observation(after, **kwargs):
+        assert real(after, **kwargs) == 1
+        os._exit(73)
+    domain.reconcile_interrupted_inference_batch = interrupt_after_observation
+assert domain.reconcile_persistent_receipt_batch(limit=1)
+"""
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(('ORQEVIA_', 'PRIME_'))}
+    environment.update(ORQEVIA_DATA_DIR=str(tmp_path),
+                       ORQEVIA_COMPUTE_QUEUE_DB=str(queue_path),
+                       ORQEVIA_REGISTRY_V1_ENABLED='1',
+                       PYTHONDONTWRITEBYTECODE='1')
+
+    def run(mode, expected):
+        result = subprocess.run([sys.executable, '-B', '-c', program, mode],
+                                cwd=Path(__file__).resolve().parents[1], env=environment,
+                                capture_output=True, text=True, timeout=45)
+        assert result.returncode == expected, result.stderr[-3000:]
+
+    def observed():
+        db = domain.connect(read_only=True)
+        try:
+            return (db.execute('SELECT cursor,ceiling,generation FROM objective_receipt_scan').fetchone(),
+                    {row[0] for row in db.execute('SELECT task FROM objective_inference_receipts')})
+        finally:
+            db.close()
+
+    run('crash', 73)
+    assert observed() == ((0, 2, 0), {tasks[0]})
+    run('resume', 0)
+    assert observed() == ((1, 2, 1), {tasks[0]})
+    run('resume', 0)
+    assert observed() == ((0, 0, 2), set(tasks))
+    assert saved_rows(domain) == original
+    assert len(q.list()) == 2
