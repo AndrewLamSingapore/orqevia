@@ -13,7 +13,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.deterministic_ops import parse_strict_json as strict_json
-from app.metacognition import brier_score, logarithmic_loss
+from app.metacognition import brier_score, calibration_bins, logarithmic_loss
 
 
 def timestamp(value):
@@ -59,17 +59,10 @@ def score(forecasts, outcomes, cutoff):
     def metrics(column):
         pairs = [(row[column], row[2]) for row in rows]
         loss = logarithmic_loss(pairs)
-        bins = []
-        for index in range(10):
-            group = [(p, y) for p, y in pairs if min(int(p * 10), 9) == index]
-            bins.append(
-                {
-                    "bin": index,
-                    "count": len(group),
-                    "mean_prediction": math.fsum(p for p, _ in group) / len(group) if group else None,
-                    "observed_rate": sum(y for _, y in group) / len(group) if group else None,
-                }
-            )
+        bins = [
+            {"bin": index, "count": count, "mean_prediction": mean, "observed_rate": rate}
+            for index, (count, mean, rate) in enumerate(calibration_bins(pairs))
+        ]
         return {
             "brier": brier_score(pairs),
             "log_loss": loss if math.isfinite(loss) else None,

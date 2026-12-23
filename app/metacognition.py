@@ -288,19 +288,35 @@ def logarithmic_loss(predictions: Iterable[tuple[float, bool]]) -> float:
     return math.fsum(losses) / len(rows)
 
 
-def expected_calibration_error(predictions: Iterable[tuple[float, bool]], bins: int = 10) -> float:
+def calibration_bins(
+    predictions: Iterable[tuple[float, bool]], bins: int = 10
+) -> list[tuple[int, float | None, float | None]]:
+    """Equal-width bins: [lower, upper), including 1 in the final bin."""
+    from bisect import bisect_right
+
     rows = _validated_predictions(predictions)
     if type(bins) is not int or not 1 <= bins <= 1000:
         raise ValueError("bins must be an integer in [1,1000]")
-    total = len(rows); error = 0.0
-    for index in range(bins):
-        low, high = index / bins, (index + 1) / bins
-        group = [(p, y) for p, y in rows if low <= p <= high and (index == bins-1 or p < high)]
-        if group:
-            confidence = sum(p for p, _ in group) / len(group)
-            accuracy = sum(bool(y) for _, y in group) / len(group)
-            error += len(group) / total * abs(confidence - accuracy)
-    return error
+    # Compare with the explicit boundaries; int(p * bins) can round a
+    # probability immediately below a boundary into the next bin.
+    boundaries = [index / bins for index in range(1, bins)]
+    groups: list[list[tuple[float, bool]]] = [[] for _ in range(bins)]
+    for p, outcome in rows:
+        groups[bisect_right(boundaries, p)].append((p, outcome))
+    return [
+        (len(group), math.fsum(p for p, _ in group) / len(group),
+         sum(y for _, y in group) / len(group)) if group else (0, None, None)
+        for group in groups
+    ]
+
+
+def expected_calibration_error(predictions: Iterable[tuple[float, bool]], bins: int = 10) -> float:
+    groups = calibration_bins(predictions, bins)
+    total = sum(count for count, _, _ in groups)
+    return math.fsum(
+        count / total * abs(mean - rate)
+        for count, mean, rate in groups if mean is not None and rate is not None
+    )
 
 
 def revise(previous: Belief, evidence: Iterable[Evidence]) -> Belief:

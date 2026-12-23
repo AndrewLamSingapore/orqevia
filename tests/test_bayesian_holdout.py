@@ -20,6 +20,32 @@ class HoldoutTests(unittest.TestCase):
         self.assertEqual(sum(b["count"] for b in report["posterior"]["bins"]), 1)
         self.assertFalse(report["independent_acceptance"])
 
+    def test_calibration_bins_share_exact_boundary_semantics(self):
+        from app.metacognition import calibration_bins, expected_calibration_error
+
+        below = math.nextafter(0.9, 0.0)
+        forecasts = [
+            {**self.forecasts[0], "id": "below", "posterior": below},
+            {**self.forecasts[0], "id": "edge", "posterior": 0.9},
+            {**self.forecasts[0], "id": "one", "posterior": 1.0},
+        ]
+        outcomes = [
+            {**self.outcomes[0], "id": "below", "outcome": False},
+            {**self.outcomes[0], "id": "edge", "outcome": True},
+            {**self.outcomes[0], "id": "one", "outcome": True},
+        ]
+        report = score(forecasts, outcomes, self.cutoff)["posterior"]["bins"]
+        rows = [(below, False), (0.9, True), (1.0, True)]
+        self.assertEqual(report[8]["count"], 1)
+        self.assertEqual(report[9]["count"], 2)
+        self.assertEqual(
+            [(b["count"], b["mean_prediction"], b["observed_rate"]) for b in report],
+            calibration_bins(rows),
+        )
+        self.assertAlmostEqual(
+            expected_calibration_error(rows), (below + 0.1) / 3
+        )
+
     def test_invalid_join_and_temporal_order(self):
         for forecasts, outcomes in [
             (self.forecasts * 2, self.outcomes),
