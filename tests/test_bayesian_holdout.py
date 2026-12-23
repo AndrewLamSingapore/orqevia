@@ -42,9 +42,7 @@ class HoldoutTests(unittest.TestCase):
             [(b["count"], b["mean_prediction"], b["observed_rate"]) for b in report],
             calibration_bins(rows),
         )
-        self.assertAlmostEqual(
-            expected_calibration_error(rows), (below + 0.1) / 3
-        )
+        self.assertAlmostEqual(expected_calibration_error(rows), (below + 0.1) / 3)
 
     def test_invalid_join_and_temporal_order(self):
         for forecasts, outcomes in [
