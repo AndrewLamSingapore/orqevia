@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import uuid
 from typing import Any
 
 
@@ -22,3 +23,18 @@ def write_json(path, payload, **options):
         os.replace(name,target)
     finally:
         if os.path.exists(name):os.unlink(name)
+
+
+def atomic_write_bytes(path: Path, raw: bytes) -> None:
+    """Publish complete bytes atomically, preserving the previous target on failure."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".pending")
+    try:
+        with temporary.open("wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()

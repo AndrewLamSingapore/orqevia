@@ -6,14 +6,13 @@ import argparse
 import datetime
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import stat
 import sys
-import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.atomic_json import atomic_write_bytes as atomic_write
 from app import secret_refs
 from app.higgsfield_media import (
     HiggsfieldApiProvider,
@@ -29,20 +28,6 @@ REQUEST_ID = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-"
     r"[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\Z"
 )
-
-
-def atomic_write(path: Path, raw: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".pending")
-    try:
-        with temporary.open("wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
 
 
 def latest_receipt() -> Path:

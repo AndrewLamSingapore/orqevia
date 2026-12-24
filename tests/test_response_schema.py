@@ -249,3 +249,17 @@ def test_nullable_type_union_does_not_allow_constants_or_structural_keywords():
         schema = object_schema({"value": {"type": ["integer", "null"], keyword: supplied}})
         with pytest.raises(ResponseSchemaError):
             canonicalize_schema(schema)
+
+
+def test_fabric_closed_object_builder_preserves_explicit_required_fields():
+    from app import fabric_analytics, fabric_foundations, response_schema
+
+    properties = {"z": {"type": "integer"}, "a": {"type": "string"}}
+    assert fabric_analytics._object is response_schema.closed_object_schema
+    assert fabric_foundations._object is response_schema.closed_object_schema
+    for required in (None, [], ["a"], ["a", "z"]):
+        result = response_schema.closed_object_schema(properties, required)
+        assert result == object_schema(properties, required)
+        assert result["properties"] is properties
+        if required is not None:
+            assert result["required"] is required

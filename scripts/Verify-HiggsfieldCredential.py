@@ -7,12 +7,11 @@ import asyncio
 import datetime
 import hashlib
 import json
-import os
 from pathlib import Path
 import sys
-import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.atomic_json import atomic_write_bytes as atomic_write
 from app import secret_refs
 from app.higgsfield_media import HiggsfieldApiProvider, HiggsfieldMediaSettings
 from app.media_generation import MediaJobRequest, MediaProviderError
@@ -21,20 +20,6 @@ from app.media_generation import MediaJobRequest, MediaProviderError
 DEFAULT_SECRET = Path(r"C:\Users\Admin\Documents\ABEX\secrets\higgsfield_api_key.txt")
 DEFAULT_OUTPUT = Path(r"C:\ProgramData\ORQEVIA\inputs\higgsfield-provider-validation.json")
 DOCUMENTED_ESTIMATE_MODEL = "higgsfield-ai/soul/v2/standard"
-
-
-def atomic_write(path: Path, raw: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".pending")
-    try:
-        with temporary.open("wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
 
 
 def main() -> int:
