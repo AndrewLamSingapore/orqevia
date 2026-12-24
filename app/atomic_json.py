@@ -1,8 +1,15 @@
-"""Replace a complete JSON state file only after a durable temporary write."""
+"""Shared deterministic JSON serialization and durable atomic file writes."""
 import json
 import os
 from pathlib import Path
 import tempfile
+from typing import Any
+
+
+def canonical_json(value: Any) -> str:
+    """Stable UTF-8-ready JSON text; reject non-finite values."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
 
 def write_json(path, payload, **options):
     target=Path(path)

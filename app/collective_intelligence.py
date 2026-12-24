@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Mapping
 
+from .atomic_json import canonical_json
 from .agent_registry import REGISTRY_PATH, load_agent_registry, responsibility_owner
 
 SCHEMA_VERSION = 1
@@ -63,10 +64,6 @@ CHALLENGE_NEXT = {
     "REVIEWING": {"RESOLVED"},
     "REOPENED": {"INVESTIGATING"},
 }
-
-
-def canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
 def digest(value: Any) -> str:

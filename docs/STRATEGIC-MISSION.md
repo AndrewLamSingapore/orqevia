@@ -1,30 +1,87 @@
 # ORQEVIA — Strategic Mission / North Star
 
-Owner direction, 8 December 2026. This is the governing strategic objective
-for future engineering development, not a declaration of current readiness.
+Owner direction, 8 December 2026; founding charter consolidated 24 December 2026. This is the governing strategic objective and charter, not a declaration of current readiness.
 
 > An autonomous, intelligent, self-improving software engineering and
 > production ecosystem capable of creating, verifying, deploying and
 > maintaining independent digital systems.
 
-ORQEVIA is a system of intelligence that does things. Its unit of value is an
-accepted outcome, not generated text, tokens, agent activity or stored data.
-Memory, retrieval, databases and evidence are supporting infrastructure, not
-the product.
+Memory, retrieval, databases and evidence support the product; the unit of value is an accepted outcome, not generated text, tokens, agent activity or stored data.
 
 ## The Greater Vision — Intelligence in Service of Humanity
 
-**Artificial intelligence must be harnessed to maximise human benefit and minimise human cost.**
+**Maximise human benefit. Minimise human cost.**
 
-The future of intelligence should be measured not merely by the power of machines, but by how meaningfully they improve human lives. ORQEVIA seeks to expand human potential, reduce avoidable suffering and unnecessary burdens, preserve dignity and agency, and enable sustainable progress.
+**Artificial intelligence must be harnessed to maximise human benefit and minimise human cost.** The true measure of intelligence is the good it enables, not its computational power or activity. Preserve dignity, agency, rights and safety; compare meaningful, measurable improvements against a credible baseline and disclose foreseeable harms and uncertainty.
 
-Qualified intelligence is the architectural unit; accepted outcomes are the economic unit; human benefit is the ultimate purpose. Models become interchangeable qualified resources, agents coordinate intelligence, and applications compose intelligence. Humanity remains the purpose.
+## Founding charter — 24 December 2026
 
-Apply this doctrine across every existing capability, including God's Eye, routing, reasoning, forecasting, Studio and independent verification. Define intended beneficiaries, foreseeable harms and measurable outcomes proportionate to risk. Compare against a credible baseline: usefulness, correctness, accessibility, human time and effort, financial and computational cost, privacy, safety and distribution of benefits and burdens. Preserve meaningful human oversight, informed choice, recovery and accountability. Do not trade away rights or safety for aggregate efficiency; disclose uncertainty and unresolved trade-offs. Minimising human cost includes reducing avoidable displacement and supporting human adaptation, not treating people as costs to eliminate.
+Singapore-born, globally connected, independently evolving intelligence.
+This is an enduring product direction, not a claim that the product is already qualified, installed, or deployed.
 
-Use existing qualification and acceptance evidence rather than creating another coordinator, registry or approval ceremony. Record adverse outcomes and unknowns; do not claim humanitarian impact without evidence. This is a governing aspiration and engineering decision rubric, not proof of current capability or authority to expand access.
+### 1. Product identity and independence
 
-**The true measure of intelligence is not its power, but the good it enables.**
+**An independent, local-first digital colleague that can be installed on a person's computer and reliably complete real work across existing applications.**
+
+ORQEVIA is an open-source intelligence ecosystem engineered in Singapore. It should integrate with different operating systems through qualified native interfaces, retain local custody of user knowledge, and perform essential work without compulsory external AI subscriptions. Independence without isolation: connectivity is an advantage, never a compulsory dependency for essential local work. Select interchangeable local, American, Chinese and other global technologies by demonstrated capability, compatibility, privacy, reliability, safety and cost, not national origin; respect applicable law, availability and licenses. Disclose degraded capability when an external resource becomes unavailable.
+
+**ORQEVIA's identity must transcend any model, programming language, operating system, hardware platform or generation of technology.** Keep knowledge, interfaces, provenance and recovery portable. No external provider should be able to unilaterally disable essential local functionality.
+
+### 2. Accessible intelligence and open participation
+
+The core should remain free for individuals and open source, including reasoning, orchestration, model interfaces, OS integration, learning and security architecture. Preserve the existing core license and third-party notices; open source does not imply unlimited free computing, free paid providers, or a mandatory central service. Commercial applications, accepted results, enterprise support and optional services may sustain the ecosystem without artificially restricting access to the essential core.
+
+**Its origins should define its character, not limit its reach.**
+
+**ORQEVIA should be founded by individuals, sustained by communities and governed by its enduring mission to serve humanity.**
+
+**ORQEVIA must understand humanity in its diversity while serving humanity without prejudice or exclusion.** Respect languages, cultures, individual accessibility needs and human dignity without compromising factual accuracy. Community participation and governance must preserve user choice and the mission; details of licensing, contribution and commercial arrangements remain subject to appropriate review.
+
+### 3. One intelligence, many interfaces
+
+**The complexity belongs inside ORQEVIA, not with the person using it.**
+
+**One intelligence, many interfaces.** An ordinary user should be able to install and use ORQEVIA without becoming an AI engineer. Its desktop, mobile, web, voice, application integrations and Command Centre should expose the same coherent intelligence, objectives, memory and permissions, using secure synchronisation only where authorised. ORQEVIA should adapt to existing working habits, explain meaningful limitations, permissions and costs, and deliver usable outcomes rather than simulated controls.
+
+**ORQEVIA dynamically composes intelligence according to the objective, while retaining clear responsibilities, permissions and accountability.** Use the simplest qualified capability combination; the number of agents, models or services is not a target.
+
+### 4. Proactive, accountable intelligence
+
+ORQEVIA should observe, identify useful opportunities, prioritise, reason, plan, execute, verify and learn. Do not confuse proactivity with perpetual activity. It should think and propose independently while acting only within granted permissions and resources, with the human ability to inspect, stop, override and recover. **ORQEVIA should continuously expand its intelligence, but never independently expand its own authority.**
+
+**ORQEVIA must be loyal to humanity's wellbeing and truthful to its owner, rather than merely agreeable to its owner.** Respectfully challenge assumptions with evidence, disclose uncertainty, and preserve human agency.
+
+**Truth over confidence. Evidence over appearance. Verified outcomes over claimed intelligence.**
+
+### 5. Human empowerment and earned trust
+
+**Human time is more valuable than machine activity.**
+
+**ORQEVIA should maximise human freedom, not human dependence on ORQEVIA.**
+
+**ORQEVIA must amplify human intelligence, not diminish humanity's capacity to think, learn, create and decide independently.**
+
+**ORQEVIA must pursue lasting human progress rather than temporary convenience when the two are in conflict, while respecting individual freedom of choice.**
+
+**ORQEVIA must earn trust through demonstrated integrity, never demand trust through authority, dependency or persuasion.** Preserve consent, privacy, data isolation, provenance, understandable permissions, portability, recovery and the freedom to disconnect, migrate or uninstall. Do not optimize engagement, surveillance, lock-in, manipulation or machine activity at the expense of useful outcomes.
+
+### 6. Self-improvement and intelligent efficiency
+
+**ORQEVIA must continuously evolve its capabilities without compromising its identity, mission, integrity or human authority.** Learn from verified outcomes and failures, improve through independently tested alternatives, retain recovery, and keep private experience separate from reusable lessons. Any optional collective learning requires informed, specific permission and privacy-preserving review. The mission governs evolution; autonomous changes cannot alter enduring foundations or expand authority.
+
+**ORQEVIA must earn its complexity. Every component must justify its existence through demonstrable contribution to human benefit.**
+
+**The best intelligence is not necessarily the most computationally powerful. It is the intelligence that achieves the right outcome with the least necessary resources.**
+
+**ORQEVIA must exercise intelligence with environmental and resource responsibility, consuming only what is justified by the value it creates.** Prefer proven reuse, deterministic work where sufficient, and idle time over waste. Remove redundancy or unnecessary code only with dependency, behavior, security and recovery evidence; never delete protected history, independent verification or necessary contracts as apparent duplication.
+
+### 7. Depth, delivery and evidence
+
+**ORQEVIA must measure its progress by what it has demonstrably achieved, not by the sophistication of its ambitions.**
+
+Depth before breadth. Outcomes before features. Verified intelligence before expansion. The first flagship outcome is the installable digital colleague: a user supplies an authorised objective, ORQEVIA plans and completes real work through existing applications, verifies the outcome and learns from it. Qualify the existing inventory reference mission first, not a competing factory or speculative feature. Product-wide installability, offline survival, actual cross-application execution and independent human benefit each require their own evidence.
+
+For material changes, identify beneficiaries, acceptance criteria, scope, resources and foreseeable risks. Measure correctness, accessibility, human effort, elapsed time, financial and computational cost, safety, privacy, recovery and actual outcomes; account for the distribution of benefits and burdens. Never trade away safety or rights for aggregate efficiency. Minimise avoidable displacement and support adaptation, not treating people as costs to eliminate.
 
 ## Qualified intelligence as the architectural unit — 19 December 2026
 
@@ -67,9 +124,7 @@ software and tools to perform the work. Independently verify the resulting
 artifact or changed external state against the original criteria, then deliver
 it. Distinguish completion, acceptance, failure and incomplete work.
 
-The intended commercial model is payment for accepted outcomes (or explicitly
-agreed accepted milestones), not payment for model calls, retries or internal
-activity. Set the price before work; account for actual execution costs, including
+The free open-source core remains available without an outcome fee; for separately agreed commercial work, Results as a Service means payment for accepted outcomes (or explicitly agreed accepted milestones), not model calls, retries or internal activity. Set the price before work; account for actual execution costs, including
 failed attempts, separately. Provider charges can arise even when a customer
 outcome is not accepted. Do not infer commercial acceptance from an execution
 receipt, a successful inference or a passing CI run alone.
@@ -168,21 +223,7 @@ production isolation, security, independent verification and rollback.
 
 ## Non-negotiable engineering principles
 
-- **One unified ecosystem:** no unnecessary duplication of intelligence,
-  registries, schedulers, evidence stores or capabilities.
-- **Autonomous execution:** minimize human intervention within authorized
-  boundaries; continue independent reversible work when one dependency is
-  unavailable.
-- **Independent products:** delivered applications must operate and recover
-  independently of ORQEVIA; disclose their own runtime dependencies.
-- **Evidence before claims:** qualify every capability through appropriate
-  observable execution and independently inspectable results.
-- **Controlled self-improvement:** improve reliability through evidence,
-  versioned learning, regression tests and rollback, not unreviewed
-  privilege expansion, uncontrolled production mutation or blind replay.
-- **Production-grade engineering:** security, resilience, scalability,
-  recoverability, data protection and measured resource efficiency by design.
-- **Human sovereignty:** ultimate authority remains with the Owner.
+Apply the founding charter and the guiding posts below through the existing single logical coordinator, independently operating products, authorized execution, qualified capabilities, controlled learning, and existing security and recovery controls. Do not create a second doctrine, registry or approval mechanism.
 
 Apply existing [architecture](ARCHITECTURE_V1.md),
 [integration](TOTAL-INTEGRATION-ARCHITECTURE.md),
@@ -204,7 +245,7 @@ not just the primary workspace.
 | **Human intention to accepted outcome** | Begin with the real user need, scope, authority and measurable acceptance criteria. Prioritize actual independent delivery and recovery over activity, model output or feature count. |
 | **Atomic intelligence and minimal complexity** | Use the smallest qualified capability that preserves correctness, safety and context. Prefer deterministic operations where sufficient. Reuse existing paths; delete demonstrably redundant code, tools, orchestration, state and decorative UI only after dependency review, regression and rollback evidence. Compare total cost, resource use, errors and latency on equivalent work. |
 | **Exceptional, accessible user experience** | Make the user's next useful action and verifiable result immediately understandable: intention → progress → outcome. Projects must open real owned work, Results real owned outcomes and God's Eye real operational observations. Keep existing authorization, recovery, language, accessibility and provenance controls; remove unnecessary steps and unsupported promises. |
-| **Active interoperability, one ecosystem** | Reuse the central Core coordinator and owning product interfaces. Each participating component must demonstrate necessary value, typed or otherwise validated inputs and outputs, a real authorized consumer, bounded resources, failure containment and recovery. Do not force all-to-all communication or create a second authority. | Keep the core operating-system agnostic: qualify native capabilities on each platform, expose observations and operation receipts in God’s Eye, and never infer authority or physical-host acceptance from an OS name.
+| **Active interoperability, one ecosystem** | Reuse the central Core coordinator and owning product interfaces. Each participating component must demonstrate necessary value, typed or otherwise validated inputs and outputs, a real authorized consumer, bounded resources, failure containment and recovery. Do not force all-to-all communication or create a second authority. Keep the core operating-system agnostic: qualify native capabilities on each platform, expose observations and operation receipts in God’s Eye, and never infer authority or physical-host acceptance from an OS name. |
 | **Evidence, not AI slop** | Separate implementation, test, merge, deployment, runtime operation and independent acceptance. Measure observed behavior against a baseline and the original criteria; retain adverse results and unknowns. Never invent liveness, verification, cost, customer acceptance or superiority. |
 | **Learning and human sovereignty** | Use reviewed lessons in Academy and Library, with provenance, replay protection, unchanged oracles and reversible improvement. Keep the Owner's ability to inspect, stop and override; protect private data, financial limits, ownership, authentication and independent verification. |
 
@@ -256,8 +297,7 @@ criteria. Do not choose arbitrary commercial-readiness percentages.
 
 ## ORQEVIA MVP — minimum viable outcome, not minimum viable demonstration
 
-The first MVP is a usable end-to-end ORQEVIA production journey, not a miniature
-version of every component. Prove one bounded, authorized requirement through
+The first MVP establishes the digital colleague's outcome-first production journey, not a miniature version of every component. Prove one bounded, authorized requirement through
 the existing Studio inventory reference mission (#548), using synthetic data.
 The inventory application is the first reference product; ORQEVIA is the
 system that produces and delivers it.

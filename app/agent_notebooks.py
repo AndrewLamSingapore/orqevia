@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 from urllib.request import urlopen
 
+from .atomic_json import canonical_json
 from .agent_registry import RegistryError, canonical_agent_id, load_agent_registry, registered_agent_ids, orchestrator_id
 from .memory import validate_embedding_vector
 
@@ -94,10 +95,6 @@ SENSITIVE_PATTERNS = (
 
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
 def _tokens(text: str) -> set[str]:

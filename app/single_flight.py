@@ -15,8 +15,7 @@ import time
 import uuid
 
 
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+from .atomic_json import canonical_json as canonical
 
 
 def validate_request_shape(request):
