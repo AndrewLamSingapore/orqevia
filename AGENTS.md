@@ -1,6 +1,6 @@
 # Owner strategic North Star — 8 December 2026
 
-Apply [the ORQEVIA strategic mission](docs/STRATEGIC-MISSION.md) as the
+Apply [the ORQEVIA founding charter and strategic mission](docs/STRATEGIC-MISSION.md) as the
 governing objective for future engineering: converge existing capabilities
 into an autonomous, evidence-qualified production ecosystem that builds,
 verifies, delivers and maintains independently operating digital products.

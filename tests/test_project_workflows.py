@@ -1097,3 +1097,25 @@ def test_retry_rebuilds_context_without_repeating_or_reusing_retired_evidence(tm
     assert prompt.count("Retrieved agent notebook evidence") == 1
     assert queue.payloads[1]["allow_cloud"] is False
     assert queue.payloads[1]["data_classification"] == "LOCAL_ONLY"
+
+
+def test_shared_canonical_json_preserves_cross_domain_encoding():
+    import json
+    import math
+    from app import agent_notebooks, atomic_json, collective_intelligence, single_flight
+    from app.activity_pockets.store import canonical as pocket_canonical
+
+    serializers = (agent_notebooks.canonical_json, collective_intelligence.canonical_json,
+                   project_workflows.canonical_json, single_flight.canonical)
+    assert all(serializer is atomic_json.canonical_json for serializer in serializers)
+    value = {"z": [True, None, -0.0, 1.25], "a": {"中文": "新加坡", "é": 42}}
+    expected = '{"a":{"é":42,"中文":"新加坡"},"z":[true,null,-0.0,1.25]}'
+    for serializer in (*serializers, pocket_canonical):
+        assert serializer(value) == expected
+        assert serializer(value).encode("utf-8") == expected.encode("utf-8")
+        assert json.loads(serializer(value)) == value
+        for invalid in (math.inf, -math.inf, math.nan):
+            with pytest.raises(ValueError):
+                serializer({"value": invalid})
+        with pytest.raises(TypeError):
+            serializer({"value": object()})

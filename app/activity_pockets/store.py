@@ -6,13 +6,14 @@ import json
 from pathlib import Path
 import sqlite3
 
+from ..atomic_json import canonical_json
 from .contracts import ExecutionEvent, Provenance
 
 
 def canonical(value):
     if hasattr(value, "model_dump"):
         value = value.model_dump(mode="json")
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return canonical_json(value)
 
 
 def digest(value):

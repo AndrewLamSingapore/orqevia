@@ -20,6 +20,7 @@ from typing import Any
 
 from .agent_notebooks import SENSITIVE_PATTERNS
 from .exposure_intelligence import PATTERNS
+from .response_schema import closed_object_schema as _object
 
 MAX_TEXT = 65_536
 MAX_JSON_BYTES = 262_144
@@ -35,15 +36,6 @@ _PRIVATE_KEY = re.compile(
     r"-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----.*?(?:-----END (?:[A-Z0-9]+ )?PRIVATE KEY-----|\Z)",
     re.S,
 )
-
-
-def _object(properties, required=None):
-    return {
-        "type": "object",
-        "properties": properties,
-        "required": list(properties) if required is None else required,
-        "additionalProperties": False,
-    }
 
 
 def _array(items, maximum, minimum=0):

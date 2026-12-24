@@ -14,14 +14,7 @@ import math
 import re
 import statistics
 
-
-def _object(properties, required=None):
-    return {
-        "type": "object",
-        "properties": properties,
-        "required": list(properties) if required is None else required,
-        "additionalProperties": False,
-    }
+from .response_schema import closed_object_schema as _object
 
 
 def _array(items, minimum=0, maximum=4096):

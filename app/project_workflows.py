@@ -26,6 +26,7 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .atomic_json import canonical_json
 from .agent_registry import agent_record, load_agent_registry
 from .client_auth import authenticate_owner
 from .memory import MemoryStore
@@ -46,10 +47,6 @@ def _process_instance() -> str:
 
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def canonical_json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
 
 
 def _bounded_notebook_packet(packet: dict[str, Any], *, max_bytes: int = 12000) -> str:

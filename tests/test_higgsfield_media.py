@@ -801,3 +801,26 @@ def test_service_rechecks_quota_after_concurrent_estimates(tmp_path, limit, expe
         assert service.store.active_count(owner_id="owner", provider_id="higgsfield") == 1
 
     asyncio.run(run())
+
+
+def test_shared_atomic_receipt_writer_preserves_previous_target_on_failure(tmp_path, monkeypatch):
+    from app import atomic_json
+
+    destination = tmp_path / "nested" / "receipt.json"
+    previous = b"old receipt\n"
+    replacement = "新加坡\n".encode("utf-8")
+    atomic_json.atomic_write_bytes(destination, previous)
+    assert destination.read_bytes() == previous
+    with monkeypatch.context() as patch:
+        def reject_replace(source, target):
+            assert target == destination
+            assert source.read_bytes() == replacement
+            raise OSError("simulated replacement failure")
+        patch.setattr(atomic_json.os, "replace", reject_replace)
+        with pytest.raises(OSError, match="simulated replacement failure"):
+            atomic_json.atomic_write_bytes(destination, replacement)
+    assert destination.read_bytes() == previous
+    assert list(destination.parent.iterdir()) == [destination]
+    atomic_json.atomic_write_bytes(destination, replacement)
+    assert destination.read_bytes() == replacement
+    assert list(destination.parent.iterdir()) == [destination]

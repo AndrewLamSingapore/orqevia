@@ -6,31 +6,16 @@ import argparse
 import datetime
 import hashlib
 import json
-import os
 from pathlib import Path
 import sys
-import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.atomic_json import atomic_write_bytes as atomic_write
 from app.higgsfield_media import HiggsfieldCliDiscovery
 
 
 DEFAULT_CLI = Path.home() / "AppData" / "Roaming" / "npm" / "node_modules" / "@higgsfield" / "cli" / "vendor" / "hf.exe"
 DEFAULT_OUTPUT = Path(r"C:\ProgramData\ORQEVIA\inputs\higgsfield-catalog.json")
-
-
-def atomic_write(path: Path, raw: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".pending")
-    try:
-        with temporary.open("wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
 
 
 def main() -> int:

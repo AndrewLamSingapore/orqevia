@@ -7,7 +7,6 @@ import datetime
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import random
 import subprocess
@@ -16,7 +15,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.atomic_json import atomic_write_bytes as atomic_write
 
 
 BACKEND = "orqevia-epoch-20261016-backend-1"
@@ -35,20 +37,6 @@ PAYLOAD = {
 }
 OUTPUT_ROOT = Path(r"C:\ProgramData\ORQEVIA\acceptance")
 PUBLISHER = Path(__file__).with_name("Publish-HiggsfieldGenerationAcceptance.py")
-
-
-def atomic_write(path: Path, raw: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pending = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".pending")
-    try:
-        with pending.open("wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(pending, path)
-    finally:
-        if pending.exists():
-            pending.unlink()
 
 
 def owner_headers() -> dict[str, str]:

@@ -32,6 +32,16 @@ _ARRAY_KEYS = frozenset({"type", "items", "minItems", "maxItems"})
 _STRING_KEYS = frozenset({"type", "minLength", "maxLength"})
 
 
+def closed_object_schema(properties, required=None):
+    """Construct a closed object declaration; validation remains separate."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties) if required is None else required,
+        "additionalProperties": False,
+    }
+
+
 class ResponseSchemaError(ValueError):
     """Invalid or unsupported request schema; fail before dispatch."""
 
