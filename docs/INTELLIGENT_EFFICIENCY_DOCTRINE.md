@@ -22,8 +22,8 @@ it and must link here.
 ## Before computation
 
 Apply the [atomic intelligence qualification register](ATOMIC-INTELLIGENCE-QUALIFICATION.md)
-as the engineering method and the [strategic mission](STRATEGIC-MISSION.md)
-for the fundamental architectural unit of qualified intelligence: use the smallest independently qualified capability
+as the engineering method and the [strategic mission and engineering guiding posts](STRATEGIC-MISSION.md#guiding-posts-for-every-engineering-decision--19-december-2026)
+for the charter-derived efficiency principle and qualified intelligence: use the smallest independently qualified capability
 that meets the outcome, authority and quality requirements. Decompose only when
 it reduces total work or improves correctness; include routing, transfer,
 verification and recovery overhead. Reuse qualified exact operations before

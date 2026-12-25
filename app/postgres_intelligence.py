@@ -2,15 +2,12 @@
 from contextlib import contextmanager
 from datetime import datetime
 import hashlib
-import json
 import math
 import os
-from pathlib import Path
 import re
-import subprocess
 
-from .local_knowledge import (KnowledgeEngine, EMBEDDING_MODEL, MAX_UPLOAD,
-    MAX_CHUNKS, chunks, now, sha, worker_options, worker_python)
+from .local_knowledge import (KnowledgeEngine, EMBEDDING_MODEL, MAX_CHUNKS,
+    chunks, now, sha, validate_document, validate_retrieval)
 
 
 class DatabaseUnavailable(RuntimeError):
@@ -81,13 +78,7 @@ class PostgresKnowledgeEngine(KnowledgeEngine):
                 'embedding_model':EMBEDDING_MODEL,'local_only':True,'observed_at':now()}
 
     def ingest(self, filename, raw):
-        name = Path(filename).name
-        suffix = Path(filename).suffix.lower()
-        if name != filename or '/' in filename or '\\' in filename or not 1 <= len(name) <= 180 or any(ord(c)<32 for c in name):
-            raise ValueError('Invalid document name')
-        if suffix not in {'.txt','.md','.pdf','.docx'} or not 0 < len(raw) <= MAX_UPLOAD:
-            raise ValueError('A bounded PDF, DOCX, TXT or Markdown document is required')
-        digest = sha(raw)
+        name, suffix, digest = validate_document(filename, raw)
         # Existing upload bytes are immutable and preserved. Owner namespace keeps
         # identical names/content from crossing private parser-input boundaries.
         target = self.documents / 'postgres-uploads' / self.owner / (digest+suffix)
@@ -103,14 +94,7 @@ class PostgresKnowledgeEngine(KnowledgeEngine):
             if not target.exists():
                 with target.open('xb') as output:
                     output.write(raw); output.flush(); os.fsync(output.fileno())
-            if self.extractor:
-                pages = self.extractor(target)
-            else:
-                parsed = subprocess.run([worker_python(),'-B','-m','app.local_document_extract',str(target)],
-                    cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, encoding='utf8', timeout=20, **worker_options())
-                if parsed.returncode or len(parsed.stdout)>4_000_000:
-                    raise ValueError('Bounded document extraction failed')
-                pages = json.loads(parsed.stdout)
+            pages = self._extract_pages(target)
             records = [(part,page) for text,page in pages for part in chunks(text)]
             if not records or len(records)>MAX_CHUNKS:
                 raise ValueError('Document is empty or exceeds chunk budget')
@@ -134,12 +118,7 @@ class PostgresKnowledgeEngine(KnowledgeEngine):
             return {'status':'INDEXED','document_id':digest,'version':version,'added_chunks':len(records),'chunks':count+len(records),'backend':'pgvector','duplicate_prevented':False}
 
     def retrieve(self, question, top_k=3, document_ids=None):
-        if not isinstance(question,str) or not 0<len(question.strip())<=4096:
-            raise ValueError('A bounded retrieval question is required')
-        if type(top_k) is not int or not 1<=top_k<=5:
-            raise ValueError('top_k must be between 1 and 5')
-        if document_ids is not None and (not isinstance(document_ids,list) or len(document_ids)>50 or any(not isinstance(v,str) or not re.fullmatch('[a-f0-9]{64}',v) for v in document_ids)):
-            raise ValueError('Invalid document selection')
+        validate_retrieval(question, top_k, document_ids)
         # Use identical owner, model and latest-version predicates for the
         # cheap eligibility probe and the post-inference ranking transaction.
         eligible = '''FROM orqevia.document_chunks c JOIN orqevia.document_versions d USING(owner_id,document_id)

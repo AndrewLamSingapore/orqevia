@@ -40,6 +40,21 @@ def worker_options():
     # Hidden Windows services have no usable inherited console handles.
     return {'stdin':subprocess.DEVNULL,'creationflags':subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0}
 
+def validate_document(filename,raw):
+    name=Path(filename).name
+    if name!=filename or '/' in filename or '\\' in filename or any(ord(c)<32 for c in filename) or not 1<=len(filename)<=180:
+        raise ValueError('Invalid document name')
+    suffix=Path(name).suffix.lower()
+    if suffix not in {'.pdf','.docx','.txt','.md'}:raise ValueError('Supported documents: PDF, DOCX, TXT and Markdown')
+    if not 0<len(raw)<=MAX_UPLOAD:raise ValueError('Document must be between 1 byte and 8 MiB')
+    return name,suffix,sha(raw)
+
+def validate_retrieval(question,top_k,document_ids):
+    if not isinstance(question,str) or not 0<len(question.strip())<=4096:raise ValueError('A question of 1–4096 characters is required')
+    if type(top_k) is not int or not 1<=top_k<=5:raise ValueError('top_k must be between 1 and 5')
+    if document_ids is not None and (not isinstance(document_ids,list) or len(document_ids)>50 or any(not isinstance(x,str) or not re.fullmatch('[a-f0-9]{64}',x) for x in document_ids)):
+        raise ValueError('Invalid document selection')
+
 def chunks(text,size=800,overlap=120):
     # Preserve the existing V2 chunking semantics, including overlap.
     text=' '.join(text.split())
@@ -252,16 +267,17 @@ class KnowledgeEngine:
         atomic_json(self.store/'CURRENT.json',{'generation':generation,'committed_at':now()})
         return generation
 
+    def _extract_pages(self,target):
+        if self.extractor:return self.extractor(target)
+        parsed=subprocess.run([worker_python(),'-B','-m','app.local_document_extract',str(target)],
+            cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,encoding='utf8',timeout=20,**worker_options())
+        if parsed.returncode or len(parsed.stdout)>4_000_000:raise ValueError('Document extraction failed or exceeded its bound')
+        return json.loads(parsed.stdout)
+
     @traced('rag.ingest',{'component':'rag','operation':'ingest'})
     def ingest(self,filename,raw):
         import faiss
-        name=Path(filename).name
-        if name!=filename or '/' in filename or '\\' in filename or any(ord(c)<32 for c in filename) or len(filename)>180:
-            raise ValueError('Invalid document name')
-        suffix=Path(name).suffix.lower()
-        if suffix not in {'.pdf','.docx','.txt','.md'}:raise ValueError('Supported documents: PDF, DOCX, TXT and Markdown')
-        if not 0<len(raw)<=MAX_UPLOAD:raise ValueError('Document must be between 1 byte and 8 MiB')
-        digest=sha(raw)
+        name,suffix,digest=validate_document(filename,raw)
         with self.lock:
             index,records,documents=self._load()
             existing=next((d for d in documents if d['sha256']==digest),None)
@@ -285,12 +301,7 @@ class KnowledgeEngine:
                     os.replace(temporary,target)
                 finally:
                     if temporary.exists():temporary.unlink()
-            if self.extractor:pages=self.extractor(target)
-            else:
-                parsed=subprocess.run([worker_python(),'-B','-m','app.local_document_extract',str(target)],
-                    cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,encoding='utf8',timeout=20,**worker_options())
-                if parsed.returncode or len(parsed.stdout)>4_000_000:raise ValueError('Document extraction failed or exceeded its bound')
-                pages=json.loads(parsed.stdout)
+            pages=self._extract_pages(target)
             added=[];seen=set();version=1+max((d['version'] for d in documents if d['source']==name),default=0)
             for text,page in pages:
                 for part in chunks(text):
@@ -327,10 +338,7 @@ class KnowledgeEngine:
 
     @traced('rag.retrieve',{'component':'rag','operation':'retrieve'})
     def retrieve(self,question,top_k=3,document_ids=None):
-        if not isinstance(question,str) or not 0<len(question.strip())<=4096:raise ValueError('A question of 1–4096 characters is required')
-        if type(top_k) is not int or not 1<=top_k<=5:raise ValueError('top_k must be between 1 and 5')
-        if document_ids is not None and (not isinstance(document_ids,list) or len(document_ids)>50 or any(not isinstance(x,str) or not re.fullmatch('[a-f0-9]{64}',x) for x in document_ids)):
-            raise ValueError('Invalid document selection')
+        validate_retrieval(question,top_k,document_ids)
         with self.lock:
             index,records,documents=self._load()
             # Select the newest version per document name before retrieval.
@@ -342,8 +350,12 @@ class KnowledgeEngine:
             if query.shape[1]!=index.d:raise ValueError('Embedding dimension mismatch')
             import faiss
             import numpy as np
-            filtered=faiss.IndexFlatIP(index.d)
-            filtered.add(np.asarray([index.reconstruct(i) for i in eligible],dtype='float32'))
+            # The exact flat index is already the required search space when no
+            # passage is excluded. Retain exact reconstruction for every other case.
+            filtered=index
+            if len(eligible)!=len(records) or type(index) is not faiss.IndexFlatIP:
+                filtered=faiss.IndexFlatIP(index.d)
+                filtered.add(np.asarray([index.reconstruct(i) for i in eligible],dtype='float32'))
             scores,ids=filtered.search(query,min(top_k,len(eligible)));results=[]
             for score,item in zip(scores[0],ids[0]):
                 if item<0 or float(score)<0.20:continue

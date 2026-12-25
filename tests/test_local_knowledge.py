@@ -200,3 +200,82 @@ def test_missing_pointer_with_generation_is_not_empty(tmp_path):
     with pytest.raises((RuntimeError, OSError)):
         fresh.list_documents()
     assert not (fresh.store / "CURRENT.json").exists()
+
+
+def test_shared_document_validation_and_parser(tmp_path):
+    from app.postgres_intelligence import PostgresKnowledgeEngine
+
+    local = KnowledgeEngine(tmp_path)
+    postgres = PostgresKnowledgeEngine(tmp_path, owner="a" * 64, database=object())
+    for backend in (local, postgres):
+        for filename, raw in [("../escape.txt", b"x"), ("", b"x"), ("a.exe", b"x"),
+                              ("a.txt", b""), ("a" * 181 + ".txt", b"x")]:
+            with pytest.raises(ValueError):
+                backend.ingest(filename, raw)
+        for args in [("",), ("x", 0), ("x", True), ("x", 3, ["wrong"])]:
+            with pytest.raises(ValueError):
+                backend.retrieve(*args)
+    assert not list(tmp_path.iterdir())
+    source = tmp_path / "shared.txt"
+    source.write_text("Shared parser fixture.", encoding="utf-8")
+    assert local._extract_pages(source) == postgres._extract_pages(source) == [["Shared parser fixture.", None]]
+    source.write_text("", encoding="utf-8")
+    for backend in (local, postgres):
+        with pytest.raises(ValueError, match="Document extraction failed"):
+            backend._extract_pages(source)
+
+
+def test_unchanged_document_reopen_does_not_parse_or_embed_again(tmp_path, monkeypatch):
+    raw = b"Alpha document retained locally."
+    first = KnowledgeEngine(tmp_path, encoder=Encoder()).ingest("alpha.txt", raw)
+    calls = []
+
+    def reject_parser(_):
+        pytest.fail("unchanged document must not be parsed again")
+
+    reopened = KnowledgeEngine(tmp_path, encoder=Encoder(), extractor=reject_parser)
+    original = reopened._embed
+
+    def track(texts):
+        calls.extend(texts)
+        return original(texts)
+
+    monkeypatch.setattr(reopened, "_embed", track)
+    assert reopened.ingest("renamed.txt", raw)["status"] == "UNCHANGED"
+    assert calls == []
+    assert reopened.retrieve("alpha")["results"][0]["document_id"] == first["document_id"]
+    assert calls == ["alpha"]
+
+
+def test_exact_index_reuse_and_filtered_search_parity(tmp_path, monkeypatch):
+    local = KnowledgeEngine(tmp_path, encoder=Encoder())
+    first = local.ingest("alpha.txt", b"Alpha evidence.")
+    second = local.ingest("beta.txt", b"Beta evidence.")
+    third = local.ingest("gamma.txt", b"Alpha additional evidence.")
+    index, records, documents = local._load()
+    assert type(index) is faiss.IndexFlatIP
+    baseline = faiss.IndexFlatIP(index.d)
+    baseline.add(np.asarray([index.reconstruct(i) for i in range(index.ntotal)], dtype="float32"))
+    scores, indices = baseline.search(np.asarray([[1., 0.]], dtype="float32"), 3)
+    expected = [(records[int(i)]["document_id"], float(score))
+                for score, i in zip(scores[0], indices[0]) if i >= 0 and score >= 0.20]
+    with monkeypatch.context() as patch:
+        patch.setattr(faiss.IndexFlatIP, "add", lambda *_: pytest.fail("all-eligible search must not rebuild the index"))
+        result = local.retrieve("alpha")
+        assert [(row["document_id"], row["similarity"]) for row in result["results"]] == expected
+
+    # A preserved index with another metric still follows the original exact
+    # inner-product reconstruction path, rather than changing retrieval scores.
+    other = faiss.IndexFlatL2(index.d)
+    other.add(np.asarray([index.reconstruct(i) for i in range(index.ntotal)], dtype="float32"))
+    with monkeypatch.context() as patch:
+        patch.setattr(local, "_load", lambda: (other, records, documents))
+        result = local.retrieve("alpha")
+        assert [(row["document_id"], row["similarity"]) for row in result["results"]] == expected
+
+    selected = local.retrieve("alpha", document_ids=[first["document_id"]])
+    assert [r["document_id"] for r in selected["results"]] == [first["document_id"]]
+    latest = local.ingest("alpha.txt", b"Alpha revised evidence.")
+    result = local.retrieve("alpha")
+    assert {r["document_id"] for r in result["results"]} == {latest["document_id"], third["document_id"]}
+    assert local.retrieve("alpha", document_ids=[first["document_id"], second["document_id"]])["status"] == "NO_EVIDENCE"
