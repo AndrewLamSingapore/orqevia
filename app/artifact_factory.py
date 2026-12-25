@@ -44,7 +44,7 @@ class ArtifactFactory:
         with (folder/'metadata.json').open('x',encoding='utf-8') as stream:json.dump(metadata,stream,indent=2)
         return metadata
 
-    def retrieve(self, artifact_id: str) -> tuple[dict,bytes]:
+    def retrieve(self, artifact_id: str, *, expected: dict | None = None) -> tuple[dict,bytes]:
         if len(artifact_id)!=32 or any(c not in '0123456789abcdef' for c in artifact_id):
             raise ValueError('Invalid artifact ID')
         folder=self.root/artifact_id
@@ -56,11 +56,13 @@ class ArtifactFactory:
         metadata=json.loads(metadata_path.read_text(encoding='utf-8'))
         if not isinstance(metadata,dict) or metadata.get('artifact_id')!=artifact_id:
             raise ValueError('Artifact identity mismatch')
+        if expected is not None and any(metadata.get(key)!=value for key,value in expected.items()):
+            raise ValueError('Artifact metadata does not match')
         if type(metadata.get('bytes')) is not int or not 0<metadata['bytes']<=2_000_000:
             raise ValueError('Artifact size metadata invalid')
-        expected='artifact'+self.EXTENSIONS[metadata['type']]
-        if metadata['location']!=expected:raise ValueError('Artifact location mismatch')
-        path=folder/expected
+        filename='artifact'+self.EXTENSIONS[metadata['type']]
+        if metadata['location']!=filename:raise ValueError('Artifact location mismatch')
+        path=folder/filename
         if path.is_symlink() or path.resolve().parent!=folder.resolve():raise ValueError('Artifact path escapes store')
         with path.open('rb') as stream:
             raw=stream.read(2_000_001)

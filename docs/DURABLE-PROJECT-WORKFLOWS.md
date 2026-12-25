@@ -34,6 +34,18 @@ Callers cannot supply arbitrary prompts or select additional agents.
 - Artifacts: `/data/project-workflows/<project>/<run-id>/`. Initial files are preserved; verified versions are stored under `.verification/<sha256>/<name>`. Use the authenticated artifact API to resolve the registered version, not direct reads of the original filename.
 - Verification stages new content-addressed files before committing all three artifact hashes and the settled workflow state in one SQLite transaction. An interrupted registration retains the previous readable evidence and can be retried. Unregistered staged versions may remain for later governed cleanup.
 - Semantic promotion is idempotent per run but uses a separate database; it can precede the workflow registration commit. This is not a cross-database atomic transaction or power-loss guarantee.
+- Scheduling refreshes individual tasks by their existing (run ID, task ID)
+  key and reads only predecessor IDs and states when testing readiness. Phase
+  one does not fetch prior results. Queue admission and recovery fences are
+  unchanged; subsequent review phases still receive their required evidence.
+- Completed objective artifact materialization (distinct from project artifact
+  registration) uses an additive lookup table in the existing objectives
+  database, keyed by task, revision, kind, provenance and content digest.
+  Authentication and current completion checks precede lookup; every hit
+  verifies the actual metadata and bytes. Missing, stale or corrupt hints
+  fall back to legacy discovery, filtering metadata before reading content.
+  A failed index commit can recover an already-created artifact on retry.
+  The index is not a second artifact store or independently verified result cache.
 - Queue: existing `/data/compute-queue.db`.
 - Handoffs: existing `/data/agent-authority.db`.
 - Queue submissions use deterministic idempotency keys.

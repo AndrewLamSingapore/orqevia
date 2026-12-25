@@ -238,6 +238,36 @@ def test_direct_task_assignments_preserve_partial_history_without_reporting_pare
     assert all(row["status"] == "DIRECT_TASK_ASSIGNMENT" and row["allowed"] for row in assignments)
 
 
+def test_project_task_point_reads_preserve_run_scope_and_predecessor_order(tmp_path, monkeypatch):
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    request = ProjectWorkflowRequest(
+        project_key="ORQ-POINT", title="Point read regression",
+        idempotency_key="point-read-0001", inputs=INPUTS,
+    )
+    template = load_template()
+    financials = calculate_financials(INPUTS, ScenarioParameters())
+    first = store.create(request, actor="owner", template=template, financials=financials)
+    second = store.create(request, actor="other", template=template, financials=financials)
+    run_id = first["run_id"]
+    rows = store.tasks(run_id)
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET status='completed',result='fixture result' "
+                   "WHERE run_id=? AND task_id=?", (run_id, rows[0]["task_id"]))
+    rows = store.tasks(run_id)
+    monkeypatch.setattr(store, "tasks", lambda *_: pytest.fail("point read scanned full tasks"))
+    for row in rows:
+        assert store.task(run_id, row["task_id"]) == row
+    assert store.task(second["run_id"], rows[0]["task_id"])["status"] == "pending"
+    assert store.predecessor_statuses(run_id, 1) == []
+    for phase in (2, 3):
+        assert store.predecessor_statuses(run_id, phase) == [
+            {"task_id": row["task_id"], "status": row["status"]}
+            for row in rows if row["phase"] < phase
+        ]
+    with pytest.raises(KeyError):
+        store.task(run_id, "missing")
+
+
 def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeypatch):
     monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
@@ -273,7 +303,18 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
         return original_report(*args)
 
     monkeypatch.setattr(service, "_report", report_during_finalization)
+    full_reads = []
+    original_tasks = store.tasks
+
+    def observe_tasks(run_id):
+        full_reads.append(run_id)
+        return original_tasks(run_id)
+
+    monkeypatch.setattr(store, "tasks", observe_tasks)
     service._advance(run["run_id"])
+    # The 21-agent fixture must not reread all 21 full rows for every task.
+    assert len(full_reads) < 21
+
     status = service.status(run["run_id"])
     assert status["state"] == "AWAITING_RESTART_VERIFICATION"
     assert sum(event["event"] == "workflow_finalizing" for event in store.events(run["run_id"])) == 1

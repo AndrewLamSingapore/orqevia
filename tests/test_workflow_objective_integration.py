@@ -57,6 +57,62 @@ class WorkflowObjectiveIntegrationTests(unittest.TestCase):
         assert self.client.get('/interface/v1/tasks/'+task+'/events',headers=self.headers()).status_code==200
         assert self.client.post('/interface/v1/tasks/'+task+'/cancel',headers=self.headers()).status_code==200
 
+    def test_artifact_index_reuses_exact_verified_payload_and_repairs_stale_hints(self):
+        from app import artifact_delivery
+
+        task_id = str(uuid.uuid4())
+        task = {"id": task_id, "revision": 0, "state": "COMPLETED", "steps": []}
+        token = "Bearer workflow-owner-fixture"
+        factory = ArtifactFactory(self.root / "artifacts")
+        content = json.dumps(task, indent=2, sort_keys=True)
+        provenance = "Source-labelled governed objective results"
+        other = factory.create(kind="json", content=content, task_id="other",
+                               creator="a09", provenance=provenance)
+        legacy = factory.create(kind="json", content=content, task_id=task_id,
+                                creator="a09", provenance=provenance)
+        opened = []
+        original_open = Path.open
+
+        def observe_open(path, *args, **kwargs):
+            if path.name == "artifact.json":
+                opened.append(path.parent.name)
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(objective_api, "get", return_value=task):
+            with patch.object(Path, "open", observe_open):
+                assert artifact_delivery.create_task_artifact(task_id, token) == legacy
+            assert opened == [legacy["artifact_id"]]
+            with patch.object(Path, "iterdir", side_effect=AssertionError("indexed retry scanned filesystem")):
+                assert artifact_delivery.create_task_artifact(task_id, token) == legacy
+
+            # A corrupted hint cannot authorize another task's artifact.
+            db = objective_api.connect()
+            try:
+                db.execute("UPDATE objective_artifact_index SET artifact_id=?", (other["artifact_id"],))
+                db.commit()
+            finally:
+                db.close()
+            assert artifact_delivery.create_task_artifact(task_id, token) == legacy
+
+            # A payload with an integrity failure must not be reused.
+            (factory.root / legacy["artifact_id"] / legacy["location"]).write_bytes(b"corrupt")
+            replacement = artifact_delivery.create_task_artifact(task_id, token)
+            assert replacement["artifact_id"] not in {legacy["artifact_id"], other["artifact_id"]}
+            assert factory.retrieve(replacement["artifact_id"])[1] == content.encode()
+            with patch.object(Path, "iterdir", side_effect=AssertionError("repaired hint was not used")):
+                assert artifact_delivery.create_task_artifact(task_id, token) == replacement
+
+            # A new objective revision is a different snapshot, not cached inference.
+            task["revision"] = 1
+            newer = artifact_delivery.create_task_artifact(task_id, token)
+            assert newer["artifact_id"] != replacement["artifact_id"]
+            assert factory.retrieve(newer["artifact_id"])[1] == json.dumps(task, indent=2, sort_keys=True).encode()
+            task["state"] = "RUNNING"
+            from fastapi import HTTPException
+            with self.assertRaises(HTTPException) as pending:
+                artifact_delivery.create_task_artifact(task_id, token)
+            assert pending.exception.status_code == 409
+
     def test_named_forecast_preserves_provisional_gate_and_owned_artifact(self):
         from app.workspace_observation import _project
         objective='Forecast world unemployment in 2027'
