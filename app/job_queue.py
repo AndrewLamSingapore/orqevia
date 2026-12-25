@@ -13,7 +13,7 @@ import uuid
 from asyncio import CancelledError
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
@@ -25,6 +25,17 @@ from .observability import record_counter, record_duration, span, traced
 
 
 TERMINAL = {"completed", "failed", "cancelled", "budget_blocked"}
+# Batch manifests are bounded inputs to the existing queue, not a second backlog.
+MAX_BATCH_MEMBERS = 100
+MAX_BATCH_BYTES = 2_000_000
+BATCH_JOB_FIELDS = (
+    'agent', 'prompt', 'priority', 'model_role', 'model', 'ram_mb', 'vram_mb',
+    'timeout_seconds', 'max_retries', 'max_cost_usd', 'allow_cloud',
+    'external_execution', 'preferred_provider', 'data_classification',
+    'task_class', 'response_format', 'response_schema', 'response_schema_order',
+)
+
+
 PRIORITIES = {"background": 10, "low": 25, "normal": 50, "high": 75, "critical": 100}
 
 
@@ -170,6 +181,17 @@ class JobQueue:
             CREATE TABLE IF NOT EXISTS compute_cancelled_submissions(
               agent TEXT NOT NULL, key_sha256 TEXT NOT NULL, request_sha256 TEXT NOT NULL,
               cancelled_at TEXT NOT NULL, PRIMARY KEY(agent,key_sha256));
+            CREATE TABLE IF NOT EXISTS compute_batches(
+              id TEXT PRIMARY KEY, key_sha256 TEXT NOT NULL UNIQUE,
+              request_sha256 TEXT NOT NULL, member_count INTEGER NOT NULL,
+              created_at TEXT NOT NULL, cancelled_at TEXT);
+            CREATE INDEX IF NOT EXISTS idx_compute_batches_created
+              ON compute_batches(created_at DESC,id DESC);
+            CREATE TABLE IF NOT EXISTS compute_batch_jobs(
+              batch_id TEXT NOT NULL REFERENCES compute_batches(id),
+              member_index INTEGER NOT NULL, generation INTEGER NOT NULL,
+              job_id TEXT NOT NULL UNIQUE REFERENCES compute_jobs(id),
+              PRIMARY KEY(batch_id,member_index,generation));
             CREATE TABLE IF NOT EXISTS backend_worker_heartbeat(
               id INTEGER PRIMARY KEY CHECK(id=1), source_revision TEXT NOT NULL,
               last_tick_epoch REAL NOT NULL, tick_sequence INTEGER NOT NULL,
@@ -382,6 +404,13 @@ class JobQueue:
                vram_mb: int = 0, timeout_seconds: int = 300, max_retries: int = 2,
                max_cost_usd: float = 0.0, allow_cloud: bool = False,
                external_execution: bool = False, harness_envelope: dict | None = None, classification: str = "R0", preferred_provider: str | None = None, data_classification: str = 'LOCAL_ONLY', task_class: str = 'auto', response_format: str = 'text', response_schema: dict | None = None, response_schema_order: str = 'canonical', idempotency_key: str | None = None, request_digest: str | None = None, reservation_seconds: int = 0, before_admission=None, _single_flight_id: str | None = None) -> dict:
+        return self._submit(**{key: value for key, value in locals().items() if key != 'self'})
+
+    def _submit(self, *, agent: str, prompt: str, priority: str | int = "normal",
+               model_role: str = "auto", model: str = "", ram_mb: int = 1024,
+               vram_mb: int = 0, timeout_seconds: int = 300, max_retries: int = 2,
+               max_cost_usd: float = 0.0, allow_cloud: bool = False,
+               external_execution: bool = False, harness_envelope: dict | None = None, classification: str = "R0", preferred_provider: str | None = None, data_classification: str = 'LOCAL_ONLY', task_class: str = 'auto', response_format: str = 'text', response_schema: dict | None = None, response_schema_order: str = 'canonical', idempotency_key: str | None = None, request_digest: str | None = None, reservation_seconds: int = 0, before_admission=None, _single_flight_id: str | None = None, _connection: sqlite3.Connection | None = None) -> dict:
         # The generated internal namespace is not an ordinary submission key.
         if (_single_flight_id is None and isinstance(idempotency_key, str)
                 and re.fullmatch(r"sf-[0-9a-f]{32}", idempotency_key)):
@@ -402,7 +431,7 @@ class JobQueue:
         if idempotency_key is not None:
             if not isinstance(idempotency_key,str) or not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}',idempotency_key):
                 raise ValueError('invalid idempotency_key')
-            submitted={key:value for key,value in locals().items() if key not in {'self','idempotency_key','request_digest','before_admission','_single_flight_id'}
+            submitted={key:value for key,value in locals().items() if key not in {'self','idempotency_key','request_digest','before_admission','_single_flight_id','_connection'}
                        and not (key == 'response_schema' and value is None)
                        and not (key == 'response_schema_order' and value == 'canonical')
                        and not (key == 'reservation_seconds' and value == 0)}
@@ -441,8 +470,10 @@ class JobQueue:
             # Failure here leaves no new queue job or submission binding.
             before_admission(canonical_agent, idempotency_key, request_hash)
         jid, ts = str(uuid.uuid4()), utcnow()
-        with self.lock, self.connect() as c:
-            if self.policy.coordinated:
+        with self.lock, (self.connect() if _connection is None else nullcontext(_connection)) as c:
+            if _connection is not None and not c.in_transaction:
+                raise ValueError('Batch admission requires an active transaction')
+            if self.policy.coordinated and not c.in_transaction:
                 c.execute('BEGIN IMMEDIATE')
             if idempotency_key is not None:
                 # Serialize competing submissions across independent processes,
@@ -566,8 +597,158 @@ class JobQueue:
                 if changed.rowcount != 1:
                     raise ValueError("SINGLE_FLIGHT_SOURCE_BINDING_CONFLICT")
                 self._event(c, jid, "single_flight_source_bound", {"flight_id": _single_flight_id})
+            if _connection is not None:
+                return {'id': jid}
         self.wake.set()
         return self.get(jid)
+
+    @staticmethod
+    def _validate_batch_jobs(jobs):
+        if not isinstance(jobs, list) or not 1 <= len(jobs) <= MAX_BATCH_MEMBERS:
+            raise ValueError('Batch must contain 1..100 jobs')
+        for job in jobs:
+            if (not isinstance(job, dict) or not {'agent', 'prompt'} <= job.keys()
+                    or set(job) - set(BATCH_JOB_FIELDS)):
+                raise ValueError('Invalid batch job fields')
+            if (job.get('allow_cloud', False) is not False
+                    or job.get('external_execution', False) is not False
+                    or job.get('data_classification', 'LOCAL_ONLY') != 'LOCAL_ONLY'
+                    or job.get('max_cost_usd', 0) != 0
+                    or job.get('preferred_provider') is not None):
+                raise ValueError('Batch requires local-only, zero-cost queue routing')
+            if (not isinstance(job['agent'], str) or not isinstance(job['prompt'], str)
+                    or len(job['agent']) > 80 or len(job['prompt']) > 120000):
+                raise ValueError('Invalid batch job identity or prompt')
+        try:
+            encoded = json.dumps(jobs, ensure_ascii=False, sort_keys=True,
+                                 allow_nan=False, separators=(',', ':')).encode('utf-8')
+        except (TypeError, ValueError, UnicodeError, RecursionError):
+            raise ValueError('Invalid batch JSON') from None
+        if len(encoded) > MAX_BATCH_BYTES:
+            raise ValueError('Batch manifest exceeds byte limit')
+        return hashlib.sha256(encoded).hexdigest()
+
+    def submit_batch(self, *, batch_key: str, jobs: list[dict]) -> dict:
+        """Bind an ordered manifest and every ordinary job in one transaction."""
+        if not isinstance(batch_key, str) or not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}', batch_key):
+            raise ValueError('Invalid batch key')
+        digest = self._validate_batch_jobs(jobs)
+        key_hash = hashlib.sha256(batch_key.encode()).hexdigest()
+        with self.lock, self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            prior = c.execute('SELECT * FROM compute_batches WHERE key_sha256=?', (key_hash,)).fetchone()
+            if prior:
+                if prior['request_sha256'] != digest:
+                    raise ValueError('BATCH_KEY_CONFLICT')
+                return self._batch_status(c, prior['id'])
+            batch_id = str(uuid.uuid4())
+            c.execute('INSERT INTO compute_batches VALUES(?,?,?,?,?,NULL)',
+                      (batch_id, key_hash, digest, len(jobs), utcnow()))
+            for index, job in enumerate(jobs):
+                row = self._submit(**job, _connection=c)
+                c.execute('INSERT INTO compute_batch_jobs VALUES(?,?,?,?)', (batch_id, index, 1, row['id']))
+            result = self._batch_status(c, batch_id)
+        self.wake.set()
+        return result
+
+    @staticmethod
+    def _batch_status(c, batch_id):
+        batch = c.execute('SELECT id,member_count,created_at,cancelled_at FROM compute_batches WHERE id=?',
+                          (batch_id,)).fetchone()
+        if not batch:
+            raise KeyError(batch_id)
+        rows = c.execute("""SELECT m.member_index,m.generation,m.job_id,j.agent,j.status,j.attempts,
+                                   j.local_inflight,j.cloud_inflight,j.lifecycle_state
+                            FROM compute_batch_jobs m LEFT JOIN compute_jobs j ON j.id=m.job_id
+                            WHERE m.batch_id=? ORDER BY m.member_index,m.generation""", (batch_id,)).fetchall()
+        members = {}
+        for row in rows:
+            index = row['member_index']
+            attempt = {'job_id': row['job_id'], 'generation': row['generation'],
+                       'status': row['status'], 'attempts': row['attempts'],
+                       'settlement_pending': row['lifecycle_state'] == 'SETTLEMENT_REQUIRED' or (
+                           bool(row['local_inflight'] or row['cloud_inflight']) and row['status'] != 'running')}
+            if row['status'] is None:
+                raise ValueError('BATCH_RECEIPT_INTEGRITY')
+            member = members.setdefault(index, {'member_index': index, 'history': []})
+            if row['generation'] != len(member['history']) + 1:
+                raise ValueError('BATCH_RECEIPT_INTEGRITY')
+            member['history'].append(attempt)
+            member.update(attempt, agent=row['agent'])
+        if list(members) != list(range(batch['member_count'])):
+            raise ValueError('BATCH_RECEIPT_INTEGRITY')
+        counts = {}
+        for member in members.values():
+            status = member['status']
+            counts[status] = counts.get(status, 0) + 1
+        if any(attempt['settlement_pending'] for member in members.values() for attempt in member['history']):
+            state = 'SETTLING'
+        elif any(status not in TERMINAL for status in counts):
+            state = 'ACTIVE'
+        elif batch['cancelled_at']:
+            state = 'CANCELLED'
+        elif counts.get('completed') == batch['member_count']:
+            state = 'COMPLETED'
+        else:
+            state = 'COMPLETED_WITH_FAILURES'
+        return {**dict(batch), 'state': state, 'counts': counts, 'members': list(members.values())}
+
+    def batch_status(self, batch_id):
+        with self.connect(read_only=True) as c:
+            c.execute('BEGIN')
+            return self._batch_status(c, batch_id)
+
+    def list_batches(self, limit=100, offset=0):
+        with self.connect(read_only=True) as c:
+            return [dict(row) for row in c.execute(
+                'SELECT id,member_count,created_at,cancelled_at FROM compute_batches '
+                'ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?', (max(1, min(100, limit)), max(0, offset)))]
+
+    def cancel_batch(self, batch_id):
+        with self.lock, self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            batch = self._batch_status(c, batch_id)
+            if batch['state'] != 'COMPLETED':
+                c.execute('UPDATE compute_batches SET cancelled_at=COALESCE(cancelled_at,?) WHERE id=?',
+                          (utcnow(), batch_id))
+                for member in batch['members']:
+                    self.cancel_in_connection(c, member['job_id'])
+            result = self._batch_status(c, batch_id)
+        self.wake.set()
+        return result
+
+    def retry_batch(self, batch_id, job_ids):
+        """One explicit successor per failed receipt; replay is a no-op."""
+        if (not isinstance(job_ids, list) or not 1 <= len(job_ids) <= MAX_BATCH_MEMBERS
+                or any(not isinstance(job_id, str) or not job_id for job_id in job_ids)
+                or len(set(job_ids)) != len(job_ids)):
+            raise ValueError('Invalid retry selection')
+        with self.lock, self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            batch = self._batch_status(c, batch_id)
+            if batch['cancelled_at']:
+                raise ValueError('BATCH_CANCELLED')
+            previous = {attempt['job_id']: member for member in batch['members'] for attempt in member['history']}
+            for job_id in job_ids:
+                member = previous.get(job_id)
+                if member is None:
+                    raise ValueError('BATCH_JOB_NOT_FOUND')
+                if member['job_id'] != job_id:
+                    continue
+                if member['status'] != 'failed' or member['settlement_pending'] or member['generation'] != 1:
+                    raise ValueError('BATCH_JOB_NOT_RETRYABLE')
+                row = c.execute('SELECT * FROM compute_jobs WHERE id=?', (job_id,)).fetchone()
+                request = {key: row[key] for key in BATCH_JOB_FIELDS}
+                for key in ('allow_cloud', 'external_execution'):
+                    request[key] = bool(request[key])
+                request['response_schema'] = json.loads(request['response_schema']) if request['response_schema'] else None
+                self._validate_batch_jobs([request])
+                successor = self._submit(**request, _connection=c)
+                c.execute('INSERT INTO compute_batch_jobs VALUES(?,?,?,?)',
+                          (batch_id, member['member_index'], 2, successor['id']))
+            result = self._batch_status(c, batch_id)
+        self.wake.set()
+        return result
 
     def cancel_submission(self, *, agent: str, idempotency_key: str, request_sha256: str) -> str | None:
         """Cancel one exact owned submission, including an intent not yet admitted.
@@ -706,15 +887,16 @@ class JobQueue:
             else: rows=c.execute("SELECT * FROM compute_jobs ORDER BY created_at DESC LIMIT ?",(min(limit,500),)).fetchall()
         return [dict(r) for r in rows]
 
-    def dispatchable_ids(self, limit: int = 500) -> list[str]:
+    def dispatchable_ids(self, limit: int = 500, *, include_batches: bool = True) -> list[str]:
         """Read only eligible identities; never spend scan budget on occupied jobs."""
         with self.connect(read_only=True) as c:
             rows = c.execute(
                 """SELECT id FROM compute_jobs
                 WHERE status='queued' AND local_inflight=0 AND cloud_inflight=0
                 AND NOT EXISTS (SELECT 1 FROM compute_agent_admission a WHERE a.held=1 AND a.agent=compute_jobs.agent)
+                AND (? OR NOT EXISTS (SELECT 1 FROM compute_batch_jobs m WHERE m.job_id=compute_jobs.id))
                 ORDER BY priority DESC,created_at,rowid LIMIT ?""",
-                (max(0, min(limit, 500)),),
+                (include_batches, max(0, min(limit, 500))),
             ).fetchall()
         return [row["id"] for row in rows]
 
@@ -1027,6 +1209,10 @@ class JobQueue:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT * FROM compute_jobs WHERE id=? AND status='queued' AND local_inflight=0 AND cloud_inflight=0", (job_id,)).fetchone()
             if row is None:
+                return None
+            if self.guardian is None and c.execute(
+                'SELECT 1 FROM compute_batch_jobs WHERE job_id=?', (job_id,)
+            ).fetchone():
                 return None
             if (self._single_flight_table_present(c)
                     and not self._single_flight_source_fresh(c, job_id)):

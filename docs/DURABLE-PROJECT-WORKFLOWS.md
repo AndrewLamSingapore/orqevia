@@ -10,7 +10,55 @@ queue references, retries, execution outputs and artifacts.
 The template is `config/project_workflow_templates/sme-profitability.v1.json`.
 Callers cannot supply arbitrary prompts or select additional agents.
 
-## Execution path
+## Shared compute batch source candidate
+
+Independent local inference jobs can be admitted as one ordered, durable batch
+through the existing compute-queue API. This is a grouping of ordinary queue
+receipts, not a second scheduler or a replacement for registered project
+workflows. The same queue database stores the hashed batch key, exact manifest
+digest, member positions and attempt generations. No additional copy of
+prompts or results is stored in batch metadata.
+
+| Method and path (prefix `/api/compute-queue`) | Contract |
+| --- | --- |
+| POST `/batches` | `{"batch_key":"stable-request-key","jobs":[{"agent":"planner","prompt":"..."}]}` — atomic submit or same-key replay; changed manifest conflicts. |
+| GET `/batches` | Discover persisted IDs with `limit` and `offset`. |
+| GET `/batches/{batch_id}` | Current member counts, state, generations, and historical job IDs. |
+| POST `/batches/{batch_id}/cancel` | Cancel nonterminal members together; retain receipts and unresolved physical occupancy. |
+| POST `/batches/{batch_id}/retry` | `{"job_ids":["failed-current-job-id"]}` — one explicit successor per failed original member. Replaying that original ID creates no additional job. |
+
+All routes reuse the existing compute-queue authentication contract
+(including its explicitly configured open-access behavior). Job output
+remains accessible through the ordinary job API. A batch `COMPLETED` state
+means all current jobs completed technically; it is not independent
+verification or a published consolidated report. `SETTLING` identifies
+unresolved execution ownership, including after cancellation. `COMPLETED_WITH_FAILURES`
+does not imply output acceptance.
+
+The initial manifest accepts 1–100 independent local-only, zero-cost jobs,
+at most 2 MB of serialized input; explicit provider selection, external
+execution and individual submission keys are not supported. A coordinated
+profile's existing waiting-job limit is authoritative: if any member cannot
+be admitted, the entire batch rolls back. Only an existing bounded worker
+profile or guarded direct profile supports batch execution; the legacy
+unbounded direct reaper excludes durable batch members even after a profile
+change. Existing single jobs and Owner priority remain unchanged. No runtime
+configuration or resource capacity is increased.
+
+Ordinary automatic retry and lease recovery apply within each generation.
+Manual retry is currently limited to one successor for a settled failed
+original receipt; it is not permitted for a successful, cancelled, active
+or unsettled receipt. Prior results and failure evidence are retained.
+Before rollback to source that predates batch membership, drain or cancel
+and settle every batch, preserve the queue database and verify recovery.
+Do not start an old binary on a database with active batches.
+
+General dependency graphs, common-source ingestion, cross-run verified-result
+reuse, permission-aware incremental invalidation, report consolidation, and
+workspace UI integration are subsequent work. Synthetic queue tests do not
+qualify physical runtime concurrency, performance, or inference accuracy.
+
+## SME workflow execution path
 
 1. The PWA posts financial inputs to `/pwa/api/project-workflows`.
 2. The interface validates the Owner session and forwards the request to the

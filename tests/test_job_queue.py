@@ -486,3 +486,184 @@ def test_coordinated_claim_binds_due_time_and_preserves_eligibility(tmp_path, mo
     with q.connect() as db:
         db.execute('UPDATE compute_jobs SET not_before=? WHERE id=?', (time.time()-1, future['id']))
     assert q.claim('worker-2', [LOCAL])['id'] == future['id']
+
+
+def _batch_requests(count=3):
+    return [{'agent': 'planner', 'prompt': f'synthetic input {i}', 'max_retries': 0}
+            for i in range(count)]
+
+
+def test_batch_hundred_members_restart_and_replay(tmp_path):
+    q = queue(tmp_path, **{'global': 1})
+    jobs = _batch_requests(100)
+    batch = q.submit_batch(batch_key='batch-100', jobs=jobs)
+    ids = [member['job_id'] for member in batch['members']]
+    assert batch['counts'] == {'queued': 100}
+    assert len(set(ids)) == 100
+    assert [member['member_index'] for member in batch['members']] == list(range(100))
+    assert 'prompt' not in repr(batch) and 'batch-100' not in repr(batch)
+    restarted = JobQueue(q.db_path, q.policy)
+    assert restarted.batch_status(batch['id']) == batch
+    assert restarted.list_batches()[0]['id'] == batch['id']
+    assert restarted.submit_batch(batch_key='batch-100', jobs=jobs) == batch
+    with pytest.raises(ValueError, match='BATCH_KEY_CONFLICT'):
+        restarted.submit_batch(batch_key='batch-100', jobs=list(reversed(jobs)))
+    assert len(restarted.list(limit=500)) == 100
+    # Legacy unbounded direct execution must not fan out a recovered batch.
+    assert restarted.dispatchable_ids(include_batches=False) == []
+    if restarted.guardian is None:
+        assert restarted.claim_direct(ids[0], [LOCAL]) is None
+    ordinary = restarted.submit(agent='critic', prompt='Owner request', priority='critical')
+    assert restarted.dispatchable_ids(include_batches=False) == [ordinary['id']]
+    assert restarted.claim('worker', [LOCAL])['id'] == ordinary['id']
+
+
+def test_batch_atomic_rollback_and_existing_queue_capacity(tmp_path):
+    q = JobQueue(tmp_path/'q.db', QueuePolicy(coordinated=True, max_waiting_jobs=2))
+    jobs = _batch_requests()
+    with pytest.raises(ValueError, match='INFERENCE_QUEUE_FULL'):
+        q.submit_batch(batch_key='capacity', jobs=jobs)
+    assert q.list() == [] and q.list_batches() == [] and not q.wake.is_set()
+    with pytest.raises(ValueError, match='unregistered agent identity'):
+        q.submit_batch(batch_key='invalid', jobs=[jobs[0], {'agent': 'not-an-agent', 'prompt': 'x'}])
+    assert q.list() == [] and q.list_batches() == []
+    with q.connect(read_only=True) as c:
+        assert c.execute('SELECT count(*) FROM compute_events').fetchone()[0] == 0
+        assert c.execute('SELECT count(*) FROM compute_batch_jobs').fetchone()[0] == 0
+    assert q.submit_batch(batch_key='capacity', jobs=jobs[:2])['counts'] == {'queued': 2}
+
+
+def test_batch_concurrent_replay_across_queue_instances(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    q = queue(tmp_path)
+    other = JobQueue(q.db_path, q.policy)
+    jobs = _batch_requests(8)
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        receipts = list(threads.map(lambda instance: instance.submit_batch(batch_key='same', jobs=jobs),
+                                    [q, other]))
+    assert receipts[0] == receipts[1]
+    assert len(q.list()) == 8 and len(q.list_batches()) == 1
+
+
+def test_batch_retry_only_terminal_failed_member_and_preserve_receipts(tmp_path):
+    q = queue(tmp_path)
+    batch = q.submit_batch(batch_key='retry', jobs=_batch_requests(2))
+    good, bad = [member['job_id'] for member in batch['members']]
+    assert q.claim('worker', [LOCAL])['id'] == good
+    q.finish(good, result='retained verified-by-fixture output')
+    assert q.claim('worker', [LOCAL])['id'] == bad
+    q.finish(bad, error='synthetic failure', retryable=False)
+    assert q.batch_status(batch['id'])['state'] == 'COMPLETED_WITH_FAILURES'
+    for selection in ([bad, good], [bad, 'foreign-id']):
+        with pytest.raises(ValueError, match='BATCH_JOB_NOT'):
+            q.retry_batch(batch['id'], selection)
+        assert len(q.list()) == 2
+    after = q.retry_batch(batch['id'], [bad])
+    successor = after['members'][1]['job_id']
+    assert successor != bad and after['members'][1]['generation'] == 2
+    assert after['members'][0]['job_id'] == good
+    assert q.get(good)['result'] == 'retained verified-by-fixture output'
+    assert q.get(bad)['status'] == 'failed'
+    assert q.get(successor)['prompt'] == q.get(bad)['prompt']
+    restarted = JobQueue(q.db_path, q.policy)
+    assert restarted.retry_batch(batch['id'], [bad]) == after
+    assert restarted.claim('worker', [LOCAL])['id'] == successor
+    restarted.finish(successor, result='recovered')
+    assert restarted.batch_status(batch['id'])['state'] == 'COMPLETED'
+    assert len(restarted.list()) == 3
+
+
+def test_batch_cancel_preserves_unsettled_physical_ownership(tmp_path):
+    q = queue(tmp_path)
+    batch = q.submit_batch(batch_key='cancel', jobs=_batch_requests(2))
+    first, second = [member['job_id'] for member in batch['members']]
+    # With a synthetic in-flight receipt, cancellation cannot assert cleanup.
+    with q.connect() as c:
+        c.execute("UPDATE compute_jobs SET status='running',local_inflight=1,attempts=1 WHERE id=?", (first,))
+    cancelled = q.cancel_batch(batch['id'])
+    assert cancelled['state'] == 'SETTLING'
+    assert cancelled['counts'] == {'cancelled': 2}
+    assert q.get(first)['local_inflight'] == 1
+    assert q.get(second)['status'] == 'cancelled'
+    assert q.cancel_batch(batch['id']) == cancelled
+    with pytest.raises(ValueError, match='BATCH_CANCELLED'):
+        q.retry_batch(batch['id'], [first])
+    q.finish(first)
+    assert q.batch_status(batch['id'])['state'] == 'CANCELLED'
+
+
+def test_batch_rejects_unsafe_scope_and_uncertain_retry(tmp_path):
+    q = queue(tmp_path)
+    job = _batch_requests(1)[0]
+    for changes in ({'allow_cloud': True}, {'external_execution': True},
+                    {'max_cost_usd': 1}, {'data_classification': 'CLOUD_PERMITTED'},
+                    {'preferred_provider': 'external'}, {'idempotency_key': 'nested'}):
+        with pytest.raises(ValueError):
+            q.submit_batch(batch_key='invalid', jobs=[{**job, **changes}])
+    assert not q.list_batches() and not q.list()
+    batch = q.submit_batch(batch_key='settlement', jobs=[job])
+    job_id = batch['members'][0]['job_id']
+    with q.connect() as c:
+        c.execute("UPDATE compute_jobs SET status='failed',local_inflight=1,lifecycle_state='SETTLEMENT_REQUIRED' WHERE id=?",
+                  (job_id,))
+    assert q.batch_status(batch['id'])['state'] == 'SETTLING'
+    with pytest.raises(ValueError, match='BATCH_JOB_NOT_RETRYABLE'):
+        q.retry_batch(batch['id'], [job_id])
+    assert len(q.list()) == 1
+
+
+def test_batch_api_uses_existing_owner_authorization_and_queue(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import compute_queue_api, open_access
+    q = queue(tmp_path)
+    monkeypatch.setattr(compute_queue_api, 'queue', q)
+    monkeypatch.setattr(compute_queue_api, 'OUTPUT_QUEUE_MODE', 'queued')
+    monkeypatch.setattr(open_access, 'enabled', lambda: False)
+    monkeypatch.setenv('ORQEVIA_SPINE_TOKEN', 'synthetic-batch-owner')
+    application = FastAPI()
+    application.include_router(compute_queue_api.router)
+    client = TestClient(application)
+    base = '/api/compute-queue/batches'
+    body = {'batch_key': 'fixture', 'jobs': _batch_requests(2)}
+    headers = {'Authorization': 'Bearer synthetic-batch-owner'}
+    assert client.post(base, json=body).status_code == 401
+    assert client.get(base).status_code == 401
+    assert client.post(base, headers=headers, json={**body, 'jobs': [{'agent': 'planner', 'prompt': 'x', 'allow_cloud': True}]}).status_code == 422
+    assert client.post(base, headers=headers, json={**body, 'jobs': [{'agent': 'planner', 'prompt': 'x', 'idempotency_key': 'nested'}]}).status_code == 422
+    accepted = client.post(base, headers=headers, json=body)
+    assert accepted.status_code == 202, accepted.text
+    batch = accepted.json()
+    url = base + '/' + batch['id']
+    assert client.get(url, headers=headers).json() == batch
+    assert client.get(url).status_code == 401
+    assert client.post(url+'/cancel').status_code == 401
+    assert client.post(url+'/retry', json={'job_ids': [batch['members'][0]['job_id']]}).status_code == 401
+    assert client.post(base, headers=headers, json={**body, 'jobs': _batch_requests(1)}).status_code == 409
+    monkeypatch.setattr(compute_queue_api, 'OUTPUT_QUEUE_MODE', 'direct')
+    monkeypatch.setattr(q, 'guardian', None)
+    assert client.post(base, headers=headers, json=body).status_code == 409
+    assert client.get(url, headers=headers).status_code == 200
+    assert client.post(url+'/cancel', headers=headers).json()['state'] == 'CANCELLED'
+
+
+def test_batch_existing_lease_recovery_resumes_only_interrupted_member(tmp_path):
+    q = queue(tmp_path)
+    jobs = _batch_requests(2)
+    jobs[1]['max_retries'] = 1
+    batch = q.submit_batch(batch_key='restart', jobs=jobs)
+    first, second = [member['job_id'] for member in batch['members']]
+    assert q.claim('worker', [LOCAL])['id'] == first
+    q.finish(first, result='completed before restart')
+    assert q.claim('worker', [LOCAL])['id'] == second
+    with q.connect() as c:
+        c.execute('UPDATE compute_jobs SET lease_until=? WHERE id=?', (time.time()-1, second))
+    restarted = JobQueue(q.db_path, q.policy)
+    assert restarted.recover_expired() == 1
+    assert restarted.batch_status(batch['id'])['counts'] == {'completed': 1, 'queued': 1}
+    assert restarted.claim('worker', [LOCAL])['id'] == second
+    restarted.finish(second, result='completed after restart')
+    assert restarted.batch_status(batch['id'])['state'] == 'COMPLETED'
+    assert restarted.get(first)['attempts'] == 1
+    assert restarted.get(first)['result'] == 'completed before restart'
+    assert restarted.get(second)['attempts'] == 2
