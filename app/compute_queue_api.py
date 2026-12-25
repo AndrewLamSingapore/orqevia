@@ -15,7 +15,7 @@ from typing import Literal
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 
-from .job_queue import JobQueue, Provider, QueuePolicy, WorkerPool
+from .job_queue import JobQueue, Provider, QueuePolicy, WorkerPool, MAX_BATCH_MEMBERS
 from .agent_registry import registered_agent_ids
 from .observability import record_counter, record_duration, span
 from .settings import SETTINGS
@@ -383,7 +383,7 @@ def _direct_reap_loop() -> None:
             if queue.guardian is not None:
                 _launch_guarded_direct()
             else:
-                for job_id in queue.dispatchable_ids():
+                for job_id in queue.dispatchable_ids(include_batches=False):
                     dispatch(job_id)
         except Exception:
             record_counter('orqevia.queue.recovery_failures', 1, {'component': 'compute-queue', 'mode': 'direct'})
@@ -441,6 +441,32 @@ class SubmitJob(BaseModel):
         elif self.response_schema_order != 'canonical':
             raise ValueError('Declared schema order requires a response schema')
         return self
+
+
+class BatchJob(SubmitJob):
+    model_config = ConfigDict(extra='forbid')
+
+
+class BatchRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    @model_validator(mode='before')
+    @classmethod
+    def require_finite_json(cls, value):
+        try:
+            json.dumps(value, allow_nan=False, ensure_ascii=False).encode('utf-8')
+        except (TypeError, ValueError, UnicodeError, RecursionError):
+            raise HTTPException(422, 'INVALID_BATCH_REQUEST') from None
+        return value
+
+
+class SubmitBatch(BatchRequest):
+    batch_key: str = Field(min_length=1, max_length=128, pattern=r'^[A-Za-z0-9._:-]+$')
+    jobs: list[BatchJob] = Field(min_length=1, max_length=MAX_BATCH_MEMBERS)
+
+
+class RetryBatch(BatchRequest):
+    job_ids: list[str] = Field(min_length=1, max_length=MAX_BATCH_MEMBERS)
 
 
 class Approval(BaseModel):
@@ -527,6 +553,67 @@ def submit_job(body: SubmitJob,authorization: str|None=Header(None)):
         if OUTPUT_QUEUE_MODE == "direct": dispatch(row["id"])
         return row
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+
+def _require_batch_profile():
+    # A batch must not fan out through the explicitly unbounded legacy direct
+    # executor. Use the already configured, bounded execution profile.
+    if OUTPUT_QUEUE_MODE == 'direct' and queue.guardian is None:
+        raise HTTPException(409, 'Batch execution requires an existing bounded compute profile')
+
+
+def _batch_result(operation, *, launch=False):
+    try:
+        result = operation()
+    except KeyError:
+        raise HTTPException(404, 'Batch not found') from None
+    except ValueError as exc:
+        code = str(exc)
+        status = 409 if code in {
+            'BATCH_KEY_CONFLICT', 'BATCH_CANCELLED', 'BATCH_JOB_NOT_RETRYABLE',
+            'BATCH_JOB_NOT_FOUND', 'INFERENCE_QUEUE_FULL',
+        } else 422
+        if code == 'BATCH_RECEIPT_INTEGRITY':
+            status = 503
+        raise HTTPException(status, code) from None
+    if launch and OUTPUT_QUEUE_MODE == 'direct':
+        _launch_guarded_direct()
+    return result
+
+
+@router.post("/batches", status_code=202)
+def submit_batch(body: SubmitBatch, authorization: str | None = Header(None)):
+    authorize(authorization)
+    _require_batch_profile()
+    if any(job.idempotency_key is not None for job in body.jobs):
+        raise HTTPException(422, 'Use the batch key rather than individual submission keys')
+    return _batch_result(lambda: queue.submit_batch(batch_key=body.batch_key,
+                        jobs=[job.model_dump(exclude={'idempotency_key'}) for job in body.jobs]), launch=True)
+
+
+@router.get("/batches")
+def list_batches(limit: int = 100, offset: int = 0, authorization: str | None = Header(None)):
+    authorize(authorization)
+    return {'batches': queue.list_batches(limit, offset)}
+
+
+@router.get("/batches/{batch_id}")
+def get_batch(batch_id: str, authorization: str | None = Header(None)):
+    authorize(authorization)
+    return _batch_result(lambda: queue.batch_status(batch_id))
+
+
+@router.post("/batches/{batch_id}/cancel")
+def cancel_batch(batch_id: str, authorization: str | None = Header(None)):
+    authorize(authorization)
+    return _batch_result(lambda: queue.cancel_batch(batch_id))
+
+
+@router.post("/batches/{batch_id}/retry", status_code=202)
+def retry_batch(batch_id: str, body: RetryBatch, authorization: str | None = Header(None)):
+    authorize(authorization)
+    _require_batch_profile()
+    return _batch_result(lambda: queue.retry_batch(batch_id, body.job_ids), launch=True)
 
 
 @router.get("/jobs")
