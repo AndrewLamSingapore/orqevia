@@ -541,6 +541,24 @@ class ProjectWorkflowStore:
                 ).fetchall()
             ]
 
+    def task(self, run_id: str, task_id: str) -> dict[str, Any]:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM project_tasks WHERE run_id=? AND task_id=?", (run_id, task_id)
+            ).fetchone()
+        if row is None:
+            raise KeyError((run_id, task_id))
+        return dict(row)
+
+    def predecessor_statuses(self, run_id: str, phase: int) -> list[dict[str, Any]]:
+        if phase <= 1:
+            return []
+        with self.connect() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT task_id,status FROM project_tasks WHERE run_id=? AND phase<? ORDER BY phase,task_id",
+                (run_id, phase),
+            )]
+
     def handoffs(self, run_id: str) -> list[dict[str, Any]]:
         with self.connect() as db:
             return [
@@ -857,7 +875,8 @@ class ProjectWorkflowService:
         request = ProjectWorkflowRequest.model_validate(json.loads(run["inputs_json"]))
         financials = json.loads(run["financials_json"])
         prompt = _task_prompt(request, financials, task)
-        prior = _prior_context(self.store.tasks(run_id), int(task["phase"]))
+        phase = int(task["phase"])
+        prior = _prior_context(self.store.tasks(run_id), phase) if phase > 1 else ""
         if prior:
             prompt += "\nPrior task evidence for review:\n" + prior
         return prompt
@@ -1014,7 +1033,7 @@ class ProjectWorkflowService:
                     task_id=task["task_id"],
                     agent_id=task["agent_id"],
                 )
-            return next(item for item in self.store.tasks(run_id) if item["task_id"] == task["task_id"])
+            return self.store.task(run_id, task["task_id"])
         status = job["status"]
         if status == "completed":
             result = job.get("result") or ""
@@ -1071,7 +1090,7 @@ class ProjectWorkflowService:
                         self.store.event(db, run_id, "executor_settlement_required",
                                          task_id=task["task_id"], agent_id=task["agent_id"],
                                          details={"job_id": job["id"], "queue_status": status})
-                return next(item for item in self.store.tasks(run_id) if item["task_id"] == task["task_id"])
+                return self.store.task(run_id, task["task_id"])
             if status == "failed" and task["attempt"] < task["max_attempts"]:
                 backoff = min(60, 5 * (2 ** (task["attempt"] - 1)))
                 retry_at = (datetime.now(timezone.utc) + timedelta(seconds=backoff)).isoformat()
@@ -1137,7 +1156,7 @@ class ProjectWorkflowService:
                     "UPDATE project_tasks SET status='running',started_at=COALESCE(started_at,?),updated_at=? WHERE run_id=? AND task_id=?",
                     (job.get("started_at") or utcnow(), utcnow(), run_id, task["task_id"]),
                 )
-        return next(item for item in self.store.tasks(run_id) if item["task_id"] == task["task_id"])
+        return self.store.task(run_id, task["task_id"])
 
     def _release_retry(self, run_id: str, task: dict[str, Any]) -> bool:
         """Claim a due retry once, without reverting a newer task or cancellation."""
@@ -1188,11 +1207,9 @@ class ProjectWorkflowService:
                 if task["status"] == "retry_wait":
                     if not self._release_retry(run_id, task):
                         continue
-                tasks = self.store.tasks(run_id)
-                task = next(item for item in tasks if item["task_id"] == task["task_id"])
+                task = self.store.task(run_id, task["task_id"])
                 if task["status"] == "pending":
-                    phase = int(task["phase"])
-                    predecessors = [item for item in tasks if int(item["phase"]) < phase]
+                    predecessors = self.store.predecessor_statuses(run_id, int(task["phase"]))
                     blockers = [
                         item["task_id"] for item in predecessors
                         if item["status"] in {"failed", "cancelled", "blocked"}

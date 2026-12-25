@@ -407,6 +407,7 @@ def connect(*, read_only=False, timeout=15):
     db.execute('CREATE TABLE IF NOT EXISTS objective_inference_plans (task TEXT NOT NULL, revision INTEGER NOT NULL, capabilities_json TEXT NOT NULL, PRIMARY KEY(task,revision))')
     db.execute('CREATE TABLE IF NOT EXISTS objective_inference_receipts (task TEXT NOT NULL, revision INTEGER NOT NULL, capability TEXT NOT NULL, job_id TEXT NOT NULL UNIQUE, request_sha256 TEXT NOT NULL, PRIMARY KEY(task,revision,capability))')
     db.execute('CREATE TABLE IF NOT EXISTS objective_receipt_scan (slot INTEGER PRIMARY KEY CHECK(slot=1), cursor INTEGER NOT NULL, ceiling INTEGER NOT NULL, generation INTEGER NOT NULL)')
+    db.execute('CREATE TABLE IF NOT EXISTS objective_artifact_index (task TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL, provenance TEXT NOT NULL, sha256 TEXT NOT NULL, artifact_id TEXT NOT NULL, PRIMARY KEY(task,revision,kind,provenance,sha256))')
     db.commit()
     return db
 

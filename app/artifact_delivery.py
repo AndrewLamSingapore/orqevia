@@ -1,8 +1,8 @@
 """Materialize completed advisory results through a registered R1 artifact sink."""
+import hashlib
 import json
 import os
 from pathlib import Path
-import uuid
 
 from fastapi import APIRouter, Header, HTTPException, Response
 
@@ -49,7 +49,7 @@ def markdown_result(task):
     if not results:return None
     prefix=authoritative_envelope(task)
     if len(results)==1:return prefix+results[0][1]+'\n'
-    if results:return prefix+'\n\n'.join('### '+capability+'\n\n'+text for capability,text in results)+'\n'
+    return prefix+'\n\n'.join('### '+capability+'\n\n'+text for capability,text in results)+'\n'
 
 
 def create_task_artifact(task_id,authorization):
@@ -69,20 +69,49 @@ def create_task_artifact(task_id,authorization):
         kind='markdown' if rendered else 'json'
         content=rendered or json.dumps(task,indent=2,sort_keys=True)
         provenance=MODEL_RESULT_PROVENANCE if rendered else 'Source-labelled governed objective results'
-        for folder in factory.root.iterdir():
+        raw=content.encode()
+        digest=hashlib.sha256(raw).hexdigest()
+        identity=(task_id,task.get('revision',0),kind,provenance,digest)
+        expected={'task_id':task_id,'type':kind,'provenance':provenance,
+                  'sha256':digest,'bytes':len(raw)}
+
+        def read_match(artifact_id):
             try:
-                metadata,raw=factory.retrieve(folder.name)
-            except (ValueError,KeyError,FileNotFoundError,OSError):
-                continue
-            if (metadata.get('task_id')==task_id and metadata.get('type')==kind
-                    and metadata.get('provenance')==provenance and raw==content.encode()):return metadata
-        payload={'kind':kind,'content':content,'task_id':task_id,
-                 'creator':'a09','provenance':provenance,
-                 'runtime_revision':task.get('execution_metadata',{}).get('runtime',{}).get('source_revision','UNKNOWN')}
-        registry=ConnectorRegistry()
-        registry.register(Sink('artifact-factory','artifact.create','R1','Create a new immutable application-owned artifact',
-                               True,'LOCAL_ONLY','artifact.create'),lambda value:factory.create(**value))
-        return registry.execute('artifact-factory','artifact.create',payload,task_id=task_id,agent_id='a09')
+                metadata,stored=factory.retrieve(artifact_id,expected=expected)
+                return metadata if stored==raw else None
+            except (ValueError,KeyError,TypeError,OSError):
+                return None
+
+        # The index is a hint, never authority: recheck the current task above
+        # and the exact artifact metadata and payload on every hit.
+        indexed=db.execute(
+            'SELECT artifact_id FROM objective_artifact_index WHERE task=? AND revision=? AND kind=? AND provenance=? AND sha256=?',
+            identity).fetchone()
+        if indexed:
+            matched=read_match(indexed[0])
+            if matched is not None:return matched
+
+        # Discover legacy artifacts or a file left by an interrupted index commit.
+        # The factory rejects unrelated metadata before opening payload files.
+        matched=None
+        for folder in factory.root.iterdir():
+            if indexed and folder.name==indexed[0]:continue
+            matched=read_match(folder.name)
+            if matched is not None:break
+        if matched is None:
+            payload={'kind':kind,'content':content,'task_id':task_id,
+                     'creator':'a09','provenance':provenance,
+                     'runtime_revision':task.get('execution_metadata',{}).get('runtime',{}).get('source_revision','UNKNOWN')}
+            registry=ConnectorRegistry()
+            registry.register(Sink('artifact-factory','artifact.create','R1','Create a new immutable application-owned artifact',
+                                   True,'LOCAL_ONLY','artifact.create'),lambda value:factory.create(**value))
+            matched=registry.execute('artifact-factory','artifact.create',payload,task_id=task_id,agent_id='a09')
+        db.execute(
+            'INSERT INTO objective_artifact_index VALUES(?,?,?,?,?,?) '
+            'ON CONFLICT(task,revision,kind,provenance,sha256) DO UPDATE SET artifact_id=excluded.artifact_id',
+            (*identity,matched['artifact_id']))
+        db.commit()
+        return matched
     finally:
         db.rollback()
         db.close()
