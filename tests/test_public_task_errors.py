@@ -33,12 +33,7 @@ def test_successful_model_result_materializes_as_markdown(tmp_path,monkeypatch):
             'started_at':None,'completed_at':None,'runtime':{'host_id':'UNKNOWN','source_revision':'UNKNOWN'}},
         'steps':[{'revision':0,'capability':'responsibility.a02',
         'job':{'status':'completed','result':'# 中文结果\n\n- 第一项'}}]}
-    class DB:
-        def execute(self,*args):return self
-        def rollback(self):pass
-        def close(self):pass
     monkeypatch.setattr(artifact_delivery,'authenticate_owner',lambda *_:None)
-    monkeypatch.setattr(artifact_delivery.objective_api,'connect',DB)
     monkeypatch.setattr(artifact_delivery.objective_api,'get',lambda *_:task)
     monkeypatch.setenv('ORQEVIA_DATA_DIR',str(tmp_path))
     first=artifact_delivery.create_task_artifact('task','fixture')
@@ -55,12 +50,7 @@ def test_successful_model_result_materializes_as_markdown(tmp_path,monkeypatch):
 def test_failed_turn_without_text_remains_truthful_json_snapshot(tmp_path,monkeypatch):
     from app import artifact_delivery
     task={'id':'task','revision':0,'state':'COMPLETED_WITH_FAILURES','steps':[{'revision':0,'state':'blocked'}]}
-    class DB:
-        def execute(self,*args):return self
-        def rollback(self):pass
-        def close(self):pass
     monkeypatch.setattr(artifact_delivery,'authenticate_owner',lambda *_:None)
-    monkeypatch.setattr(artifact_delivery.objective_api,'connect',DB)
     monkeypatch.setattr(artifact_delivery.objective_api,'get',lambda *_:task)
     monkeypatch.setenv('ORQEVIA_DATA_DIR',str(tmp_path))
     item=artifact_delivery.create_task_artifact('task','fixture')
