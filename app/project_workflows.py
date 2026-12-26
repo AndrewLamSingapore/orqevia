@@ -1083,7 +1083,7 @@ class ProjectWorkflowService:
         return self.status(run_id)
 
     def _create_handoffs(self, run_id: str) -> None:
-        tasks = self.store.tasks(run_id)
+        tasks = self.store.task_progress(run_id)
         source = "workflow:" + run_id
         # Keep the existing persistence/API shape, including historical rows.
         # All new assignments are one transaction and carry no delegated power.
@@ -1649,7 +1649,7 @@ class ProjectWorkflowService:
             if run["cancel_requested"]:
                 self._finish_cancelled(run_id)
                 return
-            tasks = self.store.task_progress(run_id) if batch_context is not None else self.store.tasks(run_id)
+            tasks = self.store.task_progress(run_id)
             inflight = sum(item["status"] in {"submitted","running"} for item in tasks)
             queue_full = False
             for task in tasks:
@@ -1659,13 +1659,14 @@ class ProjectWorkflowService:
                 if task["status"] in TERMINAL_TASK_STATES:
                     continue
                 if task["status"] in {"submitted", "running"}:
-                    task = (self._sync_task(run_id,self.store.task(run_id,task["task_id"]),batch_context)
-                            if batch_context is not None else self._sync_task(run_id,task))
+                    task = self._sync_task(run_id, self.store.task(run_id, task["task_id"]), batch_context)
                     if task["status"] not in {"submitted","running"}:
                         inflight -= 1
                 if task["status"] == "retry_wait":
                     if not self._release_retry(run_id, task):
                         continue
+                elif task["status"] != "pending":
+                    continue
                 if queue_full or (batch_context is not None and inflight >= batch.MAX_BATCH_INFLIGHT):
                     continue
                 task = self.store.task(run_id, task["task_id"])
@@ -1681,17 +1682,14 @@ class ProjectWorkflowService:
                     if not all(item["status"] == "completed" for item in predecessors):
                         continue
                     try:
-                        if batch_context is not None:
-                            admitted = self._submit(run_id, task, task["attempt"],batch_context)
-                        else:
-                            admitted = self._submit(run_id, task, task["attempt"])
+                        admitted = self._submit(run_id, task, task["attempt"], batch_context)
                         queue_full = admitted is False
                         if batch_context is not None and self.store.task(run_id, task["task_id"])["status"] in {"submitted","running"}:
                             inflight += 1
                     except DocumentDependencyIntegrityError:
                         self._block_task(run_id, task, "UPSTREAM_RESULT_INTEGRITY",
                                          [item["task_id"] for item in predecessors])
-            tasks = self.store.task_progress(run_id) if batch_context is not None else self.store.tasks(run_id)
+            tasks = self.store.task_progress(run_id)
             active = [item for item in tasks if item["status"] in {"pending", "submitted", "running", "retry_wait"}]
             if not active:
                 self._finalize(run_id)
@@ -1706,7 +1704,7 @@ class ProjectWorkflowService:
                 return
             if not run["cancel_requested"] and run["state"] != "CANCELLING":
                 return
-            for task in self.store.tasks(run_id):
+            for task in self.store.task_progress(run_id):
                 if task["status"] in {"pending", "submitted", "running", "retry_wait"}:
                     job_id = task["queue_job_id"]
                     if not job_id:
@@ -2194,14 +2192,15 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
         results = json.loads(results_path.read_text(encoding="utf-8"))
         request = self._request_for_run(run)
         independent = calculate_financials(request.inputs, request.scenarios, currency=request.currency)
+        progress = self.store.task_progress(run_id)
         checks = [
             {
                 "check": "registered_agents",
-                "status": "PASS" if len(self.store.tasks(run_id)) == 21 else "FAIL",
+                "status": "PASS" if len(progress) == 21 else "FAIL",
             },
             {
                 "check": "all_agent_tasks_completed",
-                "status": "PASS" if all(item["status"] == "completed" for item in self.store.tasks(run_id)) else "FAIL",
+                "status": "PASS" if all(item["status"] == "completed" for item in progress) else "FAIL",
             },
             {
                 "check": "handoffs",
