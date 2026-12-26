@@ -221,13 +221,13 @@ def test_direct_task_assignments_preserve_partial_history_without_reporting_pare
         financials=calculate_financials(INPUTS, ScenarioParameters()),
     )
     run_id = run["run_id"]
-    tasks = store.tasks(run_id)
+    tasks = store.task_progress(run_id)
     monkeypatch.setattr(project_workflows, "agent_record", lambda actor: {"id": actor})
-    actual_tasks = store.tasks
-    monkeypatch.setattr(store, "tasks", lambda _: tasks[:1])
+    actual_tasks = store.task_progress
+    monkeypatch.setattr(store, "task_progress", lambda _: tasks[:1])
     service._create_handoffs(run_id)
     preserved = store.handoffs(run_id)[0]
-    monkeypatch.setattr(store, "tasks", actual_tasks)
+    monkeypatch.setattr(store, "task_progress", actual_tasks)
     service._create_handoffs(run_id)
     service._create_handoffs(run_id)
     assignments = store.handoffs(run_id)
@@ -1230,7 +1230,18 @@ def test_document_review_recovers_existing_job_and_delivers_indexed_unverified_a
     receipt = store.task(run["run_id"], "evidence")["queue_job_id"]
     service._sync_task(run["run_id"], store.task(run["run_id"], "evidence"))
     recovered = ProjectWorkflowService(ProjectWorkflowStore(store.path))
+    full_reads = []
+    original_tasks = recovered.store.tasks
+
+    def observe_full_rows(run_id):
+        full_reads.append(run_id)
+        return original_tasks(run_id)
+
+    monkeypatch.setattr(recovered.store, "tasks", observe_full_rows)
     recovered._advance(run["run_id"])
+    # Handoffs and pending/running scans need only IDs and progress fields.
+    # Fetch full result rows once for the final advisory artifact.
+    assert len(full_reads) == 1
     status = recovered.status(run["run_id"])
     assert status["state"] == "COMPLETED"
     assert status["verification_status"] == "UNVERIFIED_MODEL_ADVISORY"
