@@ -101,6 +101,8 @@ class GovernedKnowledgeStore:
                   content_sha256 text not null,
                   created_at real not null
                 );
+                create index if not exists rag_documents_exact_receipt
+                  on rag_documents(scope,scope_id,source,source_version,authority_class,content_sha256,created_at,document_id);
                 """
             )
             columns = {row[1] for row in db.execute("pragma table_info(governed_memory)")}
@@ -371,11 +373,28 @@ class GovernedKnowledgeStore:
         actual_digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         if content_sha256.lower() != actual_digest:
             raise ValueError("RAG content digest mismatch")
-        document_id = str(uuid.uuid4())
+        # The scope check and actual content digest above are mandatory even
+        # on replay. An exact source/version observation is not new evidence:
+        # retain its original creation time, authority and receipt identity.
+        identity = (scope.value, scope_id, source, source_version, authority_class, actual_digest)
         with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "select document_id,content from rag_documents "
+                "where scope=? and scope_id=? and source=? and source_version=? "
+                "and authority_class=? and content_sha256=? "
+                "order by created_at,document_id limit 1", identity,
+            ).fetchone()
+            if existing is not None:
+                # A digest/index hit cannot substitute for exact content or
+                # conceal corruption. Historical duplicate receipts are kept.
+                if existing["content"] != content:
+                    raise ValueError("RAG content integrity mismatch")
+                return existing["document_id"]
+            document_id = str(uuid.uuid4())
             db.execute(
                 "insert into rag_documents values(?,?,?,?,?,?,?,?,?)",
-                (document_id, scope.value, scope_id, source, source_version, authority_class, content, actual_digest, time.time()),
+                (document_id, *identity[:-1], content, actual_digest, time.time()),
             )
         return document_id
 

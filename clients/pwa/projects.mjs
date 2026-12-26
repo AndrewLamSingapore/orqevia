@@ -335,10 +335,16 @@ $("workflow-form").addEventListener("submit", async event => {
   }
 });
 
-$("refresh-runs").addEventListener("click", () => loadRuns().then(() => {
-  setMessage("Project runs refreshed.");
-  schedulePoll();
-}).catch(error => setMessage(error.message, true)));
+$("refresh-runs").addEventListener("click", async () => {
+  try {
+    if (!registeredTemplates.size) await loadTemplates();
+    await loadRuns();
+    setMessage("Project runs refreshed.");
+    schedulePoll();
+  } catch (error) {
+    setMessage(error.message, true);
+  }
+});
 
 async function loadNotebooks() {
   try {

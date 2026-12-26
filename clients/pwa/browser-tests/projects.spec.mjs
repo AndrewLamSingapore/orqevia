@@ -73,3 +73,17 @@ test('document form replays the same request key after a lost response and polls
  expect(detailReads).toBe(1);
  await expectNoHorizontalOverflow(page);
 });
+
+test('refresh restores registered template availability after an initial service outage', async ({page})=>{
+ await mockSession(page);let available=false;
+ await page.route('**/pwa/api/project-workflows/templates',route=>route.fulfill({
+  status:available?200:503,json:available?{templates:[
+   {template_id:'sme-profitability.v1',agent_count:21},{template_id:'document-review.v1',agent_count:3}]}:{detail:'Template fixture outage'}}));
+ await page.route('**/pwa/api/project-workflows?limit=20',route=>route.fulfill({json:{runs:[]}}));
+ await page.goto('/pwa/projects.html');
+ await expect(page.locator('#template-state')).toHaveText('Template unavailable');
+ available=true;
+ await page.locator('#refresh-runs').click();
+ await expect(page.locator('#template-state')).toHaveText('21 registered tasks');
+ await expect(page.locator('#workflow-template option[value="document-review.v1"]')).toBeEnabled();
+});

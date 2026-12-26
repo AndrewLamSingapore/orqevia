@@ -105,6 +105,15 @@ withholds the consolidated result. Document results do not enter automatic
 agent-notebook publication or qualified decision memory, and the SME
 restart-verification endpoint does not qualify them.
 
+Governed RAG ingestion also reuses an exact existing document receipt when
+scope, scope identity, source, source version, authority class and content
+digest all match. The current write permission and exact content are checked
+on every replay; the original creation time is retained so stale evidence
+does not become fresh by re-ingestion. Changed source versions or content
+receive distinct receipts. Existing historical duplicates remain intact.
+This is input-record reuse, not independent semantic verification, a model
+result cache or a claim of embedding savings.
+
 The existing desktop/mobile Projects page selects a registered template,
 shows its actual task count, replays the same submission key after an
 unchanged failed response during that page session, and refreshes only the

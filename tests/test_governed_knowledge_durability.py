@@ -153,3 +153,87 @@ def test_whitespace_verification_reference_cannot_admit_fact(tmp_path):
         db.write(context=OWNER, memory_key="claim", memory_class=MemoryClass.FACT,
                  scope=Scope.OWNER_PRIVATE, scope_id="lam", value={"claim": "unknown"},
                  source="fixture", source_version="1", source_authority="OWNER", verification_ref=" ")
+
+
+def _ingest_fixture(db, *, context=OWNER, scope=Scope.OWNER_PRIVATE, scope_id="lam",
+                    source="report", version="1", authority="UNTRUSTED", content="Fixture evidence"):
+    return db.ingest_document(context=context, scope=scope, scope_id=scope_id, source=source,
+                              source_version=version, authority_class=authority, content=content,
+                              content_sha256=hashlib.sha256(content.encode()).hexdigest())
+
+
+def test_rag_unchanged_ingestion_reuses_exact_receipts_and_only_five_changes_write(tmp_path):
+    path = tmp_path / "rag.db"
+    db = GovernedKnowledgeStore(path)
+    original = [_ingest_fixture(db, source=f"report-{index}", content=f"Fixture evidence {index}")
+                for index in range(100)]
+    reopened = GovernedKnowledgeStore(path)
+    observed = []
+    for index in range(100):
+        if index < 5:
+            observed.append(_ingest_fixture(reopened, source=f"report-{index}", version="2",
+                                           content=f"Changed fixture evidence {index}"))
+        else:
+            observed.append(_ingest_fixture(reopened, source=f"report-{index}", content=f"Fixture evidence {index}"))
+    assert observed[5:] == original[5:]
+    assert all(observed[index] != original[index] for index in range(5))
+    with closing(reopened.connect()) as raw:
+        assert raw.execute("select count(*) from rag_documents").fetchone()[0] == 105
+        assert raw.execute("select count(*) from rag_documents where source_version='1'").fetchone()[0] == 100
+        plan = raw.execute(
+            "explain query plan select document_id,content from rag_documents "
+            "where scope=? and scope_id=? and source=? and source_version=? "
+            "and authority_class=? and content_sha256=? order by created_at,document_id limit 1",
+            (Scope.OWNER_PRIVATE.value, "lam", "report-0", "1", "UNTRUSTED", "unused"),
+        ).fetchall()
+        assert any("rag_documents_exact_receipt" in row["detail"] for row in plan)
+
+
+def test_rag_reuse_preserves_scope_authority_version_and_original_freshness(tmp_path):
+    db = GovernedKnowledgeStore(tmp_path / "rag.db")
+    first = _ingest_fixture(db)
+    with closing(db.connect()) as raw, raw:
+        raw.execute("update rag_documents set created_at=0 where document_id=?", (first,))
+    assert _ingest_fixture(db) == first
+    assert db.retrieve_documents("fixture evidence", context=OWNER, max_age_seconds=60) == []
+    different_authority = _ingest_fixture(db, authority="VERIFIED")
+    different_version = _ingest_fixture(db, version="2")
+    different_source = _ingest_fixture(db, source="different-report")
+    different_content = _ingest_fixture(db, content="Changed fixture evidence")
+    member = _ingest_fixture(db, context=MEMBER, scope=Scope.MEMBER_PRIVATE, scope_id="wife")
+    assert len({first, different_authority, different_version, different_source, different_content, member}) == 6
+    assert {item["document_id"] for item in db.retrieve_documents("fixture evidence", context=MEMBER)} == {member}
+    assert member not in {item["document_id"] for item in db.retrieve_documents("fixture evidence", context=OWNER)}
+    with pytest.raises(PermissionError):
+        _ingest_fixture(db, context=MEMBER)
+    with pytest.raises(ValueError, match="digest mismatch"):
+        db.ingest_document(context=OWNER, scope=Scope.OWNER_PRIVATE, scope_id="lam", source="report",
+                           source_version="1", authority_class="UNTRUSTED", content="Fixture evidence",
+                           content_sha256="0"*64)
+
+
+def test_rag_concurrent_replay_across_independent_store_instances(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    path = tmp_path / "rag.db"
+    left, right = GovernedKnowledgeStore(path), GovernedKnowledgeStore(path)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(_ingest_fixture, [left, right]))
+    assert results[0] == results[1]
+    with closing(left.connect()) as raw:
+        assert raw.execute("select count(*) from rag_documents").fetchone()[0] == 1
+
+
+def test_rag_historical_duplicate_receipts_retained_and_corrupt_replay_fails_closed(tmp_path):
+    db = GovernedKnowledgeStore(tmp_path / "rag.db")
+    first = _ingest_fixture(db)
+    with closing(db.connect()) as raw, raw:
+        raw.execute("insert into rag_documents select 'legacy-duplicate',scope,scope_id,source,source_version,"
+                    "authority_class,content,content_sha256,created_at+1 from rag_documents where document_id=?", (first,))
+    assert _ingest_fixture(db) == first
+    with closing(db.connect()) as raw, raw:
+        assert raw.execute("select count(*) from rag_documents").fetchone()[0] == 2
+        raw.execute("update rag_documents set content='tampered' where document_id=?", (first,))
+    with pytest.raises(ValueError, match="integrity mismatch"):
+        _ingest_fixture(db)
+    with closing(db.connect()) as raw:
+        assert raw.execute("select count(*) from rag_documents").fetchone()[0] == 2
