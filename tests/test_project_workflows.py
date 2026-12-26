@@ -1354,6 +1354,7 @@ def test_registered_document_api_reuses_existing_owner_auth(tmp_path, monkeypatc
     from app import open_access
     monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("ORQEVIA_SPINE_TOKEN", "synthetic-document-owner")
+    monkeypatch.delenv("ORQEVIA_PWA_OWNER_ACCOUNT_ID",raising=False)
     monkeypatch.setattr(open_access, "enabled", lambda: False)
     service = ProjectWorkflowService(ProjectWorkflowStore(tmp_path / "workflow.db"))
     monkeypatch.setattr(service, "start", lambda _: None)
@@ -1376,3 +1377,258 @@ def test_registered_document_api_reuses_existing_owner_auth(tmp_path, monkeypatc
     assert client.post(url, headers=headers, json={**request, "template_id": "arbitrary"}).status_code == 422
     assert client.post(url, headers=headers, json={**request, "source_text": "changed"}).status_code == 422
     assert client.get(url + "/" + accepted.json()["run_id"]).status_code == 401
+
+
+def _batch_request(key, documents, *, project="BATCH-01", focus="Find the recorded evidence"):
+    from app.document_batch import BatchEvidenceRequest
+
+    return BatchEvidenceRequest(template_id="document-evidence-batch.v1",project_key=project,
+        title="Operational source evidence",idempotency_key=key,focus=focus,documents=documents)
+
+
+def _batch_documents(count, changed=0):
+    return [{"source_ref":f"report-{index:03d}.txt","source_version":"2" if index<changed else "1",
+             "source_text":f"Operational report {index:03d}: {'changed' if index<changed else 'original'} recorded evidence."}
+            for index in range(count)]
+
+
+class EvidenceQueue(CompletedQueue):
+    """Deterministic model fixture; not a claim about real model quality."""
+    def __init__(self):
+        super().__init__()
+        self.invalid_refs = set()
+        self.unobserved = set()
+        self.max_unobserved = 0
+
+    def submit(self, **kwargs):
+        import json
+        prompt = kwargs["prompt"]
+        decoder = json.JSONDecoder()
+        start = prompt.index('{"focus":')
+        data, _ = decoder.raw_decode(prompt[start:])
+        previous = len(self.jobs)
+        job = super().submit(**kwargs)
+        if len(self.jobs)>previous:
+            self.unobserved.add(job["id"])
+            self.max_unobserved = max(self.max_unobserved,len(self.unobserved))
+        quote = "fabricated excerpt absent from source" if data["source_ref"] in self.invalid_refs else data["source_text"]
+        job["result"] = json.dumps({"excerpts":[quote]})
+        for field in ("prompt","response_format","data_classification","allow_cloud","external_execution"):
+            job[field] = kwargs[field]
+        return job
+
+    def get(self, job_id):
+        self.unobserved.discard(job_id)
+        return super().get(job_id)
+
+
+def _batch_service(tmp_path, monkeypatch):
+    from app import document_batch
+
+    monkeypatch.setenv("ORQEVIA_DATA_DIR",str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_MEMORY_DB",str(tmp_path/"memory.db"))
+    monkeypatch.setenv("ORQEVIA_PWA_OWNER_ACCOUNT_ID","fixture-owner")
+    monkeypatch.setenv("ORQEVIA_OPEN_ACCESS","0")
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_ROLLOUT","none")
+    monkeypatch.setenv("ORQEVIA_AGENT_CONDITIONING","0")
+    monkeypatch.setattr(project_workflows.time,"sleep",lambda _:None)
+    queue=EvidenceQueue()
+    monkeypatch.setattr(project_workflows,"_live_queue",lambda:queue)
+    service=ProjectWorkflowService(ProjectWorkflowStore(tmp_path/"workflow.db"))
+    monkeypatch.setattr(service,"start",service._advance)
+    assert document_batch.owner_scope()
+    return service,queue
+
+
+def _batch_artifact(service,status):
+    import json
+
+    name=status["artifacts"][0]["name"]
+    return json.loads(service.artifact_path(status["run_id"],name).read_text(encoding="utf-8"))
+
+
+def test_verified_batch_reuse_only_changes_and_preserves_original_receipts(tmp_path,monkeypatch):
+    service,queue=_batch_service(tmp_path,monkeypatch)
+    first=service.create(_batch_request("batch-first-100",_batch_documents(100)))
+    assert first["state"]=="COMPLETED" and first["summary"]["completed"]==100
+    assert len(queue.payloads)==100 and queue.max_unobserved<=2
+    original=_batch_artifact(service,first)
+    # Real durable store reopen; new process would reconcile the same records.
+    reopened=ProjectWorkflowService(ProjectWorkflowStore(service.store.path))
+    monkeypatch.setattr(reopened,"start",reopened._advance)
+    second=reopened.create(_batch_request("batch-second-100",_batch_documents(100,changed=5)))
+    assert second["state"]=="COMPLETED"
+    assert second["summary"]["reused"]==95 and len(queue.payloads)==105
+    output=_batch_artifact(reopened,second)
+    assert output["summary"]=={"documents":100,"verified":100,"reused":95,"failed":0}
+    old={item["source_ref"]:item for item in original["documents"]}
+    for item in output["documents"]:
+        if item["source_version"]=="1":
+            assert item["reused"] and item["verification"]==old[item["source_ref"]]["verification"]
+        else:
+            assert not item["reused"] and item["verification"]["source_run_id"]==second["run_id"]
+    assert all(task["queue_job_id"] is None for task in second["tasks"] if task["reused_from_run_id"])
+    assert _batch_artifact(service,first)==original
+    # Exact replay of the batch key cannot submit any more jobs.
+    assert reopened.create(_batch_request("batch-second-100",_batch_documents(100,changed=5)))["run_id"]==second["run_id"]
+    assert len(queue.payloads)==105
+
+
+def test_verified_batch_partial_retry_and_reuse_fences(tmp_path,monkeypatch):
+    service,queue=_batch_service(tmp_path,monkeypatch)
+    queue.invalid_refs={"report-001.txt"}
+    initial=service.create(_batch_request("batch-partial-1",_batch_documents(3)))
+    assert initial["state"]=="PARTIAL" and initial["summary"]["failed"]==1
+    report=_batch_artifact(service,initial)
+    assert report["summary"]=={"documents":3,"verified":2,"reused":0,"failed":1}
+    assert all("excerpts" not in item for item in report["documents"] if item["status"]=="failed")
+    queue.invalid_refs.clear()
+    retried=service.retry_batch(initial["run_id"],"batch-retry-001")
+    assert retried["state"]=="COMPLETED" and retried["summary"]["reused"]==2
+    assert len(queue.payloads)==4
+    assert service.retry_batch(initial["run_id"],"batch-retry-001")["run_id"]==retried["run_id"]
+    assert len(queue.payloads)==4
+    # Changed focus alters actual prompt. Different project and owner never reuse.
+    focus=service.create(_batch_request("batch-focus-001",_batch_documents(3),focus="Different objective"))
+    assert focus["summary"]["reused"]==0
+    other=service.create(_batch_request("batch-project-1",_batch_documents(3),project="BATCH-02"))
+    assert other["summary"]["reused"]==0
+    monkeypatch.setenv("ORQEVIA_PWA_OWNER_ACCOUNT_ID","other-owner")
+    different=service.create(_batch_request("batch-other-owner",_batch_documents(3)))
+    assert different["summary"]["reused"]==0
+
+
+def test_batch_recovery_from_admitted_member_and_corrupt_reuse_receipt(tmp_path,monkeypatch):
+    from app import document_batch as batch
+
+    service,queue=_batch_service(tmp_path,monkeypatch)
+    request=_batch_request("batch-recover-1",_batch_documents(2))
+    run=service.store.create(request,actor=batch.owner_scope(),
+                             template=load_template(batch.BATCH_TEMPLATE_ID),financials={})
+    member=service.store.tasks(run["run_id"])[0]
+    service._submit(run["run_id"],member,1,(request,request.by_task()))
+    assert len(queue.payloads)==1
+    reopened=ProjectWorkflowService(ProjectWorkflowStore(service.store.path))
+    monkeypatch.setattr(reopened,"start",reopened._advance)
+    reopened.recover_pending()
+    first=reopened.status(run["run_id"])
+    assert first["state"]=="COMPLETED" and len(queue.payloads)==2
+    # Losing a physical original result must not allow unverified reuse.
+    original=next(task for task in first["tasks"] if task["queue_job_id"])
+    queue.jobs[original["queue_job_id"]]["result"]='{"excerpts":["not a supplied excerpt"]}'
+    latest=reopened.create(_batch_request("batch-after-tamper",_batch_documents(2)))
+    assert latest["state"]=="COMPLETED" and latest["summary"]["reused"]==1
+    assert len(queue.payloads)==3
+    # Cancel before admission, including when no active runner exists.
+    held=reopened.store.create(_batch_request("batch-cancel-1",_batch_documents(2)),actor=batch.owner_scope(),
+                              template=load_template(batch.BATCH_TEMPLATE_ID),financials={})
+    assert reopened.cancel(held["run_id"])["state"]=="CANCELLED"
+    assert len(queue.payloads)==3
+
+
+def test_batch_api_scope_and_explicit_excerpt_verification(tmp_path,monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import document_batch as batch
+
+    service,queue=_batch_service(tmp_path,monkeypatch)
+    monkeypatch.setenv("ORQEVIA_SPINE_TOKEN","owner-fixture-private-token")
+    monkeypatch.setattr(project_workflows,"_get_service",lambda:service)
+    app=FastAPI()
+    app.include_router(project_workflows.router)
+    client=TestClient(app)
+    auth={"Authorization":"Bearer owner-fixture-private-token"}
+    bound={**auth,"X-ORQEVIA-Workflow-Owner":batch.owner_scope()}
+    unbound={**auth,"X-ORQEVIA-Workflow-Owner":"unbound"}
+    request=_batch_request("batch-api-bound",_batch_documents(1)).model_dump()
+    base="/api/project-workflows"
+    assert client.post(base,json=request,headers=unbound).status_code==403
+    assert batch.BATCH_TEMPLATE_ID not in {item["template_id"] for item in client.get(base+"/templates",headers=unbound).json()["templates"]}
+    response=client.post(base,json=request,headers=bound)
+    assert response.status_code==202,response.text
+    run=response.json()
+    assert run["batch_id"]==run["run_id"]
+    for suffix in ("",f"/artifacts/{run['artifacts'][0]['name']}"):
+        assert client.get(base+"/"+run["run_id"]+suffix,headers=unbound).status_code==404
+        assert client.get(base+"/"+run["run_id"]+suffix,headers=bound).status_code==200
+    assert client.get(base,headers=unbound).json()["runs"]==[]
+    assert len(client.get(base,headers=bound).json()["runs"])==1
+    monkeypatch.setenv("ORQEVIA_OPEN_ACCESS","1")
+    assert client.get(base+"/"+run["run_id"],headers=bound).status_code==404
+    doc=batch.BatchDocument.model_validate(_batch_documents(1)[0])
+    for raw in ('{"excerpts":[]}','{"excerpts":["invented"]}','{"excerpts":["Operational","Operational"]}',
+                '{"excerpts":["Operational"],"excerpts":["report"]}','{"excerpts":["Operational"],"claim":"true"}'):
+        with pytest.raises(ValueError):
+            batch.verify_excerpts(raw,doc)
+    assert batch.verify_excerpts('{"excerpts":["Operational"]}',doc)==["Operational"]
+
+
+def test_batch_queue_capacity_wait_recovers_frozen_intent_without_duplicate_job(tmp_path,monkeypatch):
+    service,queue=_batch_service(tmp_path,monkeypatch)
+    original_submit=queue.submit
+    attempts=[]
+    def once_full(**payload):
+        attempts.append(dict(payload))
+        if len(attempts)==1:
+            callback=payload.pop("before_admission")
+            key=payload["idempotency_key"]
+            digest=sha256(project_workflows.canonical_json(payload).encode()).hexdigest()
+            callback(payload["agent"],key,digest)
+            raise ValueError("INFERENCE_QUEUE_FULL")
+        return original_submit(**payload)
+    monkeypatch.setattr(queue,"submit",once_full)
+    status=service.create(_batch_request("batch-capacity-1",_batch_documents(2)))
+    assert status["state"]=="COMPLETED" and len(queue.payloads)==2
+    assert len(attempts)==3
+    assert attempts[0]["idempotency_key"]==attempts[1]["idempotency_key"]
+    assert any(event["event"]=="task_waiting_queue_capacity" for event in service.store.events(status["run_id"]))
+    assert all(task["attempt"]==1 for task in service.store.tasks(status["run_id"]))
+
+def test_batch_real_queue_receipts_and_backpressure(tmp_path,monkeypatch):
+    from app.job_queue import JobQueue, Provider, QueuePolicy
+    from app import home_eco
+    import json
+
+    service,_ = _batch_service(tmp_path,monkeypatch)
+    monkeypatch.setenv("ORQEVIA_FAST_MODEL","fixture-fast")
+    monkeypatch.setattr(home_eco,"resource_observation",lambda:{"admission":"READY"})
+    queue=JobQueue(tmp_path/"compute.db",QueuePolicy(
+        coordinated=True,max_waiting_jobs=1,global_concurrency=1,per_agent_concurrency=1,
+        local_ram_mb=8192,local_vram_mb=4096))
+    local=Provider("ollama-fast","local","fixture-fast",1024,0,1)
+    monkeypatch.setattr(project_workflows,"_live_queue",lambda:queue)
+    completed=[]
+    ticks=[]
+    def finish_next(_):
+        ticks.append(1)
+        assert len(ticks)<20,"batch never settled"
+        job=queue.claim("fixture-worker",[local])
+        if job is not None:
+            data,_=json.JSONDecoder().raw_decode(job["prompt"][job["prompt"].index('{"focus":'):])
+            queue.finish(job["id"],result=json.dumps({"excerpts":[data["source_text"]]}),
+                         expected_attempt=job["attempts"])
+            completed.append(job["id"])
+    monkeypatch.setattr(project_workflows.time,"sleep",finish_next)
+    first=service.create(_batch_request("batch-actual-queue-first",_batch_documents(3)))
+    assert first["state"]=="COMPLETED" and len(completed)==3
+    assert any(e["event"]=="task_waiting_queue_capacity" for e in service.store.events(first["run_id"]))
+    second=service.create(_batch_request("batch-actual-queue-next",_batch_documents(3)))
+    assert second["state"]=="COMPLETED" and second["summary"]["reused"]==3
+    assert len(completed)==3
+
+
+def test_batch_finalization_excludes_reuse_that_lost_original_integrity(tmp_path,monkeypatch):
+    service,queue=_batch_service(tmp_path,monkeypatch)
+    original=service.create(_batch_request("batch-origin-finalization",_batch_documents(2)))
+    old_job=original["tasks"][0]["queue_job_id"]
+    original_finalize=service._finalize_batch
+    def corrupt_before_finalization(*args):
+        queue.jobs[old_job]["result"]='{"excerpts":["modified result"]}'
+        return original_finalize(*args)
+    monkeypatch.setattr(service,"_finalize_batch",corrupt_before_finalization)
+    latest=service.create(_batch_request("batch-finalization-fence",_batch_documents(2)))
+    assert latest["state"]=="PARTIAL"
+    assert latest["summary"]["reused"]==1 and latest["summary"]["failed"]==1
+    report=_batch_artifact(service,latest)
+    assert report["summary"]["reused"]==1 and report["summary"]["verified"]==1
+    assert len(queue.payloads)==2

@@ -23,6 +23,8 @@ const pollingStopped = new Set(["COMPLETED", "FAILED", "CANCELLED", "PARTIAL", "
 const shouldPoll = run => run && !pollingStopped.has(run.state) && run.error !== "WORKFLOW_PLAN_INTEGRITY";
 let runPollTimer = null, pendingWorkflowRequest = null;
 let registeredTemplates = new Map(), runRecords = new Map(), selectionGeneration = 0;
+const batchTemplateId = "document-evidence-batch.v1";
+const pendingBatchRetries = new Map();
 
 async function request(path, options = {}) {
   const response = await fetch(path, {
@@ -72,21 +74,23 @@ async function loadSession() {
 
 function showWorkflowTemplate() {
   const form = $("workflow-form"), choice = $("workflow-template").value;
-  const documentReview = choice === "document-review.v1";
-  const financials = $("financial-inputs"), document = $("document-inputs");
-  financials.hidden = financials.disabled = documentReview;
+  const documentReview = choice === "document-review.v1", batchReview = choice === batchTemplateId;
+  const financials = $("financial-inputs"), document = $("document-inputs"), batchFields = $("batch-inputs");
+  financials.hidden = financials.disabled = documentReview || batchReview;
   document.hidden = document.disabled = !documentReview;
-  $("sme-workflow-guide").hidden = documentReview;
+  batchFields.hidden = batchFields.disabled = !batchReview;
+  $("sme-workflow-guide").hidden = documentReview || batchReview;
   $("document-workflow-guide").hidden = !documentReview;
-  if (documentReview && form.elements.title.value === "Singapore SME Profitability Analysis") {
-    form.elements.title.value = "Document Evidence Review";
-  } else if (!documentReview && form.elements.title.value === "Document Evidence Review") {
-    form.elements.title.value = "Singapore SME Profitability Analysis";
-  }
-  if (documentReview && form.elements.project_key.value === "ORQ-002") form.elements.project_key.value = "DOC-001";
-  else if (!documentReview && form.elements.project_key.value === "DOC-001") form.elements.project_key.value = "ORQ-002";
+  $("batch-workflow-guide").hidden = !batchReview;
+  const defaultTitles = ["Singapore SME Profitability Analysis", "Document Evidence Review", "Document Evidence Batch"];
+  const defaultKeys = ["ORQ-002", "DOC-001", "BATCH-001"];
+  const selected = batchReview ? 2 : documentReview ? 1 : 0;
+  if (defaultTitles.includes(form.elements.title.value)) form.elements.title.value = defaultTitles[selected];
+  if (defaultKeys.includes(form.elements.project_key.value)) form.elements.project_key.value = defaultKeys[selected];
   const template = registeredTemplates.get(choice);
-  $("template-state").textContent = template ? `${template.agent_count} registered tasks` : "Template unavailable";
+  $("template-state").textContent = template
+    ? (batchReview ? `Up to ${template.max_documents} documents` : `${template.agent_count} registered tasks`)
+    : "Template unavailable";
   $("template-state").className = "pill " + (template ? "ok" : "bad");
 }
 
@@ -125,8 +129,8 @@ function renderRun(run) {
   const h3 = document.createElement("h3");
   h3.textContent = `${run.state} · phase ${run.current_phase}`;
   heading.append(eyebrow, h3);
-  const count = run.summary.agents ?? run.tasks.length;
-  const label = run.template_id === "document-review.v1" ? "tasks" : "agents";
+  const count = run.summary.documents ?? run.summary.agents ?? run.tasks.length;
+  const label = run.batch_id ? "documents" : run.template_id === "document-review.v1" ? "tasks" : "agents";
   title.append(heading, pill(`${run.summary.completed}/${count} ${label}`, run.summary.completed === count ? "ok" : "warn"));
   detail.append(title);
   const progress = document.createElement("div");
@@ -139,6 +143,40 @@ function renderRun(run) {
   meta.className = "muted";
   meta.textContent = `Run ${run.run_id} · ${run.summary.handoffs} handoffs · ${run.summary.failed} failed`;
   detail.append(meta);
+  if (run.batch_id) {
+    const summary = document.createElement("p");
+    summary.className = "message";
+    summary.textContent = `${run.summary.documents} documents · ${run.summary.reused} verified receipts reused · exact source excerpts only`;
+    detail.append(summary);
+    if (["PARTIAL", "FAILED"].includes(run.state)) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "secondary";
+      retry.textContent = "Retry incomplete documents";
+      retry.addEventListener("click", async () => {
+        if (retry.disabled) return;
+        retry.disabled = true;
+        const key = pendingBatchRetries.get(run.run_id) || `retry-${crypto.randomUUID()}`;
+        pendingBatchRetries.set(run.run_id,key);
+        const generation = ++selectionGeneration;
+        clearTimeout(runPollTimer);
+        try {
+          const current = await mutate(`/pwa/api/project-workflows/${encodeURIComponent(run.run_id)}/retry`,"POST",{idempotency_key:key});
+          if (generation !== selectionGeneration || selectedRun?.run_id !== run.run_id) return;
+          pendingBatchRetries.delete(run.run_id);
+          selectedRun = current;
+          await loadRuns(current.run_id);
+          setMessage("Retry started. Still-valid verified receipts will be reused.");
+        } catch (error) {
+          if (generation === selectionGeneration) setMessage(error.message,true);
+        } finally {
+          retry.disabled = false;
+          if (generation === selectionGeneration) schedulePoll();
+        }
+      });
+      detail.append(retry);
+    }
+  }
   if (run.verification_status === "UNVERIFIED_MODEL_ADVISORY") {
     const advisory = document.createElement("p");
     advisory.className = "message";
@@ -195,7 +233,9 @@ function renderRun(run) {
     agent.textContent = `${task.agent_id.toUpperCase()} · ${task.responsibility}`;
     const state = document.createElement("small");
     state.className = statusClass(task.status);
-    state.textContent = `${task.status} · ${task.queue_job_id || "pending"}`;
+    state.textContent = task.reused_from_run_id && task.status === "completed" ? `${task.status} · verified reuse`
+      : task.error === "WAITING_FOR_QUEUE_CAPACITY" ? "Waiting for shared queue capacity"
+      : `${task.status}${task.queue_job_id ? " · " + task.queue_job_id : ""}`;
     row.append(agent, state);
     grid.append(row);
   }
@@ -236,7 +276,7 @@ async function loadRuns(select = selectedRun?.run_id) {
     const name = document.createElement("strong");
     name.textContent = `${run.project_id} · ${run.state}`;
     const meta = document.createElement("small");
-    meta.textContent = `${run.summary.completed}/${run.summary.agents ?? run.tasks.length} completed · ${run.run_id.slice(0, 8)} · ${run.updated_at}`;
+    meta.textContent = `${run.summary.completed}/${run.summary.documents ?? run.summary.agents ?? run.tasks.length} completed · ${run.run_id.slice(0, 8)} · ${run.updated_at}`;
     body.append(name, meta);
     button.append(body, pill(`${run.summary.handoffs} handoffs`));
     button.addEventListener("click", () => {
@@ -256,7 +296,7 @@ function updateRunItem(run) {
   const button = [...$("runs").querySelectorAll(".run-item")].find(item => item.dataset.runId === run.run_id);
   if (!button) return;
   button.querySelector("strong").textContent = `${run.project_id} · ${run.state}`;
-  button.querySelector("small").textContent = `${run.summary.completed}/${run.summary.agents ?? run.tasks.length} completed · ${run.run_id.slice(0, 8)} · ${run.updated_at}`;
+  button.querySelector("small").textContent = `${run.summary.completed}/${run.summary.documents ?? run.summary.agents ?? run.tasks.length} completed · ${run.run_id.slice(0, 8)} · ${run.updated_at}`;
   button.querySelector(".pill").textContent = `${run.summary.handoffs} handoffs`;
 }
 
@@ -283,6 +323,26 @@ async function pollRun() {
   }
 }
 
+async function batchDocuments(form, template) {
+  const files = form.getAll("batch_files").filter(file => file instanceof File && file.name);
+  const limit = template.max_input_bytes || 512 * 1024;
+  if (!files.length || files.length > (template.max_documents || 100)) throw new Error("Choose between 1 and 100 source documents.");
+  if (files.reduce((total,file) => total + file.size,0) > limit) throw new Error("Combined source files exceed the batch input budget.");
+  const names = new Set(), documents = [];
+  for (const file of files) {
+    if (!file.size || file.size > 48000 || names.has(file.name)) throw new Error("Files must be nonempty, uniquely named and at most 48,000 bytes each.");
+    names.add(file.name);
+    const raw = await file.arrayBuffer();
+    const source_text = new TextDecoder("utf-8",{fatal:true}).decode(raw);
+    // File bytes identify the supplied revision; server hashes decoded source
+    // text separately for excerpt verification.
+    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256",raw));
+    const source_version = "sha256:" + [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
+    documents.push({source_ref:file.name,source_version,source_text});
+  }
+  return documents;
+}
+
 $("workflow-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (!session?.authenticated || session.role !== "OWNER") {
@@ -295,31 +355,34 @@ $("workflow-form").addEventListener("submit", async event => {
     setMessage("The selected registered workflow is unavailable.", true);
     return;
   }
-  const body = {
-    template_id: templateId,
-    project_key: String(form.get("project_key") || "").trim(),
-    title: String(form.get("title") || "").trim(),
-  };
-  if (templateId === "document-review.v1") {
-    body.source_ref = String(form.get("source_ref") || "").trim();
-    body.source_text = String(form.get("source_text") || "");
-  } else {
-    body.currency = "SGD";
-    body.inputs = Object.fromEntries(
-      ["revenue", "rent", "salaries", "inventory", "utilities", "marketing", "other_expenses"]
-        .map(key => [key, Number(form.get(key))])
-    );
-  }
-  const fingerprint = JSON.stringify(body);
-  if (pendingWorkflowRequest?.fingerprint !== fingerprint) {
-    pendingWorkflowRequest = {fingerprint, key: `ui-${crypto.randomUUID()}`};
-  }
-  body.idempotency_key = pendingWorkflowRequest.key;
   const button = event.currentTarget.querySelector('button[type="submit"]');
   if (button.disabled) return;
   button.disabled = true;
   setMessage("Starting the durable workflow…");
   try {
+    const body = {
+      template_id: templateId,
+      project_key: String(form.get("project_key") || "").trim(),
+      title: String(form.get("title") || "").trim(),
+    };
+    if (templateId === "document-review.v1") {
+      body.source_ref = String(form.get("source_ref") || "").trim();
+      body.source_text = String(form.get("source_text") || "");
+    } else if (templateId === batchTemplateId) {
+      body.focus = String(form.get("batch_focus") || "").trim();
+      body.documents = await batchDocuments(form,registeredTemplates.get(templateId));
+    } else {
+      body.currency = "SGD";
+      body.inputs = Object.fromEntries(
+        ["revenue","rent","salaries","inventory","utilities","marketing","other_expenses"]
+          .map(key => [key,Number(form.get(key))])
+      );
+    }
+    const fingerprint = JSON.stringify(body);
+    if (pendingWorkflowRequest?.fingerprint !== fingerprint) {
+      pendingWorkflowRequest = {fingerprint,key:`ui-${crypto.randomUUID()}`};
+    }
+    body.idempotency_key = pendingWorkflowRequest.key;
     selectedRun = await mutate("/pwa/api/project-workflows", "POST", body);
     selectionGeneration++;
     pendingWorkflowRequest = null;

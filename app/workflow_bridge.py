@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 from urllib.parse import urlsplit
 
@@ -17,10 +18,10 @@ from .agent_notebook_api import _admin_key as notebook_admin_key
 router = APIRouter()
 
 
-def _owner(request: Request, *, mutation: bool, notebook: bool = False) -> str:
+def _owner(request: Request, *, mutation: bool, notebook: bool = False) -> dict:
     cookie_session = any(name in request.cookies for name in (pwa_sessions.ORQEVIA_COOKIE, pwa_sessions.COOKIE))
     if not notebook and open_access.enabled() and not cookie_session:
-        return open_access.OPEN_OWNER_ID
+        return {"clientId":open_access.OPEN_OWNER_ID}
     if not cookie_session:
         raise HTTPException(401, "Trusted Owner session required")
     if any(key in request.headers for key in ("authorization", "x-client-id", "x-orqevia-client-id")):
@@ -30,7 +31,7 @@ def _owner(request: Request, *, mutation: bool, notebook: bool = False) -> str:
     current = pwa_sessions.require_session(request)
     if current.get("role") != "OWNER":
         raise HTTPException(403, "Owner authority required")
-    return current["clientId"]
+    return current
 
 
 def _admin_key() -> str:
@@ -49,7 +50,7 @@ def _backend() -> str:
 
 
 async def _forward(request: Request, path: str, *, mutation: bool, notebook: bool = False) -> Response:
-    _owner(request, mutation=mutation, notebook=notebook)
+    current = _owner(request, mutation=mutation, notebook=notebook)
     token = os.getenv("ORQEVIA_SPINE_TOKEN", "").strip()
     if len(token) < 16:
         raise HTTPException(503, "Backend authority unavailable")
@@ -57,13 +58,24 @@ async def _forward(request: Request, path: str, *, mutation: bool, notebook: boo
         "Authorization": "Bearer " + token,
         "Accept": request.headers.get("accept", "application/json"),
     }
+    if path.startswith("/api/project-workflows"):
+        account = current.get("ownerAccountId")
+        # Derived only from the authenticated cookie session, never caller headers.
+        headers["X-ORQEVIA-Workflow-Owner"] = ("owner-account:" + hashlib.sha256(account.encode()).hexdigest()
+            if isinstance(account,str) and account else "unbound")
     if notebook:
         headers["X-ORQEVIA-Actor"] = "owner"
         headers["X-ORQEVIA-Role"] = "OWNER"
         headers["X-ORQEVIA-Notebook-Admin"] = _admin_key()
     body = b""
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-        body = await asyncio.wait_for(pwa_sessions.bounded_body(request, 64 * 1024), 3)
+        # Only private registered workflow submission needs a larger bounded
+        # request. The backend validates the template and 512 KiB encoded input.
+        configured_account = os.getenv("ORQEVIA_PWA_OWNER_ACCOUNT_ID","").strip()
+        private_batch_body = (path=="/api/project-workflows" and request.method=="POST"
+                              and not open_access.enabled() and configured_account
+                              and current.get("ownerAccountId")==configured_account)
+        body = await asyncio.wait_for(pwa_sessions.bounded_body(request, 768 * 1024 if private_batch_body else 64 * 1024), 3)
         headers["Content-Type"] = request.headers.get("content-type", "application/json")
     try:
         async with httpx.AsyncClient(
