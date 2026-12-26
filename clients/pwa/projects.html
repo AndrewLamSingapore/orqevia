@@ -39,11 +39,13 @@
         </div>
         <p class="muted" id="sme-workflow-guide">For routine financial calculations, use <a href="/pwa/">Console</a> → Fabric F34 → financial_scenarios (deterministic, no model inference). The workflow below is an optional full-team exercise: all 21 agents, six artifacts and restart verification.</p>
         <p class="muted" id="document-workflow-guide" hidden>Review supplied document text using only three registered tasks. The consolidated result is advisory, not independently verified.</p>
+        <p class="muted" id="batch-workflow-guide" hidden>Select up to 100 UTF-8 text documents. ORQEVIA checks exact excerpts against each source, reuses matching verified member receipts, and delivers one evidence report. Relevance and external facts are not independently verified.</p>
         <form id="workflow-form">
           <label>Workflow
             <select name="template_id" id="workflow-template">
               <option value="sme-profitability.v1">SME profitability analysis</option>
               <option value="document-review.v1" disabled>Document evidence review</option>
+              <option value="document-evidence-batch.v1" disabled>Document evidence batch</option>
             </select>
           </label>
           <div class="form-grid">
@@ -62,6 +64,11 @@
           <fieldset id="document-inputs" disabled hidden>
             <label>Source reference<input name="source_ref" required maxlength="200" placeholder="Document reference or filename"></label>
             <label>Document text<textarea name="source_text" required maxlength="16000" rows="7"></textarea></label>
+          </fieldset>
+          <fieldset id="batch-inputs" disabled hidden>
+            <label>Evidence to find<textarea name="batch_focus" maxlength="2000" rows="3" required placeholder="What evidence should ORQEVIA locate?"></textarea></label>
+            <label>Source documents<input name="batch_files" type="file" accept=".txt,.md,.csv,.json,text/plain,text/markdown,text/csv,application/json" multiple required></label>
+            <p id="batch-file-summary" class="muted" role="status">Maximum 100 documents; 512 KiB combined encoded text. Use extracted UTF-8 text for PDF and Word files.</p>
           </fieldset>
           <button class="primary" type="submit">Start durable workflow</button>
         </form>
