@@ -28,3 +28,7 @@ label { display: flex; flex-direction: column; gap: 8px; }
 
 #record-fields { display: grid; gap: 12px; border: 0; padding: 0; margin: 0; min-width: 0; }
 #conditioning-profile { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#financial-inputs, #document-inputs { border: 0; padding: 0; min-width: 0; }
+#document-inputs { display: grid; gap: 16px; margin: 20px 0; }
+#financial-inputs[hidden], #document-inputs[hidden] { display: none; }

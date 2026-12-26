@@ -19,7 +19,10 @@ const currentNotebook = (agent, generation) => selectedAgent === agent && notebo
 function notebookMessage(text) {
   $("notebook-search-results").textContent = text;
 }
-const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED", "PARTIAL"]);
+const pollingStopped = new Set(["COMPLETED", "FAILED", "CANCELLED", "PARTIAL", "AWAITING_RESTART_VERIFICATION"]);
+const shouldPoll = run => run && !pollingStopped.has(run.state) && run.error !== "WORKFLOW_PLAN_INTEGRITY";
+let runPollTimer = null, pendingWorkflowRequest = null;
+let registeredTemplates = new Map(), runRecords = new Map(), selectionGeneration = 0;
 
 async function request(path, options = {}) {
   const response = await fetch(path, {
@@ -67,17 +70,43 @@ async function loadSession() {
   return ok;
 }
 
+function showWorkflowTemplate() {
+  const form = $("workflow-form"), choice = $("workflow-template").value;
+  const documentReview = choice === "document-review.v1";
+  const financials = $("financial-inputs"), document = $("document-inputs");
+  financials.hidden = financials.disabled = documentReview;
+  document.hidden = document.disabled = !documentReview;
+  $("sme-workflow-guide").hidden = documentReview;
+  $("document-workflow-guide").hidden = !documentReview;
+  if (documentReview && form.elements.title.value === "Singapore SME Profitability Analysis") {
+    form.elements.title.value = "Document Evidence Review";
+  } else if (!documentReview && form.elements.title.value === "Document Evidence Review") {
+    form.elements.title.value = "Singapore SME Profitability Analysis";
+  }
+  if (documentReview && form.elements.project_key.value === "ORQ-002") form.elements.project_key.value = "DOC-001";
+  else if (!documentReview && form.elements.project_key.value === "DOC-001") form.elements.project_key.value = "ORQ-002";
+  const template = registeredTemplates.get(choice);
+  $("template-state").textContent = template ? `${template.agent_count} registered tasks` : "Template unavailable";
+  $("template-state").className = "pill " + (template ? "ok" : "bad");
+}
+
 async function loadTemplates() {
   try {
     const value = await request("/pwa/api/project-workflows/templates");
-    const template = value.templates?.find(item => item.template_id === "sme-profitability.v1");
-    $("template-state").textContent = template ? `${template.agent_count} agents · verified template` : "Template unavailable";
-    $("template-state").className = "pill " + (template ? "ok" : "bad");
+    registeredTemplates = new Map((value.templates || []).map(item => [item.template_id, item]));
+    for (const option of $("workflow-template").options) option.disabled = !registeredTemplates.has(option.value);
+    if (!registeredTemplates.has($("workflow-template").value) && registeredTemplates.size) {
+      const available = [...$("workflow-template").options].find(option => !option.disabled);
+      if (available) $("workflow-template").value = available.value;
+    }
+    showWorkflowTemplate();
   } catch (error) {
     $("template-state").textContent = "Template unavailable";
     $("template-state").className = "pill bad";
   }
 }
+
+$("workflow-template").addEventListener("change", showWorkflowTemplate);
 
 function statusClass(status) {
   return "status-" + String(status || "").toLowerCase();
@@ -96,18 +125,32 @@ function renderRun(run) {
   const h3 = document.createElement("h3");
   h3.textContent = `${run.state} · phase ${run.current_phase}`;
   heading.append(eyebrow, h3);
-  title.append(heading, pill(`${run.summary.completed}/21 agents`, run.summary.completed === 21 ? "ok" : "warn"));
+  const count = run.summary.agents ?? run.tasks.length;
+  const label = run.template_id === "document-review.v1" ? "tasks" : "agents";
+  title.append(heading, pill(`${run.summary.completed}/${count} ${label}`, run.summary.completed === count ? "ok" : "warn"));
   detail.append(title);
   const progress = document.createElement("div");
   progress.className = "progress";
   const bar = document.createElement("span");
-  bar.style.width = `${Math.round(run.summary.completed / 21 * 100)}%`;
+  bar.style.width = `${count > 0 ? Math.round(run.summary.completed / count * 100) : 0}%`;
   progress.append(bar);
   detail.append(progress);
   const meta = document.createElement("p");
   meta.className = "muted";
   meta.textContent = `Run ${run.run_id} · ${run.summary.handoffs} handoffs · ${run.summary.failed} failed`;
   detail.append(meta);
+  if (run.verification_status === "UNVERIFIED_MODEL_ADVISORY") {
+    const advisory = document.createElement("p");
+    advisory.className = "message";
+    advisory.textContent = "Document review is advisory. Independent evidence verification is not established.";
+    detail.append(advisory);
+  }
+  if (run.error === "WORKFLOW_PLAN_INTEGRITY") {
+    const warning = document.createElement("p");
+    warning.className = "message bad";
+    warning.textContent = "Stored workflow plan integrity could not be established. New tasks are not dispatched.";
+    detail.append(warning);
+  }
   if (["QUEUED", "RUNNING", "RETRYING"].includes(run.state) && !run.cancel_requested) {
     const cancel = document.createElement("button");
     cancel.type = "button";
@@ -115,8 +158,19 @@ function renderRun(run) {
     cancel.textContent = "Cancel run";
     cancel.addEventListener("click", async () => {
       setMessage("Cancellation requested. Waiting for ORQEVIA to confirm.");
-      selectedRun = await mutate(`/pwa/api/project-workflows/${encodeURIComponent(run.run_id)}/cancel`, "POST", {});
-      renderRun(selectedRun);
+      const generation = ++selectionGeneration;
+      clearTimeout(runPollTimer);
+      try {
+        const current = await mutate(`/pwa/api/project-workflows/${encodeURIComponent(run.run_id)}/cancel`, "POST", {});
+        if (generation !== selectionGeneration || selectedRun?.run_id !== run.run_id) return;
+        selectedRun = current;
+        renderRun(current);
+        updateRunItem(current);
+      } catch (error) {
+        if (generation === selectionGeneration) setMessage(error.message, true);
+      } finally {
+        if (generation === selectionGeneration) schedulePoll();
+      }
     });
     detail.append(cancel);
   }
@@ -163,6 +217,7 @@ function renderRun(run) {
 async function loadRuns(select = selectedRun?.run_id) {
   const value = await request("/pwa/api/project-workflows?limit=20");
   const runs = value.runs || [];
+  runRecords = new Map(runs.map(run => [run.run_id, run]));
   const list = $("runs");
   list.replaceChildren();
   if (!runs.length) {
@@ -176,16 +231,19 @@ async function loadRuns(select = selectedRun?.run_id) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "run-item";
+    button.dataset.runId = run.run_id;
     const body = document.createElement("span");
     const name = document.createElement("strong");
     name.textContent = `${run.project_id} · ${run.state}`;
     const meta = document.createElement("small");
-    meta.textContent = `${run.summary.completed}/21 completed · ${run.run_id.slice(0, 8)} · ${run.updated_at}`;
+    meta.textContent = `${run.summary.completed}/${run.summary.agents ?? run.tasks.length} completed · ${run.run_id.slice(0, 8)} · ${run.updated_at}`;
     body.append(name, meta);
     button.append(body, pill(`${run.summary.handoffs} handoffs`));
     button.addEventListener("click", () => {
-      selectedRun = run;
-      renderRun(run);
+      selectionGeneration++;
+      selectedRun = runRecords.get(run.run_id);
+      renderRun(selectedRun);
+      schedulePoll();
     });
     list.append(button);
     if (select === run.run_id) selectedRun = run;
@@ -193,16 +251,35 @@ async function loadRuns(select = selectedRun?.run_id) {
   if (selectedRun) renderRun(selectedRun);
 }
 
+function updateRunItem(run) {
+  runRecords.set(run.run_id, run);
+  const button = [...$("runs").querySelectorAll(".run-item")].find(item => item.dataset.runId === run.run_id);
+  if (!button) return;
+  button.querySelector("strong").textContent = `${run.project_id} · ${run.state}`;
+  button.querySelector("small").textContent = `${run.summary.completed}/${run.summary.agents ?? run.tasks.length} completed · ${run.run_id.slice(0, 8)} · ${run.updated_at}`;
+  button.querySelector(".pill").textContent = `${run.summary.handoffs} handoffs`;
+}
+
+function schedulePoll(delay = 2000) {
+  clearTimeout(runPollTimer);
+  runPollTimer = shouldPoll(selectedRun) ? setTimeout(pollRun, delay) : null;
+}
+
 async function pollRun() {
-  if (!selectedRun || terminal.has(selectedRun.state)) return;
+  runPollTimer = null;
+  if (!shouldPoll(selectedRun)) return;
+  const runId = selectedRun.run_id, generation = selectionGeneration;
   try {
-    selectedRun = await request(`/pwa/api/project-workflows/${encodeURIComponent(selectedRun.run_id)}`);
-    renderRun(selectedRun);
-    await loadRuns(selectedRun.run_id);
-    if (!terminal.has(selectedRun.state)) setTimeout(pollRun, 2000);
+    const current = await request(`/pwa/api/project-workflows/${encodeURIComponent(runId)}`);
+    if (generation !== selectionGeneration || selectedRun?.run_id !== runId) return;
+    selectedRun = current;
+    renderRun(current);
+    updateRunItem(current);
+    schedulePoll();
   } catch (error) {
+    if (generation !== selectionGeneration || selectedRun?.run_id !== runId) return;
     setMessage(error.message, true);
-    setTimeout(pollRun, 5000);
+    schedulePoll(5000);
   }
 }
 
@@ -213,30 +290,61 @@ $("workflow-form").addEventListener("submit", async event => {
     return;
   }
   const form = new FormData(event.currentTarget);
+  const templateId = String(form.get("template_id") || "");
+  if (!registeredTemplates.has(templateId)) {
+    setMessage("The selected registered workflow is unavailable.", true);
+    return;
+  }
   const body = {
-    template_id: "sme-profitability.v1",
+    template_id: templateId,
     project_key: String(form.get("project_key") || "").trim(),
     title: String(form.get("title") || "").trim(),
-    currency: "SGD",
-    idempotency_key: `ui-${crypto.randomUUID()}`,
-    inputs: Object.fromEntries(
+  };
+  if (templateId === "document-review.v1") {
+    body.source_ref = String(form.get("source_ref") || "").trim();
+    body.source_text = String(form.get("source_text") || "");
+  } else {
+    body.currency = "SGD";
+    body.inputs = Object.fromEntries(
       ["revenue", "rent", "salaries", "inventory", "utilities", "marketing", "other_expenses"]
         .map(key => [key, Number(form.get(key))])
-    ),
-  };
+    );
+  }
+  const fingerprint = JSON.stringify(body);
+  if (pendingWorkflowRequest?.fingerprint !== fingerprint) {
+    pendingWorkflowRequest = {fingerprint, key: `ui-${crypto.randomUUID()}`};
+  }
+  body.idempotency_key = pendingWorkflowRequest.key;
+  const button = event.currentTarget.querySelector('button[type="submit"]');
+  if (button.disabled) return;
+  button.disabled = true;
   setMessage("Starting the durable workflow…");
   try {
     selectedRun = await mutate("/pwa/api/project-workflows", "POST", body);
+    selectionGeneration++;
+    pendingWorkflowRequest = null;
     setMessage(`Run ${selectedRun.run_id} started.`);
     renderRun(selectedRun);
+    updateRunItem(selectedRun);
     await loadRuns(selectedRun.run_id);
-    setTimeout(pollRun, 1000);
+  } catch (error) {
+    setMessage(error.message, true);
+  } finally {
+    button.disabled = false;
+    schedulePoll(1000);
+  }
+});
+
+$("refresh-runs").addEventListener("click", async () => {
+  try {
+    if (!registeredTemplates.size) await loadTemplates();
+    await loadRuns();
+    setMessage("Project runs refreshed.");
+    schedulePoll();
   } catch (error) {
     setMessage(error.message, true);
   }
 });
-
-$("refresh-runs").addEventListener("click", () => loadRuns().then(() => setMessage("Project runs refreshed.")).catch(error => setMessage(error.message, true)));
 
 async function loadNotebooks() {
   try {

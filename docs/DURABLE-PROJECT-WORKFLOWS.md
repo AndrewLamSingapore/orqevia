@@ -2,15 +2,15 @@
 
 ## Purpose
 
-ORQEVIA now runs the SME profitability analysis as a registered workflow rather
-than a task-specific coordinator script. The Owner starts one workflow from the
-PWA. ORQEVIA then persists 21 registered-agent tasks, registry-valid handoffs,
-queue references, retries, execution outputs and artifacts.
+ORQEVIA runs registered project workflows with persisted tasks, dependency
+checkpoints, queue receipts, registry-valid handoffs, retries, results and
+artifacts. The original SME profitability analysis remains a 21-agent reference
+mission with its existing financial and restart verification contract. A
+three-task document evidence review is a second registered template. Neither
+allows callers to supply executable task definitions, additional agents,
+file paths, tools or external model routing.
 
-The template is `config/project_workflow_templates/sme-profitability.v1.json`.
-Callers cannot supply arbitrary prompts or select additional agents.
-
-## Shared compute batch source candidate
+## Shared compute batch
 
 Independent local inference jobs can be admitted as one ordered, durable batch
 through the existing compute-queue API. This is a grouping of ordinary queue
@@ -53,10 +53,80 @@ Before rollback to source that predates batch membership, drain or cancel
 and settle every batch, preserve the queue database and verify recovery.
 Do not start an old binary on a database with active batches.
 
-General dependency graphs, common-source ingestion, cross-run verified-result
-reuse, permission-aware incremental invalidation, report consolidation, and
-workspace UI integration are subsequent work. Synthetic queue tests do not
-qualify physical runtime concurrency, performance, or inference accuracy.
+Common-source ingestion across a batch, cross-run verified-result reuse,
+permission-aware incremental invalidation and batch-level consolidated
+outputs remain subsequent work. Synthetic queue tests do not qualify physical
+runtime concurrency, performance, or inference accuracy.
+
+## Registered dependency workflows (source candidate)
+
+The existing dependency engine validates the graph. The existing project
+store freezes the template hash, exact input digest, task instructions,
+dependency edges, model roles and retry contract in its run/task rows. New
+runs derive a plan digest from those persisted fields. Resume checks the
+digest before new dispatch; a damaged or missing graph stops new tasks and
+retains recoverable receipts rather than declaring physical cleanup.
+Historical SME runs without a plan digest continue to use their original
+phase-barrier semantics. Registered template instructions are separated from
+the latest enriched admission prompt, so a fresh retry does not nest prior
+prompt and notebook context. Frozen dispatch intents replay exactly.
+
+The existing Owner-authenticated `GET /api/project-workflows/templates` lists
+both registered templates; `POST /api/project-workflows` accepts the existing
+SME request or the following bounded non-SME request:
+
+```json
+{
+  "template_id": "document-review.v1",
+  "project_key": "REVIEW-001",
+  "title": "Review supplied operational evidence",
+  "idempotency_key": "review-001-version-1",
+  "source_ref": "operational-report-v1",
+  "source_text": "User-supplied document text"
+}
+```
+
+The source reference is a caller-supplied label, not a URL fetch or filesystem
+permission. Source text is limited to 16,000 characters and 48,000 UTF-8
+bytes; the existing PWA forwarding body limit also applies. The two root
+tasks extract evidence and challenge limitations independently. The
+consolidator consumes only their checked, bounded result excerpts and
+receipt hashes, not a repeated raw source or unrelated task results.
+The plan uses explicit dependencies, not a requirement that every earlier
+display phase must finish.
+
+Document runs publish one content-addressed JSON advisory artifact through
+the existing run artifact registry and exact indexed name lookup. The
+artifact binds the source hash, source reference, template/plan hashes,
+member job IDs and result hashes. A technically completed document review is
+always `UNVERIFIED_MODEL_ADVISORY`; it makes no independent accuracy claim.
+Failed or inconsistent dependency evidence blocks the dependent task and
+withholds the consolidated result. Document results do not enter automatic
+agent-notebook publication or qualified decision memory, and the SME
+restart-verification endpoint does not qualify them.
+
+Governed RAG ingestion also reuses an exact existing document receipt when
+scope, scope identity, source, source version, authority class and content
+digest all match. The current write permission and exact content are checked
+on every replay; the original creation time is retained so stale evidence
+does not become fresh by re-ingestion. Changed source versions or content
+receive distinct receipts. Existing historical duplicates remain intact.
+This is input-record reuse, not independent semantic verification, a model
+result cache or a claim of embedding savings.
+
+The existing desktop/mobile Projects page selects a registered template,
+shows its actual task count, replays the same submission key after an
+unchanged failed response during that page session, and refreshes only the
+selected active run. It stops automatic reads at terminal/owner-restart
+verification or plan-integrity states. No dashboard, daemon or workflow
+executor was added. Arbitrary caller-defined DAGs, bulk document/file
+ingestion, verified result reuse across runs, task invalidation after input
+changes and native batch-linked project orchestration remain unqualified.
+
+Before source rollback, drain or cancel new-template runs using the new code
+and preserve both databases and artifacts. Old binaries cannot correctly
+interpret new-template rows; do not run them on a database containing active
+new-template missions.
 
 ## SME workflow execution path
 

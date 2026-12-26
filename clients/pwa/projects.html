@@ -33,15 +33,24 @@
         <div class="card-title">
           <div>
             <p class="eyebrow">REGISTERED TEMPLATE</p>
-            <h2>SME profitability analysis</h2>
+            <h2>Start a project workflow</h2>
           </div>
           <span id="template-state" class="pill">Loading template</span>
         </div>
-        <p class="muted">For routine financial calculations, use <a href="/pwa/">Console</a> → Fabric F34 → financial_scenarios (deterministic, no model inference). The workflow below is an optional full-team exercise: all 21 agents, six artifacts and restart verification.</p>
+        <p class="muted" id="sme-workflow-guide">For routine financial calculations, use <a href="/pwa/">Console</a> → Fabric F34 → financial_scenarios (deterministic, no model inference). The workflow below is an optional full-team exercise: all 21 agents, six artifacts and restart verification.</p>
+        <p class="muted" id="document-workflow-guide" hidden>Review supplied document text using only three registered tasks. The consolidated result is advisory, not independently verified.</p>
         <form id="workflow-form">
+          <label>Workflow
+            <select name="template_id" id="workflow-template">
+              <option value="sme-profitability.v1">SME profitability analysis</option>
+              <option value="document-review.v1" disabled>Document evidence review</option>
+            </select>
+          </label>
           <div class="form-grid">
             <label>Project key<input name="project_key" value="ORQ-002" required maxlength="64"></label>
             <label>Title<input name="title" value="Singapore SME Profitability Analysis" required maxlength="200"></label>
+          </div>
+          <fieldset id="financial-inputs" class="form-grid">
             <label>Revenue<input name="revenue" type="number" min="0.01" step="0.01" value="50000" required></label>
             <label>Rent<input name="rent" type="number" min="0" step="0.01" value="8000" required></label>
             <label>Salaries<input name="salaries" type="number" min="0" step="0.01" value="18000" required></label>
@@ -49,7 +58,11 @@
             <label>Utilities<input name="utilities" type="number" min="0" step="0.01" value="2000" required></label>
             <label>Marketing<input name="marketing" type="number" min="0" step="0.01" value="3000" required></label>
             <label>Other expenses<input name="other_expenses" type="number" min="0" step="0.01" value="2000" required></label>
-          </div>
+          </fieldset>
+          <fieldset id="document-inputs" disabled hidden>
+            <label>Source reference<input name="source_ref" required maxlength="200" placeholder="Document reference or filename"></label>
+            <label>Document text<textarea name="source_text" required maxlength="16000" rows="7"></textarea></label>
+          </fieldset>
           <button class="primary" type="submit">Start durable workflow</button>
         </form>
         <p id="workflow-message" class="message" role="status" aria-live="polite"></p>
