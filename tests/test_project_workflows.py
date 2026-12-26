@@ -1615,3 +1615,20 @@ def test_batch_real_queue_receipts_and_backpressure(tmp_path,monkeypatch):
     second=service.create(_batch_request("batch-actual-queue-next",_batch_documents(3)))
     assert second["state"]=="COMPLETED" and second["summary"]["reused"]==3
     assert len(completed)==3
+
+
+def test_batch_finalization_excludes_reuse_that_lost_original_integrity(tmp_path,monkeypatch):
+    service,queue=_batch_service(tmp_path,monkeypatch)
+    original=service.create(_batch_request("batch-origin-finalization",_batch_documents(2)))
+    old_job=original["tasks"][0]["queue_job_id"]
+    original_finalize=service._finalize_batch
+    def corrupt_before_finalization(*args):
+        queue.jobs[old_job]["result"]='{"excerpts":["modified result"]}'
+        return original_finalize(*args)
+    monkeypatch.setattr(service,"_finalize_batch",corrupt_before_finalization)
+    latest=service.create(_batch_request("batch-finalization-fence",_batch_documents(2)))
+    assert latest["state"]=="PARTIAL"
+    assert latest["summary"]["reused"]==1 and latest["summary"]["failed"]==1
+    report=_batch_artifact(service,latest)
+    assert report["summary"]["reused"]==1 and report["summary"]["verified"]==1
+    assert len(queue.payloads)==2

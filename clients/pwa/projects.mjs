@@ -233,7 +233,7 @@ function renderRun(run) {
     agent.textContent = `${task.agent_id.toUpperCase()} · ${task.responsibility}`;
     const state = document.createElement("small");
     state.className = statusClass(task.status);
-    state.textContent = task.reused_from_run_id ? `${task.status} · verified reuse`
+    state.textContent = task.reused_from_run_id && task.status === "completed" ? `${task.status} · verified reuse`
       : task.error === "WAITING_FOR_QUEUE_CAPACITY" ? "Waiting for shared queue capacity"
       : `${task.status}${task.queue_job_id ? " · " + task.queue_job_id : ""}`;
     row.append(agent, state);

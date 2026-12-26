@@ -711,6 +711,25 @@ class ProjectWorkflowStore:
                 ).fetchall()
             ]
 
+    def verified_task_sources(self, run, task_id, key, *, source_run_id=None):
+        """One indexed lookup for original verified receipts, never reused copies."""
+        query = """SELECT t.run_id,t.task_id,t.queue_job_id,t.result,t.result_sha256,
+                    t.verification_json,t.prompt_sha256,i.agent_id,i.idempotency_key,i.request_sha256,i.payload_json
+                    FROM project_tasks t JOIN project_runs r ON r.run_id=t.run_id
+                    JOIN project_dispatch_intents i ON i.run_id=t.run_id AND i.task_id=t.task_id AND i.attempt=t.attempt
+                    WHERE t.verified_input_sha256=? AND t.reused_from_run_id IS NULL
+                    AND t.status='completed' AND r.owner_actor=? AND r.project_key=?
+                    AND r.template_id=? AND r.template_sha256=? AND t.task_id=?"""
+        bindings = (key,run["owner_actor"],run["project_key"],batch.BATCH_TEMPLATE_ID,run["template_sha256"],task_id)
+        if source_run_id is None:
+            query += " AND r.state IN ('COMPLETED','PARTIAL') ORDER BY r.completed_at DESC LIMIT 8"
+        else:
+            query += """ AND t.run_id=? AND (r.state IN ('COMPLETED','PARTIAL')
+                         OR (r.run_id=? AND r.state='FINALIZING'))"""
+            bindings += (source_run_id,run["run_id"])
+        with self.connect() as db:
+            return db.execute(query,bindings).fetchall()
+
     def task(self, run_id: str, task_id: str) -> dict[str, Any]:
         with self.connect() as db:
             row = db.execute(
@@ -1169,18 +1188,7 @@ class ProjectWorkflowService:
         if batch.owner_scope() != run["owner_actor"]:
             return False
         key = self._batch_reuse_key(run, payload)
-        with self.store.connect() as db:
-            candidates = db.execute(
-                """SELECT t.run_id,t.task_id,t.attempt,t.queue_job_id,t.result,t.result_sha256,t.verification_json,t.prompt_sha256,
-                          i.agent_id,i.idempotency_key,i.request_sha256,i.payload_json
-                   FROM project_tasks t JOIN project_runs r ON r.run_id=t.run_id
-                   JOIN project_dispatch_intents i ON i.run_id=t.run_id AND i.task_id=t.task_id AND i.attempt=t.attempt
-                   WHERE t.verified_input_sha256=? AND t.reused_from_run_id IS NULL
-                   AND t.status='completed' AND r.state IN ('COMPLETED','PARTIAL')
-                   AND r.owner_actor=? AND r.project_key=? AND r.template_id=? AND r.template_sha256=?
-                   AND t.task_id=? ORDER BY r.completed_at DESC LIMIT 8""",
-                (key,run["owner_actor"],run["project_key"],batch.BATCH_TEMPLATE_ID,run["template_sha256"],task["task_id"]),
-            ).fetchall()
+        candidates = self.store.verified_task_sources(run,task["task_id"],key)
         for source in candidates:
             expected = self._checked_batch_source(run,source,document,key,queue)
             if expected is None:
@@ -1421,7 +1429,9 @@ class ProjectWorkflowService:
                     if run["owner_actor"] != batch.owner_scope() or not self._queue_result_bound(queue,intent,job["id"],result):
                         raise ValueError("queue result binding unavailable")
                     payload = json.loads(intent["payload_json"])
-                    if sha256_text(payload["prompt"]) != task["prompt_sha256"]:
+                    current_prompt = batch.prompt_for(batch_context[1][task["task_id"]],
+                                                      batch_context[0].focus,task["instruction"])
+                    if payload["prompt"] != current_prompt or sha256_text(current_prompt) != task["prompt_sha256"]:
                         raise ValueError("frozen prompt mismatch")
                     key = self._batch_reuse_key(run,payload)
                     verified = batch.verification_receipt(result,batch_context[1][task["task_id"]],key=key,
@@ -1963,20 +1973,15 @@ class ProjectWorkflowService:
                     source_run = task["reused_from_run_id"] or run["run_id"]
                     source_task = task["reused_from_task_id"] or task["task_id"]
                     key = task["verified_input_sha256"]
-                    with self.store.connect() as db:
-                        source = db.execute("""SELECT t.run_id,t.task_id,t.queue_job_id,t.result,t.result_sha256,
-                            t.verification_json,t.prompt_sha256,i.agent_id,i.idempotency_key,i.request_sha256,i.payload_json
-                            FROM project_tasks t JOIN project_runs r ON r.run_id=t.run_id
-                            JOIN project_dispatch_intents i ON i.run_id=t.run_id AND i.task_id=t.task_id AND i.attempt=t.attempt
-                            WHERE t.run_id=? AND t.task_id=? AND t.status='completed' AND t.reused_from_run_id IS NULL
-                            AND t.verified_input_sha256=? AND r.owner_actor=? AND r.project_key=? AND r.template_sha256=?
-                            AND (r.state IN ('COMPLETED','PARTIAL') OR (r.run_id=? AND r.state='FINALIZING'))""",
-                            (source_run,source_task,key,run["owner_actor"],run["project_key"],run["template_sha256"],run["run_id"])).fetchone()
+                    candidates = self.store.verified_task_sources(run,source_task,key,source_run_id=source_run)
+                    source = candidates[0] if candidates else None
                     expected = self._checked_batch_source(run,source,doc,key,_live_queue()) if source else None
                     if (not expected or source_task != task["task_id"]
                             or json.loads(task["verification_json"]) != expected
                             or task["result"] != source["result"] or task["result_sha256"] != expected["result_sha256"]
-                            or task["prompt_sha256"] != source["prompt_sha256"] or task["task_id"] not in allowed
+                            or task["prompt_sha256"] != source["prompt_sha256"]
+                            or task["prompt_sha256"] != sha256_text(batch.prompt_for(doc,request.focus,task["instruction"]))
+                            or task["task_id"] not in allowed
                             or (not task["reused_from_run_id"] and task["queue_job_id"] != expected["source_job_id"])
                             or (task["reused_from_run_id"] and task["queue_job_id"] is not None)):
                         raise ValueError("verified receipt mismatch")
@@ -2323,7 +2328,7 @@ Run-specific qualified semantic memory: **{"PUBLISHED" if qualified else "WITHHE
             "events": [] if compact else self.store.events(run_id),
             **({"history_deferred":True} if compact else {}),
             "summary": {
-                **({"documents":len(tasks),"reused":sum(bool(item["reused_from_run_id"]) for item in tasks)}
+                **({"documents":len(tasks),"reused":sum(bool(item["reused_from_run_id"]) and item["status"] == "completed" for item in tasks)}
                    if is_batch else {}),
                 "agents": len({item["agent_id"] for item in tasks}) if is_batch else len(tasks),
                 **({"tasks":len(tasks)} if is_batch else {}),
