@@ -49,11 +49,54 @@ def validate_document(filename,raw):
     if not 0<len(raw)<=MAX_UPLOAD:raise ValueError('Document must be between 1 byte and 8 MiB')
     return name,suffix,sha(raw)
 
+def document_revision_id(source,version,digest):
+    """Opaque logical revision identity; raw content SHA remains separate."""
+    return sha(json.dumps(['orqevia.document-revision.v1',source,version,digest],
+        ensure_ascii=False,separators=(',',':')).encode('utf8'))
+
+
+def unchanged_document(documents,name,digest):
+    """Reuse only current evidence; preserve the existing renamed-upload contract."""
+    latest={}
+    for doc in documents:
+        previous=latest.get(doc['source'])
+        if previous is None or doc['version']>previous['version']:
+            latest[doc['source']]=doc
+    if name in latest:
+        current=latest[name]
+        return current if current['sha256']==digest else None
+    return next((latest[source] for source in sorted(latest)
+                 if latest[source]['sha256']==digest),None)
+
+
 def validate_retrieval(question,top_k,document_ids):
     if not isinstance(question,str) or not 0<len(question.strip())<=4096:raise ValueError('A question of 1–4096 characters is required')
     if type(top_k) is not int or not 1<=top_k<=5:raise ValueError('top_k must be between 1 and 5')
     if document_ids is not None and (not isinstance(document_ids,list) or len(document_ids)>50 or any(not isinstance(x,str) or not re.fullmatch('[a-f0-9]{64}',x) for x in document_ids)):
         raise ValueError('Invalid document selection')
+
+def preserve_upload(documents,target,raw,digest):
+    """Preserve one immutable parser input per content hash and extension."""
+    uploads=target.parent
+    if not target.is_relative_to(documents) or any(
+        p.is_symlink() for p in (target,*target.parents) if p.is_relative_to(documents)
+    ):
+        raise ValueError('Upload storage path is not a regular private path')
+    if target.exists():
+        if not target.is_file() or target.stat().st_size!=len(raw) or sha(target.read_bytes())!=digest:
+            raise ValueError('Preserved upload integrity mismatch; owner review required')
+        return
+    if uploads.exists() and sum(p.stat().st_size for p in uploads.iterdir() if p.is_file())+len(raw)>512*1024*1024:
+        raise ValueError('Upload storage budget exceeded; preserved parser inputs require review')
+    uploads.mkdir(parents=True,exist_ok=True)
+    temporary=target.with_name('.'+target.name+'.'+uuid.uuid4().hex+'.pending')
+    try:
+        with temporary.open('xb') as output:
+            output.write(raw);output.flush();os.fsync(output.fileno())
+        os.replace(temporary,target)
+    finally:
+        if temporary.exists():temporary.unlink()
+
 
 def chunks(text,size=800,overlap=120):
     # Preserve the existing V2 chunking semantics, including overlap.
@@ -280,35 +323,22 @@ class KnowledgeEngine:
         name,suffix,digest=validate_document(filename,raw)
         with self.lock:
             index,records,documents=self._load()
-            existing=next((d for d in documents if d['sha256']==digest),None)
+            existing=unchanged_document(documents,name,digest)
             if existing:return {'status':'UNCHANGED','document_id':existing['document_id'],'chunks':len(records),'duplicate_prevented':True}
             if len(documents)>=2000 or sum(d['bytes'] for d in documents)+len(raw)>512*1024*1024:
                 raise ValueError('Document storage budget exceeded; existing documents preserved')
             uploads=self.documents/'uploads'
             target=uploads/(digest+suffix)
-            if target.is_symlink() or uploads.is_symlink() or self.documents.is_symlink():
-                raise ValueError('Upload storage path is not a regular private path')
-            if target.exists():
-                if not target.is_file() or target.stat().st_size != len(raw) or sha(target.read_bytes()) != digest:
-                    raise ValueError('Preserved upload integrity mismatch; owner review required')
-            else:
-                if uploads.exists() and sum(p.stat().st_size for p in uploads.iterdir() if p.is_file())+len(raw)>512*1024*1024:
-                    raise ValueError('Upload storage budget exceeded; preserved parser inputs require review')
-                target.parent.mkdir(parents=True,exist_ok=True)
-                temporary=target.with_name('.'+target.name+'.'+uuid.uuid4().hex+'.pending')
-                try:
-                    with temporary.open('xb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
-                    os.replace(temporary,target)
-                finally:
-                    if temporary.exists():temporary.unlink()
+            preserve_upload(self.documents,target,raw,digest)
             pages=self._extract_pages(target)
             added=[];seen=set();version=1+max((d['version'] for d in documents if d['source']==name),default=0)
+            document_id=document_revision_id(name,version,digest)
             for text,page in pages:
                 for part in chunks(text):
                     chunk_hash=sha(part.encode())
                     if (page,chunk_hash) in seen:continue
                     seen.add((page,chunk_hash))
-                    added.append({'document_id':digest,'document_version':version,'source':name,'page':page,
+                    added.append({'document_id':document_id,'document_version':version,'source':name,'page':page,
                         'text':part,'sha256':chunk_hash,'ingested_at':now()})
             if not added or len(records)+len(added)>MAX_CHUNKS:raise ValueError('Index chunk budget exceeded or document empty')
             vectors=self._embed([r['text'] for r in added])
@@ -318,10 +348,10 @@ class KnowledgeEngine:
                 if vectors.shape[1]!=index.d:raise ValueError('Embedding dimension mismatch with preserved V2 index')
                 updated=faiss.clone_index(index)
             updated.add(vectors)
-            document={'document_id':digest,'sha256':digest,'source':name,'stored_path':'uploads/'+target.name,
+            document={'document_id':document_id,'sha256':digest,'source':name,'stored_path':'uploads/'+target.name,
                 'bytes':len(raw),'version':version,'ingested_at':now(),'origin':'AUTHORIZED_WORKSPACE_UPLOAD'}
             generation=self._commit(updated,records+added,documents+[document])
-            return {'status':'INDEXED','document_id':digest,'version':version,'added_chunks':len(added),
+            return {'status':'INDEXED','document_id':document_id,'version':version,'added_chunks':len(added),
                 'chunks':len(records)+len(added),'generation':generation,'duplicate_prevented':False}
 
     @traced('rag.reindex',{'component':'rag','operation':'reindex'})

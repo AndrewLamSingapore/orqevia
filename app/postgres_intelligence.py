@@ -7,7 +7,7 @@ import os
 import re
 
 from .local_knowledge import (KnowledgeEngine, EMBEDDING_MODEL, MAX_CHUNKS,
-    chunks, now, sha, validate_document, validate_retrieval)
+    chunks, now, sha, validate_document, validate_retrieval, document_revision_id, preserve_upload)
 
 
 class DatabaseUnavailable(RuntimeError):
@@ -64,12 +64,14 @@ class PostgresKnowledgeEngine(KnowledgeEngine):
 
     def list_documents(self):
         with self.database.transaction(self.owner) as conn:
-            rows = conn.execute('SELECT document_id,document_id AS sha256,source,version,bytes,origin,indexed_at AS ingested_at FROM orqevia.document_versions WHERE owner_id=%s ORDER BY source,version', (self.owner,)).fetchall()
+            rows = conn.execute('SELECT document_id,COALESCE(content_sha256,document_id) AS sha256,source,version,bytes,origin,indexed_at AS ingested_at FROM orqevia.document_versions WHERE owner_id=%s ORDER BY source,version', (self.owner,)).fetchall()
         return {'documents': rows}
 
     def health(self):
         try:
             with self.database.transaction(self.owner) as conn:
+                if not conn.execute('SELECT 1 FROM orqevia.schema_migrations WHERE version=2').fetchone():
+                    raise DatabaseUnavailable('Document revision migration required')
                 row = conn.execute('SELECT count(*) AS chunks,count(DISTINCT document_id) AS documents FROM orqevia.document_chunks WHERE owner_id=%s', (self.owner,)).fetchone()
             index = {'status':'READY', **row, 'dimensions':384}
         except DatabaseUnavailable:
@@ -77,23 +79,29 @@ class PostgresKnowledgeEngine(KnowledgeEngine):
         return {'service':'ORQEVIA knowledge','backend':'pgvector','index':index,
                 'embedding_model':EMBEDDING_MODEL,'local_only':True,'observed_at':now()}
 
+    def _unchanged_document(self, conn, name, digest):
+        # Same current-revision semantics as FAISS. Legacy rows have a NULL
+        # content hash: their preserved document ID was the raw hash.
+        return conn.execute('''SELECT d.document_id FROM orqevia.document_versions d
+            WHERE d.owner_id=%s AND COALESCE(d.content_sha256,d.document_id)=%s
+              AND (d.source=%s OR NOT EXISTS(
+                SELECT 1 FROM orqevia.document_versions named
+                WHERE named.owner_id=d.owner_id AND named.source=%s))
+              AND NOT EXISTS(SELECT 1 FROM orqevia.document_versions newer
+                WHERE newer.owner_id=d.owner_id AND newer.source=d.source AND newer.version>d.version)
+            ORDER BY d.source COLLATE "C" LIMIT 1''', (self.owner,digest,name,name)).fetchone()
+
     def ingest(self, filename, raw):
         name, suffix, digest = validate_document(filename, raw)
         # Existing upload bytes are immutable and preserved. Owner namespace keeps
         # identical names/content from crossing private parser-input boundaries.
         target = self.documents / 'postgres-uploads' / self.owner / (digest+suffix)
-        target.parent.mkdir(parents=True, exist_ok=True)
         with self.lock:
-            uploads=target.parent
-            if not target.exists() and sum(p.stat().st_size for p in uploads.iterdir() if p.is_file())+len(raw)>512*1024*1024:
-                raise ValueError('Preserved parser input budget exceeded')
             with self.database.transaction(self.owner) as conn:
-                existing = conn.execute('SELECT document_id FROM orqevia.document_versions WHERE owner_id=%s AND document_id=%s',(self.owner,digest)).fetchone()
+                existing = self._unchanged_document(conn,name,digest)
                 if existing:
-                    return {'status':'UNCHANGED','document_id':digest,'duplicate_prevented':True}
-            if not target.exists():
-                with target.open('xb') as output:
-                    output.write(raw); output.flush(); os.fsync(output.fileno())
+                    return {'status':'UNCHANGED','document_id':existing['document_id'],'duplicate_prevented':True}
+            preserve_upload(self.documents,target,raw,digest)
             pages = self._extract_pages(target)
             records = [(part,page) for text,page in pages for part in chunks(text)]
             if not records or len(records)>MAX_CHUNKS:
@@ -104,18 +112,20 @@ class PostgresKnowledgeEngine(KnowledgeEngine):
             with self.database.transaction(self.owner) as conn:
                 # Serialize version allocation and budget checks across workers.
                 conn.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(self.owner,))
-                if conn.execute('SELECT 1 FROM orqevia.document_versions WHERE owner_id=%s AND document_id=%s',(self.owner,digest)).fetchone():
-                    return {'status':'UNCHANGED','document_id':digest,'duplicate_prevented':True}
+                existing = self._unchanged_document(conn,name,digest)
+                if existing:
+                    return {'status':'UNCHANGED','document_id':existing['document_id'],'duplicate_prevented':True}
                 budget = conn.execute('SELECT count(*) AS documents,COALESCE(sum(bytes),0) AS bytes FROM orqevia.document_versions WHERE owner_id=%s',(self.owner,)).fetchone()
                 count = conn.execute('SELECT count(*) AS n FROM orqevia.document_chunks WHERE owner_id=%s',(self.owner,)).fetchone()['n']
                 if budget['documents']>=2000 or budget['bytes']+len(raw)>512*1024*1024 or count+len(records)>MAX_CHUNKS:
                     raise ValueError('Document storage budget exceeded')
                 version = conn.execute('SELECT COALESCE(max(version),0)+1 AS n FROM orqevia.document_versions WHERE owner_id=%s AND source=%s',(self.owner,name)).fetchone()['n']
-                conn.execute('INSERT INTO orqevia.document_versions(owner_id,document_id,source,version,bytes) VALUES(%s,%s,%s,%s,%s)',(self.owner,digest,name,version,len(raw)))
+                document_id=document_revision_id(name,version,digest)
+                conn.execute('INSERT INTO orqevia.document_versions(owner_id,document_id,content_sha256,source,version,bytes) VALUES(%s,%s,%s,%s,%s,%s)',(self.owner,document_id,digest,name,version,len(raw)))
                 with conn.cursor() as cursor:
                     cursor.executemany('INSERT INTO orqevia.document_chunks(owner_id,document_id,ordinal,page,content,content_sha256,embedding,embedding_model,dimensions) VALUES(%s,%s,%s,%s,%s,%s,%s::vector,%s,384)',
-                        [(self.owner,digest,i,page,text,sha(text.encode()),vectors[i],EMBEDDING_MODEL) for i,(text,page) in enumerate(records)])
-            return {'status':'INDEXED','document_id':digest,'version':version,'added_chunks':len(records),'chunks':count+len(records),'backend':'pgvector','duplicate_prevented':False}
+                        [(self.owner,document_id,i,page,text,sha(text.encode()),vectors[i],EMBEDDING_MODEL) for i,(text,page) in enumerate(records)])
+            return {'status':'INDEXED','document_id':document_id,'version':version,'added_chunks':len(records),'chunks':count+len(records),'backend':'pgvector','duplicate_prevented':False}
 
     def retrieve(self, question, top_k=3, document_ids=None):
         validate_retrieval(question, top_k, document_ids)

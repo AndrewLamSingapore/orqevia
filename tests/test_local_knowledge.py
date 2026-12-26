@@ -279,3 +279,43 @@ def test_exact_index_reuse_and_filtered_search_parity(tmp_path, monkeypatch):
     result = local.retrieve("alpha")
     assert {r["document_id"] for r in result["results"]} == {latest["document_id"], third["document_id"]}
     assert local.retrieve("alpha", document_ids=[first["document_id"], second["document_id"]])["status"] == "NO_EVIDENCE"
+
+
+def test_restored_content_gets_new_current_revision_and_preserves_legacy(engine, monkeypatch):
+    raw=(engine.documents/'alpha.txt').read_bytes()
+    legacy=engine.list_documents()['documents'][0]
+    assert legacy['document_id']==legacy['sha256']==sha(raw)
+    second=engine.ingest('alpha.txt',b'Alpha revised reference.')
+    restored=engine.ingest('alpha.txt',raw)
+    assert restored['version']==3
+    assert len({legacy['document_id'],second['document_id'],restored['document_id']})==3
+    reopened=KnowledgeEngine(engine.root,encoder=Encoder())
+    docs=reopened.list_documents()['documents']
+    assert [d['sha256'] for d in docs]==[sha(raw),sha(b'Alpha revised reference.'),sha(raw)]
+    assert docs[0]==legacy
+    assert reopened.retrieve('alpha',document_ids=[legacy['document_id'],second['document_id']])['status']=='NO_EVIDENCE'
+    hit=reopened.retrieve('alpha',document_ids=[restored['document_id']])['results'][0]
+    assert hit['document_version']==3 and hit['passage']==raw.decode()
+    monkeypatch.setattr(reopened,'_extract_pages',lambda _: pytest.fail('current duplicate parsed'))
+    monkeypatch.setattr(reopened,'_embed',lambda _: pytest.fail('current duplicate embedded'))
+    assert reopened.ingest('alpha.txt',raw)['document_id']==restored['document_id']
+    assert reopened.ingest('renamed.txt',raw)['document_id']==restored['document_id']
+
+
+def test_deduplication_does_not_shadow_known_source_or_return_old_revision(tmp_path):
+    engine=KnowledgeEngine(tmp_path,encoder=Encoder())
+    original=b'Alpha initial content.'
+    revised=b'Alpha revision content.'
+    first=engine.ingest('alpha.txt',original)
+    engine.ingest('alpha.txt',revised)
+    # Only history contains the original: an unseen source must not be
+    # redirected to the now-ineligible historical ID.
+    renamed=engine.ingest('other.txt',original)
+    assert renamed['status']=='INDEXED' and renamed['document_id']!=first['document_id']
+    assert renamed['version']==1
+    # A known source must update even if its new bytes are current elsewhere.
+    restored=engine.ingest('alpha.txt',original)
+    assert restored['version']==3 and restored['document_id']!=renamed['document_id']
+    assert len(list((engine.documents/'uploads').glob('*.txt')))==2
+    assert engine.retrieve('alpha',document_ids=[first['document_id']])['status']=='NO_EVIDENCE'
+    assert engine.retrieve('alpha',document_ids=[restored['document_id']])['results'][0]['source']=='alpha.txt'
