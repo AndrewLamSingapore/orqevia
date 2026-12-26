@@ -1285,6 +1285,14 @@ def test_frozen_workflow_graph_integrity_halts_dispatch_but_retains_receipts(tmp
                     run["run_id"]))
     with pytest.raises(ValueError, match="graph integrity"):
         store.assert_plan(store.run(run["run_id"]))
+    # The integrity-stopped observer is no longer running; user cancellation
+    # must settle pending task records without dispatch or a backend restart.
+    q = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: q)
+    cancelled = service.cancel(run["run_id"])
+    assert cancelled["state"] == "CANCELLED"
+    assert all(task["status"] == "cancelled" for task in cancelled["tasks"])
+    assert not q.jobs
 
 
 def test_document_integrity_mismatch_blocks_only_dependent_delivery(tmp_path, monkeypatch):
@@ -1331,6 +1339,9 @@ def test_sme_prompt_uses_frozen_instruction_not_previous_enriched_prompt(tmp_pat
     # original instruction only when the current template hash still matches.
     with store.transaction() as db:
         db.execute("UPDATE project_runs SET graph_sha256=NULL WHERE run_id=?", (run["run_id"],))
+    with pytest.raises(ValueError, match="missing frozen workflow graph"):
+        store.assert_plan(store.run(run["run_id"]))
+    with store.transaction() as db:
         db.execute("UPDATE project_tasks SET instruction=NULL,dependencies_json=NULL WHERE run_id=?", (run["run_id"],))
     legacy = store.task(run["run_id"], first["task_id"])
     assert store.predecessors(run["run_id"], legacy) == []

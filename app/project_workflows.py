@@ -701,7 +701,13 @@ class ProjectWorkflowStore:
 
     def assert_plan(self, run: Mapping[str, Any]) -> None:
         if not run["graph_sha256"]:
-            if run["template_id"] != TEMPLATE_ID:
+            with self.connect() as db:
+                frozen = db.execute(
+                    "SELECT 1 FROM project_tasks WHERE run_id=? "
+                    "AND (instruction IS NOT NULL OR dependencies_json IS NOT NULL) LIMIT 1",
+                    (run["run_id"],),
+                ).fetchone()
+            if run["template_id"] != TEMPLATE_ID or frozen:
                 raise ValueError("missing frozen workflow graph")
             return
         with self.connect() as db:
@@ -990,11 +996,13 @@ class ProjectWorkflowService:
 
     def cancel(self, run_id: str) -> dict[str, Any]:
         active = []
+        integrity_stopped = False
         with self.store.transaction() as db:
-            run = db.execute("SELECT state,cancel_requested FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+            run = db.execute("SELECT state,cancel_requested,error FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
             if run is None:
                 raise KeyError(run_id)
             if run["state"] in {"QUEUED", "RUNNING", "RETRYING", "CANCELLING"}:
+                integrity_stopped = run["error"] == "WORKFLOW_PLAN_INTEGRITY"
                 if not run["cancel_requested"] or run["state"] != "CANCELLING":
                     db.execute(
                         "UPDATE project_runs SET cancel_requested=1,state='CANCELLING',updated_at=? WHERE run_id=?",
@@ -1006,6 +1014,9 @@ class ProjectWorkflowService:
                     "SELECT queue_job_id FROM project_tasks WHERE run_id=? AND status IN ('submitted','running') AND queue_job_id IS NOT NULL",
                     (run_id,),
                 ).fetchall()
+        if integrity_stopped:
+            self._finish_cancelled(run_id)
+            return self.status(run_id)
         if not active:
             return self.status(run_id)
         queue = _live_queue()
