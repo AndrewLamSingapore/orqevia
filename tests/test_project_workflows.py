@@ -565,12 +565,18 @@ def test_permanent_upstream_failure_blocks_dependents_and_finishes(tmp_path, mon
         idempotency_key="test-upstream-block-01",
         inputs=INPUTS,
     )
+    # Freeze the synthetic retry limit at creation, rather than corrupting
+    # an already persisted execution plan.
+    from copy import deepcopy
+    template = deepcopy(service.template)
+    for task in template["tasks"]:
+        task["max_attempts"] = 1
+    template["_sha256"] = sha256(project_workflows.canonical_json(
+        {key: value for key, value in template.items() if key != "_sha256"}).encode()).hexdigest()
     run_id = store.create(
-        request, actor="owner", template=service.template,
+        request, actor="owner", template=template,
         financials=calculate_financials(INPUTS, ScenarioParameters()),
     )["run_id"]
-    with store.transaction() as db:
-        db.execute("UPDATE project_tasks SET max_attempts=1 WHERE run_id=?", (run_id,))
 
     class OneFailureQueue(CompletedQueue):
         def submit(self, **kwargs):
@@ -1160,3 +1166,202 @@ def test_shared_canonical_json_preserves_cross_domain_encoding():
                 serializer({"value": invalid})
         with pytest.raises(TypeError):
             serializer({"value": object()})
+
+
+def _document_request(key="document-fixture-001"):
+    return project_workflows.DocumentReviewRequest(
+        template_id="document-review.v1", project_key="DOC-FIXTURE",
+        title="Synthetic documentary review", idempotency_key=key,
+        source_ref="synthetic-source-1",
+        source_text="Unique synthetic source: a report contains an unconfirmed observation.",
+    )
+
+
+def test_registered_document_graph_uses_only_declared_dependencies(tmp_path):
+    import copy
+    template = load_template(project_workflows.DOCUMENT_TEMPLATE_ID)
+    assert len(template["tasks"]) == 3
+    deps, phases = project_workflows._compile_template(template)
+    assert deps == {"evidence": [], "limitations": [], "summary": ["evidence", "limitations"]}
+    assert phases == {"evidence": 1, "limitations": 1, "summary": 2}
+    # Synthetic graph variant: a dependent task can proceed despite an
+    # unrelated same-level branch. The persisted edge, not phase, controls it.
+    narrower = copy.deepcopy(template)
+    narrower["tasks"][-1]["dependencies"] = ["evidence"]
+    narrower["_sha256"] = sha256(project_workflows.canonical_json(
+        {key: value for key, value in narrower.items() if key != "_sha256"}).encode()).hexdigest()
+    store = ProjectWorkflowStore(tmp_path / "graph.db")
+    run = store.create(_document_request(), actor="owner", template=narrower, financials={})
+    assert store.predecessors(run["run_id"], store.task(run["run_id"], "summary")) == [
+        {"task_id": "evidence", "status": "pending"}]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET status='completed' WHERE run_id=? AND task_id='evidence'", (run["run_id"],))
+        db.execute("UPDATE project_tasks SET status='failed' WHERE run_id=? AND task_id='limitations'", (run["run_id"],))
+    assert store.predecessors(run["run_id"], store.task(run["run_id"], "summary")) == [
+        {"task_id": "evidence", "status": "completed"}]
+    cyclic = copy.deepcopy(template)
+    cyclic["tasks"][0]["dependencies"] = ["summary"]
+    with pytest.raises(ValueError, match="Dependency cycle"):
+        project_workflows._compile_template(cyclic)
+    missing = copy.deepcopy(template)
+    missing["tasks"][-1]["dependencies"] = ["missing"]
+    with pytest.raises(ValueError, match="Invalid dependency"):
+        project_workflows._compile_template(missing)
+
+
+def test_document_review_recovers_existing_job_and_delivers_indexed_unverified_artifact(tmp_path, monkeypatch):
+    import json
+    from app import agent_conditioning
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_AGENT_NOTEBOOKS_AUTO_WRITE", "1")
+    monkeypatch.setenv("ORQEVIA_NOTEBOOK_ROLLOUT", "all")
+    monkeypatch.setattr(agent_conditioning, "condition_prompt", lambda prompt, _: prompt)
+    q = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: q)
+    monkeypatch.setattr(project_workflows.time, "sleep", lambda _: None)
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store)
+    request = _document_request()
+    template = load_template(request.template_id)
+    run = store.create(request, actor="owner", template=template, financials={})
+    assert store.create(request, actor="owner", template=template, financials={}) == run
+    evidence = store.task(run["run_id"], "evidence")
+    service._submit(run["run_id"], evidence, 1)
+    receipt = store.task(run["run_id"], "evidence")["queue_job_id"]
+    service._sync_task(run["run_id"], store.task(run["run_id"], "evidence"))
+    recovered = ProjectWorkflowService(ProjectWorkflowStore(store.path))
+    recovered._advance(run["run_id"])
+    status = recovered.status(run["run_id"])
+    assert status["state"] == "COMPLETED"
+    assert status["verification_status"] == "UNVERIFIED_MODEL_ADVISORY"
+    assert status["summary"] == {"agents": 3, "completed": 3, "failed": 0, "handoffs": 3}
+    assert recovered.store.task(run["run_id"], "evidence")["queue_job_id"] == receipt
+    assert len(q.jobs) == len(q.payloads) == 3
+    assert request.source_text in q.payloads[0]["prompt"]
+    assert request.source_text in q.payloads[1]["prompt"]
+    assert request.source_text not in q.payloads[2]["prompt"]
+    assert "completed contribution from a07" in q.payloads[2]["prompt"]
+    assert "completed contribution from a26" in q.payloads[2]["prompt"]
+    assert not [event for event in status["events"] if event["event"].startswith("notebook_note")]
+    assert len(status["artifacts"]) == 1
+    artifact = status["artifacts"][0]
+    monkeypatch.setattr(recovered.store, "artifacts", lambda *_: pytest.fail("point lookup scanned artifacts"))
+    path = recovered.artifact_path(run["run_id"], artifact["name"])
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["source_sha256"] == sha256(request.source_text.encode()).hexdigest()
+    assert payload["template_sha256"] == template["_sha256"]
+    assert payload["graph_sha256"] == status["graph_sha256"]
+    assert payload["verification_status"] == "UNVERIFIED_MODEL_ADVISORY"
+    assert payload["summary"] == "completed contribution from a09"
+    assert sha256(path.read_bytes()).hexdigest() == artifact["sha256"]
+    with pytest.raises(ValueError, match="verification is not defined"):
+        recovered.verify_restart(run["run_id"])
+    path.write_bytes(path.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="artifact integrity"):
+        recovered.artifact_path(run["run_id"], artifact["name"])
+
+
+def test_frozen_workflow_graph_integrity_halts_dispatch_but_retains_receipts(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store)
+    request = _document_request()
+    run = store.create(request, actor="owner", template=load_template(request.template_id), financials={})
+    original = store.task(run["run_id"], "summary")["dependencies_json"]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET dependencies_json='[]' WHERE run_id=? AND task_id='summary'", (run["run_id"],))
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: pytest.fail("damaged plan dispatched"))
+    service._advance(run["run_id"])
+    status = service.status(run["run_id"])
+    assert status["error"] == "WORKFLOW_PLAN_INTEGRITY"
+    assert all(task["status"] == "pending" for task in status["tasks"])
+    assert not status["artifacts"]
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET dependencies_json=? WHERE run_id=? AND task_id='summary'", (original, run["run_id"]))
+    store.assert_plan(store.run(run["run_id"]))
+    with store.transaction() as db:
+        db.execute("UPDATE project_runs SET inputs_json=? WHERE run_id=?",
+                   (project_workflows.canonical_json({**request.model_dump(), "source_text": "changed"}),
+                    run["run_id"]))
+    with pytest.raises(ValueError, match="graph integrity"):
+        store.assert_plan(store.run(run["run_id"]))
+
+
+def test_document_integrity_mismatch_blocks_only_dependent_delivery(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(project_workflows.time, "sleep", lambda _: None)
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store)
+    request = _document_request()
+    q = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: q)
+    run = store.create(request, actor="owner", template=load_template(request.template_id), financials={})
+    service._submit(run["run_id"], store.task(run["run_id"], "evidence"), 1)
+    service._sync_task(run["run_id"], store.task(run["run_id"], "evidence"))
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET result='changed result' WHERE run_id=? AND task_id='evidence'", (run["run_id"],))
+    service._advance(run["run_id"])
+    status = service.status(run["run_id"])
+    assert status["state"] == "FAILED"
+    assert store.task(run["run_id"], "limitations")["status"] == "completed"
+    assert store.task(run["run_id"], "summary")["error"] == "UPSTREAM_RESULT_INTEGRITY"
+    assert len(q.payloads) == 2
+    payload = json.loads(service.artifact_path(run["run_id"], status["artifacts"][0]["name"]).read_text())
+    assert payload["technical_status"] == "INCOMPLETE" and payload["summary"] is None
+
+
+def test_sme_prompt_uses_frozen_instruction_not_previous_enriched_prompt(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store)
+    req = ProjectWorkflowRequest(project_key="PROMPT-FIXTURE", title="SME prompt regression",
+                                 idempotency_key="prompt-fixture-01", inputs=INPUTS)
+    run = store.create(req, actor="owner", template=service.template,
+                       financials=calculate_financials(INPUTS, ScenarioParameters()))
+    first = store.tasks(run["run_id"])[0]
+    initial = service._prompt_for_task(run["run_id"], first)
+    assert initial.count("HYPOTHETICAL BUSINESS ANALYSIS") == 1
+    assert first["instruction"] in initial
+    with store.transaction() as db:
+        db.execute("UPDATE project_tasks SET prompt=? WHERE run_id=? AND task_id=?",
+                   (initial + "\nRETIRED NOTEBOOK CONTEXT", run["run_id"], first["task_id"]))
+    assert service._prompt_for_task(run["run_id"], store.task(run["run_id"], first["task_id"])) == initial
+    # Historical rows keep their legacy phase contract and can recover the
+    # original instruction only when the current template hash still matches.
+    with store.transaction() as db:
+        db.execute("UPDATE project_runs SET graph_sha256=NULL WHERE run_id=?", (run["run_id"],))
+        db.execute("UPDATE project_tasks SET instruction=NULL,dependencies_json=NULL WHERE run_id=?", (run["run_id"],))
+    legacy = store.task(run["run_id"], first["task_id"])
+    assert store.predecessors(run["run_id"], legacy) == []
+    assert service._prompt_for_task(run["run_id"], legacy) == initial
+
+
+def test_registered_document_api_reuses_existing_owner_auth(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import open_access
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ORQEVIA_SPINE_TOKEN", "synthetic-document-owner")
+    monkeypatch.setattr(open_access, "enabled", lambda: False)
+    service = ProjectWorkflowService(ProjectWorkflowStore(tmp_path / "workflow.db"))
+    monkeypatch.setattr(service, "start", lambda _: None)
+    monkeypatch.setattr(project_workflows, "_get_service", lambda: service)
+    app = FastAPI()
+    app.include_router(project_workflows.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer synthetic-document-owner"}
+    url = "/api/project-workflows"
+    request = _document_request().model_dump()
+    assert client.post(url, json=request).status_code == 401
+    assert client.get(url + "/templates").status_code == 401
+    templates = client.get(url + "/templates", headers=headers).json()["templates"]
+    assert {entry["template_id"]: entry["agent_count"] for entry in templates} == {
+        "sme-profitability.v1": 21, "document-review.v1": 3}
+    accepted = client.post(url, headers=headers, json=request)
+    assert accepted.status_code == 202, accepted.text
+    assert accepted.json()["summary"]["agents"] == 3
+    assert accepted.json()["state"] == "QUEUED"
+    assert client.post(url, headers=headers, json={**request, "template_id": "arbitrary"}).status_code == 422
+    assert client.post(url, headers=headers, json={**request, "source_text": "changed"}).status_code == 422
+    assert client.get(url + "/" + accepted.json()["run_id"]).status_code == 401

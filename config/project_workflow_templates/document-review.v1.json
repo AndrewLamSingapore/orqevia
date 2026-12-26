@@ -1,0 +1,38 @@
+{
+  "schema_version": "orqevia.project-workflow-template.v1",
+  "template_id": "document-review.v1",
+  "name": "Document Evidence Review",
+  "description": "Extract and challenge supplied documentary evidence, then consolidate a local advisory review. No external fact verification or qualified knowledge publication.",
+  "tasks": [
+    {
+      "task_id": "evidence",
+      "agent_id": "a07",
+      "responsibility": "Evidence attribution",
+      "prompt": "Extract material observations, clearly distinguishing direct statements from inferences. Cite short supporting excerpts and identify their limitations.",
+      "model_role": "fast",
+      "max_attempts": 2,
+      "timeout_seconds": 180,
+      "dependencies": []
+    },
+    {
+      "task_id": "limitations",
+      "agent_id": "a26",
+      "responsibility": "Independent critique",
+      "prompt": "Identify contradictions, omissions, uncertainty and evidence needed to support consequential conclusions. Do not invent missing evidence.",
+      "model_role": "fast",
+      "max_attempts": 2,
+      "timeout_seconds": 180,
+      "dependencies": []
+    },
+    {
+      "task_id": "summary",
+      "agent_id": "a09",
+      "responsibility": "Knowledge organization",
+      "prompt": "Consolidate the evidence and limitations receipts into material findings, uncertainties and suggested verification steps. Preserve disagreements and cite the predecessor task IDs. Do not treat model outputs as independently verified facts.",
+      "model_role": "fast",
+      "max_attempts": 2,
+      "timeout_seconds": 180,
+      "dependencies": ["evidence", "limitations"]
+    }
+  ]
+}
