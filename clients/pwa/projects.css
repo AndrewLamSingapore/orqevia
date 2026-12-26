@@ -7,7 +7,8 @@
 .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
 .tabs button { background: transparent; color: var(--oq-text); }
 .tabs button.active { background: var(--oq-panel); color: var(--oq-panel-text); }
-.panel-stack { display: grid; gap: 20px; }
+.panel-stack { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; }
+.panel-stack > .card { min-width: 0; }
 .card-title { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .card-title h2 { margin: 6px 0 0; }
 .form-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; margin: 20px 0; }
@@ -30,5 +31,7 @@ label { display: flex; flex-direction: column; gap: 8px; }
 #conditioning-profile { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 #financial-inputs, #document-inputs, #batch-inputs { border: 0; padding: 0; min-width: 0; }
-#document-inputs, #batch-inputs { display: grid; gap: 16px; margin: 20px 0; }
+#document-inputs, #batch-inputs { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; margin: 20px 0; }
+#batch-inputs label, #batch-inputs input { min-width: 0; }
+#batch-inputs input[type="file"] { width: 100%; max-width: 100%; }
 #financial-inputs[hidden], #document-inputs[hidden], #batch-inputs[hidden] { display: none; }

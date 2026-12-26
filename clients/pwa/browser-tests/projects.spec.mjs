@@ -118,11 +118,13 @@ test('private document batch imports versioned text, reports reuse and selective
  await page.selectOption('#workflow-template','document-evidence-batch.v1');
  await expect(page.locator('#template-state')).toContainText('100 documents');
  await expect(page.locator('#document-inputs')).toBeHidden();
+ await expectNoHorizontalOverflow(page);
  await page.locator('[name="batch_focus"]').fill('Find recorded evidence');
  await page.locator('[name="batch_files"]').setInputFiles([
   {name:'report-a.txt',mimeType:'text/plain',buffer:Buffer.from('Report A evidence.')},
   {name:'report-b.txt',mimeType:'text/plain',buffer:Buffer.from('Report B evidence.')}
  ]);
+ await expectNoHorizontalOverflow(page);
  await page.getByRole('button',{name:'Start durable workflow'}).click();
  await expect(page.locator('#run-detail')).toContainText('1/2 documents');
  await expect(page.locator('#run-detail')).toContainText('1 verified receipts reused');
