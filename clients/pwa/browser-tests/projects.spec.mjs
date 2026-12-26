@@ -87,3 +87,53 @@ test('refresh restores registered template availability after an initial service
  await expect(page.locator('#template-state')).toHaveText('21 registered tasks');
  await expect(page.locator('#workflow-template option[value="document-review.v1"]')).toBeEnabled();
 });
+
+test('private document batch imports versioned text, reports reuse and selectively retries',async({page})=>{
+ await mockSession(page);
+ await page.setViewportSize({width:390,height:844});
+ const submissions=[], retries=[];
+ const partial={run_id:'fixture-batch-1',batch_id:'fixture-batch-1',project_id:'BATCH-001',template_id:'document-evidence-batch.v1',
+  state:'PARTIAL',current_phase:1,cancel_requested:false,updated_at:'2026-12-26T00:00:00Z',
+  verification_status:'EXACT_SOURCE_EXCERPTS_ONLY',summary:{agents:1,documents:2,completed:1,failed:1,reused:1,handoffs:2},
+  tasks:[{agent_id:'a07',responsibility:'Evidence: report-a.txt',status:'completed',queue_job_id:null,reused_from_run_id:'old-batch'},
+    {agent_id:'a07',responsibility:'Evidence: report-b.txt',status:'failed',queue_job_id:'job-b'}],artifacts:[]};
+ const done={...partial,run_id:'fixture-batch-2',batch_id:'fixture-batch-2',state:'COMPLETED',
+  summary:{...partial.summary,completed:2,failed:0},tasks:[partial.tasks[0],{...partial.tasks[1],status:'completed'}],
+  artifacts:[{name:'BATCH-001-batch-evidence.json'}]};
+ let runs=[];
+ await page.route('**/pwa/api/project-workflows/templates',route=>route.fulfill({json:{templates:[
+  {template_id:'sme-profitability.v1',agent_count:21},{template_id:'document-review.v1',agent_count:3},
+  {template_id:'document-evidence-batch.v1',agent_count:1,max_documents:100,max_input_bytes:524288}]}}));
+ await page.route('**/pwa/api/project-workflows?limit=20',route=>route.fulfill({json:{runs}}));
+ await page.route('**/pwa/api/project-workflows',route=>{
+  submissions.push(route.request().postDataJSON());runs=[partial];
+  return route.fulfill({status:202,json:partial});
+ });
+ await page.route('**/pwa/api/project-workflows/fixture-batch-1/retry',route=>{
+  retries.push(route.request().postDataJSON());runs=[done,partial];
+  return route.fulfill({status:202,json:done});
+ });
+ await page.goto('/pwa/projects.html');
+ await expect(page.locator('#workflow-template option[value="document-evidence-batch.v1"]')).toBeEnabled();
+ await page.selectOption('#workflow-template','document-evidence-batch.v1');
+ await expect(page.locator('#template-state')).toContainText('100 documents');
+ await expect(page.locator('#document-inputs')).toBeHidden();
+ await page.locator('[name="batch_focus"]').fill('Find recorded evidence');
+ await page.locator('[name="batch_files"]').setInputFiles([
+  {name:'report-a.txt',mimeType:'text/plain',buffer:Buffer.from('Report A evidence.')},
+  {name:'report-b.txt',mimeType:'text/plain',buffer:Buffer.from('Report B evidence.')}
+ ]);
+ await page.getByRole('button',{name:'Start durable workflow'}).click();
+ await expect(page.locator('#run-detail')).toContainText('1/2 documents');
+ await expect(page.locator('#run-detail')).toContainText('1 verified receipts reused');
+ expect(submissions).toHaveLength(1);
+ expect(submissions[0].documents.map(item=>item.source_ref)).toEqual(['report-a.txt','report-b.txt']);
+ expect(submissions[0].documents[0].source_version).toMatch(/^sha256:[a-f0-9]{64}$/);
+ expect(submissions[0].documents[0].source_text).toBe('Report A evidence.');
+ await page.getByRole('button',{name:'Retry incomplete documents'}).click();
+ await expect(page.locator('#run-detail')).toContainText('2/2 documents');
+ expect(retries).toHaveLength(1);
+ expect(retries[0].idempotency_key).toMatch(/^retry-/);
+ await expect(page.getByRole('link',{name:'BATCH-001-batch-evidence.json'})).toBeVisible();
+ await expectNoHorizontalOverflow(page);
+});

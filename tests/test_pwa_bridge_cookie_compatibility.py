@@ -110,6 +110,8 @@ def test_fresh_owner_browser_can_read_every_affected_bridge(browser):
         assert "no-store" in response.headers["cache-control"]
     assert len(seen) == len(READ_PATHS)
     for outgoing in seen:
+        if outgoing.url.path.startswith("/api/project-workflows"):
+            assert outgoing.headers["x-orqevia-workflow-owner"] == "owner-account:" + hashlib.sha256(ACCOUNT.encode()).hexdigest()
         if outgoing.url.path.startswith("/api/agent-notebooks"):
             assert outgoing.headers["x-orqevia-actor"] == "owner"
             assert outgoing.headers["x-orqevia-role"] == "OWNER"
@@ -186,3 +188,18 @@ def test_interface_bridges_preserve_the_configured_owner_account_boundary(browse
             == 403
         )
     assert seen == []
+
+def test_batch_bridge_uses_cookie_bound_account_not_client_header(browser):
+    client, seen, _, _ = browser
+    path = "/pwa/api/project-workflows"
+    expected = "owner-account:" + hashlib.sha256(ACCOUNT.encode()).hexdigest()
+    supplied = {"X-ORQEVIA-Workflow-Owner": "owner-account:" + "a"*64}
+    assert client.get(path, headers=supplied).status_code == 200
+    assert seen[-1].headers["x-orqevia-workflow-owner"] == expected
+    # The larger body limit is restricted to the bound private submit route.
+    body = {"documents": ["x"*100_000]}
+    assert client.post(path, json=body, headers={**WRITE_HEADERS, **supplied}).status_code == 200
+    assert seen[-1].headers["x-orqevia-workflow-owner"] == expected
+    prior = len(seen)
+    assert client.post(path+"/not-a-batch-submit", json=body, headers=WRITE_HEADERS).status_code == 413
+    assert len(seen)==prior

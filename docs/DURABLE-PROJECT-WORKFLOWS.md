@@ -344,3 +344,64 @@ access for a single agent, remove only its digest entry in the owner-managed
 runtime configuration and recreate the affected service through the normal
 controlled deployment; test the revoked identity and the remaining peers.
 This does not suspend its internal scheduler or in-flight work.
+
+
+## Registered document evidence batches (source candidate)
+
+The existing private Projects workspace and durable project workflow support
+`document-evidence-batch.v1`. Submit one run with a stable project key, title,
+idempotency key, review focus and 1–100 distinct documents. Each document has
+a stable source reference, version and UTF-8 text (up to 16,000 characters /
+48,000 bytes); the canonical encoded request is bounded to 512 KiB. The
+existing browser form accepts text, Markdown, CSV and JSON files and computes
+their byte hashes for version identity. Other formats require separately
+extracted text. There is no new scheduler, queue or persistence layer.
+
+The template requires the existing private owner account configuration
+(`ORQEVIA_PWA_OWNER_ACCOUNT_ID`), no open-access mode. The authenticated
+browser bridge binds the workflow account to the trusted session; caller
+headers do not confer access. Changing owner scope prevents reuse, reading,
+retrying or delivering that account's runs and cancels active work on
+recovery. Existing unscoped workflow types retain their established access.
+
+Each member uses the existing normal-priority local queue and immutable
+dispatch intent; at most two admitted, unsettled member jobs per batch.
+Shared queue capacity remains authoritative. If it is full, the same pending
+intent waits without consuming a retry. On restart, existing admission
+receipts are recovered instead of resubmitting. The deterministic report
+aggregates only verified members and explicitly describes unverified,
+cancelled or failed members.
+
+Verification **only establishes exact source excerpt occurrence**. Responses
+must be strict JSON containing 1–8 nonempty, distinct verbatim excerpts.
+This is not verification of relevance, completeness, an interpretation, the
+truth of the document, or any external claim. An empty or fabricated result
+cannot establish absence of evidence. No paid or cloud model is needed.
+
+Reuse is restricted to originally verified and settled results for the same
+owner, project, registered template version, verifier code digest, exact
+submitted prompt and routing contract, source identity, source version and
+text digest. Current source occurrence and original queue receipt are
+rechecked; a stale, corrupt, removed or mismatched result is not reused.
+Reused members record original run/task/job evidence; they do not create
+or alter an original queue receipt. Changing a member selectively recomputes
+that member; changing shared focus or contract invalidates affected members.
+Aggregation is repeated deterministically. The existing run detail and
+artifact endpoints expose progress and linked evidence.
+
+`POST /api/project-workflows/{run_id}/retry` takes a fresh idempotency key
+after a terminal partial/failed batch. It creates a new run and
+reuses still-valid members, recomputing the other members; both histories
+remain available. It never modifies historical output or invents a completed
+receipt. Cancellation never cancels original reused jobs.
+
+Qualification: the deterministic test fixture exercises 100 documents,
+then changes five (95 reused receipts and five new submissions); this is
+not a live model performance or cost benchmark. Real capacity, model
+accuracy and representative data must be independently qualified before
+production or expansion to additional workflow contracts. No claim of
+arbitrary DAG or semantic result reuse is made. Rollback: stop batch
+admission and settle or cancel candidate batch runs before returning to an
+older runtime, retain workflow and queue databases/artifacts, and never
+submit older code to recover unknown registered batch templates. Existing
+SQLite receipt columns are additive.

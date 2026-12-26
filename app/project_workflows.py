@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
-from typing import Any, Iterable, Literal, Mapping
+from typing import Annotated, Any, Iterable, Literal, Mapping
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -30,6 +30,7 @@ from .agent_registry import agent_record, load_agent_registry
 from .client_auth import authenticate_owner
 from .memory import MemoryStore
 from .workflow_engine import Task, validate as validate_task_graph
+from . import document_batch as batch
 
 TEMPLATE_ID = "sme-profitability.v1"
 TEMPLATE_PATH = (
@@ -113,7 +114,7 @@ def _percent(value: Decimal) -> float:
 def _compile_template(template: dict[str, Any]) -> tuple[dict[str, list[str]], dict[str, int]]:
     """Normalize legacy phase barriers and explicit graphs through one validator."""
     template_id = template.get("template_id")
-    if template_id not in {TEMPLATE_ID, DOCUMENT_TEMPLATE_ID}:
+    if template_id not in {TEMPLATE_ID, DOCUMENT_TEMPLATE_ID, batch.BATCH_TEMPLATE_ID}:
         raise ValueError("unsupported workflow template")
     registered = {item["agent_id"] for item in load_agent_registry()["agents"]}
     tasks = template.get("tasks")
@@ -172,7 +173,8 @@ def _compile_template(template: dict[str, Any]) -> tuple[dict[str, list[str]], d
 
 def load_template(template_id: str = TEMPLATE_ID) -> dict[str, Any]:
     paths = {TEMPLATE_ID: TEMPLATE_PATH,
-             DOCUMENT_TEMPLATE_ID: TEMPLATE_PATH.with_name(DOCUMENT_TEMPLATE_ID + ".json")}
+             DOCUMENT_TEMPLATE_ID: TEMPLATE_PATH.with_name(DOCUMENT_TEMPLATE_ID + ".json"),
+             batch.BATCH_TEMPLATE_ID: TEMPLATE_PATH.with_name(batch.BATCH_TEMPLATE_ID + ".json")}
     if template_id not in paths:
         raise ValueError("unsupported workflow template")
     raw = paths[template_id].read_bytes()
@@ -254,7 +256,7 @@ class DocumentReviewRequest(BaseModel):
         return self
 
 
-RegisteredWorkflowRequest = ProjectWorkflowRequest | DocumentReviewRequest
+RegisteredWorkflowRequest = ProjectWorkflowRequest | DocumentReviewRequest | batch.BatchEvidenceRequest
 
 
 class DocumentDependencyIntegrityError(ValueError):
@@ -569,12 +571,19 @@ class ProjectWorkflowStore:
                 );
                 """
             )
+            db.execute("BEGIN IMMEDIATE")
             task_columns = {row[1] for row in db.execute("PRAGMA table_info(project_tasks)").fetchall()}
             if "retry_at" not in task_columns:
                 db.execute("ALTER TABLE project_tasks ADD COLUMN retry_at TEXT")
             for column in ("instruction", "dependencies_json"):
                 if column not in task_columns:
                     db.execute(f"ALTER TABLE project_tasks ADD COLUMN {column} TEXT")
+            for column in ("verified_input_sha256", "verification_json", "reused_from_run_id", "reused_from_task_id"):
+                if column not in task_columns:
+                    db.execute(f"ALTER TABLE project_tasks ADD COLUMN {column} TEXT")
+            db.execute("""CREATE INDEX IF NOT EXISTS project_verified_task_lookup
+                ON project_tasks(verified_input_sha256,run_id,task_id)
+                WHERE verified_input_sha256 IS NOT NULL AND reused_from_run_id IS NULL""")
             run_columns = {row[1] for row in db.execute("PRAGMA table_info(project_runs)")}
             if "graph_sha256" not in run_columns:
                 db.execute("ALTER TABLE project_runs ADD COLUMN graph_sha256 TEXT")
@@ -607,6 +616,8 @@ class ProjectWorkflowStore:
     ) -> dict[str, Any]:
         run_id = str(uuid.uuid4())
         now = utcnow()
+        if isinstance(request,batch.BatchEvidenceRequest) and (not batch.owner_scope() or actor != batch.owner_scope()):
+            raise ValueError("private batch owner scope is unavailable")
         with self.transaction() as db:
             existing = db.execute(
                 "SELECT * FROM project_runs WHERE owner_actor=? AND idempotency_key=?",
@@ -618,6 +629,8 @@ class ProjectWorkflowStore:
                 return dict(existing)
             if request.template_id != template.get("template_id"):
                 raise ValueError("workflow template/request mismatch")
+            if isinstance(request, batch.BatchEvidenceRequest):
+                template = batch.expand_template(template, request)
             dependencies, phases = _compile_template(template)
             plan = [
                 {"task_id": item["task_id"], "agent_id": item["agent_id"],
@@ -671,6 +684,23 @@ class ProjectWorkflowStore:
         if not row:
             raise KeyError(run_id)
         return dict(row)
+
+    def run_header(self, run_id: str) -> dict[str, Any]:
+        # Status/cancellation reads must not repeatedly materialize source text.
+        with self.connect() as db:
+            row = db.execute("SELECT run_id,project_key,template_id,template_sha256,graph_sha256,title,owner_actor,"
+                             "state,error,cancel_requested,created_at,updated_at,started_at,completed_at,current_phase,financials_json "
+                             "FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+        if row is None:
+            raise KeyError(run_id)
+        return dict(row)
+
+    def task_progress(self, run_id: str) -> list[dict[str, Any]]:
+        with self.connect() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT task_id,agent_id,phase,responsibility,status,attempt,queue_job_id,error,
+                    retry_at,updated_at,started_at,completed_at,result_sha256,reused_from_run_id,reused_from_task_id
+                  FROM project_tasks WHERE run_id=? ORDER BY phase,task_id""", (run_id,))]
 
     def tasks(self, run_id: str) -> list[dict[str, Any]]:
         with self.connect() as db:
@@ -883,6 +913,10 @@ class ProjectWorkflowService:
         else:
             template = load_template(request.template_id)
             financials = {}
+            if isinstance(request, batch.BatchEvidenceRequest):
+                actor = batch.owner_scope()
+                if not actor:
+                    raise ValueError("private batch owner scope is unavailable")
         run = self.store.create(request, actor=actor, template=template, financials=financials)
         if run["state"] == "QUEUED":
             self.start(run["run_id"])
@@ -998,7 +1032,7 @@ class ProjectWorkflowService:
         active = []
         integrity_stopped = False
         with self.store.transaction() as db:
-            run = db.execute("SELECT state,cancel_requested,error FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+            run = db.execute("SELECT state,cancel_requested,error,template_id FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
             if run is None:
                 raise KeyError(run_id)
             if run["state"] in {"QUEUED", "RUNNING", "RETRYING", "CANCELLING"}:
@@ -1014,7 +1048,8 @@ class ProjectWorkflowService:
                     "SELECT queue_job_id FROM project_tasks WHERE run_id=? AND status IN ('submitted','running') AND queue_job_id IS NOT NULL",
                     (run_id,),
                 ).fetchall()
-        if integrity_stopped:
+        if integrity_stopped or (run["template_id"] == batch.BATCH_TEMPLATE_ID
+                and run["state"] in {"QUEUED","RUNNING","RETRYING","CANCELLING"} and run_id not in _active):
             self._finish_cancelled(run_id)
             return self.status(run_id)
         if not active:
@@ -1089,8 +1124,102 @@ class ProjectWorkflowService:
             prompt += "\nPrior task evidence for review:\n" + prior
         return prompt
 
-    def _submit(self, run_id: str, task: dict[str, Any], attempt: int) -> None:
-        run = self.store.run(run_id)
+    def _batch_reuse_key(self, run, payload):
+        return batch.reuse_key(owner=run["owner_actor"], project=run["project_key"],
+                               template_sha256=run["template_sha256"], payload=payload)
+
+    def _queue_result_bound(self, queue, intent, job_id, raw) -> bool:
+        if not intent or not job_id:
+            return False
+        try:
+            receipt = queue.submission_receipt(agent=intent["agent_id"], idempotency_key=intent["idempotency_key"],
+                                               request_sha256=intent["request_sha256"])
+            job = queue.get(job_id)
+            payload = json.loads(intent["payload_json"])
+        except (KeyError, ValueError, TypeError):
+            return False
+        return bool(receipt and receipt["job_id"] == job_id and job["status"] == "completed"
+                    and job.get("agent") == intent["agent_id"] and job.get("prompt") == payload["prompt"]
+                    and job.get("response_format") == "strict_json"
+                    and job.get("data_classification") == "LOCAL_ONLY"
+                    and job.get("allow_cloud") == 0 and job.get("external_execution") == 0
+                    and job.get("result") == raw and not job.get("local_inflight")
+                    and not job.get("cloud_inflight"))
+
+    def _checked_batch_source(self, run, source, document, key, queue):
+        """Read original delivery receipt and independently reverify current source bytes."""
+        try:
+            payload = json.loads(source["payload_json"])
+            if self._batch_reuse_key(run,payload) != key or sha256_text(payload["prompt"]) != source["prompt_sha256"]:
+                return None
+            raw = source["result"]
+            expected = batch.verification_receipt(raw,document,key=key,run_id=source["run_id"],
+                                                  task_id=source["task_id"],job_id=source["queue_job_id"])
+            if (source["result_sha256"] != expected["result_sha256"]
+                    or json.loads(source["verification_json"]) != expected
+                    or not self._queue_result_bound(queue,source,source["queue_job_id"],raw)):
+                return None
+            return expected
+        except (ValueError,TypeError,KeyError):
+            return None
+
+    def _try_reuse_batch_task(self, run, task, payload, document, queue) -> bool:
+        # Original verified rows, not another cache. Reused rows do not become
+        # new authorities and never pretend to have their own queue job.
+        if batch.owner_scope() != run["owner_actor"]:
+            return False
+        key = self._batch_reuse_key(run, payload)
+        with self.store.connect() as db:
+            candidates = db.execute(
+                """SELECT t.run_id,t.task_id,t.attempt,t.queue_job_id,t.result,t.result_sha256,t.verification_json,t.prompt_sha256,
+                          i.agent_id,i.idempotency_key,i.request_sha256,i.payload_json
+                   FROM project_tasks t JOIN project_runs r ON r.run_id=t.run_id
+                   JOIN project_dispatch_intents i ON i.run_id=t.run_id AND i.task_id=t.task_id AND i.attempt=t.attempt
+                   WHERE t.verified_input_sha256=? AND t.reused_from_run_id IS NULL
+                   AND t.status='completed' AND r.state IN ('COMPLETED','PARTIAL')
+                   AND r.owner_actor=? AND r.project_key=? AND r.template_id=? AND r.template_sha256=?
+                   AND t.task_id=? ORDER BY r.completed_at DESC LIMIT 8""",
+                (key,run["owner_actor"],run["project_key"],batch.BATCH_TEMPLATE_ID,run["template_sha256"],task["task_id"]),
+            ).fetchall()
+        for source in candidates:
+            expected = self._checked_batch_source(run,source,document,key,queue)
+            if expected is None:
+                continue
+            raw = source["result"]
+            with self.store.transaction() as db:
+                current = db.execute("SELECT state,cancel_requested,owner_actor FROM project_runs WHERE run_id=?",
+                                     (run["run_id"],)).fetchone()
+                original = db.execute("""SELECT t.result_sha256,t.verification_json,t.status,r.state
+                    FROM project_tasks t JOIN project_runs r ON r.run_id=t.run_id
+                    WHERE t.run_id=? AND t.task_id=?""",(source["run_id"],source["task_id"])).fetchone()
+                if (not original or (original["result_sha256"],original["verification_json"],original["status"]) != (source["result_sha256"],source["verification_json"],"completed")
+                        or original["state"] not in {"COMPLETED","PARTIAL"}
+                        or current["cancel_requested"] or current["state"] not in {"QUEUED","RUNNING","RETRYING"}
+                        or current["owner_actor"] != batch.owner_scope()):
+                    return False
+                now = utcnow()
+                changed = db.execute(
+                    """UPDATE project_tasks SET status='completed',result=?,result_sha256=?,prompt=?,prompt_sha256=?,
+                       verified_input_sha256=?,verification_json=?,reused_from_run_id=?,reused_from_task_id=?,
+                       started_at=?,completed_at=?,updated_at=?,error=NULL
+                       WHERE run_id=? AND task_id=? AND status='pending' AND attempt=? AND queue_job_id IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM project_dispatch_intents i WHERE i.run_id=project_tasks.run_id
+                         AND i.task_id=project_tasks.task_id AND i.attempt=project_tasks.attempt)""",
+                    (raw,expected["result_sha256"],payload["prompt"],sha256_text(payload["prompt"]),key,
+                     canonical_json(expected),source["run_id"],source["task_id"],now,now,now,
+                     run["run_id"],task["task_id"],task["attempt"]),
+                ).rowcount
+                if changed:
+                    self.store.event(db,run["run_id"],"verified_task_reused",task_id=task["task_id"],
+                                     agent_id=task["agent_id"],details={"source_run_id":source["run_id"],
+                                     "source_task_id":source["task_id"],"source_job_id":source["queue_job_id"],
+                                     "input_sha256":key,"result_sha256":expected["result_sha256"]})
+                    return True
+                return False
+        return False
+
+    def _submit(self, run_id: str, task: dict[str, Any], attempt: int, batch_context=None) -> bool | None:
+        run = self.store.run_header(run_id)
         if run["cancel_requested"] or run["state"] not in {"QUEUED", "RUNNING", "RETRYING"}:
             return
         queue = _live_queue()
@@ -1102,7 +1231,13 @@ class ProjectWorkflowService:
         if intent is None:
             # A distinct retry is a fresh admission. Rebuild scoped context,
             # not the previous enriched prompt. Existing intents replay unchanged.
-            prompt = self._prompt_for_task(run_id, task)
+            if batch_context is not None:
+                request, documents = batch_context
+                if run["owner_actor"] != batch.owner_scope():
+                    return
+                prompt = batch.prompt_for(documents[task["task_id"]],request.focus,task["instruction"])
+            else:
+                prompt = self._prompt_for_task(run_id, task)
             if (run["template_id"] == TEMPLATE_ID and
                     os.getenv("ORQEVIA_NOTEBOOK_ROLLOUT", "none").strip().lower() not in {"none", "off", "0", ""}):
                 try:
@@ -1121,18 +1256,21 @@ class ProjectWorkflowService:
                         self.store.event(db, run_id, "notebook_read_failed",
                                          task_id=task["task_id"], agent_id=task["agent_id"],
                                          details={"error": type(exc).__name__})
-            try:
-                from .agent_conditioning import condition_prompt
+            if batch_context is None:
+                try:
+                    from .agent_conditioning import condition_prompt
 
-                prompt = condition_prompt(prompt, task["agent_id"])
-            except Exception:
-                pass
+                    prompt = condition_prompt(prompt, task["agent_id"])
+                except Exception:
+                    pass
+            # Strict batch excerpt tasks do not need optional style or notebook
+            # retrieval. Their immutable registered prompt owns the contract.
             role = task["model_role"] if task["model_role"] in {"fast", "deep"} else "fast"
             model = os.getenv("ORQEVIA_DEEP_MODEL", "") if role == "deep" else os.getenv("ORQEVIA_FAST_MODEL", "")
             payload = dict(
                 agent=task["agent_id"],
                 prompt=prompt,
-                priority="high",
+                priority="normal" if batch_context is not None else "high",
                 model_role=role,
                 model=model,
                 preferred_provider=f"ollama-{role}",
@@ -1145,16 +1283,20 @@ class ProjectWorkflowService:
                 external_execution=False,
                 data_classification="LOCAL_ONLY",
                 task_class="planning" if role == "deep" else "classification",
-                response_format="text",
+                response_format="strict_json" if batch_context is not None else "text",
                 idempotency_key=f"pw-{run_id}-{task['task_id']}-a{attempt}",
             )
+            if batch_context is not None and self._try_reuse_batch_task(run,task,payload,documents[task["task_id"]],queue):
+                return
         else:
             payload = json.loads(intent["payload_json"])
         encoded = canonical_json(payload)
 
         def persist_intent(agent, key, digest):
             with self.store.transaction() as db:
-                current = db.execute("SELECT state,cancel_requested FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+                current = db.execute("SELECT state,cancel_requested,owner_actor FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+                if batch_context is not None and current["owner_actor"] != batch.owner_scope():
+                    raise ValueError("batch owner scope changed")
                 active = db.execute("SELECT status,attempt FROM project_tasks WHERE run_id=? AND task_id=?", identity[:2]).fetchone()
                 if current["cancel_requested"] or current["state"] not in {"QUEUED", "RUNNING", "RETRYING"} or active["status"] != "pending" or active["attempt"] != attempt:
                     raise ValueError("project dispatch no longer eligible")
@@ -1177,13 +1319,29 @@ class ProjectWorkflowService:
         if receipt is not None:
             job = queue.get(receipt["job_id"])
         else:
-            run = self.store.run(run_id)
+            run = self.store.run_header(run_id)
             if run["cancel_requested"] or run["state"] not in {"QUEUED", "RUNNING", "RETRYING"}:
+                return
+            if batch_context is not None and run["owner_actor"] != batch.owner_scope():
                 return
             try:
                 job = queue.submit(**payload, before_admission=persist_intent)
             except ValueError as exc:
-                if str(exc) in {"SUBMISSION_CANCELLED", "project dispatch no longer eligible"} and self.store.run(run_id)["cancel_requested"]:
+                if str(exc) == "INFERENCE_QUEUE_FULL":
+                    # The queue's admission callback may already have frozen
+                    # the intent. Keep it pending, never consume a retry or
+                    # manufacture a job receipt while shared capacity is full.
+                    with self.store.transaction() as db:
+                        changed = db.execute("""UPDATE project_tasks SET error='WAITING_FOR_QUEUE_CAPACITY',updated_at=?
+                            WHERE run_id=? AND task_id=? AND status='pending' AND attempt=?
+                            AND COALESCE(error,'')!='WAITING_FOR_QUEUE_CAPACITY'""",
+                            (utcnow(),run_id,task["task_id"],attempt)).rowcount
+                        if changed:
+                            self.store.event(db,run_id,"task_waiting_queue_capacity",task_id=task["task_id"],agent_id=task["agent_id"])
+                    return False
+                if str(exc) == "batch owner scope changed":
+                    return
+                if str(exc) in {"SUBMISSION_CANCELLED", "project dispatch no longer eligible"} and self.store.run_header(run_id)["cancel_requested"]:
                     return
                 raise
         now = utcnow()
@@ -1207,7 +1365,7 @@ class ProjectWorkflowService:
             except KeyError:
                 pass
 
-    def _sync_task(self, run_id: str, task: dict[str, Any]) -> dict[str, Any]:
+    def _sync_task(self, run_id: str, task: dict[str, Any], batch_context=None) -> dict[str, Any]:
         if not task.get("queue_job_id"):
             return task
         queue = _live_queue()
@@ -1249,27 +1407,42 @@ class ProjectWorkflowService:
             return self.store.task(run_id, task["task_id"])
         status = job["status"]
         if status == "completed":
+            if batch_context is not None and (job.get("local_inflight") or job.get("cloud_inflight")):
+                return task  # The physical execution must settle before verification.
             result = job.get("result") or ""
+            verified = None
+            batch_error = None
+            if batch_context is not None:
+                run = self.store.run_header(run_id)
+                with self.store.connect() as db:
+                    intent = db.execute("SELECT * FROM project_dispatch_intents WHERE run_id=? AND task_id=? AND attempt=?",
+                                        (run_id,task["task_id"],task["attempt"])).fetchone()
+                try:
+                    if run["owner_actor"] != batch.owner_scope() or not self._queue_result_bound(queue,intent,job["id"],result):
+                        raise ValueError("queue result binding unavailable")
+                    payload = json.loads(intent["payload_json"])
+                    if sha256_text(payload["prompt"]) != task["prompt_sha256"]:
+                        raise ValueError("frozen prompt mismatch")
+                    key = self._batch_reuse_key(run,payload)
+                    verified = batch.verification_receipt(result,batch_context[1][task["task_id"]],key=key,
+                                                         run_id=run_id,task_id=task["task_id"],job_id=job["id"])
+                except (ValueError,TypeError,KeyError):
+                    batch_error = "EXCERPT_VERIFICATION_FAILED"
             with self.store.transaction() as db:
                 stale = current_if_stale(db)
                 if stale is not None:
                     return stale
                 db.execute(
-                    """UPDATE project_tasks SET status='completed',result=?,result_sha256=?,
-                    completed_at=?,updated_at=?,error=NULL WHERE run_id=? AND task_id=?""",
-                    (
-                        result,
-                        sha256_text(result),
-                        job.get("completed_at") or utcnow(),
-                        utcnow(),
-                        run_id,
-                        task["task_id"],
-                    ),
+                    """UPDATE project_tasks SET status=?,result=?,result_sha256=?,verified_input_sha256=?,verification_json=?,
+                    completed_at=?,updated_at=?,error=? WHERE run_id=? AND task_id=?""",
+                    ("failed" if batch_error else "completed", result, sha256_text(result),
+                     verified["input_sha256"] if verified else None, canonical_json(verified) if verified else None,
+                     job.get("completed_at") or utcnow(), utcnow(), batch_error, run_id, task["task_id"]),
                 )
                 self.store.event(
                     db,
                     run_id,
-                    "task_completed",
+                    "task_verification_failed" if batch_error else "task_completed",
                     task_id=task["task_id"],
                     agent_id=task["agent_id"],
                     details={
@@ -1278,6 +1451,8 @@ class ProjectWorkflowService:
                         "model": job.get("model"),
                         "input_tokens": job.get("input_tokens"),
                         "output_tokens": job.get("output_tokens"),
+                        **({"verification": batch.VERIFICATION_STATUS if verified else batch_error}
+                           if batch_context is not None else {}),
                     },
                 )
                 if (template_id == TEMPLATE_ID and os.getenv("ORQEVIA_AGENT_NOTEBOOKS_AUTO_WRITE", "0") == "1"
@@ -1430,6 +1605,19 @@ class ProjectWorkflowService:
             with self.store.transaction() as db:
                 db.execute("UPDATE project_runs SET error=NULL,updated_at=? WHERE run_id=? AND error=?",
                            (utcnow(), run_id, "WORKFLOW_PLAN_INTEGRITY"))
+        batch_context = None
+        if run["template_id"] == batch.BATCH_TEMPLATE_ID:
+            if run["owner_actor"] != batch.owner_scope():
+                with self.store.transaction() as db:
+                    db.execute("UPDATE project_runs SET cancel_requested=1,state='CANCELLING',error='OWNER_SCOPE_CHANGED',updated_at=? WHERE run_id=? AND state!='FINALIZING'",
+                               (utcnow(),run_id))
+                if run["state"] != "FINALIZING":
+                    self._finish_cancelled(run_id)
+                else:
+                    self._fail_batch_scope(run_id)
+                return
+            request = batch.BatchEvidenceRequest.model_validate(json.loads(run["inputs_json"]))
+            batch_context = (request,request.by_task())
         if run["state"] == "FINALIZING":
             self._finalize(run_id)
             return
@@ -1441,20 +1629,35 @@ class ProjectWorkflowService:
             )
             self.store.event(db, run_id, "workflow_started")
         while True:
-            run = self.store.run(run_id)
+            run = self.store.run_header(run_id)
+            if batch_context is not None and run["owner_actor"] != batch.owner_scope():
+                with self.store.transaction() as db:
+                    db.execute("UPDATE project_runs SET cancel_requested=1,state='CANCELLING',error='OWNER_SCOPE_CHANGED',updated_at=? WHERE run_id=?",
+                               (utcnow(),run_id))
+                self._finish_cancelled(run_id)
+                return
             if run["cancel_requested"]:
                 self._finish_cancelled(run_id)
                 return
-            tasks = self.store.tasks(run_id)
+            tasks = self.store.task_progress(run_id) if batch_context is not None else self.store.tasks(run_id)
+            inflight = sum(item["status"] in {"submitted","running"} for item in tasks)
+            queue_full = False
             for task in tasks:
-                if self.store.run(run_id)["cancel_requested"]:
+                if self.store.run_header(run_id)["cancel_requested"]:
                     self._finish_cancelled(run_id)
                     return
+                if task["status"] in TERMINAL_TASK_STATES:
+                    continue
                 if task["status"] in {"submitted", "running"}:
-                    task = self._sync_task(run_id, task)
+                    task = (self._sync_task(run_id,self.store.task(run_id,task["task_id"]),batch_context)
+                            if batch_context is not None else self._sync_task(run_id,task))
+                    if task["status"] not in {"submitted","running"}:
+                        inflight -= 1
                 if task["status"] == "retry_wait":
                     if not self._release_retry(run_id, task):
                         continue
+                if queue_full or (batch_context is not None and inflight >= batch.MAX_BATCH_INFLIGHT):
+                    continue
                 task = self.store.task(run_id, task["task_id"])
                 if task["status"] == "pending":
                     predecessors = self.store.predecessors(run_id, task)
@@ -1468,16 +1671,22 @@ class ProjectWorkflowService:
                     if not all(item["status"] == "completed" for item in predecessors):
                         continue
                     try:
-                        self._submit(run_id, task, task["attempt"])
+                        if batch_context is not None:
+                            admitted = self._submit(run_id, task, task["attempt"],batch_context)
+                        else:
+                            admitted = self._submit(run_id, task, task["attempt"])
+                        queue_full = admitted is False
+                        if batch_context is not None and self.store.task(run_id, task["task_id"])["status"] in {"submitted","running"}:
+                            inflight += 1
                     except DocumentDependencyIntegrityError:
                         self._block_task(run_id, task, "UPSTREAM_RESULT_INTEGRITY",
                                          [item["task_id"] for item in predecessors])
-            tasks = self.store.tasks(run_id)
+            tasks = self.store.task_progress(run_id) if batch_context is not None else self.store.tasks(run_id)
             active = [item for item in tasks if item["status"] in {"pending", "submitted", "running", "retry_wait"}]
             if not active:
                 self._finalize(run_id)
                 return
-            time.sleep(1)
+            time.sleep(2 if queue_full else 1)
 
     def _finish_cancelled(self, run_id: str) -> None:
         queue = _live_queue()
@@ -1547,6 +1756,9 @@ class ProjectWorkflowService:
         handoffs = self.store.handoffs(run_id)
         if run["template_id"] == DOCUMENT_TEMPLATE_ID:
             self._finalize_document(run, tasks, handoffs)
+            return
+        if run["template_id"] == batch.BATCH_TEMPLATE_ID:
+            self._finalize_batch(run,tasks,handoffs)
             return
         request = ProjectWorkflowRequest.model_validate(json.loads(run["inputs_json"]))
         financials = json.loads(run["financials_json"])
@@ -1725,6 +1937,83 @@ class ProjectWorkflowService:
                 (state, utcnow(), utcnow(), run_id),
             )
             self.store.event(db, run_id, "workflow_artifacts_ready", details={"artifacts": list(artifact_names)})
+
+    def _fail_batch_scope(self, run_id):
+        with self.store.transaction() as db:
+            changed = db.execute("UPDATE project_runs SET state='FAILED',error='OWNER_SCOPE_CHANGED',updated_at=?,completed_at=? WHERE run_id=? AND state='FINALIZING'",
+                                 (utcnow(),utcnow(),run_id)).rowcount
+            if changed:
+                self.store.event(db,run_id,"batch_owner_scope_changed")
+
+    def _finalize_batch(self, run, tasks, handoffs) -> None:
+        self.store.assert_plan(run)
+        if run["owner_actor"] != batch.owner_scope():
+            self._fail_batch_scope(run["run_id"])
+            return
+        request = batch.BatchEvidenceRequest.model_validate(json.loads(run["inputs_json"]))
+        documents = request.by_task()
+        allowed = {row["task_id"] for row in handoffs if row["allowed"]}
+        results = []
+        for task in tasks:
+            doc = documents[task["task_id"]]
+            item = {"task_id":task["task_id"],"source_ref":doc.source_ref,"source_version":doc.source_version,
+                    "source_sha256":sha256_text(doc.source_text),"status":task["status"],"error":task["error"]}
+            if task["status"] == "completed":
+                try:
+                    source_run = task["reused_from_run_id"] or run["run_id"]
+                    source_task = task["reused_from_task_id"] or task["task_id"]
+                    key = task["verified_input_sha256"]
+                    with self.store.connect() as db:
+                        source = db.execute("""SELECT t.run_id,t.task_id,t.queue_job_id,t.result,t.result_sha256,
+                            t.verification_json,t.prompt_sha256,i.agent_id,i.idempotency_key,i.request_sha256,i.payload_json
+                            FROM project_tasks t JOIN project_runs r ON r.run_id=t.run_id
+                            JOIN project_dispatch_intents i ON i.run_id=t.run_id AND i.task_id=t.task_id AND i.attempt=t.attempt
+                            WHERE t.run_id=? AND t.task_id=? AND t.status='completed' AND t.reused_from_run_id IS NULL
+                            AND t.verified_input_sha256=? AND r.owner_actor=? AND r.project_key=? AND r.template_sha256=?
+                            AND (r.state IN ('COMPLETED','PARTIAL') OR (r.run_id=? AND r.state='FINALIZING'))""",
+                            (source_run,source_task,key,run["owner_actor"],run["project_key"],run["template_sha256"],run["run_id"])).fetchone()
+                    expected = self._checked_batch_source(run,source,doc,key,_live_queue()) if source else None
+                    if (not expected or source_task != task["task_id"]
+                            or json.loads(task["verification_json"]) != expected
+                            or task["result"] != source["result"] or task["result_sha256"] != expected["result_sha256"]
+                            or task["prompt_sha256"] != source["prompt_sha256"] or task["task_id"] not in allowed
+                            or (not task["reused_from_run_id"] and task["queue_job_id"] != expected["source_job_id"])
+                            or (task["reused_from_run_id"] and task["queue_job_id"] is not None)):
+                        raise ValueError("verified receipt mismatch")
+                    item.update(excerpts=batch.verify_excerpts(task["result"],doc),verification=expected,
+                                reused=bool(task["reused_from_run_id"]))
+                except (ValueError,TypeError,KeyError):
+                    item.update(status="failed",error="EXCERPT_RECEIPT_INTEGRITY")
+            results.append(item)
+        accepted = sum("verification" in item for item in results)
+        reused = sum(bool(item.get("reused")) for item in results)
+        output = {"schema_version":"orqevia.document-evidence-batch-result.v1","batch_id":run["run_id"],
+                  "project_id":run["project_key"],"title":request.title,"focus":request.focus,
+                  "template_sha256":run["template_sha256"],"graph_sha256":run["graph_sha256"],
+                  "verification_scope":batch.VERIFICATION_STATUS,
+                  "limitations":"Exact excerpt presence is verified against supplied versions only; relevance, completeness, interpretations, external facts and source authority are not verified.",
+                  "summary":{"documents":len(results),"verified":accepted,"reused":reused,"failed":len(results)-accepted},
+                  "documents":results}
+        run_id = run["run_id"]
+        path = self._stage_verification_artifact(self.store.output / run["project_key"] / run_id,
+                    f"{run['project_key']}-batch-evidence.json",json.dumps(output,ensure_ascii=False,indent=2,sort_keys=True)+"\n")
+        with self.store.transaction() as db:
+            current = db.execute("SELECT state,cancel_requested,owner_actor FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
+            if current["state"] != "FINALIZING" or current["cancel_requested"]:
+                return
+            if current["owner_actor"] != batch.owner_scope():
+                db.execute("UPDATE project_runs SET state='FAILED',error='OWNER_SCOPE_CHANGED',updated_at=?,completed_at=? WHERE run_id=?",
+                           (utcnow(),utcnow(),run_id))
+                self.store.event(db,run_id,"batch_owner_scope_changed")
+                return
+            for item in results:
+                if item["error"] == "EXCERPT_RECEIPT_INTEGRITY":
+                    db.execute("UPDATE project_tasks SET status='failed',error=?,updated_at=? WHERE run_id=? AND task_id=?",
+                               (item["error"],utcnow(),run_id,item["task_id"]))
+            self.store._record_artifacts(db,run_id,(path,))
+            state = "COMPLETED" if accepted == len(results) else ("PARTIAL" if accepted else "FAILED")
+            db.execute("UPDATE project_runs SET state=?,updated_at=?,completed_at=? WHERE run_id=?",(state,utcnow(),utcnow(),run_id))
+            self.store.event(db,run_id,"batch_evidence_ready",details={"artifacts":[path.name],**output["summary"]})
 
     def _finalize_document(self, run, tasks, handoffs) -> None:
         request = DocumentReviewRequest.model_validate(json.loads(run["inputs_json"]))
@@ -1997,11 +2286,19 @@ Run-specific qualified semantic memory: **{"PUBLISHED" if qualified else "WITHHE
     def _request_for_run(run: Mapping[str, Any]) -> ProjectWorkflowRequest:
         return ProjectWorkflowRequest.model_validate(json.loads(run["inputs_json"]))
 
-    def status(self, run_id: str) -> dict[str, Any]:
-        run = self.store.run(run_id)
-        tasks = self.store.tasks(run_id)
+    def status(self, run_id: str, *, list_view=False) -> dict[str, Any]:
+        run = self.store.run_header(run_id)
+        is_batch = run["template_id"] == batch.BATCH_TEMPLATE_ID
+        tasks = self.store.task_progress(run_id) if is_batch else self.store.tasks(run_id)
         artifacts = self.store.artifacts(run_id)
-        handoffs = self.store.handoffs(run_id)
+        compact = is_batch and (list_view or run["state"] not in {"COMPLETED","PARTIAL","FAILED","CANCELLED"})
+        if compact:
+            with self.store.connect() as db:
+                handoff_count = db.execute("SELECT count(*) FROM project_handoffs WHERE run_id=? AND allowed=1",(run_id,)).fetchone()[0]
+            handoffs = []
+        else:
+            handoffs = self.store.handoffs(run_id)
+            handoff_count = sum(1 for item in handoffs if item["allowed"])
         return {
             "schema_version": "orqevia.project-workflow-run.v1",
             "run_id": run_id,
@@ -2018,18 +2315,33 @@ Run-specific qualified semantic memory: **{"PUBLISHED" if qualified else "WITHHE
             "completed_at": run["completed_at"],
             "current_phase": run["current_phase"],
             "financials": json.loads(run["financials_json"]),
-            **({"verification_status": "UNVERIFIED_MODEL_ADVISORY"} if run["template_id"] == DOCUMENT_TEMPLATE_ID else {}),
+            **({"verification_status":"UNVERIFIED_MODEL_ADVISORY"} if run["template_id"] == DOCUMENT_TEMPLATE_ID else {}),
+            **({"batch_id":run_id,"verification_status":batch.VERIFICATION_STATUS} if is_batch else {}),
             "tasks": tasks,
             "handoffs": handoffs,
             "artifacts": artifacts,
-            "events": self.store.events(run_id),
+            "events": [] if compact else self.store.events(run_id),
+            **({"history_deferred":True} if compact else {}),
             "summary": {
-                "agents": len(tasks),
+                **({"documents":len(tasks),"reused":sum(bool(item["reused_from_run_id"]) for item in tasks)}
+                   if is_batch else {}),
+                "agents": len({item["agent_id"] for item in tasks}) if is_batch else len(tasks),
+                **({"tasks":len(tasks)} if is_batch else {}),
                 "completed": sum(1 for item in tasks if item["status"] == "completed"),
                 "failed": sum(1 for item in tasks if item["status"] == "failed"),
-                "handoffs": sum(1 for item in handoffs if item["allowed"]),
+                "handoffs": handoff_count,
             },
         }
+
+    def retry_batch(self, run_id: str, key: str) -> dict[str, Any]:
+        run = self.store.run(run_id)
+        if (run["template_id"] != batch.BATCH_TEMPLATE_ID or run["owner_actor"] != batch.owner_scope()
+                or run["state"] not in {"PARTIAL","FAILED"}):
+            raise ValueError("batch is not eligible for retry")
+        original = batch.BatchEvidenceRequest.model_validate(json.loads(run["inputs_json"]))
+        if key == original.idempotency_key:
+            raise ValueError("batch retry requires a new idempotency key")
+        return self.create(batch.BatchEvidenceRequest.model_validate({**original.model_dump(),"idempotency_key":key}))
 
     def artifact_path(self, run_id: str, name: str) -> Path:
         run = self.store.run(run_id)
@@ -2056,9 +2368,27 @@ class RestartVerificationRequest(BaseModel):
     backend_started_after: str | None = Field(default=None, max_length=100)
 
 
+WorkflowOwnerHeader = Annotated[str | None, Header(alias="X-ORQEVIA-Workflow-Owner")]
+
+
+def _request_batch_scope(header: str | None) -> str | None:
+    owner = batch.owner_scope()
+    return owner if owner and (header is None or header == owner) else None
+
+
+def _authorized_run(service, run_id, header):
+    run = service.store.run_header(run_id)
+    if run["template_id"] == batch.BATCH_TEMPLATE_ID and run["owner_actor"] != _request_batch_scope(header):
+        raise KeyError(run_id)
+    return run
+
+
 @router.get("/templates")
-def templates(authorization: str | None = Header(None)):
+def templates(authorization: str | None = Header(None), workflow_owner: WorkflowOwnerHeader = None):
     authenticate_owner(authorization)
+    template_ids = [TEMPLATE_ID,DOCUMENT_TEMPLATE_ID]
+    if _request_batch_scope(workflow_owner):
+        template_ids.append(batch.BATCH_TEMPLATE_ID)
     return {
         "templates": [
             {
@@ -2067,15 +2397,20 @@ def templates(authorization: str | None = Header(None)):
                 "schema_version": template["schema_version"],
                 "template_sha256": template["_sha256"],
                 "agent_count": len(template["tasks"]),
+                **({"max_documents":batch.MAX_DOCUMENTS,"max_input_bytes":batch.MAX_BATCH_BYTES}
+                   if template["template_id"] == batch.BATCH_TEMPLATE_ID else {}),
             }
-            for template in (load_template(TEMPLATE_ID), load_template(DOCUMENT_TEMPLATE_ID))
+            for template in map(load_template,template_ids)
         ]
     }
 
 
 @router.post("", status_code=202)
-def create(body: RegisteredWorkflowRequest, authorization: str | None = Header(None)):
+def create(body: RegisteredWorkflowRequest, authorization: str | None = Header(None),
+           workflow_owner: WorkflowOwnerHeader = None):
     authenticate_owner(authorization)
+    if isinstance(body,batch.BatchEvidenceRequest) and not _request_batch_scope(workflow_owner):
+        raise HTTPException(403,"Private bound Owner required for document batch")
     try:
         return _get_service().create(body)
     except ValueError as exc:
@@ -2083,40 +2418,67 @@ def create(body: RegisteredWorkflowRequest, authorization: str | None = Header(N
 
 
 @router.get("")
-def list_runs(limit: int = 20, authorization: str | None = Header(None)):
+def list_runs(limit: int = 20, authorization: str | None = Header(None), workflow_owner: WorkflowOwnerHeader = None):
     authenticate_owner(authorization)
     service = _get_service()
     with service.store.connect() as db:
         rows = db.execute(
-            "SELECT run_id FROM project_runs ORDER BY created_at DESC LIMIT ?",
-            (max(1, min(limit, 100)),),
+            """SELECT run_id FROM project_runs WHERE template_id!=? OR owner_actor=?
+            ORDER BY created_at DESC LIMIT ?""",
+            (batch.BATCH_TEMPLATE_ID,_request_batch_scope(workflow_owner),max(1,min(limit,100))),
         ).fetchall()
-    return {"runs": [service.status(row["run_id"]) for row in rows]}
+    return {"runs": [service.status(row["run_id"],list_view=True) for row in rows]}
 
 
 @router.get("/{run_id}")
-def status(run_id: str, authorization: str | None = Header(None)):
+def status(run_id: str, authorization: str | None = Header(None), workflow_owner: WorkflowOwnerHeader = None):
     authenticate_owner(authorization)
     try:
-        return _get_service().status(run_id)
+        service = _get_service()
+        _authorized_run(service,run_id,workflow_owner)
+        return service.status(run_id)
     except KeyError:
         raise HTTPException(404, "workflow run not found") from None
 
 
 @router.post("/{run_id}/cancel")
-def cancel(run_id: str, authorization: str | None = Header(None)):
+def cancel(run_id: str, authorization: str | None = Header(None), workflow_owner: WorkflowOwnerHeader = None):
     authenticate_owner(authorization)
     try:
-        return _get_service().cancel(run_id)
+        service = _get_service()
+        _authorized_run(service,run_id,workflow_owner)
+        return service.cancel(run_id)
     except KeyError:
         raise HTTPException(404, "workflow run not found") from None
 
 
-@router.post("/{run_id}/verify-restart")
-def verify_restart(run_id: str, body: RestartVerificationRequest, authorization: str | None = Header(None)):
+class BatchRetryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    idempotency_key: str = Field(pattern=r"^[A-Za-z0-9._:-]{8,128}$")
+
+
+@router.post("/{run_id}/retry", status_code=202)
+def retry_batch(run_id: str, body: BatchRetryRequest, authorization: str | None = Header(None),
+                workflow_owner: WorkflowOwnerHeader = None):
     authenticate_owner(authorization)
     try:
-        return _get_service().verify_restart(
+        service = _get_service()
+        _authorized_run(service,run_id,workflow_owner)
+        return service.retry_batch(run_id,body.idempotency_key)
+    except KeyError:
+        raise HTTPException(404,"workflow run not found") from None
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from exc
+
+
+@router.post("/{run_id}/verify-restart")
+def verify_restart(run_id: str, body: RestartVerificationRequest, authorization: str | None = Header(None),
+                   workflow_owner: WorkflowOwnerHeader = None):
+    authenticate_owner(authorization)
+    try:
+        service = _get_service()
+        _authorized_run(service,run_id,workflow_owner)
+        return service.verify_restart(
             run_id,
             before=body.backend_started_before,
             after=body.backend_started_after,
@@ -2128,10 +2490,13 @@ def verify_restart(run_id: str, body: RestartVerificationRequest, authorization:
 
 
 @router.get("/{run_id}/artifacts/{name}")
-def artifact(run_id: str, name: str, authorization: str | None = Header(None)):
+def artifact(run_id: str, name: str, authorization: str | None = Header(None),
+             workflow_owner: WorkflowOwnerHeader = None):
     authenticate_owner(authorization)
     try:
-        path = _get_service().artifact_path(run_id, name)
+        service = _get_service()
+        _authorized_run(service,run_id,workflow_owner)
+        path = service.artifact_path(run_id, name)
     except KeyError:
         raise HTTPException(404, "workflow run not found") from None
     except FileNotFoundError:
