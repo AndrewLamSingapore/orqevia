@@ -51,19 +51,19 @@ class ComputeLedger:
             "event_id": str(uuid.uuid4()), "task_id": task_id, "stage": stage,
             "provider": provider, "model": model, "latency_ms": max(0, int(latency_ms)),
             "input_units": input_units, "output_units": output_units,
-            "estimated_cost_usd": estimated_cost_usd, "success": 1 if success else 0,
+            "success": 1 if success else 0,
             "confidence": confidence, "verification": verification,
             "metadata_json": json.dumps(metadata or {}, sort_keys=True), "created_at": _now(),
         }
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("""insert into compute_events(event_id,task_id,stage,provider,model,latency_ms,input_units,output_units,estimated_cost_usd,success,confidence,verification,metadata_json,created_at)
-                        values(:event_id,:task_id,:stage,:provider,:model,:latency_ms,:input_units,:output_units,:estimated_cost_usd,:success,:confidence,:verification,:metadata_json,:created_at)""", event)
+            db.execute("""insert into compute_events(event_id,task_id,stage,provider,model,latency_ms,input_units,output_units,success,confidence,verification,metadata_json,created_at)
+                        values(:event_id,:task_id,:stage,:provider,:model,:latency_ms,:input_units,:output_units,:success,:confidence,:verification,:metadata_json,:created_at)""", event)
         return {**event, "success": bool(event["success"]), "metadata": metadata or {}}
 
     def recent(self, limit: int = 100) -> list[dict[str, Any]]:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.row_factory = sqlite3.Row
-            rows = db.execute("select * from compute_events order by created_at desc limit ?", (max(1, min(limit, 500)),)).fetchall()
+            rows = db.execute("select event_id,task_id,stage,provider,model,latency_ms,input_units,output_units,success,confidence,verification,metadata_json,created_at from compute_events order by created_at desc limit ?", (max(1, min(limit, 500)),)).fetchall()
         out = []
         for row in rows:
             item = dict(row)
@@ -97,17 +97,10 @@ class ComputeLedger:
         groups: dict[tuple[str, str, str], dict[str, Any]] = {}
         counts = {"deterministic": 0, "model": 0, "unclassified": 0}
         tasks = set()
-        known_costs = []
-        unknown_cost_count = 0
         for event in events:
             execution_class = cls._execution_class(event)
             counts[execution_class] += 1
             tasks.add(event["task_id"])
-            cost = event["estimated_cost_usd"]
-            if cls._valid_measurement(cost):
-                known_costs.append(float(cost))
-            else:
-                unknown_cost_count += 1
             key = (event["provider"], event["model"], execution_class)
             group = groups.setdefault(key, {
                 "provider": event["provider"], "model": event["model"], "execution_class": execution_class, "calls": 0,
@@ -141,8 +134,6 @@ class ComputeLedger:
         output.sort(key=lambda item: (item["provider"], item["model"]))
         return {"window": len(events), "groups": output,
                 "execution_counts": counts, "distinct_task_count": len(tasks),
-                "known_estimated_cost_usd": round(sum(known_costs), 8) if known_costs else None,
-                "unknown_cost_event_count": unknown_cost_count,
                 "accounting_scope": "bounded_ledger_events_not_total_system_compute"}
 
     def scorecard(self, limit: int = 500) -> dict[str, Any]:

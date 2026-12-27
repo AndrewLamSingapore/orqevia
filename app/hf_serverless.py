@@ -132,6 +132,9 @@ class HFServerlessQA:
 
     async def answer(self, *, context, question, data_classification,
                      timeout_seconds=15, circuits=None, cancelled=None):
+        from .local_inference_policy import cloud_stream_allowed
+        if not cloud_stream_allowed(self.ENDPOINT, self.secret_ref, None):
+            raise ProviderFailure('EXTERNAL_PROVIDER_EXECUTION_RETIRED', pre_execution=True)
         self.validate_request(context=context, question=question,
                               data_classification=data_classification,
                               timeout_seconds=timeout_seconds)

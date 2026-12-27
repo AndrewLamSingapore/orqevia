@@ -27,7 +27,7 @@ _SHA = re.compile(r'[0-9a-f]{64}\Z')
 _ATTEMPT_FIELDS = frozenset(('attempt_id', 'queue_job_id', 'agent_id',
     'requested_provider', 'requested_model', 'selected_provider', 'selected_model',
     'tier', 'success', 'failure_code', 'fallback_route', 'error_classifications',
-    'retries', 'total_tokens', 'cached_tokens', 'cost_usd', 'elapsed_seconds',
+    'retries', 'total_tokens', 'cached_tokens', 'elapsed_seconds',
     'job_started_at', 'job_completed_at', 'evidence_sha256'))
 
 
@@ -162,7 +162,7 @@ def _lens(value, task_id, pairs, hf_ids, now):
                 len(set(codes)) != len(codes) or attempt['retries'] is None or attempt['elapsed_seconds'] is None):
             raise ValueError()
         for key, upper, integer in (('retries', 10, True), ('total_tokens', 10**9, True),
-                                   ('cached_tokens', 10**9, True), ('cost_usd', 100, False),
+                                   ('cached_tokens', 10**9, True),
                                    ('elapsed_seconds', 86400, False)):
             _number(attempt[key], upper, integer=integer)
         if (attempt['cached_tokens'] is not None and attempt['total_tokens'] is not None and
@@ -200,7 +200,7 @@ def inspect_hf(authorization, task_id=None):
         'inspection_scope': 'READ_ONLY_DOMAIN_PROJECTION_NOT_PROVIDER_PROBE_OR_CERTIFICATION',
         'provider_health': 'UNMEASURED', 'network_probe_performed': False,
         'verification': 'UNVERIFIED', 'providers': [],
-        'provenance': {'registration': 'MODEL_CATALOG', 'readiness': 'LOCAL_CREDENTIAL_PREFLIGHT',
+        'provenance': {'registration': 'MODEL_CATALOG', 'readiness': 'EXTERNAL_PROVIDER_RETIREMENT_POLICY',
                        'circuit': 'PROCESS_LOCAL_PROVIDER_ADMISSION',
                        'objective_evidence': 'ORQEVIA_OBJECTIVE_STORE_AND_EVIDENCE_LENS'},
         'freshness': {'inspection': 'CURRENT_READ', 'upstream_provider': 'UNKNOWN',
@@ -228,14 +228,7 @@ def inspect_hf(authorization, task_id=None):
                     else 'UNKNOWN',
                 'provider_health': 'UNMEASURED', 'network_probe_performed': False}
             try:
-                readiness = cloud_execution.adapter_for(entry).health() if entry['enabled'] else {
-                    'readiness': 'DISABLED', 'provider_health': 'UNMEASURED', 'network_probe_performed': False}
-                if (not isinstance(readiness, dict) or set(readiness) !=
-                        {'readiness', 'provider_health', 'network_probe_performed'} or
-                        readiness['readiness'] not in {'READY', 'CREDENTIAL_UNAVAILABLE', 'DISABLED'} or
-                        readiness['provider_health'] != 'UNMEASURED' or readiness['network_probe_performed'] is not False):
-                    raise ValueError()
-                observation['readiness'] = readiness['readiness']
+                observation['readiness'] = 'POLICY_BLOCKED' if entry['enabled'] else 'DISABLED'
                 observation['circuit'] = _circuit(cloud_execution.PROVIDER_CIRCUITS.snapshot(pid), pid)
             except Exception:
                 observation.update(readiness='UNKNOWN', circuit={'status': 'UNAVAILABLE'},

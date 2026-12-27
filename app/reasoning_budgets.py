@@ -4,10 +4,9 @@ Each model catalog entry may define task_budgets[class] (or default), containing
 output_tokens, context_tokens and timeout_seconds. Optional named extensions are
 selected only by selected_extension configuration or reasoning_budget_extension
 on a trusted persisted job. The request cannot supply its own cap values.
-Every selected budget remains inside model/job limits and existing reserved cost.
+Every selected budget remains inside model/job token and time limits.
 """
 from dataclasses import dataclass,replace
-from decimal import Decimal,InvalidOperation
 import math
 from .provider_runtime import ProviderFailure
 
@@ -56,16 +55,5 @@ def select_budget(entry,job,model):
 
 
 def verify_reserved_cost(budget,job,messages,*,mandatory=False):
-    if not budget.configured and not mandatory:return
-    model=budget.model
-    upper=sum(len(m['content'].encode())+16 for m in messages)
-    if upper+budget.output_tokens>model.context_tokens:
-        raise ProviderFailure('CONTEXT_BUDGET_EXCEEDED',pre_execution=True)
-    if model.input_usd_million is None or model.output_usd_million is None:
-        raise ProviderFailure('REASONING_BUDGET_PRICE_UNAVAILABLE',pre_execution=True)
-    rate=max(model.input_usd_million,model.cached_usd_million or model.input_usd_million)
-    estimate=(Decimal(upper)*rate+Decimal(budget.output_tokens)*model.output_usd_million)/Decimal(1_000_000)
-    try:
-        reserved=Decimal(str(job.get('estimated_cost_usd',0)));limit=Decimal(str(job.get('max_cost_usd',0)))
-        if not reserved.is_finite() or not limit.is_finite() or min(reserved,limit)<estimate:raise ValueError()
-    except (ValueError,InvalidOperation):raise ProviderFailure('REASONING_BUDGET_COST_EXCEEDED',pre_execution=True) from None
+    """Retired external reservation API; cannot authorize new paid execution."""
+    raise ProviderFailure('EXTERNAL_PROVIDER_EXECUTION_RETIRED', pre_execution=True)

@@ -637,7 +637,6 @@ _BUILTIN_OUTPUTS = {
                     }
                 )
             ),
-            "daily_spend_usd": _R_NUMBER,
             "policy": _result_object(
                 {
                     **{
@@ -655,8 +654,6 @@ _BUILTIN_OUTPUTS = {
                             "cloud_concurrency",
                         )
                     },
-                    "max_job_cost_usd": _R_NUMBER,
-                    "daily_cost_ceiling_usd": _R_NUMBER,
                 }
             ),
         }

@@ -743,7 +743,7 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
         from .outcome_metrics import OutcomeMetrics
         OutcomeMetrics(root/'compute-ledger.db').record(attempt_id=uuid.uuid4().hex,task_id=task_id,
             task_class='runtime_status' if runtime_status else body.deterministic_operation,tier='DETERMINISTIC',seconds=time.perf_counter()-started,
-            input_tokens=0,output_tokens=0,cost=0,verified=True,success=True,
+            input_tokens=0,output_tokens=0,verified=True,success=True,
             artifact_id=artifact['artifact_id'],artifact_validation='PASS',agent_id=actor,human_interventions=0)
         result={'task_id':task_id,'state':'COMPLETED','artifact':artifact,'model_calls':0,
             'execution_model':'DETERMINISTIC','agent_id':actor,
@@ -766,17 +766,11 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
     selection_started=time.perf_counter()
     from .compute_catalog import load_catalog,task_tier,choose
     from .compute_queue_api import providers
-    from .local_inference_policy import china_cloud
-    configured=load_catalog();available={p.name for p in providers()}
-    if china_cloud():
-        configured=[x for x in configured if x['location']=='local' or (x['id']==body.preferred_provider and body.data_classification=='CLOUD_PERMITTED' and body.max_cost_usd>0)]
+    configured=[entry for entry in load_catalog() if entry['location']=='local']
+    available={p.name for p in providers()}
     selected=next((x for x in configured if x['id']==body.preferred_provider),None) if body.preferred_provider else None
     if body.preferred_provider and (selected is None or selected.get('enabled') is not True or selected['id'] not in available):
         raise HTTPException(422,'Selected provider is unavailable')
-    if selected and selected.get('provider_kind')=='huggingface' and (
-        body.data_classification!='CLOUD_PERMITTED' or body.max_cost_usd<=0
-    ):
-        raise HTTPException(422,'Hugging Face requires explicit disclosure and cost opt-in')
     tier=max(Tier[body.minimum_tier],task_tier(body.objective,body.task_class),required_tier(body.objective,body.context))
     backends=local_model_backends()+tuple(Backend(x['id'],x['model'],Tier[x['tier']],x['location']) for x in configured
         if x.get('enabled') is True and x['id'] in available and
@@ -834,8 +828,8 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
                             'prompt_bytes':prompt_bytes,'input_budget_bytes':budget_bytes})
     job=DirectExecutor(ledger).execute(action,lambda:queue.submit(agent=actor,prompt=prompt,
         priority=body.priority,model_role='auto',model=route.backend.model,preferred_provider=route.backend.name,
-        allow_cloud=route.backend.location=='cloud',data_classification=body.data_classification,task_class=body.task_class,
-        max_cost_usd=body.max_cost_usd,max_retries=0,classification=body.classification,
+        allow_cloud=False,data_classification=body.data_classification,task_class=body.task_class,
+        max_cost_usd=0,max_retries=0,classification=body.classification,
         response_format=body.response_format,response_schema=body.response_schema,
         response_schema_order=body.response_schema_order,**submission))
     return {'job':job,'correlation_id':task_id,'execution_model':'DIRECT_OBSERVED',

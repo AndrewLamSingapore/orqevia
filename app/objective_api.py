@@ -112,7 +112,7 @@ def inference_attempt_projection(jobs):
         pairs.update((entry.name,entry.model) for entry in local_model_backends())
         placeholders=','.join('?' for _ in bound)
         with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
-            rows=db.execute('SELECT id,task_id,tier,seconds,tokens,cost,length(details),'
+            rows=db.execute('SELECT id,task_id,tier,seconds,tokens,length(details),'
                 'substr(details,1,32769) FROM reasoning_attempts WHERE task_id IN ('+
                 placeholders+') ORDER BY task_id,id LIMIT 65',tuple(bound)).fetchall()
     except (OSError,sqlite3.Error,ValueError,TypeError,KeyError):
@@ -120,7 +120,7 @@ def inference_attempt_projection(jobs):
     try:
         if len(rows)>64:raise ValueError()
         seen=set();covered=set();attempts=[]
-        for aid,jid,tier,seconds,tokens,cost,detail_size,raw in rows:
+        for aid,jid,tier,seconds,tokens,detail_size,raw in rows:
             if not isinstance(aid,str) or not re.fullmatch('[0-9a-f]{32}',aid) or aid in seen:raise ValueError()
             seen.add(aid)
             if jid not in bound or tier not in {'NANO','MINI','FLAGSHIP'}:raise ValueError()
@@ -162,7 +162,7 @@ def inference_attempt_projection(jobs):
                 'selected_provider':selected[0],'selected_model':selected[1],
                 'tier':tier,'success':detail['success'],'failure_code':failure,
                 'fallback_route':routes,'error_classifications':codes,'retries':retry_count,
-                'total_tokens':total,'cached_tokens':cached,'cost_usd':number(cost,100),
+                'total_tokens':total,'cached_tokens':cached,
                 'elapsed_seconds':number(seconds,86400),
                 'job_started_at':timestamp(job.get('started_at')),
                 'job_completed_at':timestamp(job.get('completed_at'))}
@@ -176,11 +176,7 @@ def inference_attempt_projection(jobs):
                 inp=integer(detail['input_tokens'],10**9);out=integer(detail['output_tokens'],10**9)
                 expected_total=None if inp is None or out is None else inp+out
                 if expected_total!=total or cached is not None and (inp is None or cached>inp):raise ValueError()
-                basis=detail['cost_basis']
-                if basis not in {'unknown','provider_usage_x_catalog_rates'} or detail['billing_status']!='unreconciled':raise ValueError()
-                if (basis=='unknown')!=(cost is None):raise ValueError()
-                if basis!='unknown' and expected_total is None:raise ValueError()
-                receipt.update(**trace,input_tokens=inp,output_tokens=out,cost_basis=basis,billing_status='unreconciled')
+                receipt.update(**trace,input_tokens=inp,output_tokens=out)
             receipt['evidence_sha256']=hashlib.sha256(json.dumps(receipt,sort_keys=True,
                 separators=(',',':'),ensure_ascii=True,allow_nan=False).encode()).hexdigest()
             attempts.append(receipt);covered.add(jid)

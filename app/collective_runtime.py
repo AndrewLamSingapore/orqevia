@@ -155,7 +155,6 @@ def publish_job(job_id: str, principal: CollectivePrincipal | None = None) -> di
             "prompt_sha256": prompt_sha,
             "provider": job.get("provider"),
             "model": request_receipt.get("model") or job.get("model") or "NOT_RECORDED",
-            "actual_cost_usd": job.get("actual_cost_usd"),
             "input_tokens": job.get("input_tokens"),
             "output_tokens": job.get("output_tokens"),
             "completed_at": job.get("completed_at"),

@@ -100,6 +100,7 @@ def _owner(authorization: str | None) -> str:
 def _http_error(error: MediaProviderError) -> HTTPException:
     status = {
         "PROVIDER_DISABLED": 503,
+        "EXTERNAL_PROVIDER_EXECUTION_RETIRED": 410,
         "CREDENTIAL_UNAVAILABLE": 503,
         "CLI_UNAVAILABLE": 503,
         "CATALOG_UNAVAILABLE": 503,
@@ -144,21 +145,14 @@ def media_catalog(authorization: str | None = Header(default=None)):
 
 @router.post("/estimate")
 async def media_estimate(body: MediaSubmission, authorization: str | None = Header(default=None)):
-    owner = _owner(authorization)
-    try:
-        estimate = await _service().estimate(body.request(), owner_id=owner)
-        return estimate.as_public_dict()
-    except MediaProviderError as error:
-        raise _http_error(error) from None
+    _owner(authorization)
+    raise HTTPException(410, "External provider execution retired")
 
 
 @router.post("/jobs", status_code=202)
 async def media_submit(body: MediaSubmission, authorization: str | None = Header(default=None)):
-    owner = _owner(authorization)
-    try:
-        return await _service().submit(body.request(), owner_id=owner)
-    except MediaProviderError as error:
-        raise _http_error(error) from None
+    _owner(authorization)
+    raise HTTPException(410, "External provider execution retired")
 
 
 @router.get("/jobs/{request_id}")

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from contextvars import ContextVar
-from decimal import Decimal, InvalidOperation
 import os
 from urllib.parse import urlsplit
 
@@ -51,16 +50,7 @@ def china_entry_allowed(entry: dict) -> bool:
 
 
 def china_job_allowed(entry: dict, job: dict) -> bool:
-    try:
-        reserved = Decimal(str(job.get("estimated_cost_usd", 0)))
-        ceiling = Decimal(str(job.get("max_cost_usd", 0)))
-        return (china_entry_allowed(entry) and job.get("allow_cloud") in (True, 1)
-                and job.get("data_classification") == "CLOUD_PERMITTED"
-                and job.get("preferred_provider") == entry.get("id")
-                and reserved.is_finite() and ceiling.is_finite()
-                and 0 < reserved <= ceiling)
-    except (InvalidOperation, TypeError, ValueError):
-        return False
+    return False  # No independently established free external text route.
 
 
 @contextmanager
@@ -77,11 +67,8 @@ def china_admission(entry: dict, job: dict):
 
 
 def cloud_stream_allowed(endpoint, secret_ref, model) -> bool:
-    if local_only():
-        return False
-    if not china_cloud():
-        return True
-    return _CHINA_ADMISSION.get() == (endpoint, secret_ref, getattr(model, "name", None))
+    """External execution retired; no independently established free route."""
+    return False
 
 
 def validate_approved_models(models: tuple[str, ...]) -> None:

@@ -38,8 +38,8 @@ def owner_policy() -> dict:
             "authority.owner.verify",
         ],
         "role": "OWNER",
-        "data_classification": "CLOUD_PERMITTED",
-        "max_cost_usd": 100,
+        "data_classification": "LOCAL_ONLY",
+        "max_cost_usd": 0,
         "owner_account_id": OPEN_ACCOUNT_ID,
     }
 

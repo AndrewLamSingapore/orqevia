@@ -30,13 +30,6 @@ class Usage:
     output_tokens: int | None = None
     cached_tokens: int | None = None
 
-    def cost(self, model):
-        if self.input_tokens is None or self.output_tokens is None or model.input_usd_million is None or model.output_usd_million is None:
-            return None
-        cached=self.cached_tokens or 0
-        # Unknown cache discount is conservatively charged at the normal input rate.
-        cache_rate=model.cached_usd_million if model.cached_usd_million is not None else model.input_usd_million
-        return ((self.input_tokens-cached)*model.input_usd_million+cached*cache_rate+self.output_tokens*model.output_usd_million)/Decimal(1_000_000)
 
 
 @dataclass(frozen=True)
@@ -159,7 +152,7 @@ class ChatCompletionProvider:
     async def stream(self, model, messages, output_tokens):
         from .local_inference_policy import local_only, cloud_stream_allowed
         if not cloud_stream_allowed(self.endpoint, self.secret_ref, model):
-            raise ProviderFailure('LOCAL_ONLY_POLICY' if local_only() else 'CHINA_CLOUD_ADMISSION_DENIED', pre_execution=True)
+            raise ProviderFailure('EXTERNAL_PROVIDER_EXECUTION_RETIRED', pre_execution=True)
         try:key=self.resolve(self.secret_ref)
         except Exception:raise ProviderFailure('CREDENTIAL_UNAVAILABLE',pre_execution=True) from None
         if not isinstance(key,str) or not key or '\r' in key or '\n' in key:
@@ -323,10 +316,8 @@ async def complete(provider,model,messages,*,output_tokens,timeout=60,cancelled=
                         usage=chunk.usage;saw_usage=True
                     done=done or chunk.complete
                 if not done or not ''.join(parts).strip():raise ProviderFailure('EMPTY_OR_INCOMPLETE_RESPONSE')
-                cost=usage.cost(model)
-                result={'text':''.join(parts),'usage':usage,'cost_usd':cost,'retries':attempt,'retry_errors':retry_errors,
-                    'provider_trace':trace,'cost_basis':'provider_usage_x_catalog_rates' if cost is not None else 'unknown',
-                    'billing_status':'unreconciled'}
+                result={'text':''.join(parts),'usage':usage,'retries':attempt,'retry_errors':retry_errors,
+                    'provider_trace':trace}
                 if permit is not None:
                     circuits.succeed(permit);permit=None
                 return result
