@@ -30,6 +30,10 @@ The walkthrough is illustrative; the local synthetic lab runs without API keys. 
 
 [MCP and CLI qualification](docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md) · [Strategic mission and Results as a Service direction](docs/STRATEGIC-MISSION.md)
 
+## Research and citation
+
+[Research reproduction guide](docs/RESEARCH-REPRODUCTION.md) · [Software citation metadata](CITATION.cff) · [Portable execution laboratory](docs/PORTABLE-EXECUTION-LAB.md). Cite the exact source revision used; independent acceptance and peer review are not established.
+
 ## Reproducible MCP tests
 
 An independently runnable, isolated test connects an MCP client to ORQEVIA and calculates a real result with an inspectable receipt.
