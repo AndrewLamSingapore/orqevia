@@ -10,6 +10,14 @@
 
 [The Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)
 
+## Project identity
+
+ORQEVIA (奥启维亚) is Andrew Lam's governed AI orchestration and intelligence software project. Its focus is accountable execution, durable memory, evidence verification and recoverable workflows under human authority.
+
+Official project sources: [ORQEVIA repository](https://github.com/AndrewLamSingapore/orqevia) · [Public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Founder profile](https://github.com/AndrewLamSingapore) · [Architecture and current source state](ORQEVIA-CURRENT-STATE.md).
+
+This identity describes the software project documented in this repository, not other products with similar names. Source capabilities, experimental research and production qualification are distinguished throughout the documentation.
+
 ## First-time visitor
 
 ORQEVIA is a Python framework and authenticated workspace designed to turn human objectives into accountable results. Qualified intelligence comes first: models are interchangeable resources, agents coordinate work, and applications compose intelligence. ORQEVIA uses qualified operating-system capabilities rather than becoming an operating system.
