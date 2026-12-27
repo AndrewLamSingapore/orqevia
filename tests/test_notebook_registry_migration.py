@@ -28,8 +28,19 @@ def test_legacy_identity_is_superseded_without_inheriting_it_or_deleting_records
     }
     # Execute the hash-pinned historical provisioner only against the new test DB.
     exec(compile(fixture, "historical-notebook-provisioner", "exec"), namespace)
+    # The historical identity writer explicitly disabled embedding. Current
+    # insertion deliberately performs no inline embedding. Adapt only this
+    # obsolete fixture parameter; never rewrite the hash-pinned historical bytes
+    # or add a production compatibility argument.
+    insert = notebooks.AgentNotebookStore._insert_record
+
+    def historical_insert(self, *args, **kwargs):
+        assert kwargs.pop("embed") is False
+        return insert(self, *args, **kwargs)
+
     with monkeypatch.context() as patch:
         patch.setattr(notebooks.AgentNotebookStore, "provision_all", namespace["provision_all"])
+        patch.setattr(notebooks.AgentNotebookStore, "_insert_record", historical_insert)
         store = notebooks.AgentNotebookStore(tmp_path / "memory.db", embedder=lambda _: [1.0, 0.0])
     owner = notebooks.NotebookPrincipal("owner", "OWNER")
     lesson = store.add_record(

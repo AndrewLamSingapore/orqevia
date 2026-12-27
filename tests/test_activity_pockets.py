@@ -496,6 +496,30 @@ def test_https_verification_redirect_and_private_address_boundaries(environment)
         Source("bad", policy.urls, ("lam",), "terms", "false")
 
 
+def test_learning_budget_does_not_rollback_original_failure(environment, monkeypatch):
+    from app import academy
+    monkeypatch.setattr(academy, "TEN_ROOMS", tuple(
+        {**room, "max_attempts": 1} if room["room_id"] == "autonomy-safety" else room
+        for room in academy.TEN_ROOMS))
+    factory = environment["make"](("/changed",))
+    body = manifest()
+    PersistentAcademy(factory.store, owner="lam").submit_training_attempt(
+        body.agent_ids[-1], "autonomy-safety", "s-autonomy-01", tokens=0, wall_seconds=0)
+    factory.create(body, OWNER, "budget")
+    report = factory.run_one(body.id, OWNER, "failure")
+    assert report["status"] == "PAUSED"
+    assert factory.run_one(body.id, OWNER, "failure") == report
+    state = factory.get(body.id, OWNER)
+    assert state["reason"] == "QUALITY_FAILURE"
+    assert state["coaching_proposals"] == []
+    events = [row["event"] for row in factory.events(body.id, OWNER)]
+    failed = next(event for event in events if event["event_type"] == "execution.failed")
+    deferred = next(event for event in events if event["event_type"] == "coaching.deferred")
+    assert deferred["details"]["code"] == "ACADEMY_BUDGET_EXHAUSTED"
+    assert deferred["details"]["evidence_id"]
+    assert failed["details"]
+
+
 def test_candidate_rejection_and_no_self_promotion(environment):
     factory = environment["make"](("/changed",))
     body = manifest()
