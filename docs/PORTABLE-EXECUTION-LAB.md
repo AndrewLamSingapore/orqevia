@@ -17,7 +17,10 @@ is needed for the command-line computation. The original optional loopback
 browser interface is also packaged; do not expose it to a network.
 
 The archive contains an allowlist of the actual SDK and demonstration source
-files. The calculation, temporary SQLite ledger, action envelope and validator
+files. The four exact package inputs use LF checkout attributes; the
+qualification matrix compares each input to its Git blob before building.
+Windows line-ending conversion may otherwise change the archive hash even
+when behavior is identical. The calculation, temporary SQLite ledger, action envelope and validator
 are unchanged; no mock receipts replace the SDK. Verification checks the
 archive contents and exercises the real application with isolated Python and
 site-packages disabled. Receipt identifiers and times vary by execution.
