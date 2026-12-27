@@ -96,17 +96,13 @@ class ProviderReservation(ProviderPlan):
     request_id: Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
 
 
-def build_provider_plan(body: ProviderPlan):
+@app.post("/v1/qualification/provider-plan")
+def provider_plan(body: ProviderPlan, _store: TenantStore = Depends(require_gateway_client)):
     raise HTTPException(410, "external provider execution retired")
 
 
-@app.post("/v1/qualification/provider-plan")
-def provider_plan(body: ProviderPlan, _store: TenantStore = Depends(require_gateway_client)):
-    return build_provider_plan(body)[0]
-
-
 @app.post("/v1/qualification/provider-reserve")
-def provider_reserve(body: ProviderReservation, store: TenantStore = Depends(require_gateway_client)):
+def provider_reserve(body: ProviderReservation, _store: TenantStore = Depends(require_gateway_client)):
     raise HTTPException(410, "external provider execution retired")
 
 

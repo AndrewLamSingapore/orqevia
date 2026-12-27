@@ -62,7 +62,7 @@ def client_policy(client):
     if row[3] not in {'OWNER','MEMBER'}:raise HTTPException(503,'PWA role unavailable')
     capabilities=OWNER_SCOPES if row[3]=='OWNER' else SCOPES
     return {'token_sha256':digest(internal_token(client)),'expires_at':row[0],'capabilities':capabilities,'role':row[3],
-            'data_classification':classification,'max_cost_usd':0,
+            'data_classification':classification,
             **({'owner_account_id':row[2]} if row[2] else {})}
 
 def session_state(request):

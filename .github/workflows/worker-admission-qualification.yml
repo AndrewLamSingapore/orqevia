@@ -74,7 +74,6 @@ jobs:
             docker run --rm -i --network none --cgroupns private --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
               --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777 --mount type=volume,source=orqevia-worker-test,target=/data,volume-nocopy \
               -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_OTEL_ENABLED=0 \
-              -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0 \
               --entrypoint python orqevia:worker-test -
           }
           run_worker <<'PY' | tee evidence/worker.json

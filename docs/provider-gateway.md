@@ -5,30 +5,17 @@ circuit boundary and outcome records. It creates no agent registry, dispatcher,
 treasury or paid account. The shipped activation template has an empty `models`
 array. Nothing selects, enables or probes an external provider automatically.
 
-## Wire adapters and admission
+## Execution admission
 
-`openai_responses` pins the official `/v1/responses` endpoint, isolates
-`env:OPENAI_API_KEY`, sends text input with `max_output_tokens` and `store:false`,
-and parses text deltas plus completed usage. `deepseek_chat` pins the official
-`/chat/completions` endpoint, isolates `env:DEEPSEEK_API_KEY`, uses `max_tokens`
-and streams completion usage/cache hits. Neither adapter advertises tools,
-multimodal input, embeddings, structured output, provider-side idempotency or
-model entitlements. The model is an explicit catalog choice, never a guessed
-current alias. Hidden reasoning is not emitted as answer text.
+Paid and unverified external provider execution is retired. An existing catalog,
+credential reference, historical qualification receipt, or environment flag does
+not authorize a new external call. Configured external entries are disabled.
+Local execution retains capability, locality, token/time and concurrency limits.
+Historical external receipts and trusted settlement remain read-only evidence;
+there is no runtime spend estimation, reservation or price-based routing.
 
-Activation requires a qualified exact model, declared text-generation capability,
-explicit finite input/output rates, context/output caps and dated official
-rate/capability evidence. No price is hardcoded. Configured evidence is an
-activation input, not proof that a request succeeded or an account is funded.
-
-The existing tier/locality router and cloud executor enforce disclosure and queue
-spend ceilings. Explicit fallback candidates are rebound to current catalog
-configuration before each dispatch. Existing bounded retries remain at most two
-at the primitive boundary, with the existing cloud executor permitting at most
-one. Only proven rejected admission or local missing credentials may fall back;
-ambiguous transport/5xx, partial text, usage, timeout, cancellation, authentication
-failure or insufficient balance cannot replay paid work. Provider circuit state
-is process-local and is not a durable provider-health certification.
+Separate Owner authorization and new independently verified admission evidence
+are required before any external provider may be enabled.
 
 ## Durable submission idempotency
 
@@ -41,15 +28,12 @@ This is local submission protection; no undocumented upstream exactly-once or
 refund guarantee is claimed. The existing cloud-worker lease/replay boundary is
 unchanged.
 
-## Read-only usage and quota view
+## Read-only technical usage
 
-Authenticated `GET /api/compute-queue/providers/usage` projects at most the latest
-500 local `reasoning_attempts` insertions. It has the existing 21 agent IDs,
-provider aggregates and inherited queue job/day/concurrency caps. It does not
-create a usage database or call a provider. Missing usage/cost is `UNKNOWN`, not
-zero. A recorded cost is labelled a local rate estimate, never an invoice or
-provider balance. No per-agent monetary allocation is invented: that value is
-null until an owning quota policy exists. Provider balance remains unknown.
+Authenticated provider usage exposes recorded technical attempt status, token
+counts where available, attribution and timing. No monetary totals or estimated
+charges are computed. Legacy accounting records are preserved; this is not a
+database migration. Integration request quotas and local resource limits remain.
 
 The treasury lane's `SIMULATED` wallet and settlement balances are a separate
 domain and are never combined with model billing. Unit fixtures explicitly use

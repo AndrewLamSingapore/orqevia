@@ -24,8 +24,6 @@ services:
       ORQEVIA_SPINE_TOKEN: ${ORQEVIA_QUALIFICATION_TOKEN:?Set a dedicated disposable qualification token}
       ORQEVIA_REGISTRY_V1_ENABLED: "1"
       ORQEVIA_OTEL_ENABLED: "0"
-      ORQEVIA_MAX_JOB_COST_USD: "0"
-      ORQEVIA_DAILY_COST_USD: "0"
     volumes:
       - type: volume
         source: qualification-data

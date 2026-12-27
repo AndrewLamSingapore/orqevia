@@ -1,6 +1,5 @@
 """Nonbillable qualification of pinned China provider admission boundaries."""
 
-import json
 import unittest
 from decimal import Decimal
 from unittest.mock import patch
@@ -55,7 +54,7 @@ class ChinaProviderBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 adapter = cls()
                 entry = entry_for(kind, cls)
                 self.assertTrue(china_entry_allowed(entry))
-                self.assertTrue(china_job_allowed(entry, job_for(entry)))
+                self.assertFalse(china_job_allowed(entry, job_for(entry)))
                 with self.assertRaises(ValueError):
                     cls(secret_ref="env:UNRELATED_FIXTURE_KEY")
                 body = adapter.request_body(MODEL, [{"role": "user", "content": "synthetic"}], 7)
@@ -65,7 +64,7 @@ class ChinaProviderBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("tools", body)
                 self.assertNotIn("store", body)
 
-    def test_each_route_denies_unqualified_disclosure_and_budget(self):
+    def test_each_route_denies_unqualified_disclosure_and_legacy_budget(self):
         for kind, cls, _ in ROUTES:
             entry = entry_for(kind, cls)
             job = job_for(entry)
@@ -97,39 +96,25 @@ class ChinaProviderBoundaryTests(unittest.IsolatedAsyncioTestCase):
             adapter = cls(secret_resolver=forbidden, transport=httpx.MockTransport(forbidden))
             with self.subTest(kind=kind):
                 for env, code in (
-                    ({**CHINA, "ORQEVIA_LOCAL_ONLY": "1"}, "LOCAL_ONLY_POLICY"),
-                    (CHINA, "CHINA_CLOUD_ADMISSION_DENIED"),
+                    ({**CHINA, "ORQEVIA_LOCAL_ONLY": "1"}, "EXTERNAL_PROVIDER_EXECUTION_RETIRED"),
+                    (CHINA, "EXTERNAL_PROVIDER_EXECUTION_RETIRED"),
                 ):
                     with patch.dict("os.environ", env, clear=True):
                         with self.assertRaisesRegex(ProviderFailure, code):
                             await anext(adapter.stream(MODEL, [], 1))
 
-    async def test_scope_reset_and_mock_only_transport(self):
-        for kind, cls, cap in ROUTES:
-            calls = []
-            lookups = []
-
-            def resolve(ref):
-                lookups.append(ref)
-                return "synthetic-only-credential"
-
-            def handler(request):
-                calls.append(request)
-                return httpx.Response(401, text="synthetic-only-credential")
-
-            adapter = cls(secret_resolver=resolve, transport=httpx.MockTransport(handler))
+    async def test_legacy_admission_cannot_restore_mock_or_live_transport(self):
+        for kind, cls, _ in ROUTES:
+            def forbidden(_):
+                self.fail("Retired route attempted secret lookup or transport")
+            adapter = cls(secret_resolver=forbidden, transport=httpx.MockTransport(forbidden))
             entry = entry_for(kind, cls)
             with self.subTest(kind=kind), patch.dict("os.environ", CHINA, clear=True):
-                with china_admission(entry, job_for(entry)):
-                    with self.assertRaisesRegex(ProviderFailure, "AUTHENTICATION") as failure:
-                        await anext(adapter.stream(MODEL, [], 7))
-                    self.assertNotIn("synthetic-only-credential", str(failure.exception))
                 with self.assertRaisesRegex(ProviderFailure, "CHINA_CLOUD_ADMISSION_DENIED"):
+                    with china_admission(entry, job_for(entry)):
+                        self.fail("Retired admission entered")
+                with self.assertRaisesRegex(ProviderFailure, "EXTERNAL_PROVIDER_EXECUTION_RETIRED"):
                     await anext(adapter.stream(MODEL, [], 7))
-                self.assertEqual(lookups, [cls.SECRET_REF])
-                self.assertEqual(len(calls), 1)
-                self.assertEqual(str(calls[0].url), cls.ENDPOINT)
-                self.assertEqual(json.loads(calls[0].content)[cap], 7)
 
 
 if __name__ == "__main__":

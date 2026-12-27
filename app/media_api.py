@@ -6,7 +6,6 @@ enabled and configured. No endpoint grants media tools to the 21 agents.
 
 from __future__ import annotations
 
-from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException
@@ -21,7 +20,7 @@ from .higgsfield_media import (
     HiggsfieldMediaSettings,
     HiggsfieldValidationReceipt,
 )
-from .media_generation import MediaJobRequest, MediaProviderError
+from .media_generation import MediaProviderError
 
 
 router = APIRouter(prefix="/media/v1", tags=["media"])
@@ -34,23 +33,6 @@ class MediaSubmission(BaseModel):
     model_path: str = Field(min_length=1, max_length=200)
     payload: dict[str, Any]
     data_classification: Literal["LOCAL_ONLY", "CLOUD_PERMITTED", "SENSITIVE", "RESTRICTED"]
-    max_cost_usd: Decimal = Field(gt=0, le=Decimal("100"))
-    charge_authorized: bool = False
-    idempotency_key: str | None = Field(default=None, min_length=1, max_length=255)
-    timeout_seconds: int = Field(default=900, ge=30, le=3600)
-
-    def request(self) -> MediaJobRequest:
-        return MediaJobRequest.create(
-            task_id=self.task_id,
-            operation=self.operation,
-            model_path=self.model_path,
-            payload=self.payload,
-            data_classification=self.data_classification,
-            max_cost_usd=self.max_cost_usd,
-            charge_authorized=self.charge_authorized,
-            idempotency_key=self.idempotency_key,
-            timeout_seconds=self.timeout_seconds,
-        )
 
 
 def _service() -> HiggsfieldMediaService:

@@ -31,7 +31,7 @@ _CHINA_ADMISSION = ContextVar("china_cloud_admission", default=None)
 
 
 def china_entry_allowed(entry: dict) -> bool:
-    """Admit only explicitly qualified, pinned mainland text routes."""
+    """Check historical provider identity metadata only; this grants no admission."""
     from .openai_deepseek_providers import DeepSeekChatProvider
     from .qwen_china_provider import QwenChinaChatProvider
     from .kimi_china_provider import KimiChinaChatProvider

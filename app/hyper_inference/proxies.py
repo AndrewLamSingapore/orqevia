@@ -2,19 +2,18 @@
 
 Deterministic, in-memory proxies with model routing, provider fallback, tool
 discovery, capability matching, health checks, timeouts, retry policies, usage
-quotas, cost accounting, access control and execution receipts. All providers
+quotas, access control and execution receipts. All providers
 and tools are mocked local doubles; no network call or external service is
 invoked from this module.
 """
 from __future__ import annotations
 
 import hashlib
-import math
 import threading
 import time
 import uuid
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from typing import Any
 
 
@@ -34,7 +33,6 @@ class ToolSpec:
     tool_id: str
     capabilities: tuple[str, ...]
     permissions: tuple[str, ...]
-    cost: float = 0.0
     timeout_ms: int = 1000
     health: bool = True
 
@@ -45,7 +43,6 @@ class ExecutionReceipt:
     provider_id: str
     model_id: str
     status: str
-    cost: float
     retries: int
     started_at_utc: str
     prompt_sha256: str
@@ -66,13 +63,12 @@ def _sha256(text: str) -> str:
 
 
 class ModelProxyRegistry:
-    """Model routing with fallback, quotas, cost accounting and receipts."""
+    """Model routing with fallback, token quotas and receipts."""
 
     def __init__(self, providers: list[ProviderSpec] | None = None) -> None:
         self.providers = {p.provider_id: deepcopy(p) for p in (_default_providers() if providers is None else providers)}
         self._quota: dict[str, int] = {}
         self._used: dict[str, int] = {}
-        self._spend: dict[str, float] = {}
         self._lock = threading.RLock()
 
     def register(self, spec: ProviderSpec) -> None:
@@ -143,32 +139,21 @@ class ModelProxyRegistry:
             raise ProxyError("invalid timeout budget")
         if type(max_retries) is not int or not 0 <= max_retries <= 5:
             raise ProxyError("invalid retry budget")
-        rate = model.get("cost_per_token", 0.0)
-        if type(rate) not in (int, float) or not math.isfinite(rate) or rate < 0:
-            raise ProxyError("invalid simulated token rate")
         started = _now()
         status = "completed"
         retries = 0
         if timeout_ms <= 0:
             status = "timed_out"
-        cost = round(rate * tokens, 6)
-        if not math.isfinite(cost):
-            raise ProxyError("nonfinite simulated cost")
         with self._lock:
             used = self._used.get(agent_id, 0) + tokens
             if used > self._quota.get(agent_id, float("inf")):
                 raise ProxyError("usage quota exceeded")
-            spend = self._spend.get(agent_id, 0.0) + cost
-            if not math.isfinite(spend):
-                raise ProxyError("nonfinite cumulative simulated cost")
             self._used[agent_id] = used
-            self._spend[agent_id] = round(spend, 6)
         receipt = ExecutionReceipt(
             receipt_id=str(uuid.uuid4()),
             provider_id=route["provider_id"],
             model_id=route["model_id"],
             status=status,
-            cost=cost,
             retries=retries,
             started_at_utc=started,
             prompt_sha256=_sha256(prompt),
@@ -178,7 +163,7 @@ class ModelProxyRegistry:
 
     def usage(self, agent_id: str) -> dict[str, Any]:
         with self._lock:
-            return {"tokens": self._used.get(agent_id, 0), "spend": self._spend.get(agent_id, 0.0)}
+            return {"tokens": self._used.get(agent_id, 0)}
 
 
 class ToolProxyRegistry:
@@ -186,7 +171,6 @@ class ToolProxyRegistry:
 
     def __init__(self, tools: list[ToolSpec] | None = None) -> None:
         self.tools = {t.tool_id: t for t in (tools or [])}
-        self._spend: dict[str, float] = {}
 
     def register(self, spec: ToolSpec) -> None:
         if spec.tool_id in self.tools:
@@ -217,16 +201,11 @@ class ToolProxyRegistry:
         tool = self.match(tool_id, agent_permissions=agent_permissions)
         started = _now()
         status = "completed" if tool.timeout_ms > 0 else "timed_out"
-        cost = tool.cost
-        if type(cost) not in (int, float) or not math.isfinite(cost) or cost < 0:
-            raise ProxyError("invalid simulated tool cost")
-        self._spend[agent_id] = round(self._spend.get(agent_id, 0.0) + cost, 6)
         return ExecutionReceipt(
             receipt_id=str(uuid.uuid4()),
             provider_id="tool",
             model_id=tool_id,
             status=status,
-            cost=cost,
             retries=0,
             started_at_utc=started,
             prompt_sha256=_sha256(repr(params)),
@@ -240,7 +219,7 @@ def _default_providers() -> list[ProviderSpec]:
             "reasoning-core": {
                 "capabilities": ("logical_validity", "belief_update", "constraint_satisfaction"),
                 "permissions": ("reason.advisory",),
-                "cost_per_token": 0.0,
+
                 "latency_ms": 1,
             },
         }),
@@ -249,7 +228,7 @@ def _default_providers() -> list[ProviderSpec]:
                 "capabilities": ("logical_validity", "belief_update", "constraint_satisfaction",
                                  "language_generation"),
                 "permissions": ("reason.advisory", "frontier.read"),
-                "cost_per_token": 0.01,
+
                 "latency_ms": 100,
             },
         }),

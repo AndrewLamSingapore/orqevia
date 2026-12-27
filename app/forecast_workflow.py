@@ -340,8 +340,6 @@ def run(body, *, run_id):
         "tasks": stages,
         "metrics": {
             "model_calls": 0,
-            "cost_usd": 0,
-            "cost_scope": "EXTERNAL_MODEL_CALLS_ONLY",
             "elapsed_seconds": time.perf_counter() - started,
         },
         "limitations": ["Historical forecast only; no independent external Authority Engine attestation."],

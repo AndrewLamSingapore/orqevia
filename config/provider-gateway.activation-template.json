@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "status": "PREPARATION_ONLY_NOT_ACTIVATED",
+  "status": "EXTERNAL_EXECUTION_RETIRED",
   "models": [],
   "activation_templates": {
     "openai_responses": {
@@ -15,10 +15,6 @@
       "model": null,
       "context_tokens": null,
       "output_tokens": null,
-      "input_usd_million": null,
-      "output_usd_million": null,
-      "cached_usd_million": null,
-      "rate_evidence": null,
       "capability_evidence": null
     },
     "deepseek_chat": {
@@ -33,10 +29,6 @@
       "model": null,
       "context_tokens": null,
       "output_tokens": null,
-      "input_usd_million": null,
-      "output_usd_million": null,
-      "cached_usd_million": null,
-      "rate_evidence": null,
       "capability_evidence": null
     },
     "qwen_china_chat": {
@@ -51,10 +43,6 @@
       "model": null,
       "context_tokens": null,
       "output_tokens": null,
-      "input_usd_million": null,
-      "output_usd_million": null,
-      "cached_usd_million": null,
-      "rate_evidence": null,
       "capability_evidence": null
     },
     "kimi_china_chat": {
@@ -69,10 +57,6 @@
       "model": null,
       "context_tokens": null,
       "output_tokens": null,
-      "input_usd_million": null,
-      "output_usd_million": null,
-      "cached_usd_million": null,
-      "rate_evidence": null,
       "capability_evidence": null
     },
     "glm_china_chat": {
@@ -87,10 +71,6 @@
       "model": null,
       "context_tokens": null,
       "output_tokens": null,
-      "input_usd_million": null,
-      "output_usd_million": null,
-      "cached_usd_million": null,
-      "rate_evidence": null,
       "capability_evidence": null
     }
   }

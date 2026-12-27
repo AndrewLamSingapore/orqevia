@@ -393,7 +393,7 @@ class SubmitJob(BaseModel):
     vram_mb: int=Field(default=0,ge=0,le=1048576)
     timeout_seconds: int=Field(default=300,ge=1,le=86400)
     max_retries: int=Field(default=2,ge=0,le=10)
-    max_cost_usd: float=Field(default=0,ge=0)
+    max_cost_usd: float=Field(default=0,ge=0,deprecated=True,description="Legacy request identity only; external execution is retired.")
     allow_cloud: bool=False
     external_execution: bool=False
     data_classification: str='LOCAL_ONLY'
@@ -481,7 +481,7 @@ class SubmitHFQA(BaseModel):
     context: str = Field(min_length=1, max_length=2048)
     question: str = Field(min_length=1, max_length=256)
     data_classification: str
-    max_cost_usd: str
+    max_cost_usd: str | None = Field(default=None, deprecated=True)
     route: Literal['DIRECT_HF', 'HF_ROUTER'] = 'DIRECT_HF'
     timeout_seconds: float = Field(default=30, gt=0, le=30, strict=True)
     primary_timeout_seconds: float = Field(default=15, gt=0, le=30, strict=True)

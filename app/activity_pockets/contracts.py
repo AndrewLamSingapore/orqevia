@@ -87,7 +87,7 @@ class ResourceBudget(Contract):
     max_bytes: Annotated[int, Field(strict=True, ge=1, le=100_000_000)] = 2_000_000
     max_records: Annotated[int, Field(strict=True, ge=1, le=10000)] = 1000
     max_wall_seconds: Annotated[float, Field(gt=0, le=86400)] = 300
-    max_cost_usd: Annotated[float, Field(ge=0, le=100)] = 0
+    max_cost_usd: Annotated[float, Field(ge=0, le=100, deprecated=True)] = 0  # Legacy persisted manifest only.
     max_retries: Annotated[int, Field(strict=True, ge=0, le=5)] = 2
 
 

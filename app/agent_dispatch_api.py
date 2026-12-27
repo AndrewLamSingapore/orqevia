@@ -83,7 +83,7 @@ class AgentRequest(BaseModel):
     minimum_tier: Literal['NANO','MINI','FLAGSHIP'] = 'NANO'
     priority: Literal['background','low','normal','high','critical'] = 'normal'
     task_class: Literal['auto','classification','conversation','research','planning','writing','coding','architecture','complex_reasoning'] = 'auto'
-    max_cost_usd: float = Field(default=0,ge=0,le=100)
+    max_cost_usd: float = Field(default=0,ge=0,le=100,deprecated=True,description="Legacy request identity only; external execution is retired.")
     preferred_provider: str | None = Field(default=None,min_length=1,max_length=100)
     response_format: Literal['text','strict_json'] = 'text'
     response_schema: dict | None = None

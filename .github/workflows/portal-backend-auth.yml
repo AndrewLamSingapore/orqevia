@@ -7,11 +7,9 @@ on:
       - 'app/portal_api.py'
       - 'app/integration_auth.py'
       - 'app/gateway_qualification.py'
-      - 'app/gateway_budget.py'
       - 'app/gateway_receipts.py'
       - 'tests/test_gateway_receipts.py'
-      - 'deploy/staging/gateway-budget.sql'
-      - 'tests/test_gateway_budget.py'
+      - 'tests/test_cost_accounting_retirement.py'
       - 'tests/test_gateway_qualification.py'
       - 'app/integration_quota.py'
       - 'app/integration_records.py'
@@ -140,23 +138,9 @@ jobs:
       - name: Remove disposable ingress
         if: always()
         run: docker rm -f oq-staging-ingress || true
-  gateway-budget:
+  gateway-retirement:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_DB: orqevia_integration_quota
-          POSTGRES_USER: oq_quota_ci_admin
-          POSTGRES_PASSWORD: synthetic-quota-admin-ci-only
-        ports:
-          - 55432:5432
-        options: >-
-          --health-cmd "pg_isready -U oq_quota_ci_admin -d orqevia_integration_quota"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -164,13 +148,9 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.txt 'psycopg[binary]==3.3.9'
-      - name: Qualify restricted durable synthetic budget
-        env:
-          ORQEVIA_GATEWAY_BUDGET_CI: '1'
-          ORQEVIA_INTEGRATION_QUOTA_CI_ADMIN_PASSWORD: synthetic-quota-admin-ci-only
-          ORQEVIA_GATEWAY_BUDGET_PASSWORD: synthetic-gateway-budget-ci-only
-        run: python -m unittest discover -s tests -p test_gateway_budget.py -v
+      - run: python -m pip install -r requirements.txt
+      - name: Qualify retirement without provider or financial database access
+        run: python -m unittest discover -s tests -p test_cost_accounting_retirement.py -v
   gateway-network:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -219,10 +199,9 @@ jobs:
           done
           docker logs oq-staging-ingress || true
           exit 1
-      - name: Qualify independent gateway over TLS with real quota and budget
+      - name: Qualify independent gateway over TLS with real quota and retirement
         env:
           ORQEVIA_GATEWAY_NETWORK_CI: '1'
-          ORQEVIA_GATEWAY_BUDGET_PASSWORD: synthetic-gateway-budget-ci-only
           ORQEVIA_INTEGRATION_QUOTA_TLS_CI: '1'
           ORQEVIA_INTEGRATION_TLS_CA: ${{ runner.temp }}/oq-staging-tls/server.crt
           ORQEVIA_INTEGRATION_QUOTA_CI_ADMIN_PASSWORD: synthetic-quota-admin-ci-only

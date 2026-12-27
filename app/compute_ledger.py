@@ -1,4 +1,4 @@
-"""Durable, local compute accounting for ORQEVIA reasoning calls."""
+"""Durable, local technical compute telemetry for ORQEVIA reasoning calls."""
 from __future__ import annotations
 
 import json

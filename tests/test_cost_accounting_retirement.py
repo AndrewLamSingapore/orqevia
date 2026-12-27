@@ -217,6 +217,61 @@ class RetirementTests(unittest.TestCase):
             row = db.execute("SELECT duration_seconds,actual_cost_usd FROM compute_resource_outcomes").fetchone()
             self.assertEqual(tuple(row), (10.0, None))
 
+    def test_simulated_proxies_have_no_spend_ledger_and_retain_token_quota(self):
+        from app.hyper_inference.proxies import ModelProxyRegistry, ToolProxyRegistry, ToolSpec, ProxyError
+
+        models = ModelProxyRegistry()
+        route = models.route(required_capabilities={"logical_validity"}, agent_permissions={"reason.advisory"})
+        models.set_quota("a02", 2)
+        receipt = models.invoke(agent_id="a02", prompt="fixture", route=route, agent_permissions={"reason.advisory"}, tokens=2)
+        self.assertEqual(models.usage("a02"), {"tokens": 2})
+        self.assertNotIn("cost", receipt.as_dict())
+        self.assertFalse(receipt.external_execution_verified)
+        with self.assertRaisesRegex(ProxyError, "usage quota exceeded"):
+            models.invoke(agent_id="a02", prompt="fixture", route=route, agent_permissions={"reason.advisory"})
+        self.assertEqual(models.usage("a02"), {"tokens": 2})
+        tools = ToolProxyRegistry([ToolSpec("calc", ("compute",), ("reason.advisory",))])
+        with self.assertRaises(ProxyError):
+            tools.invoke(agent_id="a02", tool_id="calc", params={}, agent_permissions=set())
+        result = tools.invoke(agent_id="a02", tool_id="calc", params={}, agent_permissions={"reason.advisory"})
+        self.assertNotIn("cost", result.as_dict())
+        self.assertFalse(result.external_execution_verified)
+        self.assertFalse(hasattr(models, "_spend") or hasattr(tools, "_spend"))
+
+    def test_catalog_disables_stale_cloud_and_ignores_price_for_local_order(self):
+        from app.compute_catalog import choose, load_catalog
+        from app.tier_router import Tier
+        import json
+
+        active = Path("config/provider-catalog.active.json")
+        self.assertTrue(active.exists())
+        old = json.loads(active.read_text())
+        for entry in old["models"]:
+            self.assertFalse(entry["enabled"])
+            self.assertNotIn("input_usd_million", entry)
+            entry["enabled"] = True
+            entry["input_usd_million"] = "0"
+            entry["output_usd_million"] = "0"
+        catalog = self.root / "stale.json"
+        catalog.write_text(json.dumps(old))
+        normalized = load_catalog(catalog)
+        self.assertTrue(all(not entry["enabled"] for entry in normalized))
+        local = {"enabled": True, "tier": "NANO", "location": "local", "expected_seconds": 1}
+        choice = choose(
+            [{**local, "id": "a", "expected_cost_usd": 100}, {**local, "id": "b", "expected_cost_usd": 0}, *old["models"]],
+            Tier.NANO, "CLOUD_PERMITTED", "fixture",
+        )
+        self.assertEqual([entry["id"] for entry in choice], ["a", "b"])
+
+    def test_staging_financial_schema_and_runtime_reservation_module_are_absent(self):
+        self.assertFalse(Path("deploy/staging/gateway-budget.sql").exists())
+        self.assertFalse(Path("app/gateway_budget.py").exists())
+        self.assertTrue(Path("deploy/staging/integration-quota.sql").exists())
+        for name in (".env.example", "docker-compose.yml", "docker-compose.cloud-canary.yml"):
+            content = Path(name).read_text()
+            for var in ("ORQEVIA_MAX_JOB_COST_USD", "ORQEVIA_DAILY_COST_USD", "ORQEVIA_MEDIA_MAX_COST_USD", "ORQEVIA_PWA_MAX_COST_USD", "ORQEVIA_CLOUD_INPUT_USD_MTOK", "ORQEVIA_CLOUD_OUTPUT_USD_MTOK"):
+                self.assertNotIn(var, content, name)
+
 
 if __name__ == "__main__":
     unittest.main()

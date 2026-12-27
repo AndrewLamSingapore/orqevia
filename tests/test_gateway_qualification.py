@@ -17,7 +17,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app import gateway_qualification, integration_auth, integration_records, observability
-from app.openai_deepseek_providers import DeepSeekChatProvider
 
 
 class GatewayQualificationTests(unittest.TestCase):
@@ -173,8 +172,6 @@ class GatewayQualificationTests(unittest.TestCase):
         with (
             patch.object(gateway_qualification, "record_store") as store,
             patch.object(gateway_qualification, "execute") as execution,
-            patch.object(gateway_qualification, "load_catalog") as catalog,
-            patch.object(gateway_qualification, "reserve_budget") as reserve,
             patch.object(gateway_qualification, "record_calculation") as record,
             patch.object(gateway_qualification, "read_calculation") as read,
         ):
@@ -185,72 +182,27 @@ class GatewayQualificationTests(unittest.TestCase):
                             response = self.client.request(method, path, json=body, headers=self.headers)
                             self.assertEqual(response.status_code, 503)
                             self.assertEqual(response.json(), {"detail": "gateway qualification unavailable"})
-            for operation in (store, self.quota, execution, catalog, reserve, record, read):
+            for operation in (store, self.quota, execution, record, read):
                 operation.assert_not_called()
         response = self.client.post("/v1/qualification/calculate", json=calculation, headers=self.headers)
         self.assertEqual(response.status_code, 200, response.text)
 
-    def test_provider_plan_uses_real_policy_and_budget_no_dispatch(self):
-        entry = {
-            "id": "fixture",
-            "provider_kind": "deepseek_chat",
-            "endpoint": DeepSeekChatProvider.ENDPOINT,
-            "secret_ref": DeepSeekChatProvider.SECRET_REF,
-            "enabled": True,
-            "qualification_status": "QUALIFIED",
-            "location": "cloud",
-            "capabilities": ["text_generation"],
-            "model": "synthetic-model",
-            "tier": "MINI",
-            "context_tokens": 8192,
-            "output_tokens": 128,
-            "input_usd_million": "1",
-            "output_usd_million": "1",
-        }
-        path = "/v1/qualification/provider-plan"
+    def test_retired_provider_routes_are_authenticated_and_never_dispatch(self):
         body = {"provider_id": "fixture", "allow_cloud": True, "data_classification": "CLOUD_PERMITTED"}
-        with patch.object(gateway_qualification, "load_catalog", return_value=[entry]) as catalog:
-            with patch.dict(os.environ, {"ORQEVIA_LOCAL_ONLY": "1"}):
-                self.assertEqual(self.client.post(path, json=body, headers=self.headers).status_code, 403)
-                catalog.assert_not_called()
-            response = self.client.post(path, json=body, headers=self.headers)
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()["state"], "PLAN_ONLY")
-            for key in ("budget_reserved", "provider_called", "execution_authorized"):
-                self.assertIs(response.json()[key], False)
-            for change in (
-                {"fallback_ids": ["other"]},
-                {"output_tokens": 129},
-                {"output_usd_million": "1000000"},
-                {"qualification_status": "UNVERIFIED"},
-                {"endpoint": "https://untrusted.invalid"},
-            ):
-                catalog.return_value = [{**entry, **change}]
-                self.assertEqual(self.client.post(path, json=body, headers=self.headers).status_code, 403)
-            result = self.client.post(path, json={**body, "prompt": "synthetic-private-marker"}, headers=self.headers)
-            self.assertEqual(result.status_code, 422)
-            self.assertNotIn("synthetic-private-marker", result.text)
-            catalog.return_value = [entry]
-            reservation = {**body, "request_id": str(uuid4())}
-            path = "/v1/qualification/provider-reserve"
-            with patch.object(gateway_qualification, "reserve_budget", return_value="RESERVED") as reserve:
-                response = self.client.post(path, json=reservation, headers=self.headers)
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(response.json()["state"], "QUALIFICATION_RESERVED")
-                self.assertIs(response.json()["budget_reserved"], True)
-                self.assertIs(response.json()["execution_authorized"], False)
-                self.assertIs(response.json()["provider_called"], False)
-                self.assertIs(response.json()["billable"], False)
-                self.assertEqual(str(reserve.call_args.args[1]), reservation["request_id"])
-                reserve.return_value = "REPLAY"
-                self.assertEqual(
-                    self.client.post(path, json=reservation, headers=self.headers).json()["state"],
-                    "QUALIFICATION_REPLAY",
-                )
-                self.assertEqual(reserve.call_args_list[0].args[2], reserve.call_args_list[1].args[2])
-                catalog.return_value = [{**entry, "qualification_status": "UNVERIFIED"}]
-                self.assertEqual(self.client.post(path, json=reservation, headers=self.headers).status_code, 403)
-                self.assertEqual(reserve.call_count, 2)
+        for path, payload in (
+            ("/v1/qualification/provider-plan", body),
+            ("/v1/qualification/provider-reserve", {**body, "request_id": str(uuid4())}),
+        ):
+            self.assertEqual(self.client.post(path, json=payload).status_code, 401)
+            self.assertEqual(self.client.post(path, json=payload, headers={"Authorization": "Bearer " + self.other}).status_code, 403)
+            for env in ({"ORQEVIA_LOCAL_ONLY": "1"}, {"ORQEVIA_LOCAL_ONLY": "0", "ORQEVIA_CHINA_CLOUD": "1"}):
+                with patch.dict(os.environ, env), patch("app.compute_catalog.load_catalog", side_effect=AssertionError("catalog accessed")), patch("httpx.AsyncClient.send", side_effect=AssertionError("provider network attempted")):
+                    response = self.client.post(path, json=payload, headers=self.headers)
+                    self.assertEqual(response.status_code, 410, response.text)
+                    self.assertEqual(response.json(), {"detail": "external provider execution retired"})
+            invalid = self.client.post(path, json={**payload, "prompt": "synthetic-private-marker"}, headers=self.headers)
+            self.assertEqual(invalid.status_code, 422)
+            self.assertNotIn("synthetic-private-marker", invalid.text)
 
     def test_recorded_calculation_and_retrieval(self):
         request = str(uuid4())
@@ -275,20 +227,18 @@ class GatewayQualificationTests(unittest.TestCase):
         calculation = {"quantity": 800, "units_per_batch": 70, "request_id": str(uuid4())}
         path = "/v1/qualification/calculations"
         with (
-            patch.object(gateway_qualification, "load_catalog", side_effect=OSError("private-marker")) as catalog,
-            patch.object(gateway_qualification, "reserve_budget") as reserve,
+            patch("app.compute_catalog.load_catalog", side_effect=OSError("private-marker")) as catalog,
         ):
             response = self.client.post("/v1/qualification/provider-plan", json=plan, headers=self.headers)
-            self.assertEqual(response.status_code, 503)
-            self.assertEqual(response.json(), {"detail": "provider configuration unavailable"})
+            self.assertEqual(response.status_code, 410)
+            self.assertEqual(response.json(), {"detail": "external provider execution retired"})
             response = self.client.post(
                 "/v1/qualification/provider-reserve",
                 json={**plan, "request_id": str(uuid4())},
                 headers=self.headers,
             )
-            self.assertEqual(response.status_code, 503)
-            reserve.assert_not_called()
-            self.assertEqual(catalog.call_count, 2)
+            self.assertEqual(response.status_code, 410)
+            catalog.assert_not_called()
             self.assertEqual(self.client.post(path, json=calculation).status_code, 401)
             response = self.client.post(path, json=calculation, headers=self.headers)
             self.assertEqual(response.status_code, 200, response.text)
@@ -301,8 +251,7 @@ class GatewayQualificationTests(unittest.TestCase):
             self.quota.side_effect = HTTPException(429, "integration quota exceeded")
             self.assertEqual(self.client.post(path, json=calculation, headers=self.headers).status_code, 429)
             self.assertEqual(self.client.get(receipt_path, headers=self.headers).status_code, 429)
-            self.assertEqual(catalog.call_count, 2)
-            reserve.assert_not_called()
+            catalog.assert_not_called()
 
     def test_interrupted_calculation_rolls_back_and_can_retry(self):
         path = "/v1/qualification/calculations"

@@ -48,7 +48,7 @@ _INFERENCE_DETAILS = frozenset(('agent_id', 'provider', 'model', 'cached_tokens'
     'retries', 'success', 'failure_kind', 'requested_tier', 'requested_provider',
     'requested_model', 'fallback_route', 'error_classifications'))
 _INFERENCE_ATTRIBUTION = frozenset(('input_tokens','output_tokens',
-    'provider_request_id','provider_response_id','reported_model','cost_basis','billing_status'))
+    'provider_request_id','provider_response_id','reported_model'))
 
 
 def inference_attempt_projection(jobs):

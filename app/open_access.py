@@ -39,7 +39,6 @@ def owner_policy() -> dict:
         ],
         "role": "OWNER",
         "data_classification": "LOCAL_ONLY",
-        "max_cost_usd": 0,
         "owner_account_id": OPEN_ACCOUNT_ID,
     }
 

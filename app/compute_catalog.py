@@ -3,15 +3,12 @@ import os
 import math
 import re
 from pathlib import Path
-from decimal import Decimal
-from datetime import datetime, timezone
-from urllib.parse import urlsplit
 from .provider_runtime import ModelSpec,HuggingFaceProvider
 from .openai_deepseek_providers import OpenAIResponsesProvider,DeepSeekChatProvider
 from .qwen_china_provider import QwenChinaChatProvider
 from .kimi_china_provider import KimiChinaChatProvider
 from .glm_china_provider import GLMChinaChatProvider
-from .tier_router import Tier, classify_for_cloud, CLASSIFICATIONS
+from .tier_router import Tier, CLASSIFICATIONS
 from .deterministic_ops import parse_strict_json
 
 
@@ -65,6 +62,9 @@ def load_catalog(path=None):
         identity=item.get('id')
         if type(identity) is not str or not identity or identity != identity.strip() or not identity.isprintable():
             raise ValueError('Invalid model entry identity')
+        if item.get('location') == 'cloud':
+            # A stale or overridden catalog is not execution authorization.
+            item['enabled'] = False
         if item.get('enabled') is True:
             model=item.get('model')
             if type(model) is not str or not model or model != model.strip() or not model.isprintable():
@@ -90,23 +90,6 @@ def load_catalog(path=None):
                 raise ValueError('Provider endpoint and isolated credential reference must be pinned')
             if item.get('capabilities')!=['text_generation']:
                 raise ValueError('This adapter supports explicitly declared text_generation only')
-            if item.get('enabled'):
-                if item.get('qualification_status')!='QUALIFIED':raise ValueError('Unqualified model cannot be enabled')
-                if any(item.get(field) is None for field in ('input_usd_million','output_usd_million')):
-                    raise ValueError('Enabled provider requires explicit verified price limits')
-                model_spec(item)
-                domains={'openai_responses':{'developers.openai.com','platform.openai.com'},'deepseek_chat':{'api-docs.deepseek.com'},'qwen_china_chat':{'help.aliyun.com'},'kimi_china_chat':{'platform.kimi.com'},'glm_china_chat':{'docs.bigmodel.cn','bigmodel.cn','open.bigmodel.cn'}}[kind]
-                for field in ('rate_evidence','capability_evidence'):
-                    evidence=item.get(field)
-                    if not isinstance(evidence,dict) or set(evidence)!={'source_url','verified_at'}:
-                        raise ValueError('Activation requires only dated official rate/model capability evidence')
-                    url=urlsplit(str(evidence.get('source_url','')))
-                    if url.scheme!='https' or url.hostname not in domains or url.username or url.password or url.query or url.fragment:
-                        raise ValueError('Activation evidence must cite a credential-free official source')
-                    try:
-                        checked=datetime.fromisoformat(evidence['verified_at'].replace('Z','+00:00'))
-                        if checked.tzinfo is None or checked>datetime.now(timezone.utc):raise ValueError()
-                    except (KeyError,TypeError,AttributeError,ValueError):raise ValueError('Activation evidence requires an observed UTC timestamp') from None
         if item.get('secret_ref') in ('file:HF_TOKEN','env:HF_TOKEN') and kind!='huggingface':
             raise ValueError('Hugging Face secret cannot be routed to another provider')
         if kind=='huggingface':
@@ -116,15 +99,10 @@ def load_catalog(path=None):
             model_id=item.get('model')
             if not isinstance(model_id,str) or not HuggingFaceProvider._PINNED_MODEL.fullmatch(model_id):
                 raise ValueError('Hugging Face model must pin an explicit provider')
-            if item.get('enabled') and item.get('qualification_status')!='QUALIFIED':
-                raise ValueError('Unqualified Hugging Face model cannot be enabled')
-            if item.get('enabled') and any(item.get(field) is None for field in ('input_usd_million','output_usd_million')):
-                raise ValueError('Hugging Face model requires explicit current price limits')
-            if item.get('enabled'):model_spec(item)
         if (type(item.get('output_tokens')) is not int or type(item.get('context_tokens')) is not int
                 or not 1 <= item['output_tokens'] < item['context_tokens']):
             raise ValueError('Invalid model context limits')
-        for field in ('expected_seconds','expected_cost_usd'):
+        for field in ('expected_seconds',):
             if field in item and (type(item[field]) not in (int, float) or item[field]<0 or item[field]>1.7976931348623157e308 or not math.isfinite(item[field])):
                 raise ValueError('Invalid measurement')
         if type(item.get('concurrency',1)) is not int or not 1<=item.get('concurrency',1)<=16:raise ValueError('Invalid concurrency')
@@ -136,30 +114,17 @@ def choose(entries,minimum,classification,text):
             or not isinstance(minimum,Tier) or type(text) is not str):
         raise ValueError('Invalid routing metadata')
     eligible = []
-    cloud_allowed = None
     for entry in entries:
         if not isinstance(entry,dict) or entry.get('enabled') is not True:
             continue
         if Tier[entry['tier']] < minimum:
             continue
-        if entry['location'] != 'local':
-            # Classification and supplied text are fixed for this selection.
-            # Defer the disclosure scan until an external candidate needs it.
-            if cloud_allowed is None:
-                cloud_allowed = classify_for_cloud(classification, text)
-            if not cloud_allowed:
-                continue
-        eligible.append(entry)
+        if entry['location'] == 'local':
+            eligible.append(entry)
     # Measurements are deployment-supplied evidence; missing measurements sort last.
-    eligible.sort(key=lambda x:(float(x.get('expected_seconds',float('inf'))),float(x.get('expected_cost_usd',float('inf'))),Tier[x['tier']],x['id']))
+    eligible.sort(key=lambda x:(float(x.get('expected_seconds',float('inf'))),Tier[x['tier']],x['id']))
     return eligible
 
 
 def model_spec(entry):
-    def price(name):
-        value=entry.get(name)
-        if value is None:return None
-        rate=Decimal(str(value))
-        if not rate.is_finite() or rate<0:raise ValueError('Invalid price')
-        return rate
-    return ModelSpec(entry['model'],entry['id'],entry['tier'],int(entry['context_tokens']),int(entry['output_tokens']),price('input_usd_million'),price('output_usd_million'),price('cached_usd_million'))
+    return ModelSpec(entry['model'],entry['id'],entry['tier'],int(entry['context_tokens']),int(entry['output_tokens']))

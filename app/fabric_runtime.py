@@ -725,8 +725,6 @@ _BUILTIN_OUTPUTS = {
                 4,
             ),
             "source": {"const": "PERSISTED_EXECUTION_JOURNAL"},
-            "total_operating_cost_usd": {"type": "null"},
-            "cost_scope": {"const": "NOT_MEASURED"},
         }
     ),
     "release_identity": _result_object(
@@ -759,7 +757,6 @@ _BUILTIN_OUTPUTS = {
             "review_state": {"const": "DRAFT"},
             "publication_authorized": _R_FALSE,
             "provider_called": _R_FALSE,
-            "provider_cost_usd": {"const": 0},
         }
     ),
     "retrieve_observations": _result_object(
@@ -1612,8 +1609,6 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         return {
             "execution_counts": [dict(row) for row in rows],
             "source": "PERSISTED_EXECUTION_JOURNAL",
-            "total_operating_cost_usd": None,
-            "cost_scope": "NOT_MEASURED",
         }
     if identifier == "f16":
         names = ("fabric_runtime.py", "collective_api.py", "production_entry.py")
@@ -1643,7 +1638,6 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
             "review_state": "DRAFT",
             "publication_authorized": False,
             "provider_called": False,
-            "provider_cost_usd": 0,
         }
     if identifier == "f19":
         if operation == "fetch_primary_source":

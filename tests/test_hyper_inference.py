@@ -262,8 +262,8 @@ class ProxyRegistryTests(unittest.TestCase):
 
     def test_tool_discovery_and_access_control(self):
         registry = ToolProxyRegistry([
-            ToolSpec("calc", ("compute",), ("reason.advisory",), cost=0.01),
-            ToolSpec("write", ("mutation",), ("consequential.write",), cost=1.0),
+            ToolSpec("calc", ("compute",), ("reason.advisory",)),
+            ToolSpec("write", ("mutation",), ("consequential.write",)),
         ])
         self.assertEqual(
             registry.discover(capabilities={"compute"}, agent_permissions={"reason.advisory"}),
