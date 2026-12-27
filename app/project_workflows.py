@@ -15,7 +15,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -25,7 +25,7 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .atomic_json import canonical_json
+from .atomic_json import atomic_write_bytes, canonical_json
 from .agent_registry import agent_record, load_agent_registry
 from .client_auth import authenticate_owner
 from .memory import MemoryStore
@@ -458,16 +458,9 @@ class ProjectWorkflowStore:
 
     @contextmanager
     def transaction(self) -> Iterable[sqlite3.Connection]:
-        db = self.connect()
-        try:
+        with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             yield db
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
 
     def _init(self) -> None:
         db = self.connect()
@@ -2150,18 +2143,9 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
         data = content.encode("utf-8")
         digest = hashlib.sha256(data).hexdigest()
         path = run_dir / ".verification" / digest / name
-        path.parent.mkdir(parents=True, exist_ok=True)
         if path.is_file() and sha256_file(path) == digest:
             return path
-        temporary = path.with_name(f".{name}.{uuid.uuid4().hex}.tmp")
-        try:
-            with temporary.open("xb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
+        atomic_write_bytes(path, data)
         return path
 
     def verify_restart(self, run_id: str, *, before: str | None = None, after: str | None = None) -> dict[str, Any]:

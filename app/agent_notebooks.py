@@ -15,7 +15,7 @@ import re
 import sqlite3
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -189,16 +189,9 @@ class AgentNotebookStore:
 
     @contextmanager
     def _transaction(self) -> Iterable[sqlite3.Connection]:
-        db = self.connect()
-        try:
+        with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             yield db
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
 
     def _init_schema(self) -> None:
         db = self.connect()

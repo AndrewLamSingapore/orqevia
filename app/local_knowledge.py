@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.request
 import uuid
+from .atomic_json import atomic_write_bytes
 from .observability import trace_headers, traced
 from datetime import datetime, timezone
 
@@ -294,13 +295,7 @@ class KnowledgeEngine:
             else:
                 if uploads.exists() and sum(p.stat().st_size for p in uploads.iterdir() if p.is_file())+len(raw)>512*1024*1024:
                     raise ValueError('Upload storage budget exceeded; preserved parser inputs require review')
-                target.parent.mkdir(parents=True,exist_ok=True)
-                temporary=target.with_name('.'+target.name+'.'+uuid.uuid4().hex+'.pending')
-                try:
-                    with temporary.open('xb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
-                    os.replace(temporary,target)
-                finally:
-                    if temporary.exists():temporary.unlink()
+                atomic_write_bytes(target,raw)
             pages=self._extract_pages(target)
             added=[];seen=set();version=1+max((d['version'] for d in documents if d['source']==name),default=0)
             for text,page in pages:

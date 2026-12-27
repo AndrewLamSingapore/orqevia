@@ -205,6 +205,16 @@ resource use, authorization and availability.
 
 ## Local verification
 
+With the repository's Python 3.12 dependencies installed, run the focused
+storage regression suite first. It creates and removes disposable SQLite
+databases and artifacts without using a live database, provider or model:
+
+```sh
+python -m unittest discover -s tests -p test_local_storage_simplification.py -v
+```
+
+Then, using an isolated test environment, run the existing repository checks:
+
 ```powershell
 python scripts/validate_canonical.py
 python scripts/check_canonical_state.py
