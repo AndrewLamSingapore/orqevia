@@ -37,6 +37,8 @@ def test_cloud_candidate_resolved_configuration():
             "ORQEVIA_OPEN_ACCESS": "1",
             "ORQEVIA_PWA_ACCESS_MODE": "open",
             "ORQEVIA_LOCAL_ONLY": "0",
+            "ORQEVIA_DAILY_COST_USD": "1000",
+            "ORQEVIA_MAX_JOB_COST_USD": "1000",
             "ORQEVIA_LOCAL_INTELLIGENCE_URL": "http://host.docker.internal:8150",
         }
     )
@@ -89,7 +91,9 @@ def test_cloud_candidate_resolved_configuration():
     assert backend["environment"]["PORTFOLIO_RELAY_URL"] == ""
     assert backend["environment"]["PORTFOLIO_RELAY_CONSUMER_TOKEN"] == ""
     assert backend["environment"]["ORQEVIA_FRONTIER_API_KEY"] == ""
-    assert backend["environment"]["ORQEVIA_DAILY_COST_USD"] == "0"
+    for service in (backend, interface):
+        assert "ORQEVIA_DAILY_COST_USD" not in service["environment"]
+        assert "ORQEVIA_MAX_JOB_COST_USD" not in service["environment"]
     assert backend["environment"]["ORQEVIA_HIGGSFIELD_ENABLED"] == "0"
     assert model["volumes"]["orqevia-data"]["name"] == "synthetic-cloud-state"
     assert model["volumes"]["orqevia-ollama-data"]["name"] == "synthetic-cloud-models"
