@@ -369,7 +369,7 @@ def plan(body: PlanRequest, request: Request, authorization: str | None = Header
                 capabilities=[],
             ),
         ],
-        disclosure="Deterministic preparation, not model reasoning or execution. Use this objective in the existing authenticated task flow. Server policy selects providers and enforces authority and cost limits.",
+        disclosure="Deterministic preparation, not model reasoning or execution. Use this objective in the existing authenticated task flow. Server policy selects local providers and enforces authority, locality and resource limits. External provider execution is retired.",
     )
 
 

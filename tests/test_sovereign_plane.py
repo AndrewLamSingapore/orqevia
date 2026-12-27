@@ -100,6 +100,7 @@ def test_plan_uses_canonical_capabilities_and_never_executes(environment):
     assert response.status_code == 200
     value = plane.Plan.model_validate(response.json())
     assert value.execution_performed is False and value.grants_execution_authority is False
+    assert "External provider execution is retired" in value.disclosure
     assert value.steps[1].depends_on == ["scope"] and value.steps[2].depends_on == ["reason"]
     canonical = {cap for a in plane.load_agent_registry()["agents"] for cap in a["capability_requirements"]}
     assert set(value.steps[1].capabilities) <= canonical

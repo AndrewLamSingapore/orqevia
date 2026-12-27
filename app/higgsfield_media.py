@@ -1143,22 +1143,6 @@ class HiggsfieldMediaService:
     async def estimate(self, request: MediaJobRequest, *, owner_id: str) -> MediaEstimate:
         raise MediaProviderError("EXTERNAL_PROVIDER_EXECUTION_RETIRED", pre_execution=True)
 
-    def _public_or_existing(self, row: Mapping[str, Any]) -> dict[str, Any]:
-        return {
-            "idempotency_key": row["idempotency_key"],
-            "submission_provenance": json.loads(row.get("submission_provenance_json") or "null"),
-            "request_id": row["request_id"],
-            "status": row["status"],
-            "provider": row["provider_id"],
-            "operation": row["operation"],
-            "model_path": row["model_path"],
-            "task_id": row["task_id"],
-            "error_code": row["error_code"],
-            "correlation_id": row["correlation_id"],
-            "terminal": row["status"] in TERMINAL_STATUSES,
-            "updated_at": row["updated_at"],
-        }
-
     async def submit(self, request: MediaJobRequest, *, owner_id: str) -> dict[str, Any]:
         raise MediaProviderError("EXTERNAL_PROVIDER_EXECUTION_RETIRED", pre_execution=True)
 

@@ -38,8 +38,8 @@ def test_open_mode_uses_owner_identity_without_credentials(monkeypatch):
     policy = client_policy("arbitrary-client")
     assert policy["role"] == "OWNER"
     assert "authority.owner.verify" in policy["capabilities"]
-    assert policy["data_classification"] == "CLOUD_PERMITTED"
-    assert policy["max_cost_usd"] == 100
+    assert policy["data_classification"] == "LOCAL_ONLY"
+    assert "max_cost_usd" not in policy
 
 
 def test_open_mode_bypasses_effect_and_sink_guards(monkeypatch):

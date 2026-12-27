@@ -136,7 +136,8 @@ def test_validator_rejects_replacement_id_and_duplicate_runtime_identifier():
 def test_supported_http_operations_have_defined_top_level_schemas():
     registry = load_fabric_registry()
     assert all(item["contract_status"] == "DEFINED_FOR_LISTED_OPERATIONS" for item in registry["fabrics"])
-    assert all(item["state"] == "IMPLEMENTED" for item in registry["fabrics"])
+    assert {item["id"] for item in registry["fabrics"] if item["state"] == "DISABLED"} == {"f07"}
+    assert all(item["state"] == "IMPLEMENTED" for item in registry["fabrics"] if item["id"] != "f07")
     assert registry_report(registry)["state_counts"]["VERIFIED"] == 0
 
 
@@ -508,7 +509,9 @@ def test_scope_limits_remain_explicit_in_current_contracts():
     assert "No attached robot" in entries["f33"]["notes"]
     assert "new MCP" in entries["f09"]["notes"]
     assert "confidential-computing" in entries["f28"]["notes"]
-    assert "valid until replaced" in entries["f07"]["notes"].lower()
+    assert "retired" in entries["f07"]["notes"].lower()
+    assert entries["f07"]["recorded_historical_state"] == "VERIFIED"
+    assert entries["f07"]["runtime_contract"]["availability"] == "RETIRED_HISTORICAL_CONTRACT_ONLY"
     assert all(item["verification"]["status"] == "UNVERIFIED" for item in entries.values())
 
 
@@ -612,5 +615,5 @@ def test_static_pwa_catalog_does_not_claim_live_verification():
     assert [(item["id"], item["status"]) for item in public["registry"]["fabrics"]] == [
         (item["id"], item["state"]) for item in source
     ]
-    assert all(item["status"] == "IMPLEMENTED" for item in public["registry"]["fabrics"])
+    assert {item["id"] for item in public["registry"]["fabrics"] if item["status"] == "DISABLED"} == {"f07"}
     assert "no live verification is asserted" in public["note"]

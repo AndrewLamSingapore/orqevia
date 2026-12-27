@@ -942,9 +942,9 @@ BUILTINS = {
     "f07": {
         "version": "1.0.0",
         "operations": [
-            _op("observe_governed_execution", scope="Read-only exact last governed Hugging Face execution and usage.")
+            _op("observe_governed_execution", scope="Retired historical Hugging Face execution receipt contract; no new observation.")
         ],
-        "limitations": ["No new provider call or spend; observation does not establish new inference availability."],
+        "limitations": ["Historical receipt recovery by execution ID only; new observations are retired."],
     },
     "f08": {
         "version": "1.0.0",
@@ -1493,25 +1493,13 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         for point in (value["a"], value["b"]):
             validate_coordinate(*point)
         return {"distance_km": haversine_km(*value["a"], *value["b"]), "method": "SPHERICAL_HAVERSINE"}
-    if identifier in {"f05", "f06", "f07"}:
-        from .fabric_adapters import event_observation, hf_observation, mlp_infer
+    if identifier == "f07":
+        raise FabricUnavailable("External provider execution retired")
+    if identifier in {"f05", "f06"}:
+        from .fabric_adapters import event_observation, mlp_infer
 
         if identifier == "f05":
             return event_observation()
-        if identifier == "f07":
-            from .compute_catalog import load_catalog
-
-            entry = next(
-                (
-                    entry
-                    for entry in load_catalog()
-                    if entry.get("provider_kind") == "huggingface" and entry.get("enabled")
-                ),
-                None,
-            )
-            if entry is None:
-                raise FabricUnavailable("No enabled governed HF provider")
-            return hf_observation(entry)
         return mlp_infer(value["rows"], execution_id)
     if identifier == "f08":
         from .compute_queue_api import queue

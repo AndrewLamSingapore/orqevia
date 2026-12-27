@@ -1198,3 +1198,19 @@ def test_running_replay_retains_fresh_readback(tmp_path, monkeypatch):
     assert result["status"] == "RUNNING"
     assert result["result"] is None
     assert calls == [1]
+
+
+def test_retired_fabric_never_probes_provider_and_journals_failure(tmp_path, monkeypatch):
+    from app import compute_catalog
+
+    def forbidden():
+        pytest.fail("retired provider catalog must not be read")
+
+    monkeypatch.setattr(compute_catalog, "load_catalog", forbidden)
+    execution_id = str(uuid.uuid4())
+    with pytest.raises(runtime.FabricUnavailable, match="External provider execution retired"):
+        run(tmp_path, "f07", "observe_governed_execution", {}, execution_id=execution_id)
+    receipt = runtime.read_execution(tmp_path, execution_id, principal())
+    assert receipt["status"] == "FAILED" and receipt["result"] is None
+    assert receipt["error_code"] == "FabricUnavailable"
+    assert run(tmp_path, "f07", "observe_governed_execution", {}, execution_id=execution_id) == receipt

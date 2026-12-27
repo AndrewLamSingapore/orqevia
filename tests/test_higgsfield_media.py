@@ -57,15 +57,6 @@ def media_request(key="fixture-key", **changes):
     return MediaJobRequest.create(**values)
 
 
-def submit_body():
-    return {
-        "status": "queued",
-        "request_id": REQUEST_ID,
-        "status_url": STATUS_URL,
-        "cancel_url": CANCEL_URL,
-    }
-
-
 def write_signed_json(path, value):
     raw = json.dumps(value, sort_keys=True).encode()
     path.write_bytes(raw)
@@ -82,72 +73,65 @@ def status_body(status="queued"):
     return body
 
 
-def test_api_provider_estimate_and_submit_use_documented_contracts():
-    observed = []
-
-    def handler(request):
-        observed.append(request)
-        if request.url.path.startswith("/estimate/"):
-            return httpx.Response(200, json={"credits": "1.500", "usd": "0.094"})
-        return httpx.Response(200, json=submit_body(), headers={"X-Correlation-ID": "correlation-1"})
+@pytest.mark.parametrize("enabled", [False, True])
+def test_new_media_execution_retires_before_credentials_or_transport(enabled, tmp_path):
+    def forbidden(*args, **kwargs):
+        pytest.fail("retired media execution must not resolve credentials or use transport")
 
     provider = HiggsfieldApiProvider(
-        settings(),
-        secret_resolver=lambda _: "key-id:key-secret",
-        transport=httpx.MockTransport(handler),
+        settings(enabled=enabled),
+        secret_resolver=forbidden,
+        transport=httpx.MockTransport(forbidden),
     )
     request = media_request()
-    estimate = asyncio.run(provider.estimate(request))
-    job = asyncio.run(provider.submit(request, estimate))
-    assert estimate.usd == Decimal("0.094") and estimate.credits == Decimal("1.500")
-    assert job.request_id == REQUEST_ID and job.status == "queued" and job.correlation_id == "correlation-1"
-    assert observed[0].headers["authorization"] == "Key key-id:key-secret"
-    assert observed[1].headers["idempotency-key"] == "fixture-key"
-    assert json.loads(observed[1].content) == {"prompt": "a neutral fixture"}
-    assert "key-secret" not in str(job.as_public_dict())
-    assert job.submission_provenance == {
-        "provider_contract_sha256": higgsfield_generation_contract_sha256(),
-        "credential_fingerprint_sha256": provider.credential_fingerprint(),
-    }
+    calls = [
+        lambda: provider.estimate(request),
+        lambda: provider.submit(request, MediaEstimate(Decimal("0.01"))),
+        lambda: provider.upload_file(tmp_path / "unread", "image/png"),
+    ]
+    for call in calls:
+        with pytest.raises(MediaProviderError, match="EXTERNAL_PROVIDER_EXECUTION_RETIRED") as error:
+            asyncio.run(call())
+        assert error.value.pre_execution
 
 
-def test_api_provider_fails_closed_without_credentials():
-    provider = HiggsfieldApiProvider(settings(), secret_resolver=lambda _: "")
+def test_api_provider_fails_closed_without_credentials_for_historical_status():
+    provider = HiggsfieldApiProvider(settings(), secret_resolver=lambda _: "",
+                                    transport=httpx.MockTransport(lambda _: pytest.fail("no credentials")))
     assert provider.health()["readiness"] == "CREDENTIAL_UNAVAILABLE"
     with pytest.raises(MediaProviderError, match="CREDENTIAL_UNAVAILABLE"):
-        asyncio.run(provider.estimate(media_request()))
+        asyncio.run(provider.status(REQUEST_ID))
 
 
 @pytest.mark.parametrize(
-    ("status", "code"),
+    ("status", "code", "attempts"),
     (
-        (404, "PROVIDER_NOT_FOUND"),
-        (429, "PROVIDER_RATE_LIMIT"),
-        (500, "PROVIDER_FAILURE"),
+        (404, "PROVIDER_NOT_FOUND", 1),
+        (429, "PROVIDER_RATE_LIMIT", 3),
+        (500, "PROVIDER_FAILURE", 3),
     ),
 )
-def test_api_provider_classifies_http_failures(status, code):
+def test_historical_status_classifies_http_failures(status, code, attempts):
     calls = []
 
     async def sleep(delay):
         return None
 
     def handler(request):
-        calls.append(request.url.path)
+        calls.append(request)
         return httpx.Response(status, json={"detail": "provider"})
 
     provider = HiggsfieldApiProvider(
-        settings(),
-        secret_resolver=lambda _: "id:secret",
-        transport=httpx.MockTransport(handler),
-        sleeper=sleep,
+        settings(), secret_resolver=lambda _: "id:secret",
+        transport=httpx.MockTransport(handler), sleeper=sleep,
     )
     with pytest.raises(MediaProviderError, match=code):
-        asyncio.run(provider.estimate(media_request()))
-    assert len(calls) == (2 if status in {429, 500} else 1)
+        asyncio.run(provider.status(REQUEST_ID))
+    assert len(calls) == attempts
+    assert all(request.method == "GET" and str(request.url) == STATUS_URL for request in calls)
 
 
-def test_api_provider_classifies_network_failure():
+def test_historical_status_classifies_network_failure():
     def fail(request):
         raise httpx.ConnectError("offline", request=request)
 
@@ -155,44 +139,30 @@ def test_api_provider_classifies_network_failure():
         return None
 
     provider = HiggsfieldApiProvider(
-        settings(),
-        secret_resolver=lambda _: "id:secret",
-        transport=httpx.MockTransport(fail),
-        sleeper=sleep,
+        settings(), secret_resolver=lambda _: "id:secret",
+        transport=httpx.MockTransport(fail), sleeper=sleep,
     )
     with pytest.raises(MediaProviderError, match="PROVIDER_TRANSPORT_FAILURE"):
-        asyncio.run(provider.estimate(media_request()))
+        asyncio.run(provider.status(REQUEST_ID))
 
 
-def test_api_provider_requires_cloud_permission_and_charge_authorization():
-    provider = HiggsfieldApiProvider(settings(), secret_resolver=lambda _: "id:secret")
-    with pytest.raises(MediaProviderError, match="DATA_LOCALITY"):
-        asyncio.run(provider.estimate(media_request(data_classification="LOCAL_ONLY")))
-    with pytest.raises(MediaProviderError, match="CHARGE_NOT_AUTHORIZED"):
-        asyncio.run(provider.submit(media_request(charge_authorized=False), MediaEstimate(Decimal("0.01"))))
+def test_historical_status_and_cancel_reject_off_origin_urls():
+    calls = []
 
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json=status_body())
 
-def test_service_blocks_when_provider_is_disabled():
-    service = HiggsfieldMediaService(
-        settings(enabled=False, database_path=":memory:"),
-    )
-    with pytest.raises(MediaProviderError, match="PROVIDER_DISABLED"):
-        asyncio.run(service.estimate(media_request(), owner_id="owner"))
-
-
-def test_api_provider_rejects_off_origin_status_and_cancel_urls():
     provider = HiggsfieldApiProvider(
-        settings(),
-        secret_resolver=lambda _: "id:secret",
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(
-                200,
-                json={**submit_body(), "status_url": "https://evil.invalid/status"},
-            )
-        ),
+        settings(), secret_resolver=lambda _: "id:secret",
+        transport=httpx.MockTransport(handler),
     )
     with pytest.raises(MediaProviderError, match="INVALID_PROVIDER_URL"):
-        asyncio.run(provider.submit(media_request(), MediaEstimate(Decimal("0.01"))))
+        asyncio.run(provider.status(REQUEST_ID, status_url="https://evil.invalid/status"))
+    assert not calls
+    with pytest.raises(MediaProviderError, match="INVALID_PROVIDER_URL"):
+        asyncio.run(provider.cancel(REQUEST_ID, cancel_url="https://evil.invalid/cancel"))
+    assert len(calls) == 1 and calls[0].method == "GET" and str(calls[0].url) == STATUS_URL
 
 
 def test_api_provider_retries_status_with_backoff_and_maps_outputs():
@@ -243,68 +213,34 @@ def test_api_provider_cancel_requires_queued_state_and_returns_202():
     assert calls[-1][0] == "POST"
 
 
-def test_service_uses_estimate_limits_and_durable_idempotency(tmp_path):
-    class Provider:
+@pytest.mark.parametrize("enabled", [False, True])
+def test_service_rejects_concurrent_new_requests_without_store_or_dispatch(tmp_path, enabled):
+    class ForbiddenProvider:
         provider_id = "higgsfield"
 
-        def __init__(self):
-            self.estimates = 0
-            self.submits = 0
-
-        def health(self):
-            return {"readiness": "READY"}
-
         async def estimate(self, request):
-            self.estimates += 1
-            return MediaEstimate(Decimal("0.09"), Decimal("1.5"))
+            pytest.fail("retired service must not estimate")
 
         async def submit(self, request, estimate):
-            self.submits += 1
-            return MediaJob(
-                request_id=REQUEST_ID,
-                status="queued",
-                provider="higgsfield",
-                operation=request.operation,
-                model_path=request.model_path,
-                task_id=request.task_id,
-                estimated_usd=estimate.usd,
-            )
+            pytest.fail("retired service must not submit")
 
-        async def status(self, request_id, *, status_url=None):
-            return MediaJob(
-                request_id=request_id,
-                status="completed",
-                provider="higgsfield",
-                operation="image",
-                model_path="official/model/path",
-                task_id="task-higgsfield-1",
-            )
+    async def run():
+        database = tmp_path / "media.db"
+        service = HiggsfieldMediaService(
+            settings(enabled=enabled, database_path=str(database)),
+            provider=ForbiddenProvider(),
+        )
+        results = await asyncio.gather(
+            service.estimate(media_request(), owner_id="owner"),
+            service.submit(media_request(), owner_id="owner"),
+            service.submit(media_request(key="second-key"), owner_id="owner"),
+            return_exceptions=True,
+        )
+        assert all(isinstance(result, MediaProviderError) and result.pre_execution
+                   and result.code == "EXTERNAL_PROVIDER_EXECUTION_RETIRED" for result in results)
+        assert not database.exists()
 
-        async def cancel(self, request_id, *, cancel_url=None):
-            return MediaJob(
-                request_id=request_id,
-                status="canceled",
-                provider="higgsfield",
-                operation="image",
-                model_path="official/model/path",
-                task_id="task-higgsfield-1",
-            )
-
-    provider = Provider()
-    service = HiggsfieldMediaService(
-        settings(database_path=str(tmp_path / "media.db"), max_concurrent_jobs=10),
-        provider=provider,
-        store=MediaJobStore(tmp_path / "media.db"),
-    )
-    request = media_request()
-    first = asyncio.run(service.submit(request, owner_id="owner"))
-    second = asyncio.run(service.submit(request, owner_id="owner"))
-    assert first["request_id"] == REQUEST_ID and second["request_id"] == REQUEST_ID
-    assert provider.estimates == 1 and provider.submits == 1
-    with pytest.raises(MediaProviderError, match="DAILY_JOB_LIMIT"):
-        second_request = media_request(key="second-key")
-        service.settings = HiggsfieldMediaSettings(**{**service.settings.__dict__, "max_jobs_per_day": 1})
-        asyncio.run(service.submit(second_request, owner_id="owner"))
+    asyncio.run(run())
 
 
 def test_cli_discovery_is_read_only_and_sanitizes_account_email():
@@ -664,34 +600,6 @@ def test_media_routes_require_owner_auth(monkeypatch):
     assert response.json()["provider"] == "higgsfield"
 
 
-@pytest.mark.parametrize(("ceiling", "estimate"), (("0", "0"), ("0.01", "0.02")))
-def test_direct_provider_enforces_media_ceiling_before_transport(ceiling, estimate):
-    def unexpected(request):
-        pytest.fail("provider transport must not run")
-
-    provider = HiggsfieldApiProvider(
-        settings(max_cost_usd=Decimal(ceiling)),
-        secret_resolver=lambda _: "id:secret",
-        transport=httpx.MockTransport(unexpected),
-    )
-    with pytest.raises(MediaProviderError, match="COST_LIMIT_EXCEEDED"):
-        asyncio.run(provider.submit(media_request(), MediaEstimate(Decimal(estimate))))
-
-
-def test_zero_media_budget_blocks_new_submission_before_estimate(tmp_path):
-    def unexpected(request):
-        pytest.fail("provider transport must not run")
-
-    policy = settings(max_cost_usd=Decimal("0"), database_path=str(tmp_path / "media.db"))
-    provider = HiggsfieldApiProvider(
-        policy, secret_resolver=lambda _: "id:secret", transport=httpx.MockTransport(unexpected),
-    )
-    service = HiggsfieldMediaService(policy, provider=provider, store=MediaJobStore(tmp_path / "media.db"))
-    with pytest.raises(MediaProviderError, match="COST_LIMIT_EXCEEDED"):
-        asyncio.run(service.submit(media_request(), owner_id="owner"))
-    assert service.store.get_by_idempotency("fixture-key", owner_id="owner") is None
-
-
 @pytest.mark.parametrize("provenance,expected", [
     ({}, "execution-time provenance is unavailable"),
     ({"provider_contract_sha256": "b" * 64, "credential_fingerprint_sha256": "a" * 64},
@@ -730,77 +638,40 @@ def test_publisher_cannot_relabel_historical_execution(tmp_path, provenance, exp
     assert not output.with_name(output.name + ".sha256").exists()
 
 
-def test_submission_provenance_persisted_and_replayed_without_transport(tmp_path):
+def test_historical_submission_provenance_survives_retirement_and_owned_recovery(tmp_path):
     calls = []
+
     def handler(request):
         calls.append(request)
-        if request.url.path.startswith("/estimate/"):
-            return httpx.Response(200, json={"credits": "1", "usd": "0.01"})
-        return httpx.Response(200, json=submit_body())
+        return httpx.Response(200, json=status_body("completed"))
 
     policy = settings(database_path=str(tmp_path / "media.db"))
     provider = HiggsfieldApiProvider(policy, secret_resolver=lambda _: "id:secret",
                                     transport=httpx.MockTransport(handler))
-    service = HiggsfieldMediaService(policy, provider=provider)
+    store = MediaJobStore(tmp_path / "media.db")
     request = media_request()
-    first = asyncio.run(service.submit(request, owner_id="owner"))
     expected = {"provider_contract_sha256": higgsfield_generation_contract_sha256(),
                 "credential_fingerprint_sha256": provider.credential_fingerprint()}
-    assert first["submission_provenance"] == expected
-    assert json.loads(service.store.get_by_idempotency(request.idempotency_key, owner_id="owner")[
-        "submission_provenance_json"]) == expected
-    reopened = HiggsfieldMediaService(policy, provider=provider)
-    assert asyncio.run(reopened.submit(request, owner_id="owner"))["submission_provenance"] == expected
-    assert len(calls) == 2
-    with pytest.raises(MediaProviderError, match="IDEMPOTENCY_CONFLICT"):
-        asyncio.run(reopened.submit(media_request(payload={"prompt": "different"}), owner_id="owner"))
-    assert len(calls) == 2
-
-
-@pytest.mark.parametrize("limit,expected", [
-    ("concurrent", "MAX_CONCURRENT_JOBS"),
-    ("daily", "DAILY_JOB_LIMIT"),
-])
-def test_service_rechecks_quota_after_concurrent_estimates(tmp_path, limit, expected):
-    class Provider:
-        provider_id = "higgsfield"
-
-        def __init__(self):
-            self.estimates = self.submits = 0
-            self.ready = asyncio.Event()
-
-        async def estimate(self, request):
-            self.estimates += 1
-            if self.estimates == 2:
-                self.ready.set()
-            await asyncio.wait_for(self.ready.wait(), timeout=5)
-            return MediaEstimate(Decimal("0.01"), Decimal("1"))
-
-        async def submit(self, request, estimate):
-            self.submits += 1
-            return MediaJob(request_id=REQUEST_ID, status="queued", provider="higgsfield",
-                            operation=request.operation, model_path=request.model_path,
-                            task_id=request.task_id, estimated_usd=estimate.usd)
-
-    async def run():
-        provider = Provider()
-        policy = settings(database_path=str(tmp_path / "race.db"),
-                          max_concurrent_jobs=1 if limit == "concurrent" else 10,
-                          max_jobs_per_day=1 if limit == "daily" else 10)
-        service = HiggsfieldMediaService(policy, provider=provider)
-        results = await asyncio.gather(
-            service.submit(media_request(key="race-fixture-1"), owner_id="owner"),
-            service.submit(media_request(key="race-fixture-2"), owner_id="owner"),
-            return_exceptions=True,
-        )
-        assert provider.estimates == 2
-        assert provider.submits == 1
-        assert sum(isinstance(result, dict) for result in results) == 1
-        errors = [result for result in results if isinstance(result, MediaProviderError)]
-        assert len(errors) == 1 and errors[0].code == expected and errors[0].pre_execution
-        assert service.store.active_count(owner_id="owner", provider_id="higgsfield") == 1
-
-    asyncio.run(run())
+    # Seed a genuinely historical unsettled record; never invoke submission.
+    store.begin(request, owner_id="owner", provider_id="higgsfield")
+    store.set_submitted(request.idempotency_key, MediaJob(
+        request_id=REQUEST_ID, status="queued", provider="higgsfield",
+        operation=request.operation, model_path=request.model_path, task_id=request.task_id,
+        status_url=STATUS_URL, cancel_url=CANCEL_URL, submission_provenance=expected,
+    ))
+    original = store.get(REQUEST_ID, owner_id="owner")
+    service = HiggsfieldMediaService(policy, provider=provider, store=store)
+    with pytest.raises(MediaProviderError, match="EXTERNAL_PROVIDER_EXECUTION_RETIRED"):
+        asyncio.run(service.submit(request, owner_id="owner"))
+    with pytest.raises(MediaProviderError, match="JOB_NOT_FOUND"):
+        asyncio.run(service.status(REQUEST_ID, owner_id="different-owner"))
+    assert not calls and store.get(REQUEST_ID, owner_id="owner") == original
+    assert asyncio.run(service.status(REQUEST_ID, owner_id="owner"))["status"] == "completed"
+    updated = MediaJobStore(tmp_path / "media.db").get(REQUEST_ID, owner_id="owner")
+    assert json.loads(updated["submission_provenance_json"]) == expected
+    assert updated["request_sha256"] == original["request_sha256"]
+    assert updated["owner_id"] == original["owner_id"]
+    assert len(calls) == 1 and calls[0].method == "GET"
 
 
 def test_shared_atomic_receipt_writer_preserves_previous_target_on_failure(tmp_path, monkeypatch):

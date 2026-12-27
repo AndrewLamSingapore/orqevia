@@ -323,3 +323,30 @@ def test_collective_probe_uses_exact_wire_evidence_and_does_not_claim_inference(
     assert rt._probe_receipt("knowledge", b'{"index":{"status":"READY"},"embedding_state":"LOADED"}')
     assert rt._probe_receipt("geo", b'{"ok":1}') is None
     assert rt._probe_receipt("unknown", b'{"ok":true}') is None
+
+
+def test_recurring_probe_does_not_observe_retired_external_provider(monkeypatch):
+    from types import SimpleNamespace
+    from app import collective_runtime as rt, compute_catalog, fabric_adapters, settings
+
+    def forbidden():
+        pytest.fail("retired catalog must not be read during periodic observation")
+
+    monkeypatch.setenv("ORQEVIA_SPINE_TOKEN", "")
+    monkeypatch.setattr(settings, "SETTINGS", SimpleNamespace(ollama_base_url="http://invalid.example:11434"))
+    monkeypatch.setattr(rt, "_configured_principal", lambda: CollectivePrincipal("test", "owner", "actor", roles=frozenset({"OWNER"})))
+    monkeypatch.setattr(compute_catalog, "load_catalog", forbidden)
+    monkeypatch.setattr(fabric_adapters, "event_observation", lambda: {"health_scope": "FIXTURE"})
+    monkeypatch.setattr(fabric_adapters, "mlp_observation", lambda: {"health_scope": "FIXTURE"})
+    monkeypatch.setattr(rt, "_execution", lambda *args, **kwargs: {"id": "fixture-evidence"})
+    observed = []
+
+    def command(store, principal, operation, payload, key):
+        assert operation == "registry.observe"
+        observed.append(payload["canonical_id"])
+
+    monkeypatch.setattr(rt, "_command", command)
+    result = rt._probe_fabrics(object())
+    assert observed == ["portfolio-event-fabric", "mlp-fabric"]
+    assert [item["id"] for item in result["items"]] == observed
+    assert all(item["state"] == "OBSERVED" for item in result["items"])
