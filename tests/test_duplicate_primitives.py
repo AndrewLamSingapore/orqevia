@@ -1,9 +1,11 @@
 """Regression for shared mechanics; independent stores and evidence stay separate."""
+
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import sqlite3
 import tempfile
 import unittest
@@ -46,7 +48,9 @@ class SharedMechanicsTests(unittest.TestCase):
                     store = cls.__new__(cls)
                     setattr(store, path_attr, str(path))
                     with closing(getattr(store, method)()) as db:
-                        self.assertEqual(Path(db.execute("PRAGMA database_list").fetchone()["file"]).resolve(), path.resolve())
+                        self.assertEqual(
+                            Path(db.execute("PRAGMA database_list").fetchone()["file"]).resolve(), path.resolve()
+                        )
                         self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], timeout)
                         self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], expected_foreign_keys)
                         self.assertEqual(db.isolation_level, expected_isolation)
@@ -66,6 +70,15 @@ class SharedMechanicsTests(unittest.TestCase):
                                     result.result()
             self.assertEqual(len(list(Path(directory).glob("*.db"))), len(specs))
 
+    def test_memory_remains_standalone_for_revision_benchmark(self):
+        source = Path(__file__).resolve().parents[1] / "app/memory.py"
+        standalone_store = runpy.run_path(str(source))["MemoryStore"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "memory.db")
+            packaged = MemoryStore(path)
+            standalone = standalone_store(path)
+            self.assertEqual(standalone.search("unseen fixture"), packaged.search("unseen fixture"))
+
     def test_failsafe_preserves_freeze_and_owner_recovery(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "failsafe.db"
@@ -80,8 +93,9 @@ class SharedMechanicsTests(unittest.TestCase):
                 recovered.validate_recovery(checks_passed=True, reason="validate", changed_by="fixture")
             with self.assertRaises(PermissionError):
                 recovered.assert_consequential_execution_allowed()
-            recovered.validate_recovery(checks_passed=True, reason="validated", changed_by="fixture",
-                                        owner_approval_id="synthetic-test-only")
+            recovered.validate_recovery(
+                checks_passed=True, reason="validated", changed_by="fixture", owner_approval_id="synthetic-test-only"
+            )
             recovered.assert_consequential_execution_allowed()
 
     def test_file_digest_is_identical_for_empty_binary_and_multichunk_files(self):

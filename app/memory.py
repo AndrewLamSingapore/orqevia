@@ -17,8 +17,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from .sqlite_connections import connect_rows
-
 MEMORY_POLICIES = {
     "working": {"persistence": "request", "retention": "request_lifetime", "authority": "runtime", "auto_promote": False},
     "episodic": {"persistence": "episodic_memory", "retention": "until_reviewed", "authority": "orqevia", "auto_promote": True},
@@ -67,7 +65,9 @@ class MemoryStore:
         self._init()
 
     def connect(self) -> sqlite3.Connection:
-        return connect_rows(self.path)
+        db = sqlite3.connect(self.path)
+        db.row_factory = sqlite3.Row
+        return db
 
     def _init(self) -> None:
         with closing(self.connect()) as db, db:

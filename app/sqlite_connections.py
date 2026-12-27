@@ -1,4 +1,5 @@
 """Construct row-oriented SQLite connections without sharing database ownership."""
+
 import sqlite3
 
 
