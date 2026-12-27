@@ -30,7 +30,11 @@ verification remains PARTIAL. No identity, external fact, production permission,
 actual physical execution or full offline runtime certification is established.
 The package excludes model weights, production settings, provider adapters,
 credentials, private records, databases and operational orchestration. Python
-installation and machine-level network isolation are independently verified.
+installation and machine-level network isolation require separate verification.
+The portable qualification workflow exercises a copy of the archive from a clean
+working directory on hosted Linux, Windows and macOS and retains the build
+receipt and example output. These automated results qualify the tested archive,
+not a physical device or the private ORQEVIA runtime.
 
 中文：该文件仅包含公开的本地执行实验与原始证据 SDK。无需云端模型或
 第三方依赖即可运行合成批次计算。临时 SQLite 记录、摘要校验及篡改检测

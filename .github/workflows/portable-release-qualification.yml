@@ -1,0 +1,54 @@
+name: Portable release qualification
+on:
+  pull_request:
+    paths:
+      - 'scripts/public_execution_lab.py'
+      - 'scripts/build_portable_execution.py'
+      - 'app/evidence_product.py'
+      - 'app/__init__.py'
+      - 'scripts/__init__.py'
+      - 'tests/test_portable_execution.py'
+      - 'tests/test_public_execution_lab.py'
+      - '.github/workflows/portable-release-qualification.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/public_execution_lab.py'
+      - 'scripts/build_portable_execution.py'
+      - 'app/evidence_product.py'
+      - 'app/__init__.py'
+      - 'scripts/__init__.py'
+      - 'tests/test_portable_execution.py'
+      - 'tests/test_public_execution_lab.py'
+      - '.github/workflows/portable-release-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_public_execution_lab.py -v
+      - run: python -m unittest discover -s tests -p test_portable_execution.py -v
+      - run: python -m scripts.build_portable_execution --output release/orqevia-execution.pyz > build-receipt.json
+      - run: python -I -S release/orqevia-execution.pyz --quantity 800 --units 70 > example-evidence.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-candidate-${{ matrix.os }}
+          path: |
+            release/orqevia-execution.pyz
+            build-receipt.json
+            example-evidence.json
+          if-no-files-found: error
+          retention-days: 14

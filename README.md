@@ -1,12 +1,14 @@
-[![ORQEVIA — Intelligence in Service of Humanity](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
+[![ORQEVIA — Human Capability Accelerator](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
 
 # ORQEVIA · 奥启维亚
 
 > 简体中文：[README.zh-CN.md](README.zh-CN.md)
 
-## Intelligence in Service of Humanity
+<a name="intelligence-in-service-of-humanity"></a>
 
-**The Human Capability Accelerator.** Enable ordinary individuals to access, coordinate and apply intelligence beyond their personal limitations. ORQEVIA is the sole successor to the retired JARVIS PRIME.
+## Human Capability Accelerator
+
+Enable ordinary individuals to access, coordinate and apply intelligence beyond their personal limitations. ORQEVIA is the sole successor to the retired JARVIS PRIME.
 
 **Maximise human benefit. Minimise human cost.**
 

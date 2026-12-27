@@ -1,12 +1,14 @@
-[![ORQEVIA — 让智能服务于人类](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
+[![ORQEVIA — 人类能力加速器](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
 
 # ORQEVIA · 奥启维亚
 
 > English: [README.md](README.md)
 
-## 让智能服务于人类
+<a name="让智能服务于人类"></a>
 
-**人类能力加速器。** 让普通人能够获取、协调和运用超越自身局限的智能。ORQEVIA 是已退役 JARVIS PRIME 的唯一继任平台。
+## 人类能力加速器
+
+让普通人能够获取、协调和运用超越自身局限的智能。ORQEVIA 是已退役 JARVIS PRIME 的唯一继任平台。
 
 **最大化人类福祉，最小化人类所承担的代价。**
 
