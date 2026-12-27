@@ -399,8 +399,13 @@ def test_legacy_unknown_dispatch_retains_cloud_slot_despite_local_name_collision
     q.claim('first', [cloud_provider])
     with q.connect() as db:
         db.execute('UPDATE compute_jobs SET provider=? WHERE id=?', (legacy_provider, first['id']))
+        # Recreate the legacy schema, including absence of its derived index.
+        db.execute('DROP INDEX IF EXISTS idx_compute_occupancy')
         db.execute('ALTER TABLE compute_jobs DROP COLUMN cloud_inflight')
     observer = JobQueue(q.db_path, policy)
+    with observer.connect() as db:
+        assert any(row['name'] == 'idx_compute_occupancy' and row['partial']
+                   for row in db.execute('PRAGMA index_list(compute_jobs)'))
     assert observer.get(first['id'])['cloud_inflight'] == 1
     observer.cancel(first['id'])
     second = observer.submit(agent='a20', prompt='public', model=cloud_provider.model,

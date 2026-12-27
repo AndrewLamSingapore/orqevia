@@ -215,10 +215,7 @@ class QueueEfficiencyTests(unittest.TestCase):
         queue = self.queue
         active = queue.submit(agent="a02", prompt="active", priority="critical")
         self.assertEqual(queue.claim("worker", [self.provider])["id"], active["id"])
-        blocked = [
-            queue.submit(agent="a02", prompt=f"blocked {i}", priority="critical")["id"]
-            for i in range(50)
-        ]
+        blocked = [queue.submit(agent="a02", prompt=f"blocked {i}", priority="critical")["id"] for i in range(50)]
         eligible = queue.submit(agent="a26", prompt="eligible", priority="normal")
         original = queue.connect
         calls = []
