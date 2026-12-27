@@ -1,4 +1,4 @@
-# ORQEVIA — Status
+# ORQEVIA status pointers
 
 ORQEVIA is evolving into the Human Capability Accelerator. See the [strategic mission](docs/STRATEGIC-MISSION.md) and [current source state](ORQEVIA-CURRENT-STATE.md).
 
@@ -11,6 +11,6 @@ ORQEVIA is evolving into the Human Capability Accelerator. See the [strategic mi
 
 ## Operational boundaries
 
-Source, CI, deployment, runtime and independent acceptance are distinct. ABEX private-runtime work may resume only when online and accessible through authorized host access; DELL remains parked. No private-host acceptance, paid inference, provider activation, migration, financial operation or owner-only Verified classification is established or authorized here. Preserve authentication, isolation, secrets, HTTPS, data, backups and rollback. Wallet audit remains read-only; REA and MiroFish remain excluded.
+Source checks are not runtime verification. CI, deployment, runtime and independent acceptance are distinct. Each product owns its source, configuration, contracts, and domain records in its repository. ABEX private-runtime work may resume only when online and accessible through authorized host access; DELL remains parked. No private-host acceptance, paid inference, provider activation, migration, financial operation or owner-only Verified classification is established or authorized here. Preserve authentication, isolation, secrets, HTTPS, data, backups and rollback. Wallet audit remains read-only; REA and MiroFish remain excluded.
 
 Use the owning repositories, issues, CI and deployment receipts for operational evidence. Historical status records remain in Git history; do not duplicate them here.

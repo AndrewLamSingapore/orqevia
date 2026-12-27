@@ -4,9 +4,11 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 
 import pytest
 
+from scripts import check_canonical_state, validate_canonical
 from scripts.check_canonical_state import component_hash_matches, validate_source, validate_state
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +32,27 @@ def test_source_check_does_not_require_historical_portfolio_or_checkpoint(tmp_pa
     assert result["scope"] == "SOURCE_INTEGRITY_NOT_DEPLOYMENT"
     assert not (tmp_path / "governance").exists()
     assert not (tmp_path / "STATUS.md").exists()
+
+
+def test_canonical_integrity_is_checked_once(tmp_path, monkeypatch):
+    product, _ = records()
+    paths = {item["path"] for item in product["components"].values()}
+    for name in {"system.manifest.json", product["configuration_schemas"]["registry"], *paths}:
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / name, target)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    checked = []
+
+    def observe(path, expected):
+        checked.append(path.relative_to(tmp_path.resolve()).as_posix())
+        return component_hash_matches(path, expected)
+
+    monkeypatch.setattr(check_canonical_state, "component_hash_matches", observe)
+    monkeypatch.setattr(validate_canonical, "ROOT", tmp_path)
+    result = validate_canonical.validate()
+    assert result["status"] == "PASS" and result["registry_agents"] == 21
+    assert sorted(checked) == sorted(paths)
 
 
 @pytest.mark.parametrize("mutation", ["duplicate_identity", "duplicate_capability", "empty_inventory", "runtime_claim"])

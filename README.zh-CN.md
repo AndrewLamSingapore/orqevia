@@ -12,6 +12,14 @@
 
 [宏大愿景](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)
 
+## 项目身份
+
+ORQEVIA（奥启维亚）是 Andrew Lam 的受治理人工智能编排与智能软件项目，专注于在人类授权下实现可问责执行、持久记忆、证据验证及可恢复工作流。
+
+官方项目来源：[ORQEVIA 源码仓库](https://github.com/AndrewLamSingapore/orqevia) · [公开演示](https://authority-engine-app.vercel.app/orqevia) · [创始人资料](https://github.com/AndrewLamSingapore) · [架构与当前源码状态](ORQEVIA-CURRENT-STATE.md)。
+
+此项目身份仅指本仓库所记录的软件项目，不指其他名称相似的产品。文档明确区分源码能力、实验性研究与生产资质验证。
+
 ## 初次访问
 
 ORQEVIA 是一个 Python 框架和经认证的工作空间，旨在将人的目标转化为可核验的成果。以经过验证的智能为核心：模型是可替换的资源，智能体协调工作，应用由智能能力组合而成。ORQEVIA 使用经过验证的操作系统能力，本身不另建操作系统。
