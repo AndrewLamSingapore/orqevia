@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 import uuid
 from datetime import datetime, timezone
+
+from .sqlite_connections import connect_rows
 
 _KIND = re.compile(r"[a-z0-9_.-]{1,48}")
 _CONTRIBUTOR = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
@@ -32,9 +33,7 @@ class ContributionLedger:
             db.commit()
 
     def _connect(self):
-        db = sqlite3.connect(self.path)
-        db.row_factory = sqlite3.Row
-        return db
+        return connect_rows(self.path)
 
     def record(self, contributor, kind, units=1, detail=None, source_revision="UNKNOWN"):
         if not _CONTRIBUTOR.fullmatch(contributor) or not _KIND.fullmatch(kind):

@@ -61,9 +61,24 @@ def guardian():
     return ResourceGuardian(profile(), sampler=lambda _: observation())
 
 
-def test_runtime_drift_cannot_borrow_previously_qualified_memory(monkeypatch):
+def stub_runtime_response(monkeypatch, runtime):
+    """Expose only this test's mutable in-memory model inventory."""
     from contextlib import contextmanager
     import io
+    from types import SimpleNamespace
+
+    @contextmanager
+    def response(request, **kwargs):
+        result = io.BytesIO(json.dumps(runtime).encode())
+        result.status = 200
+        yield result
+
+    monkeypatch.setattr(
+        "urllib.request.build_opener", lambda *handlers: SimpleNamespace(open=response)
+    )
+
+
+def test_runtime_drift_cannot_borrow_previously_qualified_memory(monkeypatch):
     from app.resource_guardian import capture_runtime_identity
 
     data = copy.deepcopy(profile().data)
@@ -77,18 +92,7 @@ def test_runtime_drift_cannot_borrow_previously_qualified_memory(monkeypatch):
     policy = Profile(data)
     runtime = {"version": "measured", "models": [{"name": "gemma3:12b", "digest": "a" * 64}]}
 
-    @contextmanager
-    def response(url, **kwargs):
-        result = io.BytesIO(json.dumps(runtime).encode())
-        result.status = 200
-        yield result
-
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(
-        "urllib.request.build_opener",
-        lambda *handlers: SimpleNamespace(open=lambda request, **kwargs: response(request.full_url, **kwargs)),
-    )
+    stub_runtime_response(monkeypatch, runtime)
     assert capture_runtime_identity(policy) is True
     runtime["models"][0]["digest"] = "b" * 64
     assert capture_runtime_identity(policy) is False
@@ -671,8 +675,6 @@ def test_resident_credit_requires_explicit_identity_and_valid_observation(change
 
 @pytest.mark.parametrize("invalid", ["duplicate", "missing", "bad_digest", "not_list", "bad_name"])
 def test_runtime_identity_rejects_ambiguous_inventory(monkeypatch, invalid):
-    from contextlib import contextmanager
-    import io
     from app.resource_guardian import capture_runtime_identity
 
     data = copy.deepcopy(profile().data)
@@ -697,18 +699,7 @@ def test_runtime_identity_rejects_ambiguous_inventory(monkeypatch, invalid):
         models[0]["name"] = []
     runtime = {"version": "measured", "models": models}
 
-    @contextmanager
-    def response(url, **kwargs):
-        result = io.BytesIO(json.dumps(runtime).encode())
-        result.status = 200
-        yield result
-
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(
-        "urllib.request.build_opener",
-        lambda *handlers: SimpleNamespace(open=lambda request, **kwargs: response(request.full_url, **kwargs)),
-    )
+    stub_runtime_response(monkeypatch, runtime)
     assert capture_runtime_identity(policy) is False
 
 
