@@ -73,7 +73,7 @@ class IndependentAIProfileTests(unittest.IsolatedAsyncioTestCase):
                     DeepSeekChatProvider(secret_resolver=no_secret))
         with patch.dict("os.environ", {"ORQEVIA_INDEPENDENT_AI": "1", "ORQEVIA_LOCAL_ONLY": "0"}):
             for adapter in adapters:
-                with self.subTest(adapter=type(adapter).__name__), self.assertRaisesRegex(ProviderFailure, "LOCAL_ONLY_POLICY"):
+                with self.subTest(adapter=type(adapter).__name__), self.assertRaisesRegex(ProviderFailure, "EXTERNAL_PROVIDER_EXECUTION_RETIRED"):
                     await anext(adapter.stream(None, [], 1))
 
 
@@ -95,7 +95,7 @@ class ChinaCloudProfileTests(unittest.TestCase):
         entry = {"id": "direct-cn", "enabled": True, "qualification_status": "QUALIFIED", "location": "cloud", "provider_kind": "deepseek_chat", "endpoint": "https://api.deepseek.com/chat/completions", "secret_ref": "env:DEEPSEEK_API_KEY", "capabilities": ["text_generation"], "model": "fixture-model"}
         job = {"allow_cloud": True, "data_classification": "CLOUD_PERMITTED", "preferred_provider": "direct-cn", "estimated_cost_usd": 0.01, "max_cost_usd": 0.02}
         self.assertTrue(china_entry_allowed(entry))
-        self.assertTrue(china_job_allowed(entry, job))
+        self.assertFalse(china_job_allowed(entry, job))
         for override in ({"provider_kind":"huggingface"}, {"endpoint":"https://api.openai.com/v1/responses"}, {"qualification_status":"UNQUALIFIED"}, {"fallback_ids":["foreign"]}):
             self.assertFalse(china_entry_allowed({**entry, **override}))
         for override in ({"allow_cloud":False}, {"data_classification":"SENSITIVE"}, {"preferred_provider":None}, {"max_cost_usd":0}, {"estimated_cost_usd":float("nan")}):
@@ -103,10 +103,10 @@ class ChinaCloudProfileTests(unittest.TestCase):
         with patch.dict("os.environ", {"ORQEVIA_INDEPENDENT_AI":"1", "ORQEVIA_CHINA_CLOUD":"1", "ORQEVIA_LOCAL_ONLY":"0"}):
             model = SimpleNamespace(name="fixture-model")
             self.assertFalse(cloud_stream_allowed(entry["endpoint"],entry["secret_ref"],model))
-            with china_admission(entry,job):
-                self.assertTrue(cloud_stream_allowed(entry["endpoint"],entry["secret_ref"],model))
-                self.assertFalse(cloud_stream_allowed("https://api.openai.com/v1/responses","env:OPENAI_API_KEY",model))
-                self.assertFalse(cloud_stream_allowed(entry["endpoint"],entry["secret_ref"],SimpleNamespace(name="other")))
+            from app.provider_runtime import ProviderFailure
+            with self.assertRaisesRegex(ProviderFailure, "CHINA_CLOUD_ADMISSION_DENIED"):
+                with china_admission(entry,job):
+                    self.fail("retired external route admitted")
             self.assertFalse(cloud_stream_allowed(entry["endpoint"],entry["secret_ref"],model))
 
 
@@ -118,9 +118,10 @@ class ChinaCloudProfileTests(unittest.TestCase):
         model = SimpleNamespace(context_tokens=2000, input_usd_million=Decimal("10"), cached_usd_million=None, output_usd_million=Decimal("20"))
         budget = ReasoningBudget(model, 100, 10, False)
         messages = [{"role": "user", "content": "中文测试"}]
-        with self.assertRaisesRegex(ProviderFailure, "REASONING_BUDGET_COST_EXCEEDED"):
+        with self.assertRaisesRegex(ProviderFailure, "EXTERNAL_PROVIDER_EXECUTION_RETIRED"):
             verify_reserved_cost(budget, {"estimated_cost_usd": "0.0001", "max_cost_usd": "0.0001"}, messages, mandatory=True)
-        verify_reserved_cost(budget, {"estimated_cost_usd": "0.01", "max_cost_usd": "0.01"}, messages, mandatory=True)
+        with self.assertRaisesRegex(ProviderFailure, "EXTERNAL_PROVIDER_EXECUTION_RETIRED"):
+            verify_reserved_cost(budget, {"estimated_cost_usd": "0.01", "max_cost_usd": "0.01"}, messages, mandatory=True)
 
 class ChinaActivationTemplateTests(unittest.TestCase):
     def test_four_exact_bindings_remain_unqualified_and_disabled(self):
@@ -131,7 +132,7 @@ class ChinaActivationTemplateTests(unittest.TestCase):
         from app.kimi_china_provider import KimiChinaChatProvider
         from app.glm_china_provider import GLMChinaChatProvider
         template = json.loads((Path(__file__).resolve().parents[1] / "config/provider-gateway.activation-template.json").read_text(encoding="utf-8"))
-        self.assertEqual(template["status"], "PREPARATION_ONLY_NOT_ACTIVATED")
+        self.assertEqual(template["status"], "EXTERNAL_EXECUTION_RETIRED")
         self.assertEqual(template["models"], [])
         routes = {"deepseek_chat": DeepSeekChatProvider, "qwen_china_chat": QwenChinaChatProvider,
                   "kimi_china_chat": KimiChinaChatProvider, "glm_china_chat": GLMChinaChatProvider}
@@ -144,7 +145,7 @@ class ChinaActivationTemplateTests(unittest.TestCase):
                 self.assertIs(entry["enabled"], False)
                 self.assertEqual(entry["qualification_status"], "UNVERIFIED")
                 self.assertEqual(entry["capabilities"], ["text_generation"])
-                for field in ("model", "context_tokens", "output_tokens", "input_usd_million", "output_usd_million", "cached_usd_million", "rate_evidence", "capability_evidence"):
+                for field in ("model", "context_tokens", "output_tokens", "capability_evidence"):
                     self.assertIsNone(entry[field], field)
                 self.assertFalse(china_entry_allowed({**entry, "location": "cloud"}))
 

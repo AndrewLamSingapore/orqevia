@@ -18,6 +18,17 @@ class OutcomeMetrics:
         if not math.isfinite(seconds) or seconds<0:raise ValueError('Invalid duration')
         for value in (input_tokens,output_tokens):
             if value is not None and (type(value) is not int or value<0):raise ValueError('Invalid token count')
+        trace_fields = {'provider_request_id', 'provider_response_id', 'reported_model'}
+        if trace_fields.intersection(metrics):
+            if not trace_fields <= metrics.keys():
+                raise ValueError('Incomplete provider attribution')
+            from .provider_runtime import _trace_value, ProviderFailure
+            try:
+                for field in trace_fields:
+                    _trace_value(metrics[field], model=field == 'reported_model')
+            except ProviderFailure:
+                raise ValueError('Invalid provider attribution') from None
+            metrics.update(input_tokens=input_tokens, output_tokens=output_tokens)
         if verified and not (metrics.get('artifact_id') and metrics.get('artifact_validation')=='PASS' and metrics.get('success')):raise ValueError('Verified outcome needs actual artifact acceptance')
         tokens=None if input_tokens is None or output_tokens is None else input_tokens+output_tokens
         with self.connect() as c:c.execute('INSERT INTO reasoning_attempts(id,task_id,task_class,tier,seconds,tokens,verified,details) VALUES(?,?,?,?,?,?,?,?)',(attempt_id,task_id,task_class,tier,seconds,tokens,int(verified),json.dumps(metrics,sort_keys=True)))

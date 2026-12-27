@@ -5,7 +5,6 @@ import json
 import threading
 from types import SimpleNamespace
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.action_records import ActionRecord,ActionLedger,DirectExecutor,action_ledger,close_ledgers
@@ -116,7 +115,6 @@ def test_secrets_redacted(tmp_path):
 
 def test_parallel_failure_isolation_and_repair(tmp_path):
     from app.workflow_engine import Task,execute
-    from app.engineering_loop import build_verify
     barrier=threading.Barrier(2)
     def together(*args):barrier.wait(timeout=2);return 'ran'
     result=execute((Task('a',(),'a17','run',authority_class='R2'),Task('b',(),'a18','run',authority_class='R3'),
@@ -222,20 +220,16 @@ def test_stream_deadline_still_closes_silent_connection(monkeypatch):
     assert entered.is_set() and closed==['response','client']
 
 
-def test_cloud_queue_metadata_is_not_approval(tmp_path):
-    from app.job_queue import JobQueue,QueuePolicy,Provider
-    queue=JobQueue(tmp_path/'cloudfixture.db',QueuePolicy(cloud_wait_seconds=0,max_job_cost_usd=2,daily_cost_ceiling_usd=3))
-    job=queue.submit(agent='a17',prompt='fixture',model='fixture-model',allow_cloud=True,max_cost_usd=1,classification='R3',data_classification='CLOUD_PERMITTED')
-    assert job['status']=='queued' and job['approval_status']=='not_required'
-    assert queue.claim('test',[Provider('fixture','cloud','fixture-model',32768,0,1)])['id']==job['id']
+def test_cloud_queue_metadata_cannot_authorize_execution(tmp_path):
+    from app.job_queue import JobQueue, QueuePolicy, Provider
+    queue=JobQueue(tmp_path/'cloudfixture.db', QueuePolicy())
+    job=queue.submit(agent='a17',prompt='fixture',model='fixture-model',allow_cloud=True,
+        max_cost_usd=1,classification='R3',data_classification='CLOUD_PERMITTED')
+    assert job['status']=='failed' and job['error']=='EXTERNAL_PROVIDER_EXECUTION_RETIRED'
+    assert queue.claim('test',[Provider('fixture','cloud','fixture-model',32768,0,1)]) is None
+    assert queue.get(job['id'])['attempts'] == 0
 
 
-def test_cloud_cost_capacity_still_applies(tmp_path):
-    from app.job_queue import JobQueue,QueuePolicy,Provider
-    queue=JobQueue(tmp_path/'cost.db',QueuePolicy(cloud_wait_seconds=0,max_job_cost_usd=2,daily_cost_ceiling_usd=3))
-    job=queue.submit(agent='a17',prompt='x'*10000,model='large',allow_cloud=True,max_cost_usd=.01,data_classification='CLOUD_PERMITTED')
-    assert queue.claim('test',[Provider('fixture','cloud','large',32768,0,1,10000,10000)]) is None
-    assert queue.get(job['id'])['status']=='budget_blocked'
 
 
 def test_new_entry_is_direct(api):

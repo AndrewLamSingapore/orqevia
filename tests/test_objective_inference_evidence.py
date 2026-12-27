@@ -58,7 +58,7 @@ def test_selected_route_is_distinct_bound_and_digestible(evidence):
     assert attempt['selected_model'] == 'organization/alternate:provider'
     assert attempt['fallback_route'] == [{'provider': 'hf-primary', 'code': 'CAPACITY'}]
     assert attempt['total_tokens'] == 8 and attempt['cached_tokens'] == 1
-    assert attempt['elapsed_seconds'] == .75 and attempt['cost_usd'] == .0001
+    assert attempt['elapsed_seconds'] == .75 and 'cost_usd' not in attempt
     assert attempt['job_completed_at'] == evidence['job']['completed_at']
     digest = attempt.pop('evidence_sha256')
     assert digest == hashlib.sha256(json.dumps(attempt, sort_keys=True,
@@ -117,7 +117,7 @@ def test_unsafe_or_mismatched_detail_is_rejected_without_export(evidence, change
 
 @pytest.mark.parametrize('column,value', [
     ('seconds', -1), ('seconds', 86401), ('seconds', float('inf')),
-    ('tokens', -1), ('tokens', 1.5), ('cost', -1), ('cost', 101),
+    ('tokens', -1), ('tokens', 1.5),
     ('id', 'not-an-attempt-id'),
 ])
 def test_invalid_recorded_measurement_is_not_projected(evidence, column, value):
@@ -157,7 +157,7 @@ def test_failed_attempt_and_unknown_usage_remain_observed_failure(evidence):
     assert result['status'] == 'OBSERVED'
     attempt = result['attempts'][0]
     assert attempt['success'] is False and attempt['failure_code'] == 'PROVIDER_TIMEOUT'
-    assert attempt['cost_usd'] is None and attempt['total_tokens'] is None
+    assert 'cost_usd' not in attempt and attempt['total_tokens'] is None
     assert result['verification'] == 'UNVERIFIED'
 
 
@@ -186,3 +186,12 @@ def test_objective_and_lens_bind_attempts_without_promoting_claims(evidence, mon
     changed = evidence_lens_api.read(task_id, authorization)
     assert changed['integrity'] == 'VALID' and changed['currentness'] == 'STALE'
     assert changed['verification'] == 'UNVERIFIED'
+
+
+def test_historical_monetary_column_is_not_projected_or_changed(evidence):
+    with sqlite3.connect(evidence['path']) as db:
+        db.execute('UPDATE reasoning_attempts SET cost=101')
+    result = objective_api.inference_attempt_projection([evidence['job']])
+    assert result['status'] == 'OBSERVED' and 'cost_usd' not in result['attempts'][0]
+    with sqlite3.connect(evidence['path']) as db:
+        assert db.execute('SELECT cost FROM reasoning_attempts').fetchone()[0] == 101

@@ -373,8 +373,33 @@ jobs:
           wait_ready 3
           check_service
           test "$(kubectl -n "$ns" get deployment gateway -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image"
-          pod="$(kubectl -n "$ns" get pods -l app=gateway -o jsonpath='{.items[0].metadata.name}')"
-          kubectl -n "$ns" exec "$pod" -- python -c '
+          # Endpoint readiness alone does not make the first listed Pod usable:
+          # a terminating failed revision can remain in the list after rollback.
+          restored_pod() {
+            kubectl -n "$ns" get pods -l app=gateway -o json |
+              python3 -c '
+          import json, sys
+          image=sys.argv[1]
+          for pod in sorted(json.load(sys.stdin)["items"], key=lambda p:p["metadata"]["name"]):
+              if pod["metadata"].get("deletionTimestamp") or pod["status"].get("phase")!="Running":
+                  continue
+              if not any(c["type"]=="Ready" and c["status"]=="True" for c in pod["status"].get("conditions",[])):
+                  continue
+              if not any(c["name"]=="gateway" and c["image"]==image and c.get("ready") is True
+                         and "running" in c.get("state",{}) for c in pod["status"].get("containerStatuses",[])):
+                  continue
+              print(pod["metadata"]["name"])
+              break
+          ' "$image"
+          }
+          pod=""
+          for _ in $(seq 1 40); do
+            pod="$(restored_pod)"
+            if [ -n "$pod" ]; then break; fi
+            sleep 2
+          done
+          test -n "$pod"
+          kubectl -n "$ns" exec "$pod" -c gateway -- python -c '
           import os
           from scripts.public_execution_lab import execute
           assert os.getuid()==10001

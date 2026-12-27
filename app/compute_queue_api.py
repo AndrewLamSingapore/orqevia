@@ -502,12 +502,6 @@ def submit_job(body: SubmitJob,authorization: str|None=Header(None)):
         raise HTTPException(422, 'External provider execution retired')
     if body.preferred_provider and body.preferred_provider not in {p.name for p in providers()}:
         raise HTTPException(422, 'Selected provider is unavailable')
-    if open_access.enabled():
-        try:
-            row = queue.submit(**body.model_dump())
-            if OUTPUT_QUEUE_MODE == "direct": dispatch(row["id"])
-            return row
-        except ValueError as exc:raise HTTPException(422,str(exc)) from exc
     try:
         row = queue.submit(**body.model_dump())
         if OUTPUT_QUEUE_MODE == "direct": dispatch(row["id"])

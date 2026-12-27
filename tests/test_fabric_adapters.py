@@ -1,6 +1,5 @@
 """Real numerical/event persistence tests; cloud rows are declared fixtures."""
 
-from datetime import datetime, timezone, timedelta
 import json
 
 import pytest
@@ -173,95 +172,24 @@ def test_unreviewed_or_tampered_artifact_cannot_register(tmp_path, monkeypatch):
         fa.get_mlp()
 
 
-def test_hf_observer_uses_actual_persisted_queue_contract_and_freshness(local, tmp_path, monkeypatch):
+def test_hf_accounting_observer_is_retired_without_rewriting_historical_evidence(local, tmp_path):
     _, queue = local
-    # Explicit SQL fixture, no provider call and no production success claim.
     job = complete(queue)
-    now = datetime.now(timezone.utc).isoformat()
     with queue.connect() as db:
-        db.execute(
-            "UPDATE compute_jobs SET provider='hf-fixture',model='fixture-model',allow_cloud=1,data_classification='CLOUD_PERMITTED',max_cost_usd=.01,actual_cost_usd=.00001,completed_at=? WHERE id=?",
-            (now, job["id"]),
-        )
-    entry = {"enabled": True, "id": "hf-fixture", "model": "fixture-model"}
-    with pytest.raises((ValueError, __import__("sqlite3").OperationalError)):
-        fa.hf_observation(entry)
+        db.execute("UPDATE compute_jobs SET provider='hf-fixture',model='fixture-model',"
+                   "allow_cloud=1,data_classification='CLOUD_PERMITTED',max_cost_usd=.01,"
+                   "actual_cost_usd=.00001 WHERE id=?", (job['id'],))
     from app.outcome_metrics import OutcomeMetrics
-
-    ledger = OutcomeMetrics(tmp_path / "compute-ledger.db")
-    ledger.record(
-        attempt_id="explicit-cloud-fixture",
-        task_id=job["id"],
-        task_class="classification",
-        tier="FAST",
-        seconds=0.1,
-        input_tokens=0,
-        output_tokens=0,
-        cost=0.00001,
-        agent_id="a01",
-        provider="hf-fixture",
-        model="fixture-model",
-        requested_provider="hf-fixture",
-        success=True,
-        cost_basis="declared-test-fixture",
-        billing_status="unreconciled",
-    )
-    # Queue fixture token counts default to null; bind them explicitly too.
-    with queue.connect() as db:
-        db.execute("UPDATE compute_jobs SET input_tokens=0,output_tokens=0 WHERE id=?", (job["id"],))
-    from app import compute_catalog
-    from tests.test_fabric_adapter_runtime_coverage import assert_receipt
-
-    monkeypatch.setattr(compute_catalog, "load_catalog",
-                        lambda: [{**entry, "provider_kind": "huggingface"}])
-    observed = assert_receipt(tmp_path, "f07", "observe_governed_execution", {})
-    assert observed == fa.hf_observation(entry)
-    assert observed["probe_spends_money"] is False
-    assert observed["job_id"] == job["id"]
-    assert observed["actual_cost_usd"] == 0.00001
+    ledger = OutcomeMetrics(tmp_path / 'compute-ledger.db')
+    ledger.record(attempt_id='historical-fixture', task_id=job['id'], task_class='classification',
+        tier='FAST', seconds=.1, input_tokens=0, output_tokens=0, agent_id='a01',
+        provider='hf-fixture', model='fixture-model',success=True)
     with ledger.connect() as db:
-        original = db.execute("SELECT details FROM reasoning_attempts").fetchone()[0]
-        changed = json.loads(original)
-        changed["provider"] = "actual-fallback-provider"
-        db.execute("UPDATE reasoning_attempts SET details=?", (json.dumps(changed),))
-    with pytest.raises(ValueError):
-        fa.hf_observation(entry)
+        db.execute("UPDATE reasoning_attempts SET cost=.00001")
+        original = db.execute("SELECT * FROM reasoning_attempts").fetchall()
+    before = queue.get(job['id'])
+    with pytest.raises(ValueError, match='EXTERNAL_PROVIDER_EXECUTION_RETIRED'):
+        fa.hf_observation({'enabled': True, 'id':'hf-fixture','model':'fixture-model'})
+    assert queue.get(job['id']) == before
     with ledger.connect() as db:
-        db.execute("UPDATE reasoning_attempts SET details=?", (original,))
-    for assignment in [
-        "actual_cost_usd=NULL",
-        "actual_cost_usd=.1",
-        "data_classification='LOCAL_ONLY'",
-        "status='failed'",
-        # Non-object JSON must degrade this adapter, not crash reconciliation.
-    ]:
-        with queue.connect() as db:
-            db.execute("UPDATE compute_jobs SET " + assignment + " WHERE id=?", (job["id"],))
-        with pytest.raises(ValueError):
-            fa.hf_observation(entry)
-        with queue.connect() as db:
-            db.execute(
-                "UPDATE compute_jobs SET actual_cost_usd=.00001,data_classification='CLOUD_PERMITTED',status='completed' WHERE id=?",
-                (job["id"],),
-            )
-    with queue.connect() as db:
-        db.execute(
-            "UPDATE compute_jobs SET completed_at=? WHERE id=?",
-            ((datetime.now(timezone.utc) - timedelta(days=2)).isoformat(), job["id"]),
-        )
-    assert fa.hf_observation(entry)["health_scope"] == (
-        "LAST_GOVERNED_INFERENCE_VALID_UNTIL_REPLACED_NOT_CONTINUOUS_PROVIDER_SLA"
-    )
-    with queue.connect() as db:
-        db.execute(
-            "UPDATE compute_jobs SET completed_at=? WHERE id=?",
-            ((datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(), job["id"]),
-        )
-    with pytest.raises(ValueError):
-        fa.hf_observation(entry)
-    with pytest.raises(ValueError):
-        fa.hf_observation({**entry, "enabled": False})
-    with ledger.connect() as db:
-        db.execute("UPDATE reasoning_attempts SET details='[]'")
-    with pytest.raises(ValueError):
-        fa.hf_observation(entry)
+        assert db.execute("SELECT * FROM reasoning_attempts").fetchall() == original

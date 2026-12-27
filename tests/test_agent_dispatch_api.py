@@ -148,7 +148,7 @@ class AgentDispatchTests(HarnessApiTests):
             terminal = response.json()
             self.assertEqual(terminal['id'], queued['id'])
             self.assertEqual(terminal['attempts'], 1)
-            self.assertEqual(terminal['actual_cost_usd'], 0)
+            self.assertIsNone(terminal['actual_cost_usd'])
             self.assertEqual(terminal['result'], raw)
             self.assertEqual(terminal['provider'], provider.name)
             self.assertTrue(terminal['completed_at'])

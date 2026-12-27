@@ -13,7 +13,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import Field
 
 from .agent_dispatch_api import AgentRequest, dispatch_request
-from .agent_registry import RegistryError, agent_record, canonical_agent_id, responsibility_owner
+from .agent_registry import RegistryError, agent_record, responsibility_owner
 from .capability_selection import select_capability
 from . import compute_queue_api
 from .client_auth import authenticate_owner
@@ -43,12 +43,22 @@ QA_RESPONSE_SIZE_EXCEEDED RATE_LIMIT REASONING_BUDGET_CONFIG_INVALID
 REASONING_BUDGET_COST_EXCEEDED REASONING_BUDGET_EXTENSION_DENIED
 REASONING_BUDGET_PRICE_UNAVAILABLE STREAM_SIZE_EXCEEDED TASK_TIMEOUT
 LOCAL_INFERENCE_FAILED STRICT_JSON_CONTRACT_FAILED UNSUPPORTED_COMPLETION
-INVALID_PROVIDER_TRACE PROVIDER_TRACE_CHANGED'''.split())
+INVALID_PROVIDER_TRACE PROVIDER_TRACE_CHANGED EXTERNAL_PROVIDER_EXECUTION_RETIRED'''.split())
 _INFERENCE_DETAILS = frozenset(('agent_id', 'provider', 'model', 'cached_tokens',
     'retries', 'success', 'failure_kind', 'requested_tier', 'requested_provider',
     'requested_model', 'fallback_route', 'error_classifications'))
 _INFERENCE_ATTRIBUTION = frozenset(('input_tokens','output_tokens',
     'provider_request_id','provider_response_id','reported_model'))
+# Accept exact historical metadata for provenance validation, never emit it.
+_LEGACY_BILLING = frozenset(('cost_basis', 'billing_status'))
+
+
+def validate_legacy_billing(detail):
+    if set(detail) & _LEGACY_BILLING:
+        if (not _LEGACY_BILLING <= set(detail)
+                or detail['cost_basis'] not in ('unknown', 'provider_usage_x_catalog_rates')
+                or detail['billing_status'] != 'unreconciled'):
+            raise ValueError('INVALID_LEGACY_ATTRIBUTION')
 
 
 def inference_attempt_projection(jobs):
@@ -127,7 +137,9 @@ def inference_attempt_projection(jobs):
             if type(detail_size) is not int or not 2<=detail_size<=32768:raise ValueError()
             detail=json.loads(raw,object_pairs_hook=unique_json,
                 parse_constant=lambda _:(_ for _ in ()).throw(ValueError()))
-            if not isinstance(detail,dict) or set(detail)-(_INFERENCE_DETAILS|_INFERENCE_ATTRIBUTION):raise ValueError()
+            if not isinstance(detail,dict) or set(detail)-(_INFERENCE_DETAILS|_INFERENCE_ATTRIBUTION|_LEGACY_BILLING):raise ValueError()
+            validate_legacy_billing(detail)
+            if set(detail) & _LEGACY_BILLING and not _INFERENCE_ATTRIBUTION <= set(detail):raise ValueError()
             job=bound[jid]
             requested=(detail['requested_provider'],detail['requested_model'])
             selected=(detail['provider'],detail['model'])

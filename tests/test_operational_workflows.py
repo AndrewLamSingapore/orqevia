@@ -93,8 +93,8 @@ class OperationalWorkflowTests(unittest.TestCase):
         report=json.loads(raw)
         assert report['expected_total'] is None and report['expected_total_matches'] is None
         assert report['arithmetic_verification']=='PASS' and report['quality_verification']=='PASS'
-        assert result['metrics']['cost_scope']=='EXTERNAL_MODEL_CALLS_ONLY'
-        assert result['metrics']['total_execution_cost_usd'] is None
+        assert 'cost_scope' not in result['metrics']
+        assert 'total_execution_cost_usd' not in result['metrics']
 
     def test_incorrect_expected_total_is_not_accepted_as_matching(self):
         result=self.submit({**self.body,'expected_total':'0.31'}).json()

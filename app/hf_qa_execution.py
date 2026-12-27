@@ -1,42 +1,17 @@
-"""Optional Owner-authorized QA failover contract; no service or auto-activation.
-
-The server supplies ``admit`` from its trusted cost/reservation authority, not
-from an agent/request JSON. It must return a fresh, immutable QAReservation,
-bound to this request, at every phase. A real maximum charge contract for the
-unmetered HF-owned QA task is REQUIRED; absent one, no credential is read and
-no request is sent. This module invents neither a price nor a free allowance.
-
-``execute_hf_router`` is a trusted server adapter to the existing Model Fabric:
-it must reserve/claim the separately capped, explicitly selected HF queue job,
-invoke cloud_execution.execute_cloud with its remaining timeout/cancellation,
-and return the exact provider/model/task identity with the structured result.
-It is NOT an arbitrary agent-provided executor, endpoint or credential. The
-callback owns durable reservation/completion accounting, including cancellation
-uncertainty. No reservation is released or presumed unspent by this module.
-
-The fixed QA-to-chat prompt and exact source-span check preserve task/context;
-the caller still independently checks the question's answer. Neither a span nor
-this execution receipt awards provider qualification, deployment, or L7.
-"""
+"""Retired external QA entrypoint and pure source-binding validators."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-import re
 import time
 
 from .client_auth import authenticate_owner
 from .provider_runtime import ProviderFailure
 
 
-_HASH = re.compile(r'[0-9a-f]{64}\Z')
-_PROVIDER = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z')
-_SAFE_FAILOVER = frozenset({'CAPACITY', 'RATE_LIMIT', 'CREDENTIAL_UNAVAILABLE',
-                          'PROVIDER_CIRCUIT_OPEN'})
-
-
 @dataclass(frozen=True)
 class QAReservation:
+    """Historical compatibility record only; no runtime reservation authority."""
     reservation_id: str
     binding_sha256: str
     price_contract_sha256: str

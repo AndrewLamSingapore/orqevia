@@ -1,8 +1,4 @@
-"""Additional fail-closed admission for the optional Hugging Face route.
-
-The queue owns capacity and daily spend. This boundary checks the persisted job
-again immediately before a credential is resolved or external data is sent.
-"""
+"""Historical HF scope validators and retired execution boundary."""
 import hashlib
 import re
 

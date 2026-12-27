@@ -13,7 +13,7 @@ def test_fixed_hf_file_reference_reads_only_mount(monkeypatch, tmp_path):
     mounted.write_text('fixtureonly', encoding='ascii')
     monkeypatch.setattr(secret_refs, 'HF_TOKEN_FILE', str(mounted))
     assert secret_refs.resolve_secret('file:HF_TOKEN') == 'fixtureonly'
-    assert HuggingFaceProvider('file:HF_TOKEN').health()['readiness'] == 'READY'
+    assert HuggingFaceProvider('file:HF_TOKEN').health()['readiness'] == 'POLICY_BLOCKED'
     for reference in ('file:../hf_token', f'file:{mounted}', 'file:OTHER_TOKEN'):
         with pytest.raises(secret_refs.SecretUnavailable):
             secret_refs.resolve_secret(reference)

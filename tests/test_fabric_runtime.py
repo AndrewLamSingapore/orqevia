@@ -906,8 +906,8 @@ def test_metrics_receipt_is_scoped_and_does_not_claim_unmeasured_cost(tmp_path):
     counts = {row["status"]: row["count"] for row in result["execution_counts"]}
     assert counts == {"COMPLETED": 1, "RUNNING": 1}
     assert result["source"] == "PERSISTED_EXECUTION_JOURNAL"
-    assert result["total_operating_cost_usd"] is None
-    assert result["cost_scope"] == "NOT_MEASURED"
+    assert "total_operating_cost_usd" not in result
+    assert "cost_scope" not in result
 
 
 def test_release_identity_receipt_matches_actual_local_source(tmp_path, monkeypatch):
