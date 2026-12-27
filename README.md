@@ -32,6 +32,8 @@ The walkthrough is illustrative; the local synthetic lab runs without API keys. 
 
 ## Research and citation
 
+[Interactive browser laboratory](https://huggingface.co/spaces/Andrew3657/ORQEVIA-Lab) · [Portable Python prerelease](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.1.0). The browser demonstration is a separate JavaScript implementation, owner-tested on 27 December 2026; it is not the qualified Python runtime. Independent public acceptance remains pending.
+
 [Technical working paper](docs/ORQEVIA-TECHNICAL-WHITE-PAPER.md) · [Public release acceptance](docs/PUBLIC-RELEASE-CHECKLIST.md) · [Digital footprint register](docs/DIGITAL-FOOTPRINT-REGISTER.md).
 
 [Research reproduction guide](docs/RESEARCH-REPRODUCTION.md) · [Software citation metadata](CITATION.cff) · [Portable execution laboratory](docs/PORTABLE-EXECUTION-LAB.md). Cite the exact source revision used; independent acceptance and peer review are not established.
