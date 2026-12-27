@@ -29,12 +29,15 @@ def atomic_write_bytes(path: Path, raw: bytes) -> None:
     """Publish complete bytes atomically, preserving the previous target on failure."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".pending")
+    # Use exclusive creation and clean up only a file this invocation owns.
+    created = False
     try:
-        with temporary.open("wb") as stream:
+        with temporary.open("xb") as stream:
+            created = True
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
     finally:
-        if temporary.exists():
-            temporary.unlink()
+        if created:
+            temporary.unlink(missing_ok=True)
