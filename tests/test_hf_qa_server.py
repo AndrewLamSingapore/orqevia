@@ -389,30 +389,33 @@ def test_lease_expiry_cannot_release_unsettled_cloud_request_or_unknown_cost(tmp
 
 @pytest.mark.parametrize('legacy_provider', [None, 'ollama-fast'])
 def test_legacy_unknown_dispatch_retains_cloud_slot_despite_local_name_collision(tmp_path, legacy_provider):
-    policy = QueuePolicy(global_concurrency=2, cloud_concurrency=1, cloud_wait_seconds=0)
+    policy = QueuePolicy(global_concurrency=1)
     q = JobQueue(tmp_path / 'legacy.db', policy)
-    cloud_provider = Provider('hf', 'cloud', 'fixture/model:provider', 0, 0, 2,
-                              maximum_charge_usd='.001')
+    cloud_provider = Provider('hf', 'cloud', 'fixture/model:provider', 0, 0, 2)
     local_provider = Provider('ollama-fast', 'local', 'local/model', 32768, 0, 2)
-    first = q.submit(agent='a18', prompt='public', model=cloud_provider.model,
-        allow_cloud=True, data_classification='CLOUD_PERMITTED', max_cost_usd=.01)
-    q.claim('first', [cloud_provider])
+    first = q.submit(agent='a18', prompt='historic fixture')
     with q.connect() as db:
-        db.execute('UPDATE compute_jobs SET provider=? WHERE id=?', (legacy_provider, first['id']))
-        # Recreate the legacy schema, including absence of its derived index.
+        # Recreate a historical attempt; do not dispatch an external request.
+        db.execute("""UPDATE compute_jobs SET status='running',allow_cloud=1,attempts=1,
+            provider=?,actual_cost_usd=.001 WHERE id=?""", (legacy_provider, first['id']))
         db.execute('DROP INDEX IF EXISTS idx_compute_occupancy')
+        db.execute('DROP INDEX IF EXISTS idx_compute_retired_pending')
         db.execute('ALTER TABLE compute_jobs DROP COLUMN cloud_inflight')
     observer = JobQueue(q.db_path, policy)
     with observer.connect() as db:
-        assert any(row['name'] == 'idx_compute_occupancy' and row['partial']
-                   for row in db.execute('PRAGMA index_list(compute_jobs)'))
+        indexes = {row['name'] for row in db.execute('PRAGMA index_list(compute_jobs)') if row['partial']}
+        assert {'idx_compute_occupancy', 'idx_compute_retired_pending'} <= indexes
     assert observer.get(first['id'])['cloud_inflight'] == 1
     observer.cancel(first['id'])
-    second = observer.submit(agent='a20', prompt='public', model=cloud_provider.model,
-        allow_cloud=True, data_classification='CLOUD_PERMITTED', max_cost_usd=.01)
+    second = observer.submit(agent='a20', prompt='local')
+    denied = observer.submit(agent='a20', prompt='external', allow_cloud=True)
+    assert denied['status'] == 'failed' and denied['error'] == 'EXTERNAL_PROVIDER_EXECUTION_RETIRED'
     assert observer.claim('second', [local_provider, cloud_provider]) is None
     assert observer.get(second['id'])['status'] == 'queued'
-    assert observer.metrics()['daily_spend_usd'] == .001
+    assert observer.get(first['id'])['actual_cost_usd'] == .001
+    observer.finish(first['id'], expected_attempt=1)
+    assert observer.get(first['id'])['actual_cost_usd'] == .001
+    assert observer.claim('second', [local_provider, cloud_provider])['id'] == second['id']
 
 
 def test_post_dispatch_cancellation_state_fault_cannot_zero_direct_charge(governed, monkeypatch):

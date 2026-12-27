@@ -156,6 +156,8 @@ def client_policy(client_id):
         classification=policy.get('data_classification','LOCAL_ONLY')
         from .tier_router import CLASSIFICATIONS
         if not isinstance(classification,str) or classification not in CLASSIFICATIONS:raise ValueError()
+        # Discard the retired monetary setting; it grants no authority.
+        policy.pop('max_cost_usd', None)
         return policy
     except (TypeError,ValueError,OverflowError):
         raise HTTPException(503,'Client policy unavailable') from None

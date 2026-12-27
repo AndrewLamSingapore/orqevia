@@ -184,7 +184,6 @@ def submit_sha256_mission(message: dict, request: Request):
     if (not scope_is_current(policy, 'mcp.mission.sha256')
             or not scope_is_current(policy, 'objective.submit')
             or policy.get('data_classification') != 'LOCAL_ONLY'
-            or policy.get('max_cost_usd', 0) != 0
             or policy.get('role') == 'OWNER'):
         raise HTTPException(403, 'Restricted mission policy required')
     if not isinstance(message, dict) or set(message) != {'content', 'idempotency_key'}:

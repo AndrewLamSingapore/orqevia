@@ -66,7 +66,7 @@ jobs:
           test "$(docker image inspect orqevia:worker-test --format '{{.Architecture}}')" = "${{ matrix.arch }}"
           docker volume create orqevia-worker-test
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --user 0:0 --mount type=volume,source=orqevia-worker-test,target=/data,volume-nocopy --entrypoint chown orqevia:worker-test 10001:10001 /data
-      - name: Verify worker admission, zero budget and durable results
+      - name: Verify local execution, retired external admission and durable results
         shell: bash
         run: |
           set -euo pipefail
@@ -98,22 +98,24 @@ jobs:
               stream.write("worker state writable")
           probe.unlink()
           policy=QueuePolicy.from_env()
-          assert policy.max_job_cost_usd==policy.daily_cost_ceiling_usd==0
           queue=JobQueue("/data/worker-test.db",policy)
+          assert not {"max_job_cost_usd","daily_cost_ceiling_usd"} & queue.metrics()["policy"].keys()
           local=Provider("fixture-local","local","fixture-local-model",32768,0,1)
           cloud=Provider("fixture-cloud","cloud","fixture-cloud-model",0,0,1)
           denied=queue.submit(agent="a02",prompt="synthetic cloud fixture",model=cloud.model,allow_cloud=True,data_classification="CLOUD_PERMITTED",preferred_provider=cloud.name,max_retries=2)
           allowed=queue.submit(agent="a17",prompt="synthetic local fixture",model=local.model,allow_cloud=False)
+          assert denied["status"]=="failed" and denied["error"]=="EXTERNAL_PROVIDER_EXECUTION_RETIRED"
+          assert denied["attempts"]==0 and denied["provider"] is None
           calls=[]
           def execute(job,provider):
               calls.append((job["id"],provider.kind))
               assert provider.kind=="local"
-              return {"result":hashlib.sha256(job["prompt"].encode()).hexdigest(),"actual_cost_usd":0}
+              return {"result":hashlib.sha256(job["prompt"].encode()).hexdigest()}
           pool=WorkerPool(queue,[cloud,local],execute)
           pool.start()
           try:
               for _ in range(200):
-                  if queue.get(allowed["id"])["status"]=="completed" and queue.get(denied["id"])["status"]=="budget_blocked":
+                  if queue.get(allowed["id"])["status"]=="completed" and queue.get(denied["id"])["status"]=="failed":
                       break
                   time.sleep(.1)
               else:
@@ -124,8 +126,9 @@ jobs:
               assert all(not t.is_alive() for t in threads)
           good=queue.get(allowed["id"]); bad=queue.get(denied["id"])
           assert calls==[(allowed["id"],"local")]
-          assert good["attempts"]==1 and good["actual_cost_usd"]==0
-          assert bad["attempts"]==0 and bad["provider"] is None
+          assert good["attempts"]==1 and good["actual_cost_usd"] is None
+          assert bad["attempts"]==0 and bad["provider"] is None and bad["actual_cost_usd"] is None
+          assert bad["error"]=="EXTERNAL_PROVIDER_EXECUTION_RETIRED" and bad["lifecycle_state"]=="FAILED"
           receipt={"allowed":good["id"],"denied":bad["id"],"result":good["result"],"fixture_calls":1,"cloud_calls":0}
           Path("/data/receipt.json").write_text(json.dumps(receipt))
           # Kernel accounting for the isolated container, not Python RSS or host memory.
@@ -167,7 +170,8 @@ jobs:
           queue=JobQueue("/data/worker-test.db",QueuePolicy.from_env())
           local=queue.get(receipt["allowed"]); cloud=queue.get(receipt["denied"])
           assert local["status"]=="completed" and local["result"]==receipt["result"] and local["attempts"]==1
-          assert cloud["status"]=="budget_blocked" and cloud["attempts"]==0
+          assert cloud["status"]=="failed" and cloud["attempts"]==0
+          assert cloud["error"]=="EXTERNAL_PROVIDER_EXECUTION_RETIRED" and cloud["provider"] is None
           assert not queue.list(status="running") and not queue.list(status="queued")
           print("PASS: exact terminal records persisted across restricted container recreation")
           PY

@@ -6,12 +6,13 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from app.compute_ledger import ComputeLedger
-from app.job_queue import JobQueue, Provider, QueuePolicy
+from app.job_queue import EXTERNAL_EXECUTION_RETIRED, JobQueue, Provider, QueuePolicy, WorkerPool
 from app.outcome_metrics import OutcomeMetrics
 from app.provider_usage import usage_projection
 from app.local_inference_policy import cloud_stream_allowed
@@ -72,12 +73,179 @@ class RetirementTests(unittest.TestCase):
                 provider = Provider(name, "cloud", "external", 0, 0, 1, rate, rate)
                 job = self.queue.submit(agent="a02", prompt="fixture",
                                         preferred_provider=name, allow_cloud=True, max_cost_usd=1000)
+                self.assertEqual(job["status"], "failed")
+                self.assertEqual(job["error"], EXTERNAL_EXECUTION_RETIRED)
                 self.assertIsNone(self.queue.claim("worker", [provider]))
                 self.assertIsNone(self.queue.claim_direct(job["id"], [provider]))
                 self.assertEqual(self.queue.get(job["id"])["attempts"], 0)
                 with self.assertRaisesRegex(ValueError, "EXTERNAL_PROVIDER_EXECUTION_RETIRED"):
                     self.queue.reserve_cloud_chain(agent="a02", requests=[{"provider": provider}],
                                                    timeout_seconds=20, binding={})
+
+    def test_legacy_client_amount_never_grants_or_denies_restricted_mission(self):
+        import hashlib
+        import json
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from app import interface_contract as contract
+
+        app = FastAPI()
+        app.add_api_route("/fixture", contract.submit_sha256_mission, methods=["POST"], status_code=202)
+        scope = "mcp.mission.sha256"
+        baseline = {"token_sha256": hashlib.sha256(b"synthetic-token").hexdigest(),
+                    "expires_at": time.time() + 60, "capabilities": [scope, "objective.submit"],
+                    "data_classification": "LOCAL_ONLY"}
+        headers = {"X-Client-ID": "mission", "Authorization": "Bearer synthetic-token"}
+        body = {"content": "fixture", "idempotency_key": "one"}
+
+        def publish(policy):
+            os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"] = json.dumps({"mission": policy})
+
+        with (patch.dict(os.environ, {"ORQEVIA_OPEN_ACCESS": "0", "ORQEVIA_INTERFACE_CLIENTS_JSON": "{}"}),
+              TestClient(app, base_url="https://testserver") as client,
+              patch.object(contract.node, "submit", return_value={"task_id": "fixture"}) as dispatch):
+            publish(baseline)
+            self.assertEqual(client.post("/fixture", headers=headers, json=body).status_code, 202)
+            for legacy in (False, True, 1, -1, "invalid", None, {"legacy": 1}):
+                valid = dict(baseline, max_cost_usd=legacy)
+                publish(valid)
+                self.assertNotIn("max_cost_usd", contract.node.client_policy("mission"))
+                self.assertEqual(client.post("/fixture", headers=headers, json=body).status_code, 202)
+                self.assertEqual(dispatch.call_args.args[0].deterministic_operation, "sha256")
+                count = dispatch.call_count
+                for changes in ({"capabilities": [scope]}, {"data_classification": "CLOUD_PERMITTED"},
+                                {"expires_at": time.time()-1}, {"role": "OWNER"}):
+                    publish(dict(valid, **changes))
+                    self.assertEqual(client.post("/fixture", headers=headers, json=body).status_code, 403)
+                publish(valid)
+                self.assertEqual(client.post("/fixture", json=body).status_code, 401)
+                self.assertEqual(client.post("http://testserver/fixture", headers=headers, json=body).status_code, 426)
+                self.assertEqual(dispatch.call_count, count)
+
+    def test_retired_submission_is_terminal_and_idempotent(self):
+        for n, flags in enumerate(({"allow_cloud": True}, {"external_execution": True},
+                                   {"allow_cloud": True, "external_execution": True, "reservation_seconds": 60})):
+            with self.subTest(flags=flags):
+                args = dict(agent="a02", prompt="fixture", idempotency_key=f"retired-{n}", **flags)
+                job = self.queue.submit(**args)
+                self.assertEqual(job["status"], "failed")
+                self.assertEqual(job["error"], EXTERNAL_EXECUTION_RETIRED)
+                self.assertEqual(job["lifecycle_state"], "FAILED")
+                self.assertIsNotNone(job["completed_at"])
+                self.assertEqual(job["attempts"], 0)
+                for field in ("provider", "lease_until", "actual_cost_usd", "estimated_cost_usd"):
+                    self.assertIsNone(job[field])
+                self.assertEqual(self.queue.submit(**args), job)
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    self.queue.submit(**dict(args, prompt="different"))
+                with self.queue.connect() as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM compute_events WHERE job_id=? AND event_type='external_execution_retired'",
+                                                (job["id"],)).fetchone()[0], 1)
+        self.assertIsNone(self.queue.claim("worker", [self.local]))
+
+    def test_restart_reconciles_only_unowned_pending_external_jobs(self):
+        cases = (("queued", 0, 0), ("held", 0, 0), ("awaiting_approval", 0, 0),
+                 ("budget_blocked", 0, 0), ("completed", 0, 0),
+                 ("running", 0, 1), ("queued", 1, 0))
+        ids = [self.queue.submit(agent="a02", prompt=f"old {i}")["id"] for i in range(len(cases))]
+        with self.queue.connect() as db:
+            for jid, (status, local, cloud) in zip(ids, cases):
+                db.execute("""UPDATE compute_jobs SET status=?,external_execution=1,
+                    local_inflight=?,cloud_inflight=?,actual_cost_usd=17,estimated_cost_usd=21,
+                    lease_until=?,attempts=2,provider='historical' WHERE id=?""",
+                    (status, local, cloud, time.time() + 60, jid))
+        before = [self.queue.get(jid) for jid in ids]
+        restarted = JobQueue(self.queue.db_path, self.policy)
+        for n, jid in enumerate(ids):
+            actual = restarted.get(jid)
+            if n < 3:
+                self.assertEqual(actual["status"], "failed")
+                self.assertEqual(actual["error"], EXTERNAL_EXECUTION_RETIRED)
+                self.assertEqual(actual["attempts"], 2)
+                self.assertEqual(actual["provider"], "historical")
+                self.assertEqual(actual["actual_cost_usd"], 17)
+                self.assertEqual(actual["estimated_cost_usd"], 21)
+            else:
+                self.assertEqual(actual, before[n])
+        self.assertIsNone(restarted.claim("worker", [self.local]))
+        with restarted.connect() as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(db.execute("SELECT count(*) FROM compute_events WHERE event_type='external_execution_retired'").fetchone()[0], 3)
+            plan = db.execute("""EXPLAIN QUERY PLAN SELECT id FROM compute_jobs INDEXED BY idx_compute_retired_pending
+                WHERE status IN ('queued','held','awaiting_approval') AND
+                (allow_cloud<>0 OR external_execution<>0) AND local_inflight=0 AND cloud_inflight=0""").fetchall()
+            self.assertTrue(any("idx_compute_retired_pending" in row[3] for row in plan), plan)
+
+    def test_older_running_external_rows_keep_uncertain_ownership(self):
+        old = self.queue.submit(agent="a02", prompt="legacy active")
+        with self.queue.connect() as db:
+            db.execute("""UPDATE compute_jobs SET status='running',external_execution=1,
+                attempts=1,lease_until=?,provider='historical' WHERE id=?""",
+                (time.time()-1, old["id"]))
+            db.execute("DROP INDEX idx_compute_occupancy")
+            db.execute("DROP INDEX idx_compute_retired_pending")
+            db.execute("ALTER TABLE compute_jobs DROP COLUMN cloud_inflight")
+        restarted = JobQueue(self.queue.db_path, self.policy)
+        self.assertEqual(restarted.get(old["id"])["cloud_inflight"], 1)
+        self.assertEqual(restarted.recover_expired(), 1)
+        settled = restarted.get(old["id"])
+        self.assertEqual(settled["status"], "failed")
+        self.assertEqual(settled["cloud_inflight"], 1)
+        self.assertEqual(settled["attempts"], 1)
+        self.assertEqual(restarted.requeue_orphaned_local([old["id"]]), 0)
+        self.assertIsNone(restarted.claim("worker", [self.local]))
+
+    def test_legacy_approval_cannot_restore_external_execution(self):
+        job = self.queue.submit(agent="a02", prompt="fixture")
+        with self.queue.connect() as db:
+            db.execute("UPDATE compute_jobs SET status='awaiting_approval',allow_cloud=1 WHERE id=?", (job["id"],))
+        denied = self.queue.approve(job["id"], "approved", "fixture-owner")
+        self.assertEqual(denied["status"], "failed")
+        self.assertEqual(denied["error"], EXTERNAL_EXECUTION_RETIRED)
+        self.assertEqual(denied["attempts"], 0)
+
+    def test_legacy_pending_work_does_not_fall_back_to_local(self):
+        for direct in (True, False):
+            job = self.queue.submit(agent="a02", prompt="legacy")
+            with self.queue.connect() as db:
+                db.execute("UPDATE compute_jobs SET allow_cloud=1 WHERE id=?", (job["id"],))
+            claimed = (self.queue.claim_direct(job["id"], [self.local]) if direct
+                       else self.queue.claim("worker", [self.local]))
+            self.assertIsNone(claimed)
+            final = self.queue.get(job["id"])
+            self.assertEqual(final["error"], EXTERNAL_EXECUTION_RETIRED)
+            self.assertEqual(final["attempts"], 0)
+
+    def test_worker_never_selects_cloud_identity_collision(self):
+        cloud = Provider(self.local.name, "cloud", self.local.model, 8192, 0, 1)
+        calls = []
+        def execute(job, provider):
+            calls.append(provider.kind)
+            return {"result": "local fixture"}
+        job = self.queue.submit(agent="a02", prompt="local")
+        pool = WorkerPool(self.queue, [cloud, self.local], execute)
+        pool.start()
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if self.queue.get(job["id"])["status"] == "completed":
+                    break
+                time.sleep(.02)
+            self.assertEqual(self.queue.get(job["id"])["status"], "completed")
+            self.assertEqual(calls, ["local"])
+        finally:
+            pool.stop()
+
+    def test_retired_running_attempt_cannot_retry(self):
+        job = self.queue.submit(agent="a02", prompt="old attempt")
+        self.queue.claim("worker", [self.local])
+        with self.queue.connect() as db:
+            db.execute("UPDATE compute_jobs SET external_execution=1,cloud_inflight=1,actual_cost_usd=7 WHERE id=?", (job["id"],))
+        settled = self.queue.finish(job["id"], error="fixture failure", retryable=True, expected_attempt=1)
+        self.assertEqual(settled["status"], "failed")
+        self.assertEqual(settled["actual_cost_usd"], 7)
+        self.assertEqual(settled["cloud_inflight"], 0)
+        self.assertIsNone(self.queue.claim("worker", [self.local]))
 
     def test_existing_unsettled_cloud_attempt_retains_ownership_and_history(self):
         job = self.queue.submit(agent="a02", prompt="previous fixture")

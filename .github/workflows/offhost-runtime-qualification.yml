@@ -53,6 +53,7 @@ jobs:
           if [ "$EXPECTED_ARCH" = arm64 ]; then limits=(--cpus=2 --memory=10g --memory-swap=10g); fi
           docker volume create orqevia-qualification-data
           launch() {
+            docker run -d "${limits[@]}" --name orqevia-qualification --network none --cgroupns private               --mount type=volume,source=orqevia-qualification-data,target=/data               --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly"               -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1               -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0               -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only               -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0                             orqevia:offhost
             test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' orqevia-qualification)" = none
             docker exec -i orqevia-qualification python - <<'PY'
           import json, socket, time, urllib.request
@@ -198,6 +199,7 @@ jobs:
           docker volume create orqevia-qualification-restored-data
           docker run --rm -i --network none --mount type=volume,source=orqevia-qualification-restored-data,target=/data --entrypoint sh orqevia:offhost -c 'test -z "$(ls -A /data)" && tar -C /data -xf -' < "$backup"
           docker rm orqevia-qualification
+          docker run -d "${limits[@]}" --name orqevia-qualification-restored --network none --mount type=volume,source=orqevia-qualification-restored-data,target=/data --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly" -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0 orqevia:offhost
           test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' orqevia-qualification-restored)" = none
           docker exec -i orqevia-qualification-restored python - <<'PY'
           import json, socket, time, urllib.request
@@ -222,6 +224,7 @@ jobs:
           docker volume create orqevia-qualification-nonroot-data
           # Initialize only this newly created synthetic volume; never use owner data.
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --mount type=volume,source=orqevia-qualification-nonroot-data,target=/data --entrypoint chown orqevia:offhost 10001:10001 /data
+          docker run -d --name orqevia-qualification-nonroot --network none --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=128m --cpus=2 --memory=10g --memory-swap=10g --mount type=volume,source=orqevia-qualification-nonroot-data,target=/data --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly" -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0 orqevia:offhost
           test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' orqevia-qualification-nonroot)" = true
           test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' orqevia-qualification-nonroot)" = none
           docker exec -i orqevia-qualification-nonroot python - <<'PY' | tee evidence/nonroot-boundary.json
@@ -269,6 +272,7 @@ jobs:
           chmod 644 "$tls/server.crt"
           docker volume create orqevia-qualification-interface-data
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --mount type=volume,source=orqevia-qualification-interface-data,target=/data --entrypoint chown orqevia:offhost 10001:10001 /data
+          docker run -d --name orqevia-qualification-interface --network none --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=128m --cpus=2 --memory=10g --memory-swap=10g --mount type=volume,source=orqevia-qualification-interface-data,target=/data --mount "type=bind,source=$tls,target=/run/orqevia-tls,readonly" -e HOME=/tmp -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1 -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_PWA_ORIGIN=https://127.0.0.1:8443 -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only orqevia:offhost python -m uvicorn app.interface_server:app --host 127.0.0.1 --port 8443 --no-proxy-headers --ssl-keyfile /run/orqevia-tls/server.key --ssl-certfile /run/orqevia-tls/server.crt
           docker exec -i orqevia-qualification-interface python - <<'PY' | tee evidence/nonroot-interface.json
           import json, os, pathlib, socket, ssl, time, urllib.error, urllib.request
           status = dict(line.split(':', 1) for line in pathlib.Path('/proc/1/status').read_text().splitlines() if ':' in line)
