@@ -42,3 +42,9 @@ Record observation date, source URL, exact metric, evidence and limitations. Use
 - Dedicated domain: deferred; no expenditure authorized.
 
 This register is a measurement specification, not a running monitoring service or evidence of external publication.
+
+## Distribution update — 27 December 2026
+
+- Portable prerelease: https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.1.0 (owner-confirmed publication; anonymous download verification pending).
+- Static browser demonstration: https://huggingface.co/spaces/Andrew3657/ORQEVIA-Lab (owner-tested; separate JavaScript implementation, not Python runtime certification).
+- PyPI and Zenodo deferred following authentication errors; dedicated domain deferred.
