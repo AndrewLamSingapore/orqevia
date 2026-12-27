@@ -1,6 +1,6 @@
 """Regression tests for the existing SQLite and atomic-publication paths."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -14,8 +14,10 @@ from unittest.mock import patch
 
 from app import atomic_json, runtime_status
 from app.agent_notebooks import AgentNotebookStore
+from app.job_queue import JobQueue, Provider, QueuePolicy
 from app.local_knowledge import KnowledgeEngine
 from app.project_workflows import ProjectWorkflowService, ProjectWorkflowStore
+from app.resource_guardian import active_queue_reservations
 
 
 class LocalStorageTests(unittest.TestCase):
@@ -195,6 +197,102 @@ class LocalStorageTests(unittest.TestCase):
         result = runtime_status.objective_count(self.root)
         self.assertEqual((result["status"], result["count"]), ("OBSERVED", 1))
         self.assertEqual(result["active_count_status"], "UNAVAILABLE")
+
+
+class QueueEfficiencyTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "queue.db"
+        environment = patch.dict(os.environ, {"ORQEVIA_RESOURCE_GUARDIAN_PROFILE": ""})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.provider = Provider("ollama", "local", "fast", 8192, 4096, 2)
+        self.policy = QueuePolicy(global_concurrency=2, local_ram_mb=8192, local_vram_mb=4096)
+        self.queue = JobQueue(self.path, self.policy)
+
+    def test_blocked_candidates_share_only_transaction_local_occupancy(self):
+        queue = self.queue
+        active = queue.submit(agent="a02", prompt="active", priority="critical")
+        self.assertEqual(queue.claim("worker", [self.provider])["id"], active["id"])
+        blocked = [
+            queue.submit(agent="a02", prompt=f"blocked {i}", priority="critical")["id"]
+            for i in range(50)
+        ]
+        eligible = queue.submit(agent="a26", prompt="eligible", priority="normal")
+        original = queue.connect
+        calls = []
+
+        @contextmanager
+        def traced_connect(**kwargs):
+            with original(**kwargs) as db:
+                db.set_trace_callback(calls.append)
+                yield db
+
+        with patch.object(queue, "connect", side_effect=traced_connect):
+            self.assertEqual(queue.claim("worker", [self.provider])["id"], eligible["id"])
+        projection = "SELECT provider,agent,ram_mb,vram_mb,priority,cloud_inflight FROM compute_jobs"
+        self.assertEqual(sum(projection in call for call in calls), 1)
+        self.assertEqual(queue.get(active["id"])["status"], "running")
+        self.assertTrue(all(queue.get(job_id)["status"] == "queued" for job_id in blocked))
+        self.assertIsNone(queue.claim("worker", [self.provider]))
+        queue.finish(active["id"], result="settled fixture")
+        self.assertEqual(queue.claim("worker", [self.provider])["id"], blocked[0])
+
+    def test_sparse_index_upgrade_preserves_terminal_unsettled_owners(self):
+        queue = self.queue
+        local = queue.submit(agent="a02", prompt="local")
+        cloud = queue.submit(agent="a26", prompt="cloud")
+        self.assertEqual(queue.claim("worker", [self.provider])["id"], local["id"])
+        self.assertEqual(queue.claim("worker", [self.provider])["id"], cloud["id"])
+        with queue.connect() as db:
+            # Synthetic persisted executor ownership, not real requests.
+            db.execute("UPDATE compute_jobs SET local_inflight=1 WHERE id=?", (local["id"],))
+            db.execute("UPDATE compute_jobs SET cloud_inflight=1 WHERE id=?", (cloud["id"],))
+            db.execute("DROP INDEX IF EXISTS idx_compute_occupancy")
+        queue.cancel(local["id"])
+        queue.cancel(cloud["id"])
+        before = {job["id"]: queue.get(job["id"]) for job in (local, cloud)}
+        queue = JobQueue(self.path, self.policy)
+        with queue.connect() as db:
+            indexes = {row["name"]: row["partial"] for row in db.execute("PRAGMA index_list(compute_jobs)")}
+            self.assertEqual(indexes.get("idx_compute_occupancy"), 1)
+            db.execute("""CREATE TABLE compute_resource_job_reservations (
+                job_id TEXT, attempt INTEGER, model TEXT, provider_kind TEXT,
+                memory_bytes INTEGER, profile_sha256 TEXT)""")
+            reservations = active_queue_reservations(db, {})
+            self.assertEqual({row["job_id"] for row in reservations}, set(before))
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.assertEqual({job_id: queue.get(job_id) for job_id in before}, before)
+        waiting = queue.submit(agent="a04", prompt="await capacity")
+        self.assertIsNone(queue.claim("worker", [self.provider]))
+        self.assertEqual(queue.recover_expired(), 0)
+        self.assertEqual(queue.metrics()["actual_local_slot_owners"], 1)
+        self.assertEqual(queue.metrics()["cloud_inflight"][0]["id"], cloud["id"])
+        queue.settle_local(local["id"], expected_attempt=1)
+        self.assertEqual(queue.claim("worker", [self.provider])["id"], waiting["id"])
+
+    def test_guardian_decision_invalidates_occupancy_if_claim_continues(self):
+        queue = JobQueue(self.path, QueuePolicy(global_concurrency=1))
+        previous = queue.submit(agent="a04", prompt="previous")
+        queue.claim("worker", [self.provider])
+        queue.finish(previous["id"], result="fixture")
+        first = queue.submit(agent="a02", prompt="first")
+        second = queue.submit(agent="a26", prompt="second")
+        decisions = []
+
+        def admit(db, row, _provider):
+            decisions.append(row["id"])
+            # Exercise a synthetic admission extension that changes ownership
+            # in the same transaction before declining the first candidate.
+            db.execute("UPDATE compute_jobs SET local_inflight=1 WHERE id=?", (previous["id"],))
+            return SimpleNamespace(admitted=False)
+
+        queue.guardian = SimpleNamespace(admit=admit)
+        self.assertIsNone(queue.claim("worker", [self.provider]))
+        self.assertEqual(decisions, [first["id"]])
+        self.assertEqual(queue.get(first["id"])["status"], "queued")
+        self.assertEqual(queue.get(second["id"])["status"], "queued")
 
 
 if __name__ == "__main__":
