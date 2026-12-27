@@ -1,5 +1,5 @@
 """Offline canonical manifest, registry, schema and secret-pattern checks."""
-import hashlib,json,re,subprocess
+import json,re,subprocess
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -16,30 +16,14 @@ def secret_pattern_labels(raw):
     """Identify credential patterns without returning or logging their contents."""
     return tuple(label for label, pattern in _SECRET_PATTERNS if re.search(pattern, raw))
 
-def component_hash_matches(path, expected):
-    raw=path.read_bytes()
-    lf=raw.replace(b'\r\n',b'\n')
-    crlf=lf.replace(b'\n',b'\r\n')
-    return any(hashlib.sha256(value).hexdigest()==expected for value in (raw,lf,crlf))
-
 def validate():
     try:
         from .check_canonical_state import validate_source
     except ImportError:
         from check_canonical_state import validate_source
+    # The owning validator checks component integrity and registry ownership once.
     source = validate_source(ROOT)
     manifest=json.loads((ROOT/'system.manifest.json').read_text())
-    for item in manifest['components'].values():
-        path=(ROOT/item['path']).resolve()
-        if not (path.is_relative_to(ROOT)):
-            raise AssertionError('Canonical validation failed')
-        if not (component_hash_matches(path,item['sha256'])):
-            raise AssertionError('Canonical validation failed')
-    registry=json.loads((ROOT/'config/agent_registry.json').read_text())
-    if not (registry['agents']):
-        raise AssertionError('Canonical validation failed')
-    if not (len({a['agent_id'] for a in registry['agents']})==len(registry['agents'])):
-        raise AssertionError('Canonical validation failed')
     files=subprocess.check_output(['git','ls-files','--cached','--others','--exclude-standard'],cwd=ROOT,text=True).splitlines()
     findings=[]
     for name in sorted(set(files)):

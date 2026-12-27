@@ -5,6 +5,7 @@ type: software
 authors:
   - family-names: Lam
     given-names: Andrew
+    orcid: "https://orcid.org/0009-0007-8611-3004"
 repository-code: "https://github.com/AndrewLamSingapore/orqevia"
 url: "https://authority-engine-app.vercel.app/orqevia"
 license: MIT

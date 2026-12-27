@@ -1,6 +1,8 @@
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,10 +29,25 @@ class PortableExecutionTests(unittest.TestCase):
                 self.assertIsNone(z.testzip())
                 for name in FILES:
                     self.assertEqual(z.read(name), (ROOT / name).read_bytes())
+            # Test the delivered archive, not imports from the source checkout.
+            delivered = folder / "portable launch Ω"
+            delivered.mkdir()
+            copied_archive = delivered / "ORQEVIA lab.pyz"
+            shutil.copyfile(archive, copied_archive)
+            self.assertEqual(archive.read_bytes(), copied_archive.read_bytes())
+            working = folder / "clean working directory"
+            working.mkdir()
+            untrusted = folder / "untrusted imports"
+            (untrusted / "app").mkdir(parents=True)
+            (untrusted / "app" / "__init__.py").write_text(
+                "raise RuntimeError('unexpected external import')\n", encoding="utf-8"
+            )
+            env = {**os.environ, "PYTHONPATH": str(untrusted)}
             for quantity, units in (("800", "70"), ("1", "100000"), ("100000", "1")):
                 completed = subprocess.run(
-                    [sys.executable, "-I", "-S", str(archive), "--quantity", quantity, "--units", units],
-                    cwd=folder,
+                    [sys.executable, "-I", "-S", str(copied_archive), "--quantity", quantity, "--units", units],
+                    cwd=working,
+                    env=env,
                     capture_output=True,
                     text=True,
                     check=True,
@@ -46,15 +63,18 @@ class PortableExecutionTests(unittest.TestCase):
                 self.assertEqual(actual["receipt"]["envelope"]["verification"]["state"], "PARTIAL")
                 self.assertIsNone(actual["receipt"]["signature"])
             invalid = subprocess.run(
-                [sys.executable, "-I", "-S", str(archive), "--quantity", "100001"],
-                cwd=folder,
+                [sys.executable, "-I", "-S", str(copied_archive), "--quantity", "100001"],
+                cwd=working,
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=30,
             )
             self.assertNotEqual(invalid.returncode, 0)
             self.assertEqual(invalid.stdout, "")
-            self.assertEqual({p.name for p in folder.iterdir()}, {"execution.pyz", "repeat.pyz"})
+            self.assertEqual(list(working.iterdir()), [])
+            self.assertEqual(list(delivered.iterdir()), [copied_archive])
+            self.assertEqual(copied_archive.read_bytes(), archive.read_bytes())
             with self.assertRaises(FileExistsError):
                 build(archive)
 
