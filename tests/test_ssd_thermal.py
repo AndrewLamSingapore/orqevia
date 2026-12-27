@@ -6,7 +6,17 @@ import time
 
 import pytest
 
-from app import ssd_thermal
+from app import host_metrics, ssd_thermal
+
+
+def test_thermal_and_host_receipts_share_strict_object_parser():
+    assert ssd_thermal._unique_json is host_metrics._unique_json
+    assert ssd_thermal._unique_json(b'{"sample": {"temperature": 52}}') == {
+        'sample': {'temperature': 52},
+    }
+    for raw in (b'{"x": 1, "x": 2}', b'{"outer": {"x": 1, "x": 2}}', b'[]', b'{', b'\xff'):
+        with pytest.raises((ValueError, UnicodeError)):
+            ssd_thermal._unique_json(raw)
 
 
 def configured(tmp_path, monkeypatch):

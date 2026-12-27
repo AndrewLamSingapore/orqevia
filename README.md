@@ -6,6 +6,8 @@
 
 ## Intelligence in Service of Humanity
 
+**The Human Capability Accelerator.** Enable ordinary individuals to access, coordinate and apply intelligence beyond their personal limitations. ORQEVIA is the sole successor to the retired JARVIS PRIME.
+
 **Maximise human benefit. Minimise human cost.**
 
 [The Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)
@@ -73,7 +75,7 @@ The following are optional source candidates, not active production dependencies
 
 [Trust Fabric proposal, evidence register and release gates](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [Portable action envelope source](app/evidence_product.py) · [Ed25519 verifier source](app/agent_cert_ed25519.py) · [Read-only Ethereum evidence lab](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
 
-Existing source components are inspectable; cross-repository interoperability, current runtime signing and blockchain anchoring remain unverified or proposed. No wallet authority is granted. JARVIS PRIME is retired.
+Existing source components are inspectable; cross-repository interoperability, current runtime signing and blockchain anchoring remain unverified or proposed. No wallet authority is granted.
 
 ### China-native gateway direction · 中国自主智能网关
 
