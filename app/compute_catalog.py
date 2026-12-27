@@ -12,6 +12,21 @@ from .tier_router import Tier, CLASSIFICATIONS
 from .deterministic_ops import parse_strict_json
 
 
+# One source of provider identity metadata; callers enforce their own boundaries.
+PINNED_TEXT_ADAPTERS = {
+    'openai_responses': OpenAIResponsesProvider,
+    'deepseek_chat': DeepSeekChatProvider,
+    'qwen_china_chat': QwenChinaChatProvider,
+    'kimi_china_chat': KimiChinaChatProvider,
+    'glm_china_chat': GLMChinaChatProvider,
+}
+SCOPED_SECRET_KINDS = {
+    **{adapter.SECRET_REF: kind for kind, adapter in PINNED_TEXT_ADAPTERS.items()},
+    'env:HF_TOKEN': 'huggingface',
+    'file:HF_TOKEN': 'huggingface',
+}
+
+
 _BOUNDED_LIST_EN = re.compile(
     r"\b(?:create|write|produce|make)\b.{0,120}\b(?:[1-9]|10|one|two|three|four|five|six|seven|eight|nine|ten)\b"
     r".{0,40}\b(?:item|point|step)s?\b.{0,80}\b(?:list|checklist)\b",
@@ -75,23 +90,21 @@ def load_catalog(path=None):
         seen.add(item['id'])
         if item['tier'] not in Tier.__members__ or item['location'] not in ('local','cloud'):raise ValueError('Invalid model metadata')
         if item.get('enabled') and (not item.get('model') or not item.get('endpoint')):raise ValueError('Enabled model lacks endpoint/model')
-        if item['location']=='cloud' and item.get('enabled') and not (item.get('secret_ref','').startswith('env:') or item.get('secret_ref')=='file:HF_TOKEN'):raise ValueError('Cloud secret reference unavailable')
         kind=item.get('provider_kind','chat_completions')
-        if kind not in ('chat_completions','huggingface','openai_responses','deepseek_chat','qwen_china_chat','kimi_china_chat','glm_china_chat'):raise ValueError('Unknown provider kind')
-        if item.get('secret_ref')==QwenChinaChatProvider.SECRET_REF and kind!='qwen_china_chat':
-            raise ValueError('Qwen credential cannot be routed to another provider')
-        if item.get('secret_ref')==KimiChinaChatProvider.SECRET_REF and kind!='kimi_china_chat':
-            raise ValueError('Kimi credential cannot be routed to another provider')
-        if item.get('secret_ref')==GLMChinaChatProvider.SECRET_REF and kind!='glm_china_chat':
-            raise ValueError('GLM credential cannot be routed to another provider')
-        if kind in ('openai_responses','deepseek_chat','qwen_china_chat','kimi_china_chat','glm_china_chat'):
-            adapter={'openai_responses':OpenAIResponsesProvider,'deepseek_chat':DeepSeekChatProvider,'qwen_china_chat':QwenChinaChatProvider,'kimi_china_chat':KimiChinaChatProvider,'glm_china_chat':GLMChinaChatProvider}[kind]
+        if not isinstance(kind,str) or kind not in (*PINNED_TEXT_ADAPTERS, 'chat_completions', 'huggingface'):
+            raise ValueError('Unknown provider kind')
+        secret_ref=item.get('secret_ref')
+        scoped_kind=SCOPED_SECRET_KINDS.get(secret_ref) if isinstance(secret_ref,str) else None
+        if scoped_kind is not None and scoped_kind!=kind:
+            label={'huggingface':'Hugging Face secret','qwen_china_chat':'Qwen credential',
+                   'kimi_china_chat':'Kimi credential','glm_china_chat':'GLM credential'}.get(scoped_kind,'Provider credential')
+            raise ValueError(label+' cannot be routed to another provider')
+        adapter=PINNED_TEXT_ADAPTERS.get(kind)
+        if adapter is not None:
             if item['location']!='cloud' or item.get('endpoint')!=adapter.ENDPOINT or item.get('secret_ref')!=adapter.SECRET_REF:
                 raise ValueError('Provider endpoint and isolated credential reference must be pinned')
             if item.get('capabilities')!=['text_generation']:
                 raise ValueError('This adapter supports explicitly declared text_generation only')
-        if item.get('secret_ref') in ('file:HF_TOKEN','env:HF_TOKEN') and kind!='huggingface':
-            raise ValueError('Hugging Face secret cannot be routed to another provider')
         if kind=='huggingface':
             if item['location']!='cloud' or item.get('endpoint')!=HuggingFaceProvider.ENDPOINT:
                 raise ValueError('Hugging Face endpoint/location must be fixed')

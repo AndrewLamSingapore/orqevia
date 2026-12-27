@@ -67,7 +67,7 @@ def test_actual_queue_finish_success_retained_through_all_three_readers(
     # Recreate historical ownership without dispatching prohibited external work.
     with queue.connect() as db:
         db.execute("""UPDATE compute_jobs SET status='running', allow_cloud=1,
-            cloud_inflight=1, attempts=1, provider=?, started_at=?, estimated_cost_usd=.001,
+            cloud_inflight=1, attempts=1, provider=?, started_at=?, estimated_cost_usd=.001, max_cost_usd=.002,
             actual_cost_usd=.000022, completed_at=NULL WHERE id=?""",
             (provider.name, datetime.now(timezone.utc).isoformat(), submitted["id"]))
     options = {} if writer_error == "" else {"error": None}

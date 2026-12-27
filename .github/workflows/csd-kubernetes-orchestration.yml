@@ -74,7 +74,8 @@ jobs:
           CMD ["python","-m","uvicorn","app.gateway_qualification:app","--host","0.0.0.0","--port","8000","--no-proxy-headers","--no-access-log"]
           DOCKER
           docker build --build-arg "BASE=$base" --label "org.opencontainers.image.revision=$sha" -t "$image" "$lab/context"
-          docker image inspect --format 'Built image ID: {{.Id}}' "$image"
+          gateway_image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+          echo "Built image ID: $gateway_image_id"
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777,size=32m "$image" python -c 'import os; from app.gateway_qualification import app; from scripts.public_execution_lab import execute; assert os.getuid()==10001; assert execute("800","70")["receipt_check"]["verdict"]=="VALID"; print("Restricted image import and SDK preflight: PASS")'
           "$lab/kind" create cluster --name "$cluster" --image kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a --wait 180s --kubeconfig "$KUBECONFIG"
           test "$(kubectl config current-context)" = "kind-$cluster"
@@ -379,18 +380,24 @@ jobs:
             kubectl -n "$ns" get pods -l app=gateway -o json |
               python3 -c '
           import json, sys
-          image=sys.argv[1]
+          image, expected_id = sys.argv[1:3]
+          def image_id(value):
+              return value.rsplit("@",1)[-1].removeprefix("containerd://").removeprefix("docker://")
           for pod in sorted(json.load(sys.stdin)["items"], key=lambda p:p["metadata"]["name"]):
               if pod["metadata"].get("deletionTimestamp") or pod["status"].get("phase")!="Running":
                   continue
               if not any(c["type"]=="Ready" and c["status"]=="True" for c in pod["status"].get("conditions",[])):
                   continue
-              if not any(c["name"]=="gateway" and c["image"]==image and c.get("ready") is True
-                         and "running" in c.get("state",{}) for c in pod["status"].get("containerStatuses",[])):
+              if not any(c["name"]=="gateway" and c["image"]==image
+                         for c in pod["spec"].get("containers",[])):
+                  continue
+              if not any(c["name"]=="gateway" and image_id(c.get("imageID",""))==expected_id
+                         and c.get("ready") is True and "running" in c.get("state",{})
+                         for c in pod["status"].get("containerStatuses",[])):
                   continue
               print(pod["metadata"]["name"])
               break
-          ' "$image"
+          ' "$image" "$gateway_image_id"
           }
           pod=""
           for _ in $(seq 1 40); do
@@ -398,7 +405,10 @@ jobs:
             if [ -n "$pod" ]; then break; fi
             sleep 2
           done
-          test -n "$pod"
+          if [ -z "$pod" ]; then
+            kubectl -n "$ns" get pods -l app=gateway -o json
+            echo "No ready gateway running the restored image digest"; exit 1
+          fi
           kubectl -n "$ns" exec "$pod" -c gateway -- python -c '
           import os
           from scripts.public_execution_lab import execute

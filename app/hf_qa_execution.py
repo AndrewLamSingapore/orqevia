@@ -1,25 +1,11 @@
 """Retired external QA entrypoint and pure source-binding validators."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
 import time
 
 from .client_auth import authenticate_owner
 from .provider_runtime import ProviderFailure
-
-
-@dataclass(frozen=True)
-class QAReservation:
-    """Historical compatibility record only; no runtime reservation authority."""
-    reservation_id: str
-    binding_sha256: str
-    price_contract_sha256: str
-    expires_monotonic: float
-    direct_maximum_charge_usd: str
-    router_maximum_charge_usd: str = '0'
-    hf_router_provider_id: str | None = None
-    hf_router_model: str | None = None
 
 
 def qa_router_prompt(context: str, question: str) -> str:
