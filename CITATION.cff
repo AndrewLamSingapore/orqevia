@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use ORQEVIA in research, cite the software and record the exact source revision used."
+title: "ORQEVIA: Governed AI Orchestration and Intelligence"
+type: software
+authors:
+  - family-names: Lam
+    given-names: Andrew
+repository-code: "https://github.com/AndrewLamSingapore/orqevia"
+url: "https://authority-engine-app.vercel.app/orqevia"
+license: MIT
+keywords:
+  - AI orchestration
+  - evidence verification
+  - accountable execution
+  - durable memory
+  - reproducible software
+abstract: "ORQEVIA is a Python software project for governed intelligence and accountable execution. Public source and bounded reproducible demonstrations are available; production qualification and independent acceptance are separate."
