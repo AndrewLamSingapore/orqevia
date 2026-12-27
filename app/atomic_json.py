@@ -1,4 +1,5 @@
 """Shared deterministic JSON serialization and durable atomic file writes."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,23 @@ from typing import Any
 def canonical_json(value: Any) -> str:
     """Stable UTF-8-ready JSON text; reject non-finite values."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def ascii_json_digest(value: Any) -> str:
+    """SHA-256 for the existing sorted, compact, ASCII-escaped JSON wire format."""
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
+    ).hexdigest()
+
+
+def reject_duplicate_keys(pairs):
+    """Reject ambiguous object keys at every depth when used as object_pairs_hook."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
 
 
 def write_json(path, payload, **options):

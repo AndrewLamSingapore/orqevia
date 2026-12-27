@@ -19,6 +19,7 @@ from statistics import mean
 from typing import Any
 
 from .agent_registry import RegistryError, canonical_agent_id
+from .sqlite_connections import connect_rows
 
 
 def utcnow() -> str:
@@ -157,10 +158,7 @@ class DebateStore:
         self._init()
 
     def connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=20)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=15000")
-        return db
+        return connect_rows(self.path, timeout=20, busy_timeout_ms=15000)
 
     def _init(self) -> None:
         with self.connect() as db:

@@ -6,6 +6,8 @@
 
 ## 让智能服务于人类
 
+**人类能力加速器。** 让普通人能够获取、协调和运用超越自身局限的智能。ORQEVIA 是已退役 JARVIS PRIME 的唯一继任平台。
+
 **最大化人类福祉，最小化人类所承担的代价。**
 
 [宏大愿景](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)
@@ -67,7 +69,7 @@ ORQEVIA 是一个智能与执行工作区。它将“观察到的事实”“模
 
 [Trust Fabric 提案、证据登记册与发布门槛](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [可移植动作信封源码](app/evidence_product.py) · [Ed25519 验证器源码](app/agent_cert_ed25519.py) · [只读以太坊证据实验室](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
 
-现有源码组件可供审查；跨仓库互操作、当前运行时签名与区块链锚定仍属未验证或仅为提案。不授予任何钱包权限。JARVIS PRIME 已退役。
+现有源码组件可供审查；跨仓库互操作、当前运行时签名与区块链锚定仍属未验证或仅为提案。不授予任何钱包权限。
 
 ### 独立 AI 候选 · 自主人工智能
 

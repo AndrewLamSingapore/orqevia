@@ -11,16 +11,8 @@ import json
 import re
 from typing import Any
 
+from ..atomic_json import reject_duplicate_keys as _unique_object
 from .engines import run_engine
-
-
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON key")
-        result[key] = value
-    return result
 
 
 def normalize_problem(problem: dict[str, Any]) -> dict[str, Any]:
