@@ -1,0 +1,242 @@
+{
+  "artifact_receipts": 390,
+  "canonical_source": "87822683a457530b4d1c1807e27f42f0ccf6e1b2",
+  "decision": "HOLD_NO_FAMILY_QUALIFIED",
+  "eligible_handler_executions": {
+    "eligible_executions_adaptive": 310,
+    "eligible_executions_fresh": 495
+  },
+  "gates": {
+    "exact_outcome_and_report_parity": 1.0,
+    "fresh_required_handler_and_artifact_rate": 1.0,
+    "maximum_changed_request_cpu_ratio": 1.1,
+    "maximum_p95_request_wall_ratio": 1.1,
+    "maximum_total_process_cpu_ratio": 0.9,
+    "minimum_eligible_handler_reduction": 0.25
+  },
+  "measured_invocations": 400,
+  "paired_revisions": 200,
+  "parent": "b3338d914abbd0099a06061bfb46db6d5108a51f",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "process_cpu_ms": {
+    "adaptive": 6821.512895,
+    "fresh": 6386.130537999999
+  },
+  "python": "3.12.16",
+  "raw_sha256": "9926136fded2f162ceb0e0b11330a4452025d643bccde3ff41434f9d7d08af3c",
+  "raw_uncompressed_sha256": "31710f6e24eb09afb8fe6f523e8cfaf925e4da4b75fe5fd024875149247322f0",
+  "repeat_count": 5,
+  "source_sha256": {
+    "app/action_records.py": "ffd69bfebea34b9282ab0b75d0324da11ff830cbc27383df2de3c888f3b47ba5",
+    "app/artifact_factory.py": "b3ea7cca6e87104745db08ba008f35afa9fe6c14d8148535152c6a323a93da75",
+    "app/client_auth.py": "e34bc9c89858a305cb360413d81cb290911f79b363458c8c3e54cf324fd6c90b",
+    "app/forecast_workflow.py": "acb55d2006df6988ad5872d7eeddf803aadb94a523af2717167fe430d9ad1b6c",
+    "app/operational_workflows.py": "87a7190f7b7fe8ee4254ab76a5df9248c2c1a980c683530b41ee59423cf9d419",
+    "app/predictive_intelligence.py": "b69239bf870834ceeedc2ca66534f0d4bb3c4f4e8118ab553ed49cb65ef27387",
+    "app/workflow_engine.py": "fe5af5b984ca7ee763eb23ddbe695ce0549a0b4c008474f6324edefb8c031b22",
+    "tests/test_forecast_workflow.py": "5b184eb4f0be1738bff8dd5509220be64929b0a0945963be325dc8ecbd72d96e",
+    "tests/test_operational_workflows.py": "08b8c3aec5cf3d41b4fb98bb0937ff773d402ef37854108f7896f5109459f453"
+  },
+  "status_outcomes": {
+    "adaptive": {
+      "COMPLETED/FAIL": 155,
+      "COMPLETED/PASS": 40,
+      "COMPLETED_WITH_FAILURES/UNAVAILABLE": 5
+    },
+    "fresh": {
+      "COMPLETED/FAIL": 155,
+      "COMPLETED/PASS": 40,
+      "COMPLETED_WITH_FAILURES/UNAVAILABLE": 5
+    }
+  },
+  "summary": {
+    "forecast-historical-snapshot": {
+      "adaptive": {
+        "artifacts": 45,
+        "cpu_ms": 1175.691276,
+        "durable_wall_ms": 1414.628805,
+        "wall_p95_ms": 66.937703
+      },
+      "eligible_executions_adaptive": 20,
+      "eligible_executions_fresh": 45,
+      "eligible_handler_thread_cpu_ms": {
+        "adaptive": 18.523273,
+        "fresh": 18.452245
+      },
+      "eligible_reduction": 0.5555555555555556,
+      "fresh": {
+        "artifacts": 45,
+        "cpu_ms": 978.799405,
+        "durable_wall_ms": 1038.424847,
+        "wall_p95_ms": 33.267712
+      },
+      "fresh_eligible_handler_fraction_process_cpu": 0.018851916854199558,
+      "gates": {
+        "exact_outcome_and_report_parity": true,
+        "fresh_required_handler_and_artifact_rate": true,
+        "maximum_changed_request_cpu_ratio": false,
+        "maximum_p95_request_wall_ratio": false,
+        "maximum_total_process_cpu_ratio": false,
+        "minimum_eligible_handler_reduction": true
+      },
+      "paired_revisions": 50,
+      "peak_retained_serialized_bytes": 1591,
+      "qualified": false,
+      "ratios": {
+        "changed_cpu": 1.197162647002627,
+        "cpu": 1.2011565086719684,
+        "p95_request_wall": 2.0120921751396668
+      },
+      "repeat_cpu_ratios": [
+        1.5388192679703316,
+        0.8250416814525895,
+        1.3649127854945176,
+        0.9981037161552758,
+        1.214441380336177
+      ]
+    },
+    "reconcile-1000-mixed": {
+      "adaptive": {
+        "artifacts": 50,
+        "cpu_ms": 3749.161277,
+        "durable_wall_ms": 3850.261556,
+        "wall_p95_ms": 128.808613
+      },
+      "eligible_executions_adaptive": 70,
+      "eligible_executions_fresh": 150,
+      "eligible_handler_thread_cpu_ms": {
+        "adaptive": 339.462903,
+        "fresh": 246.682282
+      },
+      "eligible_reduction": 0.5333333333333333,
+      "fresh": {
+        "artifacts": 50,
+        "cpu_ms": 3469.89765,
+        "durable_wall_ms": 3513.094256,
+        "wall_p95_ms": 95.258671
+      },
+      "fresh_eligible_handler_fraction_process_cpu": 0.0710920917220714,
+      "gates": {
+        "exact_outcome_and_report_parity": true,
+        "fresh_required_handler_and_artifact_rate": true,
+        "maximum_changed_request_cpu_ratio": false,
+        "maximum_p95_request_wall_ratio": false,
+        "maximum_total_process_cpu_ratio": false,
+        "minimum_eligible_handler_reduction": true
+      },
+      "paired_revisions": 50,
+      "peak_retained_serialized_bytes": 102802,
+      "qualified": false,
+      "ratios": {
+        "changed_cpu": 1.1286069989180056,
+        "cpu": 1.0804818052774554,
+        "p95_request_wall": 1.3521983001421467
+      },
+      "repeat_cpu_ratios": [
+        1.1557683686897493,
+        0.963574050246215,
+        1.1337878644847765,
+        0.8854894330587219,
+        1.3440898920269562
+      ]
+    },
+    "reconcile-2-mixed": {
+      "adaptive": {
+        "artifacts": 50,
+        "cpu_ms": 967.814381,
+        "durable_wall_ms": 1012.575405,
+        "wall_p95_ms": 25.192212
+      },
+      "eligible_executions_adaptive": 70,
+      "eligible_executions_fresh": 150,
+      "eligible_handler_thread_cpu_ms": {
+        "adaptive": 12.999502,
+        "fresh": 3.707108
+      },
+      "eligible_reduction": 0.5333333333333333,
+      "fresh": {
+        "artifacts": 50,
+        "cpu_ms": 1021.532059,
+        "durable_wall_ms": 1055.350521,
+        "wall_p95_ms": 26.279128
+      },
+      "fresh_eligible_handler_fraction_process_cpu": 0.003628968829063445,
+      "gates": {
+        "exact_outcome_and_report_parity": true,
+        "fresh_required_handler_and_artifact_rate": true,
+        "maximum_changed_request_cpu_ratio": true,
+        "maximum_p95_request_wall_ratio": true,
+        "maximum_total_process_cpu_ratio": false,
+        "minimum_eligible_handler_reduction": true
+      },
+      "paired_revisions": 50,
+      "peak_retained_serialized_bytes": 538,
+      "qualified": false,
+      "ratios": {
+        "changed_cpu": 1.0145053582641326,
+        "cpu": 0.9474145940631707,
+        "p95_request_wall": 0.9586395712977995
+      },
+      "repeat_cpu_ratios": [
+        0.911272802965987,
+        1.4019064386096551,
+        0.9849697417564525,
+        0.735388067392718,
+        0.7802934729973758
+      ]
+    },
+    "row-validation-changed-heavy": {
+      "adaptive": {
+        "artifacts": 50,
+        "cpu_ms": 928.845961,
+        "durable_wall_ms": 957.600583,
+        "wall_p95_ms": 22.165694
+      },
+      "eligible_executions_adaptive": 150,
+      "eligible_executions_fresh": 150,
+      "eligible_handler_thread_cpu_ms": {
+        "adaptive": 10.10529,
+        "fresh": 3.605336
+      },
+      "eligible_reduction": 0.0,
+      "fresh": {
+        "artifacts": 50,
+        "cpu_ms": 915.901424,
+        "durable_wall_ms": 980.261127,
+        "wall_p95_ms": 28.995497
+      },
+      "fresh_eligible_handler_fraction_process_cpu": 0.003936379948242115,
+      "gates": {
+        "exact_outcome_and_report_parity": true,
+        "fresh_required_handler_and_artifact_rate": true,
+        "maximum_changed_request_cpu_ratio": true,
+        "maximum_p95_request_wall_ratio": true,
+        "maximum_total_process_cpu_ratio": false,
+        "minimum_eligible_handler_reduction": false
+      },
+      "paired_revisions": 50,
+      "peak_retained_serialized_bytes": 772,
+      "qualified": false,
+      "ratios": {
+        "changed_cpu": 1.014133111556337,
+        "cpu": 1.014133111556337,
+        "p95_request_wall": 0.7644529769570771
+      },
+      "repeat_cpu_ratios": [
+        1.0601379292462212,
+        1.1446325805204676,
+        1.0414351314373058,
+        0.8290796969204042,
+        0.9980859105005404
+      ]
+    }
+  },
+  "test_results": {
+    "focused": 12,
+    "related_suite_passed": 185,
+    "subtests_passed": 19,
+    "suite_scope": "12 selected workflow, handoff, direct execution and cellular research test files; not full regression",
+    "warnings": 1
+  },
+  "workflow_action_events": 3340
+}
