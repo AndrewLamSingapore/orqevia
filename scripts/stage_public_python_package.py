@@ -1,4 +1,5 @@
 """Stage only reviewed public lab sources; never package the private runtime."""
+
 from pathlib import Path
 import argparse
 import shutil
@@ -25,12 +26,16 @@ orqevia-lab = "orqevia_execution_lab.lab:main"
 packages = ["orqevia_execution_lab"]
 """
 
+
 def stage(destination: Path):
     destination.mkdir(parents=True, exist_ok=False)
     package = destination / "orqevia_execution_lab"
     package.mkdir()
     (package / "__init__.py").write_text('"""Bounded public execution laboratory."""\n', encoding="utf-8")
-    for source, target in (("app/evidence_product.py", "evidence_product.py"), ("scripts/public_execution_lab.py", "lab.py")):
+    for source, target in (
+        ("app/evidence_product.py", "evidence_product.py"),
+        ("scripts/public_execution_lab.py", "lab.py"),
+    ):
         path = ROOT / source
         if path.is_symlink() or not path.is_file():
             raise ValueError("Missing reviewed source")
@@ -43,6 +48,7 @@ def stage(destination: Path):
         (package / target).write_text(content, encoding="utf-8")
     shutil.copyfile(ROOT / "LICENSE", destination / "LICENSE")
     (destination / "pyproject.toml").write_text(METADATA, encoding="utf-8")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
