@@ -1,7 +1,7 @@
 """Owner-authenticated optional media API.
 
-Routes remain present but fail closed unless the optional provider is explicitly
-enabled and configured. No endpoint grants media tools to the 21 agents.
+New media execution is retired regardless of configuration. Owner-scoped
+historical status/cancellation and read-only catalog discovery remain available.
 """
 
 from __future__ import annotations

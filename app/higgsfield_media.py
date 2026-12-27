@@ -140,14 +140,7 @@ class HiggsfieldMediaSettings:
     generation_sha256_file: str = ""
     generation_max_age_seconds: int = 31536000
     database_path: str = "/data/media-jobs.db"
-    max_cost_usd: Decimal = Decimal("0")  # Legacy constructor only.
-    max_jobs_per_day: int = 3
-    max_concurrent_jobs: int = 1
     request_timeout_seconds: int = 30
-    poll_timeout_seconds: int = 900
-    poll_initial_seconds: float = 2.0
-    poll_max_seconds: float = 10.0
-    max_upload_bytes: int = 100 * 1024 * 1024
 
     @classmethod
     def from_env(cls) -> "HiggsfieldMediaSettings":
@@ -157,13 +150,6 @@ class HiggsfieldMediaSettings:
         def integer(name: str, default: int, low: int, high: int) -> int:
             try:
                 value = int(os.getenv(name, str(default)))
-            except ValueError:
-                value = default
-            return max(low, min(high, value))
-
-        def number(name: str, default: float, low: float, high: float) -> float:
-            try:
-                value = float(os.getenv(name, str(default)))
             except ValueError:
                 value = default
             return max(low, min(high, value))
@@ -190,13 +176,7 @@ class HiggsfieldMediaSettings:
                 "ORQEVIA_HIGGSFIELD_GENERATION_MAX_AGE_SECONDS", 31536000, 300, 31536000
             ),
             database_path=os.getenv("ORQEVIA_MEDIA_DB", "/data/media-jobs.db").strip(),
-            max_jobs_per_day=integer("ORQEVIA_MEDIA_MAX_JOBS_PER_DAY", 3, 1, 100),
-            max_concurrent_jobs=integer("ORQEVIA_MEDIA_MAX_CONCURRENT_JOBS", 1, 1, 10),
             request_timeout_seconds=integer("ORQEVIA_MEDIA_HTTP_TIMEOUT_SECONDS", 30, 5, 120),
-            poll_timeout_seconds=integer("ORQEVIA_MEDIA_POLL_TIMEOUT_SECONDS", 900, 30, 3600),
-            poll_initial_seconds=number("ORQEVIA_MEDIA_POLL_INITIAL_SECONDS", 2.0, 0.1, 10.0),
-            poll_max_seconds=number("ORQEVIA_MEDIA_POLL_MAX_SECONDS", 10.0, 0.1, 30.0),
-            max_upload_bytes=integer("ORQEVIA_MEDIA_MAX_UPLOAD_BYTES", 100 * 1024 * 1024, 1024, 1024 * 1024 * 1024),
         )
 
 
@@ -1039,24 +1019,15 @@ class HiggsfieldMediaService:
             validation_health,
             current_fingerprint,
         )
-        if not self.settings.enabled:
-            overall = "DISABLED"
-        elif api_health.get("readiness") != "READY":
-            overall = "AUTH_REQUIRED"
-        elif not rest_valid:
-            overall = "AUTH_REQUIRED"
-        elif catalog_health.get("status") != "VALID_FRESH":
-            overall = "DEGRADED"
-        elif generation_valid:
-            overall = "READY"
-        else:
-            overall = "DEGRADED"
         generation_public = dict(generation_health)
         generation_public.pop("credential_fingerprint_sha256", None)
         return {
             "provider": self.provider_id(),
-            "enabled": self.settings.enabled,
-            "status": overall,
+            "enabled": False,
+            "status": "DISABLED",
+            "execution_retired": True,
+            "historical_recovery_enabled": self.settings.enabled,
+            "evidence_scope": "HISTORICAL_ONLY",
             "provider_configured": api_health.get("readiness") == "READY",
             "rest_credentials": "VALID"
             if rest_valid
@@ -1065,16 +1036,12 @@ class HiggsfieldMediaService:
             else "AUTH_REQUIRED",
             "rest_credentials_valid": rest_valid,
             "credential_matches_validation": credential_matches,
-            "rest_execution_ready": rest_valid and generation_valid,
+            "rest_execution_ready": False,
             "cli_discovery_available": isinstance(self.discovery, HiggsfieldCliDiscovery),
             "catalog_snapshot_valid": catalog_health.get("status") in {"VALID_FRESH", "STALE"},
             "catalog_snapshot_fresh": catalog_health.get("status") == "VALID_FRESH",
-            "quota_entitlement_verified": generation_valid
-            and generation_health.get("entitlement_scope") == "SELECTED_MODEL_EXECUTION",
-            "quota_entitlement_scope": "SELECTED_MODEL_EXECUTION"
-            if generation_valid
-            and generation_health.get("entitlement_scope") == "SELECTED_MODEL_EXECUTION"
-            else "NOT_VERIFIED",
+            "quota_entitlement_verified": False,
+            "quota_entitlement_scope": "NOT_VERIFIED",
             "api": api_health,
             "catalog": catalog_health,
             "validation": validation_public,

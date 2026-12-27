@@ -33,9 +33,6 @@ def settings(**changes):
     values = {
         "enabled": True,
         "api_key_ref": "env:ORQEVIA_HIGGSFIELD_API_KEY",
-        "max_cost_usd": Decimal("0.25"),
-        "max_jobs_per_day": 3,
-        "max_concurrent_jobs": 1,
         "database_path": ":memory:",
     }
     values.update(changes)
@@ -430,7 +427,7 @@ def test_non_billable_validation_receipt_and_health_states(tmp_path):
     assert validation.health()["status"] == "INVALID"
 
 
-def test_live_generation_receipt_is_digest_contract_and_store_bound(tmp_path):
+def test_historical_generation_receipt_is_digest_contract_and_store_bound(tmp_path):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     request_id = "f315a087-24e9-4f6c-b58a-05f91b421cdf"
     idempotency_key = "fixture-generation-acceptance"
@@ -541,18 +538,21 @@ def test_live_generation_receipt_is_digest_contract_and_store_bound(tmp_path):
         store=MatchingStore(),
     )
     health = service.health()
-    assert health["status"] == "READY"
-    assert health["rest_execution_ready"] is True
+    assert health["status"] == "DISABLED"
+    assert health["enabled"] is False and health["execution_retired"] is True
+    assert health["historical_recovery_enabled"] is True
+    assert health["evidence_scope"] == "HISTORICAL_ONLY"
+    assert health["rest_execution_ready"] is False
     assert health["generation_execution_verified"] is True
-    assert health["quota_entitlement_verified"] is True
-    assert health["quota_entitlement_scope"] == "SELECTED_MODEL_EXECUTION"
+    assert health["quota_entitlement_verified"] is False
+    assert health["quota_entitlement_scope"] == "NOT_VERIFIED"
     assert health["generation"]["request_id"] == request_id
     assert "credential_fingerprint_sha256" not in health["generation"]
 
     generation_payload.update(credential_fingerprint_sha256="b" * 64)
     write_signed_json(generation_path, generation_payload)
     key_mismatch = service.health()
-    assert key_mismatch["status"] == "DEGRADED"
+    assert key_mismatch["status"] == "DISABLED"
     assert key_mismatch["generation_execution_verified"] is False
 
     generation_payload.update(
@@ -561,7 +561,7 @@ def test_live_generation_receipt_is_digest_contract_and_store_bound(tmp_path):
     )
     write_signed_json(generation_path, generation_payload)
     contract_mismatch = service.health()
-    assert contract_mismatch["status"] == "DEGRADED"
+    assert contract_mismatch["status"] == "DISABLED"
     assert contract_mismatch["rest_execution_ready"] is False
 
     generation_payload.update(provider_contract_sha256=contract_hash)
@@ -577,7 +577,7 @@ def test_live_generation_receipt_is_digest_contract_and_store_bound(tmp_path):
     )
     assert generation.health()["status"] == "INVALID"
     failed_binding = service.health()
-    assert failed_binding["status"] == "DEGRADED"
+    assert failed_binding["status"] == "DISABLED"
     assert failed_binding["rest_execution_ready"] is False
     assert failed_binding["generation_execution_verified"] is False
 
@@ -695,3 +695,22 @@ def test_shared_atomic_receipt_writer_preserves_previous_target_on_failure(tmp_p
     atomic_json.atomic_write_bytes(destination, replacement)
     assert destination.read_bytes() == replacement
     assert list(destination.parent.iterdir()) == [destination]
+
+
+@pytest.mark.parametrize("script", ["Run-HiggsfieldAcceptance.py", "Verify-HiggsfieldCredential.py"])
+def test_retired_operator_entrypoints_preserve_historical_receipts(tmp_path, script):
+    from pathlib import Path
+
+    receipt = tmp_path / "validation.json"
+    receipt.write_bytes(b"historical evidence")
+    digest = receipt.with_name(receipt.name + ".sha256")
+    digest.write_bytes(b"historical digest")
+    path = Path(__file__).resolve().parents[1] / "scripts" / script
+    result = subprocess.run(
+        [sys.executable, str(path), "--output", str(receipt), "--digest", str(digest)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode != 0 and "EXTERNAL_PROVIDER_EXECUTION_RETIRED" in result.stderr
+    assert receipt.read_bytes() == b"historical evidence"
+    assert digest.read_bytes() == b"historical digest"
+    assert set(tmp_path.iterdir()) == {receipt, digest}
