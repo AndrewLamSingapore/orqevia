@@ -1,0 +1,61 @@
+name: Public Python package qualification
+on:
+  pull_request:
+    paths:
+      - 'scripts/stage_public_python_package.py'
+      - 'tests/test_stage_public_python_package.py'
+      - 'app/evidence_product.py'
+      - 'scripts/public_execution_lab.py'
+      - 'LICENSE'
+      - '.github/workflows/public-python-package-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_stage_public_python_package.py -v
+      - run: python -m scripts.stage_public_python_package --output candidate
+      - run: python -m pip install build==1.2.2.post1 setuptools==80.9.0 wheel==0.45.1
+      - run: python -m build --no-isolation candidate
+      - name: Inspect wheel and install in clean environment
+        shell: python
+        run: |
+          import pathlib, subprocess, sys, tempfile, venv, zipfile, json
+          wheel, = pathlib.Path("candidate/dist").glob("*.whl")
+          with zipfile.ZipFile(wheel) as z:
+              names = z.namelist()
+              sources = {n for n in names if n.endswith(".py")}
+              assert sources == {"orqevia_execution_lab/__init__.py", "orqevia_execution_lab/lab.py", "orqevia_execution_lab/evidence_product.py"}
+              assert all(n.startswith("orqevia_execution_lab/") or n.startswith("orqevia_execution_lab-0.1.0.dist-info/") for n in names)
+              assert any(n.endswith("/licenses/LICENSE") for n in names)
+          with tempfile.TemporaryDirectory() as tmp:
+              root = pathlib.Path(tmp)
+              env = root / "venv"
+              venv.EnvBuilder(with_pip=True).create(env)
+              bin_dir = env / ("Scripts" if sys.platform == "win32" else "bin")
+              python = bin_dir / ("python.exe" if sys.platform == "win32" else "python")
+              cli = bin_dir / ("orqevia-lab.exe" if sys.platform == "win32" else "orqevia-lab")
+              subprocess.run([str(python), "-m", "pip", "install", "--no-index", "--no-deps", str(wheel.resolve())], check=True, cwd=root)
+              data = json.loads(subprocess.check_output([str(cli), "--quantity", "800", "--units", "70"], cwd=root))
+              assert data["result"]["batches"] == 12
+              assert data["receipt_check"]["verdict"] == "VALID"
+              assert data["tampered_receipt_check"]["verdict"] == "INVALID"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-package-candidate-${{ matrix.os }}
+          path: candidate/dist/
+          if-no-files-found: error
+          retention-days: 14
