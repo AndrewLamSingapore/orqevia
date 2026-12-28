@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.gitattributes'
+      - 'LICENSE'
       - 'scripts/public_execution_lab.py'
       - 'scripts/build_portable_execution.py'
       - 'app/evidence_product.py'
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - '.gitattributes'
+      - 'LICENSE'
       - 'scripts/public_execution_lab.py'
       - 'scripts/build_portable_execution.py'
       - 'app/evidence_product.py'
@@ -46,13 +48,14 @@ jobs:
           python -c "import sys; from pathlib import Path; from subprocess import check_output; from scripts.build_portable_execution import FILES; mismatches = [name for name in FILES if Path(name).read_bytes() != check_output(['git', 'cat-file', 'blob', 'HEAD:' + name])]; sys.exit('Checkout bytes differ from canonical source: ' + ', '.join(mismatches) if mismatches else 0)"
       - run: python -m unittest discover -s tests -p test_public_execution_lab.py -v
       - run: python -m unittest discover -s tests -p test_portable_execution.py -v
-      - run: python -m scripts.build_portable_execution --output release/orqevia-execution.pyz > build-receipt.json
+      - run: python -m scripts.build_portable_execution --output release/orqevia-execution.pyz --quickstart-output release/orqevia-quickstart.zip > build-receipt.json
       - run: python -I -S release/orqevia-execution.pyz --quantity 800 --units 70 > example-evidence.json
       - uses: actions/upload-artifact@v4
         with:
           name: portable-candidate-${{ matrix.os }}
           path: |
             release/orqevia-execution.pyz
+            release/orqevia-quickstart.zip
             build-receipt.json
             example-evidence.json
           if-no-files-found: error

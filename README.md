@@ -26,7 +26,7 @@ ORQEVIA is a Python framework and authenticated workspace designed to turn human
 
 Plan a task, review a decision or create a local sample application. See the result, the evidence behind it and what remains unverified.
 
-[Public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Local execution lab](#independent-local-execution-laboratory) · [Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
+[Public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Local execution lab](#independent-local-execution-laboratory) · [Quick Install / Launch / Apply](docs/PUBLIC-INSTALLATION.md) · [Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
 
 The walkthrough is illustrative; the local synthetic lab runs without API keys. Private execution requires authorization. Independent cloud acceptance and commercial operation are not established.
 
