@@ -1,21 +1,23 @@
 """Optional, fail-closed thermal envelope for heavy local inference.
 
 This is a consumer contract, not a claim that Windows exposes a privileged
-sensor to PRIME. An operator-owned collector must publish an atomic receipt
-through a read-only path inaccessible for writing by PRIME. The policy is
+sensor to ORQEVIA. An operator-owned collector must publish an atomic receipt
+through a read-only path inaccessible for writing by ORQEVIA. The policy is
 hash-pinned so an optional compute profile cannot relax the limit.
 """
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import os
 import re
 import time
 from pathlib import Path
 
+from .host_metrics import _unique_json
 
+
+# Retain the established wire identifiers for existing collector receipts.
 POLICY_SCHEMA = 'prime.ssd-thermal-policy.v1'
 RECEIPT_SCHEMA = 'prime.ssd-temperature.v1'
 SENSOR = 'NVMe.SMART.HealthLog0x02.CompositeAndTemperatureSensors'
@@ -25,21 +27,6 @@ HEADROOM_C = 5
 # Fixed conservative exemption for explicitly bounded light local work. A
 # missing optional policy cannot raise this threshold.
 LIGHT_DEMAND_MIB = 1024
-
-
-def _unique_json(raw: bytes) -> dict:
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError('duplicate JSON key')
-            result[key] = value
-        return result
-
-    result = json.loads(raw, object_pairs_hook=pairs)
-    if not isinstance(result, dict):
-        raise ValueError('JSON object required')
-    return result
 
 
 def _absolute_path(name: str) -> Path:

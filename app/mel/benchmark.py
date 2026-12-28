@@ -28,11 +28,8 @@ TOKENIZER_FILES = ("config.json", "tokenizer.json", "tokenizer_config.json", "sp
 
 
 def file_digest(path: Path) -> str:
-    result = hashlib.sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            result.update(block)
-    return result.hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def load_corpus(path: Path) -> list[str]:

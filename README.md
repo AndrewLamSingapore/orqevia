@@ -1,14 +1,26 @@
-[![ORQEVIA — Intelligence in Service of Humanity](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
+[![ORQEVIA — Human Capability Accelerator](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
 
 # ORQEVIA · 奥启维亚
 
 > 简体中文：[README.zh-CN.md](README.zh-CN.md)
 
-## Intelligence in Service of Humanity
+<a name="intelligence-in-service-of-humanity"></a>
+
+## Human Capability Accelerator
+
+Enable ordinary individuals to access, coordinate and apply intelligence beyond their personal limitations. ORQEVIA is the sole successor to the retired JARVIS PRIME.
 
 **Maximise human benefit. Minimise human cost.**
 
 [The Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)
+
+## Project identity
+
+ORQEVIA (奥启维亚) is Andrew Lam's governed AI orchestration and intelligence software project. Its focus is accountable execution, durable memory, evidence verification and recoverable workflows under human authority.
+
+Official project sources: [ORQEVIA repository](https://github.com/AndrewLamSingapore/orqevia) · [Public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Founder profile](https://github.com/AndrewLamSingapore) · [Architecture and current source state](ORQEVIA-CURRENT-STATE.md).
+
+This identity describes the software project documented in this repository, not other products with similar names. Source capabilities, experimental research and production qualification are distinguished throughout the documentation.
 
 ## First-time visitor
 
@@ -21,6 +33,14 @@ Plan a task, review a decision or create a local sample application. See the res
 The walkthrough is illustrative; the local synthetic lab runs without API keys. Private execution requires authorization. Independent cloud acceptance and commercial operation are not established.
 
 [MCP and CLI qualification](docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md) · [Strategic mission and Results as a Service direction](docs/STRATEGIC-MISSION.md)
+
+## Research and citation
+
+[Interactive browser laboratory](https://huggingface.co/spaces/Andrew3657/ORQEVIA-Lab) · [Portable Python prerelease](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.1.0). The browser demonstration is a separate JavaScript implementation, owner-tested on 27 December 2026; it is not the qualified Python runtime. Independent public acceptance remains pending.
+
+[Technical working paper](docs/ORQEVIA-TECHNICAL-WHITE-PAPER.md) · [Public release acceptance](docs/PUBLIC-RELEASE-CHECKLIST.md) · [Digital footprint register](docs/DIGITAL-FOOTPRINT-REGISTER.md).
+
+[Research reproduction guide](docs/RESEARCH-REPRODUCTION.md) · [Software citation metadata](CITATION.cff) · [Portable execution laboratory](docs/PORTABLE-EXECUTION-LAB.md). Cite the exact source revision used; independent acceptance and peer review are not established.
 
 ## Reproducible MCP tests
 
@@ -57,7 +77,7 @@ The following are optional source candidates, not active production dependencies
 
 [Trust Fabric proposal, evidence register and release gates](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [Portable action envelope source](app/evidence_product.py) · [Ed25519 verifier source](app/agent_cert_ed25519.py) · [Read-only Ethereum evidence lab](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
 
-Existing source components are inspectable; cross-repository interoperability, current runtime signing and blockchain anchoring remain unverified or proposed. No wallet authority is granted. JARVIS PRIME is retired.
+Existing source components are inspectable; cross-repository interoperability, current runtime signing and blockchain anchoring remain unverified or proposed. No wallet authority is granted.
 
 ### China-native gateway direction · 中国自主智能网关
 
@@ -186,6 +206,16 @@ resource use, authorization and availability.
 [Current CSD engineering acceptance register](labs/csd/infrastructure/CONSOLIDATED-ACCEPTANCE.md) · [Reproduction guide](labs/csd/infrastructure/README.md) · [Course module mapping](docs/CSD-GATEWAY-QUALIFICATION-20261208.md). Distinguish successful disposable laboratory execution from actual cloud deployment, current production readiness and independent learner assessment.
 
 ## Local verification
+
+With the repository's Python 3.12 dependencies installed, run the focused
+storage regression suite first. It creates and removes disposable SQLite
+databases and artifacts without using a live database, provider or model:
+
+```sh
+python -m unittest discover -s tests -p test_local_storage_simplification.py -v
+```
+
+Then, using an isolated test environment, run the existing repository checks:
 
 ```powershell
 python scripts/validate_canonical.py

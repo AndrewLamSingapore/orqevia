@@ -1,4 +1,5 @@
 """Exact benign status intent, deterministic reads, explicit unavailable fields."""
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -73,15 +74,19 @@ def objective_count(root, current_task_id=None):
           'active_count':None,'active_count_status':'UNAVAILABLE','active_count_scope':'candidate parent objectives, not total historical task count'}
     if not path.is_file():return base
     try:
-        with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
-            count=db.execute('SELECT COUNT(*) FROM objectives').fetchone()[0]
-        base.update(status='OBSERVED',count=count)
-        with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
-            rows=db.execute('SELECT id,state,steps_json FROM objectives').fetchall()
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as db:
+            try:
+                rows=db.execute('SELECT id,state,steps_json FROM objectives').fetchall()
+            except sqlite3.Error:
+                # Legacy/incomplete schema may still support the total count.
+                count=db.execute('SELECT COUNT(*) FROM objectives').fetchone()[0]
+                base.update(status='OBSERVED',count=count)
+                return base
+        base.update(status='OBSERVED',count=len(rows))
         queue_path=Path(os.getenv('ORQEVIA_COMPUTE_QUEUE_DB',str(Path(root)/'compute-queue.db'))).resolve()
         jobs={}
         if queue_path.is_relative_to(Path(root).resolve()) and queue_path.is_file():
-            with sqlite3.connect(queue_path.as_uri()+'?mode=ro',uri=True,timeout=2) as db:
+            with closing(sqlite3.connect(queue_path.as_uri()+'?mode=ro',uri=True,timeout=2)) as db:
                 jobs=dict(db.execute('SELECT id,status FROM compute_jobs').fetchall())
         active=0;unknown=0
         for task_id,state,encoded in rows:

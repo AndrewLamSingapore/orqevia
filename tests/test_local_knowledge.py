@@ -319,3 +319,128 @@ def test_deduplication_does_not_shadow_known_source_or_return_old_revision(tmp_p
     assert len(list((engine.documents/'uploads').glob('*.txt')))==2
     assert engine.retrieve('alpha',document_ids=[first['document_id']])['status']=='NO_EVIDENCE'
     assert engine.retrieve('alpha',document_ids=[restored['document_id']])['results'][0]['source']=='alpha.txt'
+
+
+def test_shared_upload_uses_canonical_atomic_writer_and_preserves_existing_bytes(tmp_path, monkeypatch):
+    from app import local_knowledge
+
+    root = tmp_path / 'documents'
+    raw = b'Immutable parser input.'
+    digest = sha(raw)
+    target = root / 'uploads' / (digest + '.txt')
+    calls = []
+    writer = local_knowledge.atomic_write_bytes
+
+    def track(path, data):
+        calls.append((path, data))
+        writer(path, data)
+
+    monkeypatch.setattr(local_knowledge, 'atomic_write_bytes', track)
+    local_knowledge.preserve_upload(root, target, raw, digest)
+    local_knowledge.preserve_upload(root, target, raw, digest)
+    assert calls == [(target, raw)]
+    assert target.read_bytes() == raw
+
+    target.write_bytes(b'preserved but corrupted')
+    with pytest.raises(ValueError, match='Preserved upload integrity mismatch'):
+        local_knowledge.preserve_upload(root, target, raw, digest)
+    assert target.read_bytes() == b'preserved but corrupted'
+    assert calls == [(target, raw)]
+    assert not list(target.parent.glob('*.pending'))
+
+
+def test_shared_upload_denies_nested_owner_symlink(tmp_path):
+    from app.local_knowledge import preserve_upload
+
+    root = tmp_path / 'documents'
+    namespace = root / 'postgres-uploads'
+    namespace.mkdir(parents=True)
+    outside = tmp_path / 'foreign-owner'
+    outside.mkdir()
+    owner = namespace / ('a' * 64)
+    try:
+        owner.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip('Directory symlinks are unavailable on this OS')
+    raw = b'Private parser input.'
+    with pytest.raises(ValueError, match='not a regular private path'):
+        preserve_upload(root, owner / (sha(raw) + '.txt'), raw, sha(raw))
+    assert not list(outside.iterdir())
+
+
+def test_document_current_selection_sql_predicate_matches_local_fixture(tmp_path):
+    """Run the actual SQL selection against SQLite syntax equivalents.
+
+    This exercises ordered current-revision and explicit owner predicates only.
+    It is not PostgreSQL, pgvector, migration, or row-level-security evidence.
+    """
+    import sqlite3
+    from app.local_knowledge import document_revision_id, unchanged_document
+    from app.postgres_intelligence import PostgresKnowledgeEngine
+
+    owner = 'a' * 64
+    other = 'b' * 64
+    first, revised, independent, legacy_current = map(sha, (b'A', b'B', b'C', b'D'))
+    rows = [
+        (owner, 'alpha.txt', 1, first, None),
+        (owner, 'alpha.txt', 2, document_revision_id('alpha.txt', 2, revised), revised),
+        (owner, 'beta.txt', 1, document_revision_id('beta.txt', 1, first), first),
+        (owner, 'beta.txt', 2, document_revision_id('beta.txt', 2, independent), independent),
+        (owner, 'zeta.txt', 1, document_revision_id('zeta.txt', 1, revised), revised),
+        (owner, 'legacy.txt', 1, legacy_current, None),
+        (other, 'foreign.txt', 1, document_revision_id('foreign.txt', 1, first), first),
+    ]
+    docs = [
+        dict(source=source, version=version, document_id=identity, sha256=digest or identity)
+        for row_owner, source, version, identity, digest in rows if row_owner == owner
+    ]
+    backend = PostgresKnowledgeEngine(tmp_path, owner=owner, database=object())
+
+    with sqlite3.connect(':memory:') as conn:
+        conn.row_factory = sqlite3.Row
+        conn.create_collation('C', lambda a, b: (a > b) - (a < b))
+        conn.execute("ATTACH DATABASE ':memory:' AS orqevia")
+        conn.execute('''CREATE TABLE orqevia.document_versions(
+            owner_id TEXT, source TEXT, version INTEGER, document_id TEXT, content_sha256 TEXT)''')
+        conn.executemany('INSERT INTO orqevia.document_versions VALUES(?,?,?,?,?)', rows)
+
+        class SyntaxAdapter:
+            def execute(self, sql, parameters):
+                return conn.execute(sql.replace('%s', '?'), parameters)
+
+        alpha_current = document_revision_id('alpha.txt', 2, revised)
+        beta_current = document_revision_id('beta.txt', 2, independent)
+        cases = [
+            ('alpha.txt', first, None), ('alpha.txt', revised, alpha_current),
+            ('alpha.txt', independent, None), ('beta.txt', first, None),
+            ('beta.txt', revised, None), ('beta.txt', independent, beta_current),
+            ('unknown.txt', first, None), ('unknown.txt', revised, alpha_current),
+            ('unknown.txt', independent, beta_current), ('foreign.txt', first, None),
+            ('foreign.txt', revised, alpha_current), ('foreign.txt', independent, beta_current),
+            ('legacy.txt', legacy_current, legacy_current),
+            ('unknown.txt', legacy_current, legacy_current),
+            ('legacy.txt', revised, None),
+        ]
+        for name, digest, expected in cases:
+            local = unchanged_document(docs, name, digest)
+            remote = backend._unchanged_document(SyntaxAdapter(), name, digest)
+            assert (local['document_id'] if local else None) == expected, (name, digest)
+            assert (remote['document_id'] if remote else None) == expected, (name, digest)
+
+def test_shared_upload_atomic_failure_does_not_publish_partial_input(tmp_path, monkeypatch):
+    from app import atomic_json
+    from app.local_knowledge import preserve_upload
+
+    root = tmp_path / 'documents'
+    raw = b'Parser input with simulated write failure.'
+    digest = sha(raw)
+    target = root / 'uploads' / (digest + '.txt')
+
+    def fail(_):
+        raise OSError('controlled fsync failure')
+
+    monkeypatch.setattr(atomic_json.os, 'fsync', fail)
+    with pytest.raises(OSError, match='controlled fsync failure'):
+        preserve_upload(root, target, raw, digest)
+    assert not target.exists()
+    assert not list(target.parent.glob('*.pending'))

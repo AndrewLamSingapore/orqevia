@@ -1,0 +1,18 @@
+{
+  "schema_version": "orqevia.project-workflow-template.v1",
+  "template_id": "document-evidence-batch.v1",
+  "name": "Document evidence batch",
+  "description": "Extract independently checkable source excerpts from up to 100 versioned documents. Reuse exact verified member receipts and consolidate one batch evidence report.",
+  "tasks": [
+    {
+      "task_id": "document",
+      "agent_id": "a07",
+      "responsibility": "Extract bounded source evidence",
+      "prompt": "Select short verbatim excerpts relevant to the requested focus; return only exact excerpts, not a summary or unsupported conclusions.",
+      "model_role": "fast",
+      "max_attempts": 2,
+      "timeout_seconds": 180,
+      "dependencies": []
+    }
+  ]
+}

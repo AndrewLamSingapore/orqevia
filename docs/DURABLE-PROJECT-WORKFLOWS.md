@@ -53,12 +53,13 @@ Before rollback to source that predates batch membership, drain or cancel
 and settle every batch, preserve the queue database and verify recovery.
 Do not start an old binary on a database with active batches.
 
-Common-source ingestion across a batch, cross-run verified-result reuse,
-permission-aware incremental invalidation and batch-level consolidated
-outputs remain subsequent work. Synthetic queue tests do not qualify physical
-runtime concurrency, performance, or inference accuracy.
+Generic compute batches group queue jobs without verifying their content.
+The registered document evidence batch below adds scoped, independently
+checkable result reuse, incremental invalidation and a consolidated artifact
+through the same project workflow service. Synthetic queue tests do not
+qualify physical runtime concurrency, performance, or inference accuracy.
 
-## Registered dependency workflows (source candidate)
+## Registered dependency workflows
 
 The existing dependency engine validates the graph. The existing project
 store freezes the template hash, exact input digest, task instructions,
@@ -72,8 +73,9 @@ the latest enriched admission prompt, so a fresh retry does not nest prior
 prompt and notebook context. Frozen dispatch intents replay exactly.
 
 The existing Owner-authenticated `GET /api/project-workflows/templates` lists
-both registered templates; `POST /api/project-workflows` accepts the existing
-SME request or the following bounded non-SME request:
+the registered templates available to the current account.
+`POST /api/project-workflows` accepts the existing SME request, the bounded
+document evidence batch below or the following single-document advisory request:
 
 ```json
 {
@@ -119,9 +121,10 @@ shows its actual task count, replays the same submission key after an
 unchanged failed response during that page session, and refreshes only the
 selected active run. It stops automatic reads at terminal/owner-restart
 verification or plan-integrity states. No dashboard, daemon or workflow
-executor was added. Arbitrary caller-defined DAGs, bulk document/file
-ingestion, verified result reuse across runs, task invalidation after input
-changes and native batch-linked project orchestration remain unqualified.
+executor was added. The document evidence batch below supports bounded
+file ingestion and exact verified receipt reuse across its own runs.
+Arbitrary caller-defined DAGs, cross-template semantic result reuse and live
+batch-linked project orchestration remain unqualified.
 
 Before source rollback, drain or cancel new-template runs using the new code
 and preserve both databases and artifacts. Old binaries cannot correctly
@@ -152,10 +155,14 @@ new-template missions.
 - Artifacts: `/data/project-workflows/<project>/<run-id>/`. Initial files are preserved; verified versions are stored under `.verification/<sha256>/<name>`. Use the authenticated artifact API to resolve the registered version, not direct reads of the original filename.
 - Verification stages new content-addressed files before committing all three artifact hashes and the settled workflow state in one SQLite transaction. An interrupted registration retains the previous readable evidence and can be retried. Unregistered staged versions may remain for later governed cleanup.
 - Semantic promotion is idempotent per run but uses a separate database; it can precede the workflow registration commit. This is not a cross-database atomic transaction or power-loss guarantee.
-- Scheduling refreshes individual tasks by their existing (run ID, task ID)
-  key and reads only predecessor IDs and states when testing readiness. Phase
-  one does not fetch prior results. Queue admission and recovery fences are
-  unchanged; subsequent review phases still receive their required evidence.
+- All registered workflows use the same compact task progress projection for
+  scheduling, assignment and cancellation. Current tasks are refreshed by
+  their existing (run ID, task ID) key when needed; readiness checks only read
+  predecessor IDs and states. Terminal or still-running members do not need
+  another admission lookup. Full results remain available for dependent
+  prompts, finalization and existing detailed status contracts. The SME
+  restart checks share one progress snapshot. Queue admission and recovery
+  fences remain unchanged.
 - Completed objective artifact materialization (distinct from project artifact
   registration) uses an additive lookup table in the existing objectives
   database, keyed by task, revision, kind, provenance and content digest.
@@ -344,3 +351,64 @@ access for a single agent, remove only its digest entry in the owner-managed
 runtime configuration and recreate the affected service through the normal
 controlled deployment; test the revoked identity and the remaining peers.
 This does not suspend its internal scheduler or in-flight work.
+
+
+## Registered document evidence batches
+
+The existing private Projects workspace and durable project workflow support
+`document-evidence-batch.v1`. Submit one run with a stable project key, title,
+idempotency key, review focus and 1–100 distinct documents. Each document has
+a stable source reference, version and UTF-8 text (up to 16,000 characters /
+48,000 bytes); the canonical encoded request is bounded to 512 KiB. The
+existing browser form accepts text, Markdown, CSV and JSON files and computes
+their byte hashes for version identity. Other formats require separately
+extracted text. There is no new scheduler, queue or persistence layer.
+
+The template requires the existing private owner account configuration
+(`ORQEVIA_PWA_OWNER_ACCOUNT_ID`), no open-access mode. The authenticated
+browser bridge binds the workflow account to the trusted session; caller
+headers do not confer access. Changing owner scope prevents reuse, reading,
+retrying or delivering that account's runs and cancels active work on
+recovery. Existing unscoped workflow types retain their established access.
+
+Each member uses the existing normal-priority local queue and immutable
+dispatch intent; at most two admitted, unsettled member jobs per batch.
+Shared queue capacity remains authoritative. If it is full, the same pending
+intent waits without consuming a retry. On restart, existing admission
+receipts are recovered instead of resubmitting. The deterministic report
+aggregates only verified members and explicitly describes unverified,
+cancelled or failed members.
+
+Verification **only establishes exact source excerpt occurrence**. Responses
+must be strict JSON containing 1–8 nonempty, distinct verbatim excerpts.
+This is not verification of relevance, completeness, an interpretation, the
+truth of the document, or any external claim. An empty or fabricated result
+cannot establish absence of evidence. No paid or cloud model is needed.
+
+Reuse is restricted to originally verified and settled results for the same
+owner, project, registered template version, verifier code digest, exact
+submitted prompt and routing contract, source identity, source version and
+text digest. Current source occurrence and original queue receipt are
+rechecked; a stale, corrupt, removed or mismatched result is not reused.
+Reused members record original run/task/job evidence; they do not create
+or alter an original queue receipt. Changing a member selectively recomputes
+that member; changing shared focus or contract invalidates affected members.
+Aggregation is repeated deterministically. The existing run detail and
+artifact endpoints expose progress and linked evidence.
+
+`POST /api/project-workflows/{run_id}/retry` takes a fresh idempotency key
+after a terminal partial/failed batch. It creates a new run and
+reuses still-valid members, recomputing the other members; both histories
+remain available. It never modifies historical output or invents a completed
+receipt. Cancellation never cancels original reused jobs.
+
+Qualification: the deterministic test fixture exercises 100 documents,
+then changes five (95 reused receipts and five new submissions); this is
+not a live model performance or cost benchmark. Real capacity, model
+accuracy and representative data must be independently qualified before
+production or expansion to additional workflow contracts. No claim of
+arbitrary DAG or semantic result reuse is made. Rollback: stop batch
+admission and settle or cancel candidate batch runs before returning to an
+older runtime, retain workflow and queue databases/artifacts, and never
+submit older code to recover unknown registered batch templates. Existing
+SQLite receipt columns are additive.

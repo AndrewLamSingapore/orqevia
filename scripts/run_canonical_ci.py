@@ -42,7 +42,7 @@ def main():
     names.append('next_integration')
     names.append('cognitive_exact_execution')
     names.append('memory_durability_verifier')
-    names.append('canonical_secret_scan')
+    names.extend(['canonical_secret_scan', 'status_authority'])
     names.append('structured_output')
     names.append('structured_output_verifier')
     names.append('semantic_evidence_adversarial')
@@ -175,6 +175,7 @@ def main():
                   'service_health_probes', 'historical_source_preparation',
                   'control_surface_contract', 'pwa_bridge_cookie_compatibility'])
     names.extend(['capability_selection', 'sqlite_backup', 'project_workflows', 'offline_survival'])
+    names.append('duplicate_primitives')
     names.append('public_execution_lab')
     names.append('local_inference_policy')
     names.append('gateway_config_preflight')

@@ -615,7 +615,7 @@ def _active_queue_reservations(db, model_budgets):
                   r.model,r.provider_kind,r.memory_bytes,r.profile_sha256
            FROM compute_jobs j LEFT JOIN compute_resource_job_reservations r
              ON r.job_id=j.id AND r.attempt=j.attempts
-           WHERE j.status='running' OR j.local_inflight=1 OR j.cloud_inflight=1"""
+           WHERE j.status='running' OR j.cloud_inflight=1 OR j.local_inflight=1"""
     ):
         requested = int(row[2]) * 1048576
         if row[7] is not None:

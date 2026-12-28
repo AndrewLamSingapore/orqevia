@@ -22,7 +22,7 @@ it and must link here.
 ## Before computation
 
 Apply the [atomic intelligence qualification register](ATOMIC-INTELLIGENCE-QUALIFICATION.md)
-as the engineering method and the [strategic mission and engineering guiding posts](STRATEGIC-MISSION.md#guiding-posts-for-every-engineering-decision--19-december-2026)
+as the engineering method and the [strategic mission and guiding principles](STRATEGIC-MISSION.md#guiding-principles)
 for the charter-derived efficiency principle and qualified intelligence: use the smallest independently qualified capability
 that meets the outcome, authority and quality requirements. Decompose only when
 it reduces total work or improves correctness; include routing, transfer,
@@ -51,7 +51,7 @@ The primary deployment model is multiple purpose-driven service containers,
 under the [permanent architecture decision](ARCHITECTURE_V1.md). Preserve service
 isolation and independent recovery; one logical coordinator does not mean one
 giant application. Additional containers require documented need. Consolidation
-requires measured benefit and explicit Owner approval. Preserve21logical agents
+requires measured benefit and explicit Owner approval. Preserve the 21 capability identities
 on shared infrastructure and keep Ollama independently governed.
 
 Use existing durable admission infrastructure. Maintain fair opportunities,
@@ -72,7 +72,9 @@ deployment and runtime verification**. ULTRA_ECO remains selectable for stronger
 conservation. Profiles must be observable, persistent and reversible. Do not
 equate a label or unit-test pass with enforced production behavior.
 
-The current explicit Owner background pause remains active. No job completion,
+An explicit Owner background pause remains active until explicitly lifted. Observe
+the current authorized host admission state; historical pause records are not current
+evidence. No job completion,
 successor creation, cleanup, supervisor or restart may clear it. Only a new
 explicit Owner resume instruction authorizes normal autonomous production
 admissions. Bounded isolated tests are authorized without releasing unrelated
@@ -93,9 +95,9 @@ Avoid unnecessary containers, databases, brokers, polling loops and telemetry.
 
 ## Safety and evidence
 
-Preserve21agent identities, models, mission records, outputs, secrets, security,
+Preserve the 21 existing capability identities, models, mission records, outputs, secrets, security,
 the Windows Ollama knowledge dependency and rollback assets. HTTPS acceptance
-uses certificate verification. Retired8081 stays retired; REA/MiroFish excluded.
+uses certificate verification. Retired port 8081 stays retired; REA/MiroFish excluded.
 Do not resume production, restart active services, destroy data, alter host
 drivers/firmware or incur new external costs without the required Owner authority.
 

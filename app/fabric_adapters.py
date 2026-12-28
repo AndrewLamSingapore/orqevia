@@ -16,6 +16,7 @@ import sqlite3
 import threading
 
 from .mlp_fabric import MLPCapabilityFabric, validate_artifact
+from .atomic_json import ascii_json_digest as _sha
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_PATH = ROOT / "config/mlp/quadratic-reference-v1.json"
@@ -23,12 +24,6 @@ REFERENCE_SHA256 = "d602f5a9436fcf6dfad47d33df16e422956114cd6942ef0f3439bf88c1dd
 _MLP_LOCK = threading.RLock()
 _EVENT_LOCK = threading.RLock()
 _MLP = None
-
-
-def _sha(value):
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    ).hexdigest()
 
 
 def get_mlp():

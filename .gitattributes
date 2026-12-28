@@ -131,3 +131,9 @@ tests/fixtures/notebook_registry_v1_provision.py.txt -text whitespace=cr-at-eol,
 tests/fixtures/collective_registry_v1_provision.py.txt -text whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof
 
 docs/history/status-authority-retirement-20261106/** -text whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof
+
+# Portable evidence laboratory packages the exact reviewed Git blob bytes.
+app/__init__.py text eol=lf
+app/evidence_product.py text eol=lf
+scripts/__init__.py text eol=lf
+scripts/public_execution_lab.py text eol=lf
