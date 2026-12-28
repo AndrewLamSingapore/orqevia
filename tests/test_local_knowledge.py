@@ -279,3 +279,65 @@ def test_exact_index_reuse_and_filtered_search_parity(tmp_path, monkeypatch):
     result = local.retrieve("alpha")
     assert {r["document_id"] for r in result["results"]} == {latest["document_id"], third["document_id"]}
     assert local.retrieve("alpha", document_ids=[first["document_id"], second["document_id"]])["status"] == "NO_EVIDENCE"
+
+
+def test_document_binding_legacy_aliases_and_misattribution():
+    from copy import deepcopy
+    from app.local_knowledge import validate_document_bindings
+
+    raw = b'Alpha fixture.'
+    revised = b'Alpha revised.'
+    digest = sha(raw)
+    latest = sha(revised)
+    docs = [
+        dict(document_id=digest, source='alpha.txt', version=1, sha256=digest),
+        # The preserved V2 index may have identical bytes under two sources.
+        dict(document_id=digest, source='legacy-copy.txt', version=1, sha256=digest),
+        dict(document_id=latest, source='alpha.txt', version=2, sha256=latest),
+    ]
+    records = [
+        dict(document_id=digest, source='alpha.txt', document_version=1, text=raw.decode(), sha256=digest),
+        dict(document_id=digest, source='legacy-copy.txt', document_version=1, text=raw.decode(), sha256=digest),
+        dict(document_id=latest, source='alpha.txt', document_version=2, text=revised.decode(), sha256=latest),
+    ]
+    validate_document_bindings(docs, records)
+    for key, value in [('source', 'legacy-copy.txt'), ('document_version', 1),
+                       ('document_id', digest), ('sha256', '0' * 64),
+                       ('document_version', True), ('text', []), ('document_id', [])]:
+        corrupt = deepcopy(records)
+        corrupt[2][key] = value
+        with pytest.raises(ValueError, match='Chunk provenance/integrity binding failed'):
+            validate_document_bindings(docs, corrupt)
+    for key, value in [('sha256', '0' * 64), ('version', True),
+                       ('version', 0), ('source', ''), ('document_id', [])]:
+        corrupt = deepcopy(docs)
+        corrupt[2][key] = value
+        with pytest.raises(ValueError, match='Document revision provenance/integrity binding failed'):
+            validate_document_bindings(corrupt, records)
+    with pytest.raises(ValueError, match='Document revision provenance/integrity binding failed'):
+        validate_document_bindings(docs + [docs[-1]], records)
+
+
+def test_load_refuses_misattributed_current_chunk_without_rewrite(tmp_path):
+    local = KnowledgeEngine(tmp_path, encoder=Encoder())
+    original = local.ingest('alpha.txt', b'Alpha original.')
+    latest = local.ingest('alpha.txt', b'Alpha revised.')
+    # This batch intentionally preserves the existing on-disk ID format.
+    assert original['document_id'] == sha(b'Alpha original.')
+    assert latest['document_id'] == sha(b'Alpha revised.')
+    index_path, chunks_path, docs_path = local._files()
+    records = json.loads(chunks_path.read_text())
+    current = next(row for row in records if row['document_id'] == latest['document_id'])
+    # The older ID is known and the passage hash is correct; the source and
+    # version binding still fails. No observed failure may rewrite evidence.
+    current['document_id'] = original['document_id']
+    chunks_path.write_text(json.dumps(records))
+    paths = [local.store / 'CURRENT.json', chunks_path, docs_path, index_path]
+    preserved = {path: path.read_bytes() for path in paths}
+    reopened = KnowledgeEngine(tmp_path, encoder=Encoder())
+    assert reopened.health()['index']['status'] == 'UNAVAILABLE'
+    with pytest.raises(ValueError, match='Chunk provenance/integrity binding failed'):
+        reopened.retrieve('alpha')
+    with pytest.raises(ValueError, match='Chunk provenance/integrity binding failed'):
+        reopened.ingest('alpha.txt', b'Alpha repair must not overwrite prior evidence.')
+    assert {path: path.read_bytes() for path in paths} == preserved
