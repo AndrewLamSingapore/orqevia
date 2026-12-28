@@ -18,6 +18,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
 from app.evidence_product import EvidenceLedger, action, validate_receipt
@@ -141,6 +142,15 @@ def render(quantity="800", units="70", *, run=False, objective=None) -> bytes:
     ).encode("utf-8")
 
 
+class LoopbackHTTPServer(HTTPServer):
+    def server_bind(self):
+        # HTTPServer normally resolves the bound address using getfqdn().
+        # A local, numeric URL needs no DNS (which can block on an offline host).
+        TCPServer.server_bind(self)
+        self.server_name = "127.0.0.1"
+        self.server_port = self.server_address[1]
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
@@ -215,7 +225,7 @@ def main():
         if not 0 <= port <= 65535:
             parser.error("Port must be from 0 to 65535.")
         try:
-            with HTTPServer(("127.0.0.1", port), Handler) as server:
+            with LoopbackHTTPServer(("127.0.0.1", port), Handler) as server:
                 url = f"http://127.0.0.1:{server.server_port}/"
                 print(f"Local lab: {url}", flush=True)
                 print("Keep this window open; press Ctrl+C to stop. If the browser does not open, use the URL above.", flush=True)

@@ -3,10 +3,16 @@ import io
 import unittest
 from unittest.mock import patch
 
-from scripts.public_execution_lab import execute, main, objective_inputs, render
+from scripts.public_execution_lab import Handler, LoopbackHTTPServer, execute, main, objective_inputs, render
 
 
 class PublicExecutionLabTests(unittest.TestCase):
+    def test_loopback_bind_does_not_require_reverse_dns(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("DNS forbidden")):
+            with LoopbackHTTPServer(("127.0.0.1", 0), Handler) as server:
+                self.assertEqual(server.server_name, "127.0.0.1")
+                self.assertGreater(server.server_port, 0)
+
     def test_real_sdk_receipt_without_network(self):
         with patch("socket.socket", side_effect=AssertionError("network forbidden")):
             data = execute("800", "70")

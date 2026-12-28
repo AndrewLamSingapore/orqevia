@@ -53,7 +53,12 @@ class PortableExecutionTests(unittest.TestCase):
                 try:
                     lines = queue.Queue()
                     threading.Thread(target=lambda: lines.put(process.stdout.readline()), daemon=True).start()
-                    url = lines.get(timeout=15).strip().removeprefix("Local lab: ")
+                    try:
+                        url = lines.get(timeout=15).strip().removeprefix("Local lab: ")
+                    except queue.Empty:
+                        process.terminate()
+                        process.wait(timeout=10)
+                        self.fail("Loopback startup timed out: " + process.stderr.read()[-1000:])
                     self.assertRegex(url, r"^http://127\.0\.0\.1:[0-9]+/$")
                     opener = build_opener(ProxyHandler({}))
                     def get(suffix=""):
