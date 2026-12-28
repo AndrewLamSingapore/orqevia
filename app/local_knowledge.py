@@ -70,6 +70,34 @@ def unchanged_document(documents,name,digest):
                  if latest[source]['sha256']==digest),None)
 
 
+def validate_document_bindings(documents,records):
+    """Bind every passage to its logical revision without rewriting legacy IDs."""
+    if not isinstance(documents,list):
+        raise ValueError('Document revision provenance/integrity binding failed')
+    bindings=set()
+    revisions=set()
+    for document in documents:
+        if not isinstance(document,dict):
+            raise ValueError('Document revision provenance/integrity binding failed')
+        identity=document.get('document_id')
+        source=document.get('source')
+        version=document.get('version')
+        digest=document.get('sha256')
+        if (not isinstance(source,str) or not source or type(version) is not int or version<1
+                or not isinstance(digest,str) or not re.fullmatch('[a-f0-9]{64}',digest)
+                or identity not in (digest,document_revision_id(source,version,digest))
+                or (source,version) in revisions):
+            raise ValueError('Document revision provenance/integrity binding failed')
+        revisions.add((source,version))
+        bindings.add((identity,source,version))
+    for record in records:
+        if (not isinstance(record,dict) or not isinstance(record.get('document_id'),str)
+                or not isinstance(record.get('source'),str) or type(record.get('document_version')) is not int
+                or (record['document_id'],record['source'],record['document_version']) not in bindings
+                or not isinstance(record.get('text'),str) or sha(record['text'].encode())!=record.get('sha256')):
+            raise ValueError('Chunk provenance/integrity binding failed')
+
+
 def validate_retrieval(question,top_k,document_ids):
     if not isinstance(question,str) or not 0<len(question.strip())<=4096:raise ValueError('A question of 1–4096 characters is required')
     if type(top_k) is not int or not 1<=top_k<=5:raise ValueError('top_k must be between 1 and 5')
@@ -194,9 +222,7 @@ class KnowledgeEngine:
                 document=next(d for d in documents if d['source']==r['source'])
                 r.setdefault('document_id',document['document_id']);r.setdefault('document_version',1)
                 r.setdefault('sha256',sha(r['text'].encode()))
-        known={d['document_id'] for d in documents}
-        if any(r.get('document_id') not in known or sha(r['text'].encode())!=r['sha256'] for r in records):
-            raise ValueError('Chunk provenance/integrity binding failed')
+        validate_document_bindings(documents,records)
         return index,records,documents
 
     def _encoder(self):
