@@ -4,15 +4,13 @@
 
 > English: [README.md](README.md)
 
-<a name="让智能服务于人类"></a>
-
 ## 人类能力加速器
 
 让普通人能够获取、协调和运用超越自身局限的智能。ORQEVIA 是已退役 JARVIS PRIME 的唯一继任平台。
 
 **最大化人类福祉，最小化人类所承担的代价。**
 
-[宏大愿景](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)
+[宏大愿景](docs/STRATEGIC-MISSION.md#the-greater-vision)
 
 ## 项目身份
 
