@@ -1,4 +1,4 @@
-"""Deterministic JARVIS ORQEVIA FAILSAFE v0.
+"""Deterministic ORQEVIA FAILSAFE v0.
 
 FAILSAFE has negative authority only: it may freeze consequential execution,
 record containment state, and require explicit validated recovery. It never
@@ -11,6 +11,8 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .sqlite_connections import connect_rows
 
 
 def _now() -> str:
@@ -53,10 +55,7 @@ class Failsafe:
         self._init()
 
     def connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.db_path, timeout=20, check_same_thread=False)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=15000")
-        return db
+        return connect_rows(self.db_path, timeout=20, check_same_thread=False, busy_timeout_ms=15000)
 
     def _init(self) -> None:
         with self.connect() as db:

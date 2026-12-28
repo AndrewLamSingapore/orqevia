@@ -1,14 +1,24 @@
-[![ORQEVIA — 让智能服务于人类](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
+[![ORQEVIA — 人类能力加速器](docs/repository-banner.svg)](https://authority-engine-app.vercel.app/orqevia)
 
 # ORQEVIA · 奥启维亚
 
 > English: [README.md](README.md)
 
-## 让智能服务于人类
+## 人类能力加速器
+
+让普通人能够获取、协调和运用超越自身局限的智能。ORQEVIA 是已退役 JARVIS PRIME 的唯一继任平台。
 
 **最大化人类福祉，最小化人类所承担的代价。**
 
-[宏大愿景](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)
+[宏大愿景](docs/STRATEGIC-MISSION.md#the-greater-vision)
+
+## 项目身份
+
+ORQEVIA（奥启维亚）是 Andrew Lam 的受治理人工智能编排与智能软件项目，专注于在人类授权下实现可问责执行、持久记忆、证据验证及可恢复工作流。
+
+官方项目来源：[ORQEVIA 源码仓库](https://github.com/AndrewLamSingapore/orqevia) · [公开演示](https://authority-engine-app.vercel.app/orqevia) · [创始人资料](https://github.com/AndrewLamSingapore) · [架构与当前源码状态](ORQEVIA-CURRENT-STATE.md)。
+
+此项目身份仅指本仓库所记录的软件项目，不指其他名称相似的产品。文档明确区分源码能力、实验性研究与生产资质验证。
 
 ## 初次访问
 
@@ -59,7 +69,7 @@ ORQEVIA 是一个智能与执行工作区。它将“观察到的事实”“模
 
 [Trust Fabric 提案、证据登记册与发布门槛](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [可移植动作信封源码](app/evidence_product.py) · [Ed25519 验证器源码](app/agent_cert_ed25519.py) · [只读以太坊证据实验室](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
 
-现有源码组件可供审查；跨仓库互操作、当前运行时签名与区块链锚定仍属未验证或仅为提案。不授予任何钱包权限。JARVIS PRIME 已退役。
+现有源码组件可供审查；跨仓库互操作、当前运行时签名与区块链锚定仍属未验证或仅为提案。不授予任何钱包权限。
 
 ### 独立 AI 候选 · 自主人工智能
 

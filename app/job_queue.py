@@ -221,6 +221,11 @@ class JobQueue:
                                      ('not_before', 'REAL NOT NULL DEFAULT 0')]:
                 if name not in columns:
                     c.execute(f'ALTER TABLE compute_jobs ADD COLUMN {name} {definition}')
+            # Sparse, derived index over existing ownership state. Build only
+            # after legacy columns exist; settled history needs no index entry.
+            c.execute("""CREATE INDEX IF NOT EXISTS idx_compute_occupancy
+                ON compute_jobs(local_inflight,cloud_inflight,status)
+                WHERE status='running' OR cloud_inflight=1 OR local_inflight=1""")
 
     def _event(self, c: sqlite3.Connection, job_id: str | None, event: str, details: dict) -> None:
         c.execute("INSERT INTO compute_events VALUES(?,?,?,?,?)",
@@ -1017,7 +1022,13 @@ class JobQueue:
                 self._event(c, jid, 'cloud_reserved', binding)
         return [self.get(item[0]) for item in prepared]
 
-    def _route(self, c: sqlite3.Connection, row: sqlite3.Row, providers: list[Provider], *, direct_local=False) -> tuple[Provider | None,str,float]:
+    @staticmethod
+    def _active_jobs(c: sqlite3.Connection):
+        return c.execute("""SELECT provider,agent,ram_mb,vram_mb,priority,cloud_inflight FROM compute_jobs
+            WHERE status='running' OR cloud_inflight=1 OR local_inflight=1""").fetchall()
+
+    def _route(self, c: sqlite3.Connection, row: sqlite3.Row, providers: list[Provider], *,
+               direct_local=False, active: list[sqlite3.Row] | None = None) -> tuple[Provider | None,str,float]:
         local_names={p.name for p in providers if p.kind=="local"}
         if row['preferred_provider']:
             providers=[p for p in providers if p.name==row['preferred_provider']]
@@ -1034,7 +1045,8 @@ class JobQueue:
                 if row['model'] and row['model']!=p.model:continue
                 if not row['model'] and row['model_role']!='auto' and not p.name.endswith('-'+row['model_role']):continue
                 return p,'direct local request; model service owns inference scheduling',0
-        active=c.execute("SELECT provider,agent,ram_mb,vram_mb,priority,cloud_inflight FROM compute_jobs WHERE status='running' OR cloud_inflight=1 OR local_inflight=1").fetchall()
+        if active is None:
+            active = self._active_jobs(c)
         if len(active)>=self.policy.global_concurrency:return None,"global concurrency limit",0
         def identity(value: str) -> str:
             try: return canonical_agent_id(value)
@@ -1135,6 +1147,7 @@ class JobQueue:
                 while rows := cursor.fetchmany(1000):
                     yield from rows
             flight_table = self._single_flight_table_present(c)
+            active = None
             for row in candidates():
                 if flight_table and not self._single_flight_source_fresh(c, row['id']):
                     self.cancel_in_connection(c, row['id'])
@@ -1158,7 +1171,12 @@ class JobQueue:
                 from .background_admission import agent_admission_held
                 if agent_admission_held(c, canonical):
                     continue
-                provider,reason,estimate=self._route(c,row,providers)
+                # BEGIN IMMEDIATE excludes other writers. Unclaimed candidates
+                # have neither inflight flag; their cancellation, registry
+                # migration or budget denial cannot occupy/release a slot.
+                if active is None:
+                    active = self._active_jobs(c)
+                provider,reason,estimate=self._route(c,row,providers,active=active)
                 if not provider:
                     if "cost ceiling" in reason or "job ceiling" in reason:
                         c.execute("UPDATE compute_jobs SET status='budget_blocked',route_reason=?,estimated_cost_usd=?,updated_at=?,completed_at=? WHERE id=?",
@@ -1168,6 +1186,9 @@ class JobQueue:
                 ts=utcnow();lease=time.time()+row["timeout_seconds"]+30
                 if self.guardian is not None:
                     decision = self.guardian.admit(c, dict(row), provider)
+                    # The admission extension owns its accounting decision.
+                    # Refresh if it declines and this transaction continues.
+                    active = None
                     if not decision.admitted:
                         continue
                 changed=c.execute("""UPDATE compute_jobs SET status='running',provider=?,route_reason=?,estimated_cost_usd=?,
@@ -1195,6 +1216,7 @@ class JobQueue:
                         self._event(c, row['id'], 'lifecycle', {'phase': 'ADMITTED', 'queue_wait_seconds': timing['queue_wait_seconds']})
                     self._event(c,row["id"],"claimed",{"worker":worker_id,"provider":provider.name,"reason":reason})
                     return dict(c.execute("SELECT * FROM compute_jobs WHERE id=?",(row["id"],)).fetchone())
+                active = None
         return None
 
     @traced('queue.claim',{'component':'compute-queue','operation':'claim-direct'})

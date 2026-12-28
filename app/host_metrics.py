@@ -16,6 +16,8 @@ from pathlib import Path
 import re
 import time
 
+from .atomic_json import reject_duplicate_keys
+
 
 RECEIPT_SCHEMA = 'orqevia.host-metrics.v1'
 COLLECTOR_ID = 'abex-host-metrics-v1'
@@ -51,15 +53,7 @@ DETAIL_FIELDS = {
 
 
 def _unique_json(raw: bytes) -> dict:
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError('duplicate JSON key')
-            result[key] = value
-        return result
-
-    value = json.loads(raw, object_pairs_hook=pairs)
+    value = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
     if not isinstance(value, dict):
         raise ValueError('JSON object required')
     return value

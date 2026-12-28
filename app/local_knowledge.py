@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.request
 import uuid
+from .atomic_json import atomic_write_bytes
 from .observability import trace_headers, traced
 from datetime import datetime, timezone
 
@@ -48,6 +49,33 @@ def validate_document(filename,raw):
     if suffix not in {'.pdf','.docx','.txt','.md'}:raise ValueError('Supported documents: PDF, DOCX, TXT and Markdown')
     if not 0<len(raw)<=MAX_UPLOAD:raise ValueError('Document must be between 1 byte and 8 MiB')
     return name,suffix,sha(raw)
+
+def validate_document_bindings(documents,records):
+    """Verify existing content-addressed revision metadata without rewriting it."""
+    if not isinstance(documents,list):
+        raise ValueError('Document revision provenance/integrity binding failed')
+    bindings=set()
+    revisions=set()
+    for document in documents:
+        if not isinstance(document,dict):
+            raise ValueError('Document revision provenance/integrity binding failed')
+        identity=document.get('document_id')
+        source=document.get('source')
+        version=document.get('version')
+        digest=document.get('sha256')
+        if (not isinstance(source,str) or not source or type(version) is not int or version<1
+                or not isinstance(digest,str) or not re.fullmatch('[a-f0-9]{64}',digest)
+                or identity!=digest or (source,version) in revisions):
+            raise ValueError('Document revision provenance/integrity binding failed')
+        revisions.add((source,version))
+        bindings.add((identity,source,version))
+    for record in records:
+        if (not isinstance(record,dict) or not isinstance(record.get('document_id'),str)
+                or not isinstance(record.get('source'),str) or type(record.get('document_version')) is not int
+                or (record['document_id'],record['source'],record['document_version']) not in bindings
+                or not isinstance(record.get('text'),str) or sha(record['text'].encode())!=record.get('sha256')):
+            raise ValueError('Chunk provenance/integrity binding failed')
+
 
 def validate_retrieval(question,top_k,document_ids):
     if not isinstance(question,str) or not 0<len(question.strip())<=4096:raise ValueError('A question of 1–4096 characters is required')
@@ -157,9 +185,7 @@ class KnowledgeEngine:
                 document=next(d for d in documents if d['source']==r['source'])
                 r.setdefault('document_id',document['document_id']);r.setdefault('document_version',1)
                 r.setdefault('sha256',sha(r['text'].encode()))
-        known={d['document_id'] for d in documents}
-        if any(r.get('document_id') not in known or sha(r['text'].encode())!=r['sha256'] for r in records):
-            raise ValueError('Chunk provenance/integrity binding failed')
+        validate_document_bindings(documents,records)
         return index,records,documents
 
     def _encoder(self):
@@ -294,13 +320,7 @@ class KnowledgeEngine:
             else:
                 if uploads.exists() and sum(p.stat().st_size for p in uploads.iterdir() if p.is_file())+len(raw)>512*1024*1024:
                     raise ValueError('Upload storage budget exceeded; preserved parser inputs require review')
-                target.parent.mkdir(parents=True,exist_ok=True)
-                temporary=target.with_name('.'+target.name+'.'+uuid.uuid4().hex+'.pending')
-                try:
-                    with temporary.open('xb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
-                    os.replace(temporary,target)
-                finally:
-                    if temporary.exists():temporary.unlink()
+                atomic_write_bytes(target,raw)
             pages=self._extract_pages(target)
             added=[];seen=set();version=1+max((d['version'] for d in documents if d['source']==name),default=0)
             for text,page in pages:

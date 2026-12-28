@@ -1,6 +1,23 @@
-# ORQEVIA — Status
+# ORQEVIA status pointers
 
-ORQEVIA is evolving into the Human Capability Accelerator. See the [strategic mission](docs/STRATEGIC-MISSION.md) and [current source state](ORQEVIA-CURRENT-STATE.md).
+ORQEVIA is the Human Capability Accelerator project and sole successor to the retired JARVIS PRIME. See the [strategic mission](docs/STRATEGIC-MISSION.md) and [current source state](ORQEVIA-CURRENT-STATE.md).
+
+## Current phase — qualification and release convergence
+
+Owner-directed transition, 28 December 2026. Converge the supported source and
+qualify one bounded, independently usable intention-to-outcome release before
+expanding scope. The existing [source lifecycle boundaries](ORQEVIA-CURRENT-STATE.md#source-lifecycle-boundaries)
+define the supported architecture; optional candidates and parked work are
+not release dependencies by default. Resolve source candidates individually
+against the current canonical revision, existing tests and recovery evidence.
+Prioritize the existing independent product-delivery [#548](https://github.com/AndrewLamSingapore/orqevia/issues/548),
+interoperability [#557](https://github.com/AndrewLamSingapore/orqevia/issues/557)
+and consolidation [#617](https://github.com/AndrewLamSingapore/orqevia/issues/617) acceptance
+tracks, not a new control plane or status authority. Scope tests to the active
+release; retain unqualified research, historical failures and deferred
+infrastructure with their explicit boundaries. This phase is a working
+priority, not a product-wide Verified, deployed, customer-accepted or
+commercial-readiness classification. Final operational acceptance remains with the Owner.
 
 ## Current priorities
 
@@ -11,6 +28,6 @@ ORQEVIA is evolving into the Human Capability Accelerator. See the [strategic mi
 
 ## Operational boundaries
 
-Source, CI, deployment, runtime and independent acceptance are distinct. ABEX private-runtime work may resume only when online and accessible through authorized host access; DELL remains parked. No private-host acceptance, paid inference, provider activation, migration, financial operation or owner-only Verified classification is established or authorized here. Preserve authentication, isolation, secrets, HTTPS, data, backups and rollback. Wallet audit remains read-only; REA and MiroFish remain excluded.
+Source checks are not runtime verification. CI, deployment, runtime and independent acceptance are distinct. Each product owns its source, configuration, contracts, and domain records in its repository. ABEX private-runtime work may resume only when online and accessible through authorized host access; DELL remains parked. No private-host acceptance, paid inference, provider activation, migration, financial operation or owner-only Verified classification is established or authorized here. Preserve authentication, isolation, secrets, HTTPS, data, backups and rollback. Wallet audit remains read-only; REA and MiroFish remain excluded.
 
 Use the owning repositories, issues, CI and deployment receipts for operational evidence. Historical status records remain in Git history; do not duplicate them here.
