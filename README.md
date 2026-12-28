@@ -4,15 +4,13 @@
 
 > 简体中文：[README.zh-CN.md](README.zh-CN.md)
 
-<a name="intelligence-in-service-of-humanity"></a>
-
 ## Human Capability Accelerator
 
 Enable ordinary individuals to access, coordinate and apply intelligence beyond their personal limitations. ORQEVIA is the sole successor to the retired JARVIS PRIME.
 
 **Maximise human benefit. Minimise human cost.**
 
-[The Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision--intelligence-in-service-of-humanity)
+[The Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision)
 
 ## Project identity
 

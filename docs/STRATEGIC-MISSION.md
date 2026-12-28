@@ -1,4 +1,4 @@
-# ORQEVIA — The Human Capability Accelerator
+# ORQEVIA — Human Capability Accelerator
 
 ## North Star
 
@@ -6,7 +6,7 @@ Enable an ordinary individual to access, coordinate and apply intelligence beyon
 
 You do not need to be the smartest person in the room. You need to know how to harness intelligence, apply it effectively and turn it into results.
 
-## The Greater Vision — Intelligence in Service of Humanity
+## The Greater Vision
 
 **Maximise human benefit. Minimise human cost.**
 
