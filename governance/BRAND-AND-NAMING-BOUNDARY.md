@@ -6,6 +6,8 @@ product. It applies to every channel and every agent.
 
 ## The product brand is ORQEVIA (奥启维亚) — only
 
+**Owner positioning update — 28 December 2026:** ORQEVIA — Human Capability Accelerator (人类能力加速器) is the sole current product positioning. Preserve the [strategic mission](../docs/STRATEGIC-MISSION.md), including the principles “Maximise human benefit. Minimise human cost.” Use the current positioning in active documentation, public presentation and metadata; retain dated historical titles and immutable evidence as provenance, not current branding. This update confers no additional execution authority.
+
 **Origin (stated 2026-10-16): ORQEVIA and its 21 canonical agents were born in
 Singapore in 2026** (`governance/ORQEVIA-ORIGIN.md`). Product surfaces and
 records present this origin clearly.

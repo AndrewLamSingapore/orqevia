@@ -15,7 +15,7 @@ import re
 import sqlite3
 import threading
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterable, Mapping
 from urllib.request import urlopen
 
 from .atomic_json import canonical_json
+from .sqlite_connections import connect_rows, immediate_transaction
 from .agent_registry import RegistryError, canonical_agent_id, load_agent_registry, registered_agent_ids, orchestrator_id
 from .memory import validate_embedding_vector
 
@@ -181,17 +182,11 @@ class AgentNotebookStore:
         self.provision_all()
 
     def connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=20, check_same_thread=False)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA busy_timeout=15000")
-        return db
+        return connect_rows(self.path, timeout=20, check_same_thread=False,
+                            busy_timeout_ms=15000, foreign_keys=True)
 
-    @contextmanager
-    def _transaction(self) -> Iterable[sqlite3.Connection]:
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            yield db
+    def _transaction(self) -> AbstractContextManager[sqlite3.Connection]:
+        return immediate_transaction(self.connect)
 
     def _init_schema(self) -> None:
         db = self.connect()

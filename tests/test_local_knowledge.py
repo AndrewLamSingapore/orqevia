@@ -465,13 +465,22 @@ def test_revision_bindings_reject_misattribution_and_preserve_legacy_aliases():
         dict(document_id=restored, source='alpha.txt', document_version=2, text=raw.decode(), sha256=digest),
     ]
     validate_document_bindings(docs, records)
+    # Legacy version-2 content-addressed IDs also remain readable.
+    old_revision = b'Alpha legacy revision.'
+    old_digest = sha(old_revision)
+    legacy_docs = docs[:2] + [dict(document_id=old_digest, source='alpha.txt', version=2, sha256=old_digest)]
+    legacy_records = records[:2] + [dict(document_id=old_digest, source='alpha.txt', document_version=2,
+                                         text=old_revision.decode(), sha256=old_digest)]
+    validate_document_bindings(legacy_docs, legacy_records)
     for key, value in [('source', 'legacy-copy.txt'), ('document_version', 1),
-                       ('document_id', digest), ('sha256', '0' * 64)]:
+                       ('document_id', digest), ('sha256', '0' * 64),
+                       ('document_version', True), ('text', []), ('document_id', [])]:
         corrupt = deepcopy(records)
         corrupt[2][key] = value
         with pytest.raises(ValueError, match='Chunk provenance/integrity binding failed'):
             validate_document_bindings(docs, corrupt)
-    for key, value in [('sha256', '0' * 64), ('version', 3), ('source', 'other.txt')]:
+    for key, value in [('sha256', '0' * 64), ('version', 3), ('source', 'other.txt'),
+                       ('version', True), ('version', 0), ('source', ''), ('document_id', [])]:
         corrupt = deepcopy(docs)
         corrupt[2][key] = value
         with pytest.raises(ValueError, match='Document revision provenance/integrity binding failed'):
@@ -484,19 +493,22 @@ def test_load_refuses_misattributed_current_chunk_without_rewrite(tmp_path):
     local = KnowledgeEngine(tmp_path, encoder=Encoder())
     original = local.ingest('alpha.txt', b'Alpha original.')
     latest = local.ingest('alpha.txt', b'Alpha revised.')
-    _, chunks_path, docs_path = local._files()
+    from app.local_knowledge import document_revision_id
+    assert original['document_id'] == document_revision_id('alpha.txt', 1, sha(b'Alpha original.'))
+    assert latest['document_id'] == document_revision_id('alpha.txt', 2, sha(b'Alpha revised.'))
+    index_path, chunks_path, docs_path = local._files()
     records = json.loads(chunks_path.read_text())
     current = next(row for row in records if row['document_id'] == latest['document_id'])
     # The older ID is known and the passage hash is valid. That alone is
     # insufficient: the old revision cannot borrow the current revision tag.
     current['document_id'] = original['document_id']
     chunks_path.write_text(json.dumps(records))
-    pointer = (local.store / 'CURRENT.json').read_bytes()
-    preserved = chunks_path.read_bytes()
+    paths = [local.store / 'CURRENT.json', chunks_path, docs_path, index_path]
+    preserved = {path: path.read_bytes() for path in paths}
     reopened = KnowledgeEngine(tmp_path, encoder=Encoder())
     assert reopened.health()['index']['status'] == 'UNAVAILABLE'
     with pytest.raises(ValueError, match='Chunk provenance/integrity binding failed'):
         reopened.retrieve('alpha')
-    assert (local.store / 'CURRENT.json').read_bytes() == pointer
-    assert chunks_path.read_bytes() == preserved
-    assert docs_path.is_file()
+    with pytest.raises(ValueError, match='Chunk provenance/integrity binding failed'):
+        reopened.ingest('alpha.txt', b'Alpha repair must not overwrite prior evidence.')
+    assert {path: path.read_bytes() for path in paths} == preserved

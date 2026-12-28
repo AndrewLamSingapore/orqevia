@@ -114,3 +114,21 @@ def test_service_worker_caches_only_the_versioned_canonical_install_assets():
     }
     assert cached_icons == expected_icons
     assert len(assets) == len(set(assets))
+
+
+def test_canonical_positioning_is_consistent():
+    positioning = "Human Capability Accelerator"
+    mission = (ROOT / "docs" / "STRATEGIC-MISSION.md").read_text(encoding="utf-8")
+    assert mission.startswith(f"# ORQEVIA — {positioning}\n")
+    assert "**Maximise human benefit. Minimise human cost.**" in mission
+    product = json.loads((ROOT / "system.manifest.json").read_text(encoding="utf-8"))
+    public = json.loads((ROOT / "governance" / "public-experience.json").read_text(encoding="utf-8"))
+    assert product["product_positioning"] == public["positioning"] == positioning
+    assert public["positioning_zh_CN"] == "人类能力加速器"
+    manifest = json.loads((PWA / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert positioning in manifest["description"]
+    html = (PWA / "index.html").read_text(encoding="utf-8")
+    for attribute in ('property="og:title"', 'name="twitter:title"'):
+        assert f'{attribute} content="ORQEVIA — {positioning}"' in html
+    for readme in ('README.md', 'README.zh-CN.md'):
+        assert 'docs/STRATEGIC-MISSION.md#the-greater-vision)' in (ROOT / readme).read_text(encoding="utf-8")

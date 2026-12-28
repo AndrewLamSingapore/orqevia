@@ -70,6 +70,51 @@ class SharedMechanicsTests(unittest.TestCase):
                                     result.result()
             self.assertEqual(len(list(Path(directory).glob("*.db"))), len(specs))
 
+    def test_notebook_and_workflow_share_mechanics_not_databases(self):
+        from app.agent_notebooks import AgentNotebookStore
+        from app.project_workflows import ProjectWorkflowStore
+        from app.sqlite_connections import immediate_transaction
+
+        with tempfile.TemporaryDirectory() as directory:
+            for cls, name, timeout in (
+                (AgentNotebookStore, "_transaction", 15000),
+                (ProjectWorkflowStore, "transaction", 30000),
+            ):
+                with self.subTest(store=cls.__name__):
+                    store = cls.__new__(cls)
+                    store.path = Path(directory) / f"{cls.__name__}.db"
+                    transaction = getattr(store, name)
+                    with transaction() as db:
+                        self.assertTrue(db.in_transaction)
+                        self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], timeout)
+                        self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+                        self.assertIs(db.row_factory, sqlite3.Row)
+                        db.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+                        db.execute("CREATE TABLE child (id INTEGER REFERENCES parent(id))")
+                        db.execute("INSERT INTO parent VALUES (1)")
+                    with self.assertRaises(sqlite3.ProgrammingError):
+                        db.execute("SELECT 1")
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        with transaction() as db:
+                            db.execute("INSERT INTO parent VALUES (2)")
+                            db.execute("INSERT INTO child VALUES (999)")
+                    with self.assertRaises(sqlite3.ProgrammingError):
+                        db.execute("SELECT 1")
+                    with self.assertRaises(KeyboardInterrupt):
+                        with transaction() as db:
+                            db.execute("INSERT INTO parent VALUES (3)")
+                            raise KeyboardInterrupt()
+                    with closing(store.connect()) as db:
+                        self.assertEqual([row[0] for row in db.execute("SELECT id FROM parent")], [1])
+                        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(len(list(Path(directory).glob("*.db"))), 2)
+
+        with self.assertRaisesRegex(ValueError, "connect failed"):
+            def fail():
+                raise ValueError("connect failed")
+            with immediate_transaction(fail):
+                self.fail("transaction must not enter after connect fails")
+
     def test_memory_remains_standalone_for_revision_benchmark(self):
         source = Path(__file__).resolve().parents[1] / "app/memory.py"
         standalone_store = runpy.run_path(str(source))["MemoryStore"]

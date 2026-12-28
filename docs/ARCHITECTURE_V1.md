@@ -2,6 +2,8 @@
 
 # ORQEVIA Architecture v1 — historical decisions and current boundaries
 
+ORQEVIA's canonical positioning is **Human Capability Accelerator**. The [strategic mission and guiding principles](STRATEGIC-MISSION.md) define the human outcomes this architecture serves; they do not change its execution authority or deployment boundaries.
+
 ## Permanent Owner decision - multi-service deployment - 28 October 2026
 
 **Multiple service containers are ABEX-ORQEVIA's primary deployment architecture.**
