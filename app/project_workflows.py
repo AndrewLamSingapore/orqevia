@@ -15,7 +15,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .atomic_json import atomic_write_bytes, canonical_json
+from .sqlite_connections import connect_rows, immediate_transaction
 from .agent_registry import agent_record, load_agent_registry
 from .client_auth import authenticate_owner
 from .memory import MemoryStore
@@ -450,17 +451,11 @@ class ProjectWorkflowStore:
         self._init()
 
     def connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA busy_timeout=30000")
-        return db
+        return connect_rows(self.path, timeout=30, check_same_thread=False,
+                            busy_timeout_ms=30000, foreign_keys=True)
 
-    @contextmanager
-    def transaction(self) -> Iterable[sqlite3.Connection]:
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            yield db
+    def transaction(self) -> AbstractContextManager[sqlite3.Connection]:
+        return immediate_transaction(self.connect)
 
     def _init(self) -> None:
         db = self.connect()
