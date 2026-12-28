@@ -115,11 +115,8 @@ def normalized_digest(value: str) -> str:
 
 
 def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 CPU_RUNTIME_PACKAGES = ("onnxruntime", "transformers", "tokenizers", "numpy")

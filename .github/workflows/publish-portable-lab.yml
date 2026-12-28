@@ -1,0 +1,56 @@
+name: Publish portable laboratory
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type PUBLISH after reviewing release acceptance and required CI'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.ref == 'refs/heads/main' && inputs.confirm == 'PUBLISH'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_public_execution_lab.py -v
+      - run: python -m unittest discover -s tests -p test_portable_execution.py -v
+      - run: python -m scripts.build_portable_execution --output release/orqevia-execution.pyz
+      - run: python -I -S release/orqevia-execution.pyz --quantity 800 --units 70
+  publish:
+    needs: qualify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          mkdir -p release
+          python -m scripts.build_portable_execution --output release/orqevia-execution.pyz > release/build-receipt.json
+          python -m scripts.build_portable_execution --output repeat/orqevia-execution.pyz
+          cmp release/orqevia-execution.pyz repeat/orqevia-execution.pyz
+          python -I -S release/orqevia-execution.pyz --quantity 800 --units 70 > release/example-evidence.json
+          cp LICENSE release/LICENSE
+          (cd release && sha256sum orqevia-execution.pyz > SHA256SUMS)
+      - name: Create draft prerelease for final owner review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create portable-v0.1.0 release/orqevia-execution.pyz release/build-receipt.json release/example-evidence.json release/LICENSE release/SHA256SUMS --target "$GITHUB_SHA" --draft --prerelease --title "ORQEVIA Public Execution Laboratory v0.1.0" --notes "Bounded synthetic laboratory only; unsigned PARTIAL evidence, not private runtime. Python 3.12 required. Source: $GITHUB_SHA. Qualification: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Run: python -I -S orqevia-execution.pyz --quantity 800 --units 70. Review release acceptance before publishing."

@@ -23,6 +23,7 @@ from .agent_registry import (
     registered_agent_ids,
     requires_owner_approval,
 )
+from .sqlite_connections import connect_rows
 
 
 def utcnow() -> str:
@@ -51,10 +52,7 @@ class AgentAuthorityRuntime:
         self._init()
 
     def connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.db_path, timeout=20, check_same_thread=False)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=15000")
-        return db
+        return connect_rows(self.db_path, timeout=20, check_same_thread=False, busy_timeout_ms=15000)
 
     def _init(self) -> None:
         with self.connect() as db:

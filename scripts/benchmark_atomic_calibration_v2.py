@@ -11,7 +11,7 @@ import statistics
 import time
 
 from app.mlp_fabric import MLPConfig, train_candidate, validate_artifact
-from scripts.benchmark_tiny_calibration import group, predict, errors, mae, fit_controls
+from scripts.benchmark_tiny_calibration import combine, group, predict, errors, mae, fit_controls
 
 TRAIN = (103, 107, 109, 113, 127, 131)
 VALIDATION = (137, 139, 149, 151)
@@ -19,15 +19,6 @@ TEST = (157, 163, 167, 173)
 TRAINING_SEEDS = (19, 29, 43)
 WIDTHS = (1, 2, 4, 8)
 KNOT_COUNTS = (4, 8, 16, 24, 32)
-
-
-def combine(groups):
-    rows, labels = [], []
-    for seed in groups:
-        x, y = group(seed)
-        rows.extend(x)
-        labels.extend(y)
-    return rows, labels
 
 
 def table_fit(rows, labels, count):

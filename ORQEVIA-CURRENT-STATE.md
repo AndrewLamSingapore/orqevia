@@ -6,8 +6,8 @@ the 21 existing identities and all 29 owned responsibilities without a lead or
 reporting hierarchy. Tool selection grants no new execution or financial rights.
 
 The supported application entrypoints are `app.production_entry:app` and
-`app.interface_server:app`. Desktop and mobile share the verified HTTPS origin
-at `/pwa/`. The former standalone server and extra desktop/Pocket renderers are
+`app.interface_server:app`. The supported desktop and mobile interface is the shared HTTPS origin
+at `/pwa/`; current origin, revision and device acceptance require host observation. The former standalone server and extra desktop/Pocket renderers are
 retired. Their original bytes remain in `docs/history/` and Git history.
 
 Read [the consolidated sweep](docs/ESTATE-SWEEP-20261106.md),
@@ -32,7 +32,7 @@ The supported source architecture is declared by [system.manifest.json](system.m
 | --- | --- | --- |
 | Supported source | Existing direct dispatch, owned service roles and shared PWA entrypoints; actual deployed revision remains unverified here | Contracts above and [PWA guide](clients/pwa/README.md) |
 | Qualification candidate | Optional experiments, proposed profiles, synthetic labs and branch work; not production authority | [STATUS](STATUS.md), [open PRs](https://github.com/AndrewLamSingapore/orqevia/pulls), [independent AI](docs/INDEPENDENT-AI-PROFILE.md), [gateway proposal](docs/CHINA-GATEWAY-READINESS-20261207.md), [Trust Fabric](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md), [GENESIS doctrine](docs/GENESIS-ARCHITECTURE.md) |
-| Historical or parked | Dated designs, retired renderers, superseded instructions and previous handovers; not current blockers or automatic execution instructions | [October architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md), [history](docs/history/), [parked-work register](docs/forensics/20261015/PARKED-WORK.json), [October blocker handover](ORQEVIA_REMAINING_BLOCKERS.md), [remediation checkpoint](ORQEVIA_REMEDIATION_LOG.md) |
+| Historical or parked | Dated designs, retired renderers, superseded instructions and previous handovers; not current blockers or automatic execution instructions | [October architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md), [history](docs/history/), [parked-work register](docs/forensics/20261015/PARKED-WORK.json), [October forensic summary and checkpoint references](docs/forensics/20261015/CURRENT-FORENSIC-SUMMARY.md) |
 
 Do not promote a candidate or revive a historical instruction on the strength of a file's presence. Keep forensic records, pinned bytes and recovery references intact. Remove duplicate navigation and superseded operational summaries; retire executable code only after import, packaging, configuration, test, compatibility and actual runtime dependency review. A source-only cleanup must not change credentials, storage, execution authority or live deployment.
 

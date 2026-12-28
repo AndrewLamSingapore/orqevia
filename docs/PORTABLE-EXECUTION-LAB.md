@@ -17,7 +17,10 @@ is needed for the command-line computation. The original optional loopback
 browser interface is also packaged; do not expose it to a network.
 
 The archive contains an allowlist of the actual SDK and demonstration source
-files. The calculation, temporary SQLite ledger, action envelope and validator
+files. The four exact package inputs use LF checkout attributes; the
+qualification matrix compares each input to its Git blob before building.
+Windows line-ending conversion may otherwise change the archive hash even
+when behavior is identical. The calculation, temporary SQLite ledger, action envelope and validator
 are unchanged; no mock receipts replace the SDK. Verification checks the
 archive contents and exercises the real application with isolated Python and
 site-packages disabled. Receipt identifiers and times vary by execution.
@@ -30,7 +33,11 @@ verification remains PARTIAL. No identity, external fact, production permission,
 actual physical execution or full offline runtime certification is established.
 The package excludes model weights, production settings, provider adapters,
 credentials, private records, databases and operational orchestration. Python
-installation and machine-level network isolation are independently verified.
+installation and machine-level network isolation require separate verification.
+The portable qualification workflow exercises a copy of the archive from a clean
+working directory on hosted Linux, Windows and macOS and retains the build
+receipt and example output. These automated results qualify the tested archive,
+not a physical device or the private ORQEVIA runtime.
 
 中文：该文件仅包含公开的本地执行实验与原始证据 SDK。无需云端模型或
 第三方依赖即可运行合成批次计算。临时 SQLite 记录、摘要校验及篡改检测

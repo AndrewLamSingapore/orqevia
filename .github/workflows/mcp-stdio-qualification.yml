@@ -10,6 +10,9 @@ on:
       - 'docs/audits/2026-12-10/qualify_mcp_provider_preflight.py'
       - 'docs/audits/2026-12-10/CLI-MCP-QUALIFICATION.md'
 
+  # Manual qualification of a reviewed revision; external probes remain push-only.
+  workflow_dispatch:
+
   pull_request:
     paths:
       - 'docs/audits/2026-12-10/qualify_mcp_stdio.py'
@@ -27,6 +30,11 @@ on:
       - 'app/model_gateway.py'
       - 'docs/audits/2026-12-10/qualify_mcp_mission.py'
       - 'scripts/qualify_maxwell_cognitive_adapter.py'
+      - 'requirements.txt'
+      - 'requirements-sandbox.txt'
+      - 'app/deterministic_ops.py'
+      - 'app/open_access.py'
+      - 'app/trust_fabric_v1.py'
 
 permissions:
   contents: read
@@ -137,14 +145,14 @@ jobs:
             timeout --kill-after=5s 45s "$RUNNER_TEMP/mcp-probe/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_stdio.py --native-resource-auth-probe
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         with:
           repository: AndrewLamSingapore/maxwell-operations-toolkit
           ref: e096aef5232240dc96f6da90c7ae2557fc1c439e
           path: .qualification-maxwell
           persist-credentials: false
       - name: Qualify real deterministic mission through isolated MCP and canonical interface
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail
@@ -155,7 +163,7 @@ jobs:
             timeout --kill-after=5s 120s "$BACKEND" -I \
             docs/audits/2026-12-10/qualify_mcp_mission.py --probe "$RUNNER_TEMP/mcp-probe/bin/python"
       - name: Qualify native authenticated MCP dispatch and canonical ownership
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail
@@ -163,7 +171,7 @@ jobs:
             timeout --kill-after=5s 90s "$RUNNER_TEMP/mcp-backend/bin/python" -I \
             docs/audits/2026-12-10/qualify_mcp_mission.py --native-guarded-probe "$RUNNER_TEMP/mcp-probe/bin/python"
       - name: Qualify isolated MCP Maxwell workload planning brief
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail
@@ -172,7 +180,7 @@ jobs:
             docs/audits/2026-12-10/qualify_mcp_mission.py --maxwell-probe "$RUNNER_TEMP/mcp-probe/bin/python" .qualification-maxwell
 
       - name: Qualify variable workload and crew planning through isolated MCP
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail

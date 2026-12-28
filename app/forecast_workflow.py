@@ -2,7 +2,6 @@
 
 from datetime import date, datetime, timezone
 from fractions import Fraction
-import hashlib
 import json
 import math
 import os
@@ -19,6 +18,7 @@ from .artifact_factory import ArtifactFactory
 from .fabric_research import WORLD_UNEMPLOYMENT_INDICATOR, fetch_world_unemployment
 from .predictive_intelligence import forecast_annual_rate
 from .workflow_engine import Task, execute
+from .atomic_json import ascii_json_digest as digest
 
 TEMPLATE = "world-unemployment-forecast.v1"
 
@@ -127,12 +127,6 @@ def tasks():
             output_keys=("artifact", "validation", "qualification"),
         ),
     )
-
-
-def digest(value):
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    ).hexdigest()
 
 
 def _history(packet, cutoff, target):

@@ -15,6 +15,7 @@ from typing import Any
 
 from .agent_notebooks import AgentNotebookStore, get_notebook_store
 from .agent_registry import canonical_agent_id, orchestrator_id
+from .sqlite_connections import connect_rows
 
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -57,10 +58,7 @@ class BehaviorProfileStore:
         self._init()
 
     def connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=20)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=15000")
-        return db
+        return connect_rows(self.path, timeout=20, busy_timeout_ms=15000)
 
     def _init(self) -> None:
         with self.connect() as db:
