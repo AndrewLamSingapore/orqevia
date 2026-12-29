@@ -47,7 +47,7 @@ select = ["E9", "F"]
 # Legacy modules intentionally contain compact single-line functions and dynamic
 # imports. These baseline exclusions keep the deterministic runtime untouched;
 # scripts/check_ruff_changed.py retains these exclusions for modified files;
-# newly added files receive additional checks, excluding F403 and F405.
+# newly added files receive all selected E9/F checks.
 ignore = ["F401", "F403", "F405", "F811", "F841"]
 
 [tool.ruff.format]
