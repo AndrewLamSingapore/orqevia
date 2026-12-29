@@ -303,3 +303,38 @@ def test_recovery_publication_never_replaces_concurrent_destination(tmp_path, mo
     assert destination.read_bytes() == b"existing recovery"
     assert list(output.iterdir()) == [destination]
     assert source.read_bytes() == before
+
+
+def test_recovery_set_requires_all_pinned_inventory_and_restores_each(tmp_path):
+    import json
+    from scripts.sqlite_backup import verify_recovery_set
+
+    root, backup = tmp_path / "source", tmp_path / "backup"
+    names = ["a.db", "nested/b.db"]
+    for name in names:
+        _make_db(root / name)
+    manifest = run_backup(root, backup, inventory=names, verify_restores=True)
+    path = tmp_path / "manifest.json"
+
+    def verify(value, inventory=names, digest=None):
+        raw = json.dumps(value).encode()
+        path.write_bytes(raw)
+        return verify_recovery_set(path, backup, inventory=inventory,
+                                   expected_sha256=digest or hashlib.sha256(raw).hexdigest())
+
+    good = verify(manifest)
+    assert good["status"] == "PASS"
+    assert len(good["restored"]) == 2
+    assert verify(manifest, inventory=["a.db"])["status"] == "FAIL"
+    assert verify(manifest, inventory=["a.db", "a.db"])["status"] == "FAIL"
+    assert verify(manifest, digest="0" * 64)["status"] == "FAIL"
+    assert verify({**manifest, "database_count": True})["status"] == "FAIL"
+    assert verify({**manifest, "databases": [manifest["databases"][0]] * 2})["status"] == "FAIL"
+    bad_rows = [dict(row) for row in manifest["databases"]]
+    bad_rows[0]["row_counts"] = {"parent": True, "child": 3}
+    assert verify({**manifest, "databases": bad_rows})["status"] == "FAIL"
+    Path(manifest["databases"][1]["backup"]).write_bytes(b"tampered")
+    bad = verify(manifest)
+    assert bad["status"] == "FAIL"
+    assert bad["restored"][-1]["status"] == "FAIL"
+    assert integrity_report(root / names[1])["integrity"] == "ok"

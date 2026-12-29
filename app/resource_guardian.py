@@ -680,7 +680,7 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
     A transport failure retains the reservation until independent reconciliation.
     """
     if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
-        if required:
+        if required or os.getenv("ORQEVIA_RESOURCE_GUARDIAN_REQUIRED") == "1":
             raise PermissionError("Resource guardian required for this inference")
         yield (lambda: None, lambda: None)
         return
@@ -708,6 +708,8 @@ def cpu_embedding_permit(model_sha256, threads, *, bundle_sha256=None,
                          runtime_versions=None, timeout_seconds=75):
     """Reserve the existing inference slot for explicitly measured pinned CPU work."""
     if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
+        if os.getenv("ORQEVIA_RESOURCE_GUARDIAN_REQUIRED") == "1":
+            raise PermissionError("Resource guardian required for CPU embedding")
         yield (lambda: None, lambda: None)
         return
     guardian = ResourceGuardian.from_environment()

@@ -5,12 +5,14 @@ import json
 import os
 import platform
 import statistics
+import tempfile
+from pathlib import Path
 import time
 import tracemalloc
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.multi_specialist import MultiSpecialistRuntime, SPECIALISTS
+from app.multi_specialist import CoverageAbstention, MultiSpecialistRuntime, SPECIALISTS, specialist_task_digest
 
 
 class Authority:
@@ -26,6 +28,9 @@ class Authority:
 
 class Gateway:
     """Synthetic deterministic responses; no network or real guardian."""
+
+    local_fast = "fixture-fast"
+    local_deep = "fixture-deep"
 
     def __init__(self):
         self.calls = 0
@@ -54,12 +59,15 @@ def trial(required, selected, workers, memory=False):
     if memory:
         tracemalloc.start()
     start, cpu = time.perf_counter_ns(), time.process_time_ns()
-    result = runtime.run(intent="Offline evidence reconciliation", specialists=selected)
+    try:
+        result = runtime.run(intent="Offline evidence reconciliation", specialists=selected)
+    except CoverageAbstention:
+        result = None
     elapsed, consumed = (time.perf_counter_ns() - start) / 1e6, (time.process_time_ns() - cpu) / 1e6
     peak = tracemalloc.get_traced_memory()[1] if memory else None
     if memory:
         tracemalloc.stop()
-    observed = set(json.loads(result["synthesis"]["text"]))
+    observed = set(json.loads(result["synthesis"]["text"])) if result else set()
     return {
         "calls": gateway.calls,
         "prompt_chars": gateway.chars,
@@ -68,7 +76,8 @@ def trial(required, selected, workers, memory=False):
         "peak_traced_bytes": peak,
         "correct": set(required) <= observed,
         "missing": sorted(set(required) - observed),
-        "independently_verified": result["independently_verified"],
+        "independently_verified": result["independently_verified"] if result else False,
+        "abstained": result is None,
     }
 
 
@@ -82,6 +91,7 @@ def summary(rows):
                 "p95": values[-1] if len(values) < 20 else values[(95 * len(values) + 99) // 100 - 1],
             }
     out["correct"] = sum(r["correct"] for r in rows)
+    out["abstained"] = sum(r["abstained"] for r in rows)
     out["trials"] = len(rows)
     return out
 
@@ -99,11 +109,26 @@ def main():
         "description": "author-written fixtures; balanced paired runs; separately traced allocation trials; p95 nearest rank; no paid or live inference",
         "cases": [],
     }
-    with patch.dict(
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(
         os.environ, {"ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED": "1", "ORQEVIA_RESOURCE_GUARDIAN_PROFILE": "fixture"}
     ):
+        profile = Path(tmp) / "coverage.json"
         for workers in (1, 3):
             for name, required, selected in cases:
+                # Author-written oracle explicitly defines needed roles; never a real qualification receipt.
+                receipt = {
+                    "schema_version": "1.0",
+                    "task_sha256": specialist_task_digest(
+                        "Offline evidence reconciliation", "", "", False, Gateway.local_fast, Gateway.local_deep
+                    ),
+                    "roles": required,
+                    "valid_until": int(time.time()) + 600,
+                    "evaluation_sha256": "a" * 64,
+                }
+                raw = json.dumps(receipt).encode()
+                profile.write_bytes(raw)
+                os.environ["ORQEVIA_SPECIALIST_COVERAGE_PROFILE"] = str(profile)
+                os.environ["ORQEVIA_SPECIALIST_COVERAGE_SHA256"] = hashlib.sha256(raw).hexdigest()
                 rows = {"default": [], "selected": []}
                 traced = {"default": [], "selected": []}
                 for memory, repeats, target in ((False, 20, rows), (True, 6, traced)):

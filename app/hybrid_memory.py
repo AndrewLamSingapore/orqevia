@@ -177,6 +177,35 @@ class HybridMemory:
             "examined": len(selected),
         }
 
+    def prune_orphaned_embeddings(self, *, limit: int = 256, after_rowid: int = 0) -> dict[str, Any]:
+        """Explicit bounded maintenance; remove derived rows only, not source data.
+
+        One page of rowids is examined inside the same write transaction as
+        deletion. Cursor is advisory; repeat a sweep from zero after concurrent
+        changes. This does not securely erase pages, backups or durable memory.
+        """
+        if (type(limit) is not int or not 1 <= limit <= 256
+                or type(after_rowid) is not int or not 0 <= after_rowid <= 2**63 - 1):
+            raise ValueError("orphan cleanup requires a bounded batch and cursor")
+        with closing(self.store.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            page = [row[0] for row in db.execute(
+                "SELECT rowid FROM memory_embeddings WHERE rowid>? ORDER BY rowid LIMIT ?",
+                (after_rowid, limit),
+            )]
+            removed = 0
+            if page:
+                placeholders = ",".join("?" for _ in page)
+                removed = db.execute(
+                    f"""DELETE FROM memory_embeddings AS e WHERE rowid IN ({placeholders})
+                        AND NOT EXISTS (
+                            SELECT 1 FROM durable_memory d
+                            WHERE d.memory_kind=e.memory_kind AND d.memory_key=e.memory_key
+                        )""", page,
+                ).rowcount
+        return {"removed": removed, "examined": len(page), "next_after_rowid": page[-1] if len(page) == limit else None,
+                "scope": "derived_orphans_only"}
+
     def search(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
         lexical = self.store.search(query, limit=max(limit * 3, 20))
         try:

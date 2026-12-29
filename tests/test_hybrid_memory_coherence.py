@@ -393,3 +393,39 @@ def test_missing_vectors_still_verify_current_lexical_content(memory, monkeypatc
     assert len(result) == 1
     assert result[0]["retrieval_mode"] == "lexical_fallback"
     assert len(calls) == 2 and calls[0] == calls[1]
+
+
+def test_explicit_orphan_prune_preserves_live_rows_across_models(memory):
+    for key in ("keep", "remove", "remove2"):
+        write(memory, key, key)
+    assert memory.index_pending()["indexed"] == 3
+    with closing(memory.store.connect()) as db, db:
+        db.execute("INSERT INTO memory_embeddings SELECT memory_kind,memory_key,'old-model',content_hash,vector_json,dimensions,updated_at FROM memory_embeddings")
+        db.execute("DELETE FROM durable_memory WHERE memory_key LIKE 'remove%'")
+    with patch_no_embedding(memory):
+        cursor, removed, examined = 0, 0, 0
+        while cursor is not None:
+            batch = memory.prune_orphaned_embeddings(limit=2, after_rowid=cursor)
+            assert batch["examined"] <= 2
+            removed += batch["removed"]
+            examined += batch["examined"]
+            cursor = batch["next_after_rowid"]
+        assert (removed, examined) == (4, 6)
+        assert memory.prune_orphaned_embeddings()["removed"] == 0
+    with closing(memory.store.connect()) as db:
+        assert [tuple(row) for row in db.execute("SELECT memory_key,model FROM memory_embeddings ORDER BY model")] == [
+            ("keep", "fixture"), ("keep", "old-model")
+        ]
+    assert memory.store.get("semantic", "keep") is not None
+
+
+def patch_no_embedding(memory):
+    from unittest.mock import patch
+
+    return patch.object(memory, "_embed", side_effect=AssertionError("maintenance must not infer"))
+
+
+@pytest.mark.parametrize("limit", [True, 0, -1, 257, 1.5])
+def test_orphan_prune_rejects_unbounded_or_invalid_limits(memory, limit):
+    with pytest.raises(ValueError):
+        memory.prune_orphaned_embeddings(limit=limit)
