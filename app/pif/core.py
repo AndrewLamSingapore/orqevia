@@ -534,10 +534,13 @@ def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
     # Every nonabsorbing state must reach absorption; otherwise I-Q is singular
     # and a finite expected absorption time cannot be asserted for all states.
     reachable = set(absorbing)
-    for _ in model.states:
-        if len(reachable) == len(model.states):
-            break
-        reachable.update(i for i in transient if any(transition[i][j] > 0 for j in reachable))
+    pending = list(absorbing)
+    while pending and len(reachable) < len(model.states):
+        target = pending.pop()
+        for source in transient:
+            if source not in reachable and transition[source][target] > 0:
+                reachable.add(source)
+                pending.append(source)
     if len(reachable) != len(model.states):
         return {"status": "UNAVAILABLE", "reason": "NONABSORBING_CLOSED_CLASS"}
     matrix = [[float(i == j) - transition[i][j] for j in transient] for i in transient]
