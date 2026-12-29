@@ -299,7 +299,7 @@ jobs:
         run: uv run python scripts/run_canonical_ci.py
       - name: Run observability and media-provider tests
         run: >-
-          uv run pytest -q
+          uv run pytest -q -rs
           tests/test_observability.py
           tests/test_observability_privacy.py
           tests/test_media_generation.py
