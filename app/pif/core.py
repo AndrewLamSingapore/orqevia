@@ -514,16 +514,28 @@ def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
         }
     except ValueError:
         return {"status": "UNAVAILABLE", "reason": "NUMERICALLY_SINGULAR_ABSORPTION_SYSTEM"}
+    validated = {}
+    for position, i in enumerate(transient):
+        values = [probabilities[model.states[j]][position] for j in absorbing]
+        if (
+            not math.isfinite(expected[position])
+            or expected[position] < 1.0 - 1e-10
+            or any(not math.isfinite(p) or p < -1e-10 or p > 1.0 + 1e-10 for p in values)
+            or not math.isclose(math.fsum(values), 1.0, rel_tol=0, abs_tol=1e-10)
+        ):
+            return {"status": "UNAVAILABLE", "reason": "INVALID_ABSORPTION_SOLUTION"}
+        validated[i] = distribution([min(1.0, max(0.0, p)) for p in values], len(absorbing))
+    positions = {i: position for position, i in enumerate(transient)}
     result = {}
     for i, state in enumerate(model.states):
-        position = transient.index(i) if i in transient else None
+        position = positions.get(i)
         result[state] = {
             "expected_state_changes_to_absorption": expected[position] if position is not None else 0.0,
             "absorption_probabilities": {
-                model.states[j]: min(1.0, max(0.0, probabilities[model.states[j]][position]))
+                model.states[j]: validated[i][k]
                 if position is not None
                 else float(i == j)
-                for j in absorbing
+                for k, j in enumerate(absorbing)
             },
         }
     return {"status": "AVAILABLE", "states": result}
