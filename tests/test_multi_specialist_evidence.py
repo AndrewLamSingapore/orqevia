@@ -138,7 +138,7 @@ class SelectiveSpecialistTests(unittest.TestCase):
         self.assertTrue(all("require_resource_guardian" not in v for v in self.gateway.options.values()))
 
     def test_canonical_selection_and_coverage(self):
-        result = self.runtime.run(intent="fixture", specialists=["engineering", "research"])
+        result = self.runtime.run(intent="fixture", specialists=["engineering", "research"], required_specialists=["research", "engineering"])
         self.assertEqual(list(self.gateway.prompts), ["specialist:research", "specialist:engineering",
                                                       "specialist_critique", "specialist_synthesis"])
         self.assertTrue(all(v["require_resource_guardian"] for v in self.gateway.options.values()))
@@ -159,20 +159,60 @@ class SelectiveSpecialistTests(unittest.TestCase):
     def test_disabled_and_missing_profile_do_not_dispatch(self):
         for key in ("ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED", "ORQEVIA_RESOURCE_GUARDIAN_PROFILE"):
             with patch.dict(os.environ, {key: ""}), self.assertRaises(RuntimeError):
-                self.runtime.run(intent="fixture", specialists=["research", "engineering"])
+                self.runtime.run(intent="fixture", specialists=["research", "engineering"], required_specialists=["research", "engineering"])
         self.assertFalse(self.gateway.prompts)
 
     def test_partial_coverage_never_falls_back_or_synthesizes(self):
         self.gateway.responses["specialist:engineering"] = PermissionError("fixture denial")
         with self.assertRaisesRegex(RuntimeError, "coverage failed"):
-            self.runtime.run(intent="fixture", specialists=["research", "engineering"])
+            self.runtime.run(intent="fixture", specialists=["research", "engineering"], required_specialists=["research", "engineering"])
         self.assertEqual(set(self.gateway.prompts), {"specialist:research", "specialist:engineering"})
 
     def test_critique_denial_never_synthesizes(self):
         self.gateway.responses["specialist_critique"] = PermissionError("fixture denial")
         with self.assertRaisesRegex(RuntimeError, "specialist_critique failed"):
-            self.runtime.run(intent="fixture", specialists=["research", "engineering"])
+            self.runtime.run(intent="fixture", specialists=["research", "engineering"], required_specialists=["research", "engineering"])
         self.assertNotIn("specialist_synthesis", self.gateway.prompts)
+
+    def test_missing_or_omitted_required_role_rejected_before_dispatch(self):
+        for required in (None, ["economic"], ["research", "research"], ["unknown"], [[]]):
+            with self.subTest(required=required), self.assertRaises(ValueError):
+                self.runtime.run(intent="fixture", specialists=["research", "engineering"],
+                                 required_specialists=required)
+        self.assertFalse(self.gateway.prompts)
+        self.assertFalse(self.authority.events)
+
+    def test_contract_cannot_masquerade_as_independent_task_qualification(self):
+        result = self.runtime.run(intent="fixture", specialists=["research", "engineering"],
+                                  required_specialists=["engineering"])
+        provenance = result["collective_provenance"]
+        self.assertEqual(provenance["declared_required_roles"], ["engineering"])
+        self.assertFalse(provenance["task_coverage_independently_verified"])
+        self.assertEqual(provenance["selection_qualification"], "CALLER_DECLARED_ONLY")
+
+    def test_selective_truncated_input_and_contributions_fail_closed(self):
+        kwargs = {"specialists": ["research", "engineering"],
+                  "required_specialists": ["research", "engineering"]}
+        with self.assertRaisesRegex(ValueError, "evidence budget"):
+            self.runtime.run(intent="fixture", evidence="x" * 12001, **kwargs)
+        self.assertFalse(self.gateway.prompts)
+        self.gateway.responses["specialist:research"] = "x" * 3001
+        with self.assertRaisesRegex(RuntimeError, "contribution truncated"):
+            self.runtime.run(intent="fixture", **kwargs)
+        self.assertNotIn("specialist_critique", self.gateway.prompts)
+        self.assertNotIn("specialist_synthesis", self.gateway.prompts)
+
+    def test_selective_truncated_critique_denies_synthesis(self):
+        self.gateway.responses["specialist_critique"] = "x" * 8001
+        with self.assertRaisesRegex(RuntimeError, "critique truncated"):
+            self.runtime.run(intent="fixture", specialists=["research", "engineering"],
+                             required_specialists=["research", "engineering"])
+        self.assertNotIn("specialist_synthesis", self.gateway.prompts)
+
+    def test_required_roles_without_explicit_selection_rejected(self):
+        with self.assertRaises(ValueError):
+            self.runtime.run(intent="fixture", required_specialists=["research"])
+        self.assertFalse(self.gateway.prompts)
 
     def test_explicit_full_selection_has_no_call_savings(self):
         self.runtime.run(intent="fixture", specialists=list(reversed(SPECIALISTS)))

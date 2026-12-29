@@ -25,18 +25,35 @@ class MultiSpecialistRuntime:
         self.authority_runtime = authority_runtime or AgentAuthorityRuntime()
 
     def run(self, *, intent: str, context: str = "", evidence: str = "", deep: bool = False,
-            specialists: list[str] | tuple[str, ...] | None = None) -> dict[str, Any]:
+            specialists: list[str] | tuple[str, ...] | None = None,
+            required_specialists: list[str] | tuple[str, ...] | None = None) -> dict[str, Any]:
         task_id = str(uuid.uuid4())
         if not isinstance(intent, str) or not intent.strip() or len(intent) > 6000:
             raise ValueError("intent must be nonblank and bounded")
         selective = specialists is not None
         requested = SPECIALISTS
+        declared_required = SPECIALISTS
+        if not selective and required_specialists is not None:
+            raise ValueError("required_specialists applies only to explicit selection")
         if selective:
             if (not isinstance(specialists, (list, tuple)) or not 2 <= len(specialists) <= len(SPECIALISTS)
                     or any(not isinstance(role, str) or role not in SPECIALISTS for role in specialists)
                     or len(set(specialists)) != len(specialists)):
                 raise ValueError("select two to six distinct canonical specialist roles")
             requested = tuple(role for role in SPECIALISTS if role in specialists)
+            if required_specialists is None and len(requested) != len(SPECIALISTS):
+                raise ValueError("partial selection requires a declared coverage contract")
+            if required_specialists is not None:
+                if (not isinstance(required_specialists, (list, tuple))
+                        or not 1 <= len(required_specialists) <= len(SPECIALISTS)
+                        or any(not isinstance(role, str) or role not in SPECIALISTS for role in required_specialists)
+                        or len(set(required_specialists)) != len(required_specialists)):
+                    raise ValueError("required_specialists must contain distinct canonical roles")
+                declared_required = tuple(role for role in SPECIALISTS if role in required_specialists)
+                if not set(declared_required).issubset(requested):
+                    raise ValueError("selected specialists omit declared required roles")
+            if len(context) > 6000 or len(evidence) > 12000:
+                raise ValueError("selective specialist inputs exceed evidence budget")
             if os.getenv("ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED") != "1":
                 raise RuntimeError("selective specialist candidate is disabled")
             if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
@@ -99,6 +116,8 @@ class MultiSpecialistRuntime:
             answer = outputs[role]["text"]
             contributions.append({"role": role, "status": "completed",
                                   "text": answer[:3000], "truncated": len(answer) > 3000})
+        if selective and any(row.get("truncated", False) for row in contributions):
+            raise RuntimeError("selective specialist contribution truncated; no synthesis")
         # Distinct role labels and repeated model text do not establish independent evidence.
         fingerprints = {}
         for row in contributions:
@@ -127,6 +146,9 @@ class MultiSpecialistRuntime:
         if selective:
             provenance.update(selection_kind="explicit_canonical_roles",
                               requested_roles=list(requested),
+                              declared_required_roles=list(declared_required),
+                              task_coverage_independently_verified=False,
+                              selection_qualification="CALLER_DECLARED_ONLY",
                               not_requested_roles=[role for role in SPECIALISTS if role not in requested])
         joined = json.dumps(contributions, ensure_ascii=False)
         provenance_json = json.dumps(provenance, ensure_ascii=False)
@@ -143,6 +165,8 @@ class MultiSpecialistRuntime:
             True,
         )
 
+        if selective and len(critique["text"]) > 8000:
+            raise RuntimeError("selective specialist critique truncated; no synthesis")
         synthesis_path = self.authority_runtime.resolve_path("strategy", "decision synthesis strongest answer")
         self.authority_runtime.begin_path(synthesis_path, trace_id=task_id)
         synthesis_id = synthesis_path[-1]

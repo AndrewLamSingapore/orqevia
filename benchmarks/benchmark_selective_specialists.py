@@ -48,18 +48,29 @@ class Gateway:
         return SimpleNamespace(as_dict=lambda: {"text": answer, "provider": "fixture", "model": "offline"})
 
 
-def trial(required, selected, workers, memory=False):
+def trial(required, selected, workers, memory=False, declared=None):
     gateway = Gateway()
     runtime = MultiSpecialistRuntime(gateway=gateway, authority_runtime=Authority(), workers=workers)
     if memory:
         tracemalloc.start()
     start, cpu = time.perf_counter_ns(), time.process_time_ns()
-    result = runtime.run(intent="Offline evidence reconciliation", specialists=selected)
+    result = None
+    denial = None
+    try:
+        result = runtime.run(
+            intent="Offline evidence reconciliation",
+            specialists=selected,
+            required_specialists=(required if declared is None else declared) if selected is not None else None,
+        )
+    except ValueError as exc:
+        if str(exc) != "selected specialists omit declared required roles":
+            raise
+        denial = str(exc)
     elapsed, consumed = (time.perf_counter_ns() - start) / 1e6, (time.process_time_ns() - cpu) / 1e6
     peak = tracemalloc.get_traced_memory()[1] if memory else None
     if memory:
         tracemalloc.stop()
-    observed = set(json.loads(result["synthesis"]["text"]))
+    observed = set(json.loads(result["synthesis"]["text"])) if result is not None else set()
     return {
         "calls": gateway.calls,
         "prompt_chars": gateway.chars,
@@ -68,7 +79,9 @@ def trial(required, selected, workers, memory=False):
         "peak_traced_bytes": peak,
         "correct": set(required) <= observed,
         "missing": sorted(set(required) - observed),
-        "independently_verified": result["independently_verified"],
+        "independently_verified": result["independently_verified"] if result is not None else False,
+        "abstained": denial is not None,
+        "denial": denial,
     }
 
 
@@ -82,16 +95,24 @@ def summary(rows):
                 "p95": values[-1] if len(values) < 20 else values[(95 * len(values) + 99) // 100 - 1],
             }
     out["correct"] = sum(r["correct"] for r in rows)
+    out["abstained"] = sum(r["abstained"] for r in rows)
+    out["incorrect_answer"] = sum(not r["correct"] and not r["abstained"] for r in rows)
     out["trials"] = len(rows)
     return out
 
 
 def main():
     cases = [
-        ("aligned_two", ["research", "engineering"], ["engineering", "research"]),
-        ("aligned_three", ["research", "engineering", "data"], ["data", "engineering", "research"]),
-        ("adverse_omitted_role", ["research", "engineering", "economic"], ["research", "engineering"]),
-        ("explicit_all", list(SPECIALISTS), list(reversed(SPECIALISTS))),
+        ("aligned_two", ["research", "engineering"], ["engineering", "research"], None),
+        ("aligned_three", ["research", "engineering", "data"], ["data", "engineering", "research"], None),
+        ("adverse_omitted_role", ["research", "engineering", "economic"], ["research", "engineering"], None),
+        (
+            "adverse_incomplete_declaration",
+            ["research", "engineering", "economic"],
+            ["research", "engineering"],
+            ["research", "engineering"],
+        ),
+        ("explicit_all", list(SPECIALISTS), list(reversed(SPECIALISTS)), None),
     ]
     report = {
         "python": platform.python_version(),
@@ -103,7 +124,7 @@ def main():
         os.environ, {"ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED": "1", "ORQEVIA_RESOURCE_GUARDIAN_PROFILE": "fixture"}
     ):
         for workers in (1, 3):
-            for name, required, selected in cases:
+            for name, required, selected, declared in cases:
                 rows = {"default": [], "selected": []}
                 traced = {"default": [], "selected": []}
                 for memory, repeats, target in ((False, 20, rows), (True, 6, traced)):
@@ -111,13 +132,14 @@ def main():
                         order = ("default", "selected") if i % 2 == 0 else ("selected", "default")
                         for mode in order:
                             target[mode].append(
-                                trial(required, None if mode == "default" else selected, workers, memory)
+                                trial(required, None if mode == "default" else selected, workers, memory, declared)
                             )
                 report["cases"].append(
                     {
                         "case": name,
                         "workers": workers,
                         "required": required,
+                        "declared": required if declared is None else declared,
                         "selected": selected,
                         "timing_trials": rows,
                         "memory_trials": traced,
