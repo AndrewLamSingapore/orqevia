@@ -48,3 +48,24 @@ def test_exact_reference(scale):
             error = max(abs(Fraction(value) - reference) for value, reference in zip(actual, expected))
             norm = max(abs(value) for value in expected)
             assert error <= Fraction(1, 10**12) * max(Fraction(1), norm)
+
+
+def test_exact_forward_error_certificate():
+    matrix = [[3.0, 1.0], [1.0, 2.0]]
+    rhs = [1.0, 0.0]
+    actual = _solve(matrix, rhs)
+    inverse_columns = [_solve(matrix, unit) for unit in ([1.0, 0.0], [0.0, 1.0])]
+    a = [[Fraction(value) for value in row] for row in matrix]
+    r = [[Fraction(value) for value in row] for row in zip(*inverse_columns)]
+    x = [Fraction(value) for value in actual]
+    delta = max(
+        sum(abs(Fraction(i == j) - sum(r[i][k] * a[k][j] for k in range(2))) for j in range(2))
+        for i in range(2)
+    )
+    assert delta < 1
+    inverse_bound = max(sum(abs(value) for value in row) for row in r) / (1 - delta)
+    residual = max(abs(Fraction(b) - sum(v * w for v, w in zip(row, x))) for row, b in zip(a, rhs))
+    bound = inverse_bound * residual
+    reference = exact_solution(matrix, rhs)
+    assert max(abs(v - w) for v, w in zip(x, reference)) <= bound
+    assert bound <= Fraction(1, 10**12)
