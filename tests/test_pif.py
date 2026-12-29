@@ -734,3 +734,19 @@ def test_hidden_filter_preserves_rare_transition_path():
     assert result["status"] == "AVAILABLE_OFFLINE"
     assert result["posterior"] == {"a": 0.0, "b": 1.0, "c": 0.0}
     assert result["log_likelihood"] == pytest.approx(2 * math.log(1e-200))
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1.0, 1e200])
+def test_linear_solver_is_invariant_to_uniform_scaling(scale):
+    from app.pif.core import _solve
+
+    assert _solve([[2 * scale, scale], [scale, 3 * scale]], [4 * scale, 7 * scale]) == pytest.approx(
+        [1.0, 2.0]
+    )
+
+
+def test_linear_solver_rejects_invalid_dimensions():
+    from app.pif.core import _solve
+
+    with pytest.raises(ValueError, match="dimensions"):
+        _solve([[1.0, 2.0]], [1.0])
