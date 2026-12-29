@@ -353,7 +353,7 @@ def estimate_markov(
     entities = set()
     for history in rows:
         for observation in history.observations:
-            if observation.state not in names:
+            if observation.state not in state_index:
                 raise ValueError("unknown observed state")
         for source, target in zip(history.observations, history.observations[1:]):
             if (source.state, target.state) not in edges:
