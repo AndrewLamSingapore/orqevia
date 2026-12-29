@@ -254,18 +254,21 @@ class MarkovModel:
     def forecast(self, start: str | Mapping[str, float], steps: int) -> dict[str, float]:
         integer(steps)
         current = self.initial(start)
+        if steps == 0:
+            return dict(zip(self.states, current))
+        matrix = tuple(distribution(row, len(self.states)) for row in self.matrix)
         # The operational eight-state model stays on the existing path. Wider
         # models can opt into the already-installed numerical backend after
         # service-level benchmarks; no mandatory native module is introduced.
         if len(self.states) >= 24 and steps >= 2 and os.getenv('ORQEVIA_PIF_NUMPY_ENABLED', '0') == '1':
             try:
                 from .numpy_backend import forecast as numpy_forecast
-                return dict(zip(self.states, numpy_forecast(self.matrix, current, steps)))
+                return dict(zip(self.states, numpy_forecast(matrix, current, steps)))
             except (ImportError, ValueError, ArithmeticError):
                 pass  # Original validated implementation remains available.
         # Exponentiation avoids a horizon-sized loop. Matrix multiplication is
         # intentionally CPU/stdlib for these small discrete state models.
-        power = self.matrix
+        power = matrix
         exponent = steps
         while exponent:
             if exponent & 1:
