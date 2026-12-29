@@ -496,9 +496,14 @@ def _solve(matrix: Sequence[Sequence[float]], rhs: Sequence[float]) -> list[floa
         products = [a * x for a, x in zip(row, solution)]
         if not all(math.isfinite(value) for value in products):
             raise ValueError("nonfinite linear residual")
-        residual = abs(math.fsum(products) - target)
-        scale = max(1.0, abs(target), math.fsum(abs(value) for value in products))
-        if residual > 1e-10 * scale:
+        scale = max(abs(target), max((abs(value) for value in products), default=0.0))
+        if scale == 0.0:
+            continue
+        scaled_products = [value / scale for value in products]
+        scaled_target = target / scale
+        residual = abs(math.fsum(scaled_products) - scaled_target)
+        magnitude = abs(scaled_target) + math.fsum(abs(value) for value in scaled_products)
+        if residual > 1e-10 * magnitude:
             raise ValueError("linear solution residual exceeds tolerance")
     return solution
 
