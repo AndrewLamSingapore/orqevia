@@ -339,6 +339,7 @@ def estimate_markov(
     upper = timestamp(until) if until else None
     if lower and upper and lower > upper:
         raise ValueError("invalid time window")
+    state_index = {state: i for i, state in enumerate(names)}
     counts = [[0 for _ in names] for _ in names]
     retained = []
     observed_times = []
@@ -355,7 +356,7 @@ def estimate_markov(
             # a pre-window state or post-cutoff outcome into the fit.
             if lower and source.timestamp < lower or upper and target.timestamp > upper:
                 continue
-            counts[names.index(source.state)][names.index(target.state)] += 1
+            counts[state_index[source.state]][state_index[target.state]] += 1
             retained.append([history.entity_id, history.evidence_kind, source.as_dict(), target.as_dict()])
             observed_times.extend((source.timestamp, target.timestamp))
             kinds.add(history.evidence_kind)
