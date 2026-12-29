@@ -101,8 +101,22 @@ def _gods_eye_unavailable(reason: str) -> JSONResponse:
 
 @app.get("/api/orqevia/gods-eye")
 async def gods_eye_snapshot() -> JSONResponse:
-    """Compatibility endpoint; this interface does not wire the formal projection."""
-    return _gods_eye_unavailable("GODS_EYE_FORMAL_STACK_NOT_WIRED")
+    """Read-only GOD'S EYE projection endpoint.
+
+    The formal projection (``app.gods_eye_api``) lives on the separate
+    ``feat/prime-gods-eye-semantic-20261007`` branch and requires owner-bearer
+    authorization plus the RDF/SHACL/OWL semantic stack. When that stack is not
+    present, this endpoint fails closed to UNAVAILABLE rather than fabricating
+    observatory data or zero-counts.
+    """
+    try:
+        import app.gods_eye_api  # noqa: F401  (present only when formal stack is wired)
+        formal_wired = True
+    except Exception:
+        formal_wired = False
+    if not formal_wired:
+        return _gods_eye_unavailable("GODS_EYE_FORMAL_STACK_NOT_WIRED")
+    return _gods_eye_unavailable("GODS_EYE_OWNER_BEARER_REQUIRED")
 
 
 @app.get("/api/orqevia/gods-eye/why")
@@ -144,7 +158,7 @@ async def proxy(path: str) -> JSONResponse:
             {"connected": False, "reason": "upstream_unreachable", "detail": type(exc).__name__},
             status_code=502,
         )
-    if not response.is_success:
+    if response.status_code >= 400:
         return JSONResponse(
             {"connected": False, "reason": "upstream_error", "status": response.status_code},
             status_code=502,
