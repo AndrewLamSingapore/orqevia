@@ -139,6 +139,11 @@ class MarkovModel:
     allowed_edges: tuple[tuple[str, str], ...]
 
     def __post_init__(self) -> None:
+        # Freeze nested sequences as well as the dataclass attributes.
+        for field in ("states", "absorbing_states", "evidence_kinds"):
+            object.__setattr__(self, field, tuple(getattr(self, field)))
+        for field in ("matrix", "counts", "allowed_edges"):
+            object.__setattr__(self, field, tuple(tuple(row) for row in getattr(self, field)))
         if not self.states or len(set(self.states)) != len(self.states):
             raise ValueError("states must be nonempty and unique")
         for state in self.states:
