@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from app.pif.core import _solve, hidden_filter
+from app.pif.core import _solve, estimate_markov, hidden_filter
 
 
 def determinant(matrix):
@@ -96,3 +96,22 @@ def test_hidden_filter_equal_subnormal_emissions_preserve_prior():
     assert result["status"] == "AVAILABLE_OFFLINE"
     assert result["posterior"] == pytest.approx({"a": 0.25, "b": 0.75}, abs=1e-11)
     assert all(sum(row.values()) == pytest.approx(1.0, abs=1e-14) for row in result["filters"])
+
+
+def test_finite_smoothing_overflow_preserves_stochastic_rows():
+    model = estimate_markov([], states=("a", "b", "c"), alpha=1e308)
+    for row in model.matrix:
+        assert row == pytest.approx((1 / 3, 1 / 3, 1 / 3), rel=0, abs=1e-15)
+
+
+def test_finite_smoothing_overflow_preserves_topology():
+    model = estimate_markov(
+        [],
+        states=("a", "b", "c"),
+        absorbing_states=("c",),
+        allowed_edges=(("a", "a"), ("a", "b"), ("b", "c"), ("c", "c")),
+        alpha=1e308,
+    )
+    assert model.matrix[0] == (0.5, 0.5, 0.0)
+    assert model.matrix[1] == (0.0, 0.0, 1.0)
+    assert model.matrix[2] == (0.0, 0.0, 1.0)
