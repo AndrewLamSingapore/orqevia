@@ -143,3 +143,37 @@ def test_declared_field_order_has_distinct_wire_identity():
         receipts.append((receipt["request_payload_sha256"], hashlib.sha256(_wire_body(payload)).hexdigest()))
     assert receipts[0][0] == receipts[1][0]
     assert receipts[0][1] != receipts[1][1]
+
+
+@pytest.mark.parametrize("payload,valid", [
+    ({"embedding": [True, False]}, False),
+    ({"embedding": ["0.1", "0.2"]}, False),
+    ({"embedding": [0, 0]}, False),
+    ({"embedding": [1.5e308, 1.5e308]}, False),
+    ({"embedding": []}, False),
+    ({"embedding": "invalid", "embeddings": [[0.1, 0.2]]}, False),
+    ({"embeddings": [[0.1, 0.2], [0.3, 0.4]]}, False),
+    ([], False),
+    ({"embedding": [0.1, 0.2]}, True),
+    ({"embeddings": [[0.1, 0.2]]}, True),
+])
+def test_queued_embedding_validates_single_numeric_nonzero_vector(payload, valid):
+    import json
+
+    completions = []
+    client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=payload)))
+    with patch("app.direct_stream.httpx.AsyncClient", return_value=client):
+        call = infer({"timeout_seconds": 5, "prompt": "fixture"},
+                     SimpleNamespace(model="fixture", name="ollama-embedding"),
+                     settings=SimpleNamespace(ollama_base_url="http://fixture", keep_alive=0,
+                                              context_tokens=128, max_output_tokens=8),
+                     capacity=lambda _: None, options=lambda: {},
+                     completion=completions.append)
+        if valid:
+            result = asyncio.run(call)
+            assert json.loads(result["result"]) == {"embedding": [0.1, 0.2], "dimensions": 2}
+        else:
+            with pytest.raises(RuntimeError, match="embedding"):
+                asyncio.run(call)
+    assert len(completions) == int(valid)

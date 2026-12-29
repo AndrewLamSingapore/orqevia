@@ -68,3 +68,55 @@ def test_missing_graph_provenance_fails_closed(tmp_path):
     receipt = fabric.ingest(event("graph-new", occurred_at="2026-12-12T02:00:00Z"))
     assert not receipt["projected"]
     assert fabric.graph() == before
+
+
+def test_explicit_subject_cannot_replace_generated_event_node(tmp_path):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    original = event("implicit-node")
+    original.pop("subject_id")
+    assert fabric.ingest(original)["projected"]
+    before = fabric.graph()
+    collision = event("explicit-node", occurred_at="2026-12-12T02:00:00Z")
+    collision["subject_id"] = "event:implicit-node"
+    result = fabric.ingest(collision)
+    assert result["accepted"] and not result["projected"]
+    assert fabric.graph() == before
+    assert not fabric.ingest(collision)["projected"]
+    assert fabric.graph() == before
+
+
+def test_generated_event_node_cannot_replace_explicit_subject(tmp_path):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    original = event("explicit-node")
+    original["subject_id"] = "event:implicit-node"
+    assert fabric.ingest(original)["projected"]
+    before = fabric.graph()
+    collision = event("implicit-node", occurred_at="2026-12-12T02:00:00Z")
+    collision.pop("subject_id")
+    assert not fabric.ingest(collision)["projected"]
+    assert fabric.graph() == before
+
+
+def test_malformed_payload_identity_cannot_create_graph_nodes(tmp_path):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    for i, value in enumerate((True, False, 1, 0, {}, [], ["id"], "", "   ")):
+        invalid = event(f"invalid-identity-{i}")
+        invalid.pop("subject_id")
+        invalid["payload"]["entity_id"] = value
+        receipt = fabric.ingest(invalid)
+        assert receipt["accepted"] and not receipt["projected"]
+        assert fabric.graph() == []
+
+
+def test_valid_legacy_subject_and_payload_id_preserve_same_reference(tmp_path):
+    fabric = EventFabric(str(tmp_path / "events.db"))
+    first = event("first-identity")
+    first["subject_id"] = "existing-id"
+    assert fabric.ingest(first)["projected"]
+    later = event("later-identity", occurred_at="2026-12-12T03:00:00Z")
+    later.pop("subject_id")
+    later["payload"]["entity_id"] = "existing-id"
+    assert fabric.ingest(later)["projected"]
+    assert len(fabric.graph()) == 1
+    assert fabric.graph()[0]["node_id"] == "existing-id"
+    assert fabric.graph()[0]["last_event_id"] == "later-identity"

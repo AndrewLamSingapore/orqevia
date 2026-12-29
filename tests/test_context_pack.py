@@ -272,3 +272,31 @@ def test_context_dedup_does_not_conflate_different_text_on_digest_collision(monk
     result = pack([candidate("one", "first"), candidate("two", "second")])
     assert [record["content"] for record in result["context"]] == ["first", "second"]
     assert result["omitted"]["duplicate"] == 0
+
+
+@pytest.mark.parametrize("observed_at,max_age_seconds,now", [
+    (True, 1000, 1000),
+    (1000, True, 1000),
+    (1e308, 1e308, 1e308),
+    (10**400, 60, 1000),
+    (1000, 10**400, 1000),
+    (float("nan"), 60, 1000),
+    (1000, float("inf"), 1000),
+])
+def test_malformed_freshness_is_excluded_and_pack_is_strict_json(observed_at, max_age_seconds, now):
+    result = pack([candidate("s", "text", observed_at=observed_at,
+                             max_age_seconds=max_age_seconds)], now=now)
+    assert result["context"] == []
+    assert result["omitted"]["stale_or_unknown"] == 1
+    json.dumps(result, allow_nan=False)
+
+
+@pytest.mark.parametrize("now", [True, 10**400, float("nan"), float("inf")])
+def test_invalid_clock_fails_with_context_contract_error(now):
+    with pytest.raises(ContextPackError, match="finite now"):
+        pack([], now=now)
+
+
+def test_exact_expiry_boundary_remains_fresh():
+    result = pack([candidate("s", "text", observed_at=NOW - 60, max_age_seconds=60)])
+    assert result["context"][0]["fresh_until"] == NOW

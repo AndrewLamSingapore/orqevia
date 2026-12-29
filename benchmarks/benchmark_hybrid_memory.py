@@ -100,19 +100,28 @@ def compare(memories, case):
         if observed != expected:
             raise AssertionError("Allocation retrieval parity failed")
         original = memory._hash
+        original_validate = memory._validate_vector
         calls = []
+        validations = []
 
         def counted(text):
             calls.append(1)
             return original(text)
 
+        def counted_validation(value):
+            validations.append(1)
+            return original_validate(value)
+
         memory._hash = counted
+        memory._validate_vector = counted_validation
         try:
             if invoke(memory) != expected:
                 raise AssertionError("Counted retrieval parity failed")
         finally:
             memory._hash = original
+            memory._validate_vector = original_validate
         row["hash_calls"] = len(calls)
+        row["validation_calls"] = len(validations)
         row["peak_python_bytes"] = peak
         row["median_cpu_ms"] = statistics.median(row["cpu_ns"]) / 1e6
         row["median_wall_ms"] = statistics.median(row["wall_ns"]) / 1e6

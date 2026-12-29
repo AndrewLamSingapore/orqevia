@@ -132,6 +132,42 @@ def test_manifest_checksum_and_counts_verified_before_restore(tmp_path):
     assert restored["status"] == "PASS"
 
 
+def test_verified_restore_binds_checksum_to_actual_bytes(tmp_path, monkeypatch):
+    from scripts import sqlite_backup
+
+    source = _make_db(tmp_path / "approved.db")
+    alternate = _make_db(tmp_path / "alternate.db")
+    with sqlite3.connect(alternate) as db:
+        db.execute("UPDATE parent SET name = 'substituted'")
+    original = source.read_bytes()
+    expected = hashlib.sha256(original).hexdigest()
+    real_copy = sqlite_backup._copy_database
+
+    def switch_path_before_sqlite_open(path, destination):
+        alternate.replace(source)
+        return real_copy(path, destination)
+
+    monkeypatch.setattr(sqlite_backup, "_copy_database", switch_path_before_sqlite_open)
+    destination = tmp_path / "restored.db"
+    result = restore_test(source, destination=destination, expected_sha256=expected,
+                          expected_row_counts={"parent": 3, "child": 3})
+    assert result["status"] == "PASS"
+    with sqlite3.connect(destination) as db:
+        assert db.execute("SELECT name FROM parent ORDER BY id").fetchall() == [
+            ("row-0",), ("row-1",), ("row-2",)
+        ]
+    assert source.read_bytes() != original
+
+
+@pytest.mark.parametrize("value", [True, 123, [], b"0" * 64])
+def test_verified_restore_rejects_non_text_digest(tmp_path, value):
+    source = _make_db(tmp_path / "source.db")
+    destination = tmp_path / "restored.db"
+    result = restore_test(source, destination=destination, expected_sha256=value)
+    assert result["reason"] == "INVALID_EXPECTED_SHA256"
+    assert not destination.exists()
+
+
 def test_empty_backup_is_not_accepted(tmp_path):
     data = tmp_path / "empty"
     data.mkdir()
