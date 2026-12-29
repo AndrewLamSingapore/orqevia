@@ -497,7 +497,8 @@ def _solve_many(matrix: Sequence[Sequence[float]], right_sides: Sequence[Sequenc
         for row in range(size):
             if row != col:
                 factor = augmented[row][col]
-                augmented[row] = [a - factor * b for a, b in zip(augmented[row], augmented[col])]
+                if factor != 0.0:
+                    augmented[row] = [a - factor * b for a, b in zip(augmented[row], augmented[col])]
     inverse_norm = max((math.fsum(abs(v) for v in row[size + width:]) for row in augmented), default=0.0)
     condition = coefficient_norm * inverse_norm
     if not math.isfinite(condition) or condition > 1e10:
