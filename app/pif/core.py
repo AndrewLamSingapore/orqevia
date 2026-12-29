@@ -345,10 +345,13 @@ def estimate_markov(
     )
     if any(a not in names or b not in names for a, b in edges):
         raise ValueError("unknown state in topology")
+    successors = {state: set() for state in names}
+    for source, target in edges:
+        successors[source].add(target)
     for state in names:
-        if not any(a == state for a, _ in edges):
+        if not successors[state]:
             raise ValueError("state has no permitted successors")
-        if state in absorbing and {b for a, b in edges if a == state} != {state}:
+        if state in absorbing and successors[state] != {state}:
             raise ValueError("absorbing topology has outgoing transition")
     lower = timestamp(since) if since else None
     upper = timestamp(until) if until else None
@@ -381,7 +384,7 @@ def estimate_markov(
         if state in absorbing:
             matrix.append(tuple(float(i == j) for j in range(len(names))))
             continue
-        permitted = {j for j, target in enumerate(names) if (state, target) in edges}
+        permitted = {state_index[target] for target in successors[state]}
         total = sum(counts[i]) + alpha * len(permitted)
         if total:
             row = tuple((counts[i][j] + alpha) / total if j in permitted else 0.0 for j in range(len(names)))
