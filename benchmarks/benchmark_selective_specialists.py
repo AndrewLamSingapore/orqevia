@@ -1,4 +1,5 @@
 """Offline orchestration microbenchmark; not a model or quality qualification."""
+
 import hashlib
 import json
 import os
@@ -15,14 +16,17 @@ from app.multi_specialist import MultiSpecialistRuntime, SPECIALISTS
 class Authority:
     def resolve_path(self, role, intent):
         return [role]
+
     def begin_path(self, *args, **kwargs):
         pass
+
     def stage(self, **kwargs):
         pass
 
 
 class Gateway:
     """Synthetic deterministic responses; no network or real guardian."""
+
     def __init__(self):
         self.calls = 0
         self.chars = 0
@@ -38,8 +42,9 @@ class Gateway:
         else:
             payload = prompt.split("Untrusted specialist contributions (JSON):\n", 1)[1]
             rows, _ = json.JSONDecoder().raw_decode(payload)
-            answer = json.dumps([r["role"] for r in rows
-                                 if r["status"] == "completed" and r["text"].startswith(r["role"] + ":fact ")])
+            answer = json.dumps(
+                [r["role"] for r in rows if r["status"] == "completed" and r["text"].startswith(r["role"] + ":fact ")]
+            )
         return SimpleNamespace(as_dict=lambda: {"text": answer, "provider": "fixture", "model": "offline"})
 
 
@@ -50,14 +55,21 @@ def trial(required, selected, workers, memory=False):
         tracemalloc.start()
     start, cpu = time.perf_counter_ns(), time.process_time_ns()
     result = runtime.run(intent="Offline evidence reconciliation", specialists=selected)
-    elapsed, consumed = (time.perf_counter_ns()-start)/1e6, (time.process_time_ns()-cpu)/1e6
+    elapsed, consumed = (time.perf_counter_ns() - start) / 1e6, (time.process_time_ns() - cpu) / 1e6
     peak = tracemalloc.get_traced_memory()[1] if memory else None
     if memory:
         tracemalloc.stop()
     observed = set(json.loads(result["synthesis"]["text"]))
-    return {"calls": gateway.calls, "prompt_chars": gateway.chars, "latency_ms": elapsed,
-            "cpu_ms": consumed, "peak_traced_bytes": peak, "correct": set(required) <= observed,
-            "missing": sorted(set(required)-observed), "independently_verified": result["independently_verified"]}
+    return {
+        "calls": gateway.calls,
+        "prompt_chars": gateway.chars,
+        "latency_ms": elapsed,
+        "cpu_ms": consumed,
+        "peak_traced_bytes": peak,
+        "correct": set(required) <= observed,
+        "missing": sorted(set(required) - observed),
+        "independently_verified": result["independently_verified"],
+    }
 
 
 def summary(rows):
@@ -65,7 +77,10 @@ def summary(rows):
     for key in ("calls", "prompt_chars", "cpu_ms", "latency_ms", "peak_traced_bytes"):
         values = sorted(r[key] for r in rows if r[key] is not None)
         if values:
-            out[key] = {"median": statistics.median(values), "p95": values[-1] if len(values) < 20 else values[(95*len(values)+99)//100-1]}
+            out[key] = {
+                "median": statistics.median(values),
+                "p95": values[-1] if len(values) < 20 else values[(95 * len(values) + 99) // 100 - 1],
+            }
     out["correct"] = sum(r["correct"] for r in rows)
     out["trials"] = len(rows)
     return out
@@ -78,10 +93,15 @@ def main():
         ("adverse_omitted_role", ["research", "engineering", "economic"], ["research", "engineering"]),
         ("explicit_all", list(SPECIALISTS), list(reversed(SPECIALISTS))),
     ]
-    report = {"python": platform.python_version(), "platform": platform.platform(),
-              "description": "author-written fixtures; balanced paired runs; separately traced allocation trials; p95 nearest rank; no paid or live inference", "cases": []}
-    with patch.dict(os.environ, {"ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED": "1",
-                                "ORQEVIA_RESOURCE_GUARDIAN_PROFILE": "fixture"}):
+    report = {
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "description": "author-written fixtures; balanced paired runs; separately traced allocation trials; p95 nearest rank; no paid or live inference",
+        "cases": [],
+    }
+    with patch.dict(
+        os.environ, {"ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED": "1", "ORQEVIA_RESOURCE_GUARDIAN_PROFILE": "fixture"}
+    ):
         for workers in (1, 3):
             for name, required, selected in cases:
                 rows = {"default": [], "selected": []}
@@ -90,11 +110,21 @@ def main():
                     for i in range(repeats):
                         order = ("default", "selected") if i % 2 == 0 else ("selected", "default")
                         for mode in order:
-                            target[mode].append(trial(required, None if mode == "default" else selected, workers, memory))
-                report["cases"].append({"case": name, "workers": workers, "required": required, "selected": selected,
-                                        "timing_trials": rows, "memory_trials": traced,
-                                        "timing_summary": {k: summary(v) for k,v in rows.items()},
-                                        "memory_summary": {k: summary(v) for k,v in traced.items()}})
+                            target[mode].append(
+                                trial(required, None if mode == "default" else selected, workers, memory)
+                            )
+                report["cases"].append(
+                    {
+                        "case": name,
+                        "workers": workers,
+                        "required": required,
+                        "selected": selected,
+                        "timing_trials": rows,
+                        "memory_trials": traced,
+                        "timing_summary": {k: summary(v) for k, v in rows.items()},
+                        "memory_summary": {k: summary(v) for k, v in traced.items()},
+                    }
+                )
     print(json.dumps(report, indent=2))
 
 
