@@ -499,7 +499,12 @@ def _solve_many(matrix: Sequence[Sequence[float]], right_sides: Sequence[Sequenc
                 factor = augmented[row][col]
                 if factor != 0.0:
                     augmented[row] = [a - factor * b for a, b in zip(augmented[row], augmented[col])]
-    inverse_norm = max((math.fsum(abs(v) for v in row[size + width:]) for row in augmented), default=0.0)
+    if not all(math.isfinite(value) for row in augmented for value in row):
+        raise ValueError("nonfinite elimination result")
+    try:
+        inverse_norm = max((math.fsum(abs(v) for v in row[size + width:]) for row in augmented), default=0.0)
+    except OverflowError as exc:
+        raise ValueError("ill-conditioned linear system; inverse norm overflow") from exc
     condition = coefficient_norm * inverse_norm
     if not math.isfinite(condition) or condition > 1e10:
         raise ValueError("ill-conditioned linear system; reliable solution unsupported")
