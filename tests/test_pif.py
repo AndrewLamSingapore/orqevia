@@ -651,3 +651,33 @@ def test_analytical_methods_share_normalized_transition_rows():
         assert absorption["states"]["running"]["absorption_probabilities"][state] == pytest.approx(
             forecast[state], abs=1e-12, rel=0
         )
+
+
+@pytest.mark.parametrize("invalid", [-0.01, 1.01, math.nan])
+def test_absorption_rejects_invalid_solver_output(monkeypatch, invalid):
+    from app.pif import core
+
+    _, model = fit_model()
+    original = core._solve
+    calls = 0
+
+    def corrupted(matrix, rhs):
+        nonlocal calls
+        calls += 1
+        result = original(matrix, rhs)
+        if calls == 2:
+            result[0] = invalid
+        return result
+
+    monkeypatch.setattr(core, "_solve", corrupted)
+    assert absorbing_analysis(model) == {
+        "status": "UNAVAILABLE",
+        "reason": "INVALID_ABSORPTION_SOLUTION",
+    }
+
+
+def test_linear_solver_rejects_nonfinite_solution():
+    from app.pif.core import _solve
+
+    with pytest.raises(ValueError, match="nonfinite"):
+        _solve([[1.0]], [math.inf])
