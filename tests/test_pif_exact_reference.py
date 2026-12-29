@@ -27,9 +27,7 @@ def exact_solution(matrix, rhs):
     denominator = determinant(rows)
     assert denominator
     return [
-        determinant(
-            [[targets[i] if j == col else value for j, value in enumerate(row)] for i, row in enumerate(rows)]
-        )
+        determinant([[targets[i] if j == col else value for j, value in enumerate(row)] for i, row in enumerate(rows)])
         / denominator
         for col in range(len(rows))
     ]
