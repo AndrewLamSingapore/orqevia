@@ -34,7 +34,7 @@ Record observation date, source URL, exact metric, evidence and limitations. Use
 
 ## Execution dependencies
 
-- ORQEVIA PR #1092 and Authority Engine PR #408: integration and live verification pending.
+- Identity integration: [ORQEVIA #1092](https://github.com/AndrewLamSingapore/orqevia/pull/1092) and [Authority Engine #408](https://github.com/AndrewLamSingapore/authority-engine/pull/408) merged 27 December 2026. Canonical identity and official source links observed on the public walkthrough on 29 December; full indexing and reach not inferred.
 - Portable release: follow PUBLIC-RELEASE-CHECKLIST.md.
 - Research archive: follow RESEARCH-REPRODUCTION.md and verify attribution.
 - Search Console and Bing Webmaster Tools: owner verification reported complete; indexing and performance reports pending.
@@ -52,3 +52,11 @@ This register is a measurement specification, not a running monitoring service o
 ## Distribution update — 29 December 2026
 
 - [Portable prerelease v0.2.0](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.2.0): public extract-and-run [Quickstart ZIP](https://github.com/AndrewLamSingapore/orqevia/releases/download/portable-v0.2.0/orqevia-quickstart.zip), Python 3.12+ prerequisite. [Release qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117) passed on Windows, macOS and Linux. Published ZIP downloaded via signed-in GitHub and its digest matched the reproducible build; local launch, bounded Quick Apply, receipt and ledger verification and unsupported-objective denial passed. Anonymous download and independent physical-device acceptance remain unverified. Previous v0.1.0 record retained above.
+
+## Public footprint observation — 29 December 2026
+
+- A browser visit to the ORQEVIA public walkthrough showed the project identity, official GitHub source, ORCID, Hugging Face organization and v0.1.0 release link. [ORQEVIA #1108](https://github.com/AndrewLamSingapore/orqevia/pull/1108) and [Authority Engine #424](https://github.com/AndrewLamSingapore/authority-engine/pull/424) subsequently merged the v0.2.0 reference updates. Verify the exact deployed page and `llms.txt` after deployment; a merge alone is not live verification.
+- [Hugging Face browser laboratory](https://huggingface.co/spaces/Andrew3657/ORQEVIA-Lab) rendered its static execution form and Running state; its Python release backlink was still v0.1.0 at observation. This is a JavaScript demonstration, not the Python runtime. Update and reverify the backlink separately.
+- [GitHub v0.2.0 release page](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.2.0) rendered as a prerelease at source commit `483345969a6de98f6dab78f8b44ebdcfa7889cf6` with qualification and checksum information. Browser was signed in; this observation does not verify anonymous download.
+- Sample public web searches for ORQEVIA/Andrew Lam and 奥启维亚 surfaced indexed repository/mirror content, including an AtomGit ORQEVIA page. Several search excerpts contained superseded descriptions. This is a dated discoverability observation, not global ranking, exact mirror parity, independent adoption, or webmaster indexing metrics.
+- Qualified source candidates remain separate from the released public lab. See [STATUS.md](../STATUS.md) and the owning issues; do not publish unmerged architecture as supported capability. Actual Google/Bing indexed totals, impressions, external citations, downloads and independent user outcomes remain unknown until measured.
