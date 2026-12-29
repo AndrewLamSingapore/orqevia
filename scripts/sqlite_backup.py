@@ -116,13 +116,13 @@ def restore_test(
     backup = Path(backup_path)
     if not backup.is_file():
         return {"backup": str(backup), "status": "MISSING"}
-    if expected_sha256 is not None:
-        if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
-            return {"backup": str(backup), "status": "FAIL", "reason": "INVALID_EXPECTED_SHA256"}
-        if _sha256(backup) != expected_sha256:
-            return {"backup": str(backup), "status": "FAIL", "reason": "CHECKSUM_MISMATCH"}
-    def restore_into(restored: Path) -> dict:
-        _copy_database(backup, restored)
+    if expected_sha256 is not None and (
+        type(expected_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)
+    ):
+        return {"backup": str(backup), "status": "FAIL", "reason": "INVALID_EXPECTED_SHA256"}
+
+    def restore_into(source: Path, restored: Path) -> dict:
+        _copy_database(source, restored)
         report = integrity_report(restored)
         if expected_row_counts is not None:
             report["row_counts_match"] = report["row_counts"] == expected_row_counts
@@ -130,10 +130,30 @@ def restore_test(
         report["status"] = "PASS" if passed and report.get("row_counts_match", True) else "FAIL"
         return report
 
-    if destination is not None:
-        return restore_into(Path(destination))
-    with tempfile.TemporaryDirectory(prefix="orqevia-restore-test-") as tmp:
-        return restore_into(Path(tmp) / "restored.db")
+    def restore_from(source: Path) -> dict:
+        if destination is not None:
+            return restore_into(source, Path(destination))
+        with tempfile.TemporaryDirectory(prefix="orqevia-restore-test-") as tmp:
+            return restore_into(source, Path(tmp) / "restored.db")
+
+    if expected_sha256 is None:
+        return restore_from(backup)
+
+    # Verify the exact bytes that SQLite will reopen, not a pathname that can
+    # change after hashing. The private staging directory also excludes any
+    # unverified source WAL/journal sidecars. Online backups are standalone
+    # database snapshots; an unverified live WAL is not part of the digest.
+    with tempfile.TemporaryDirectory(prefix="orqevia-verified-backup-") as tmp:
+        staged = Path(tmp) / "verified.db"
+        digest = hashlib.sha256()
+        fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "wb") as target, backup.open("rb") as source:
+            for chunk in iter(lambda: source.read(1 << 20), b""):
+                digest.update(chunk)
+                target.write(chunk)
+        if digest.hexdigest() != expected_sha256:
+            return {"backup": str(backup), "status": "FAIL", "reason": "CHECKSUM_MISMATCH"}
+        return restore_from(staged)
 
 
 def run_backup(
