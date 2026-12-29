@@ -812,3 +812,17 @@ def test_linear_solver_residual_avoids_unscaled_product_overflow():
     # remain finite after equilibration.
     matrix = [[1e308, -1e308], [1.0, 1.0]]
     assert _solve(matrix, [0.0, 4.0]) == pytest.approx([2.0, 2.0])
+
+
+def test_streamed_evidence_digest_matches_legacy_canonical_array():
+    from app.pif.core import digest
+
+    histories = [history(i, ("a", "b", "a")) for i in range(12)]
+    retained = [
+        [row.entity_id, row.evidence_kind, source.as_dict(), target.as_dict()]
+        for row in sorted(histories, key=lambda item: item.entity_id)
+        for source, target in zip(row.observations, row.observations[1:])
+    ]
+    model = estimate_markov(reversed(histories), states=("a", "b"), alpha=0)
+    assert model.evidence_digest == digest(retained)
+    assert estimate_markov([], states=("a", "b")).evidence_digest == digest([])
