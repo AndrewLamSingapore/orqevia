@@ -333,15 +333,16 @@ def estimate_markov(
         raise ValueError("states must be unique and nonempty")
     for state in names:
         identifier(state)
-    absorbing = tuple(sorted(set(absorbing_states)))
-    if not set(absorbing) <= set(names):
+    absorbing_set = set(absorbing_states)
+    absorbing = tuple(sorted(absorbing_set))
+    if not absorbing_set <= set(names):
         raise ValueError("unknown absorbing states")
     if type(alpha) not in (int, float) or not math.isfinite(alpha) or alpha < 0:
         raise ValueError("invalid smoothing alpha")
     edges = (
         set(allowed_edges)
         if allowed_edges is not None
-        else {(a, b) for a in names for b in names if a not in absorbing or a == b}
+        else {(a, b) for a in names for b in names if a not in absorbing_set or a == b}
     )
     state_index = {state: i for i, state in enumerate(names)}
     if any(a not in state_index or b not in state_index for a, b in edges):
@@ -352,7 +353,7 @@ def estimate_markov(
     for state in names:
         if not successors[state]:
             raise ValueError("state has no permitted successors")
-        if state in absorbing and successors[state] != {state}:
+        if state in absorbing_set and successors[state] != {state}:
             raise ValueError("absorbing topology has outgoing transition")
     lower = timestamp(since) if since else None
     upper = timestamp(until) if until else None
@@ -392,7 +393,7 @@ def estimate_markov(
     evidence_hash.update(b"]")
     matrix = []
     for i, state in enumerate(names):
-        if state in absorbing:
+        if state in absorbing_set:
             matrix.append(tuple(float(i == j) for j in range(len(names))))
             continue
         permitted = {state_index[target] for target in successors[state]}
