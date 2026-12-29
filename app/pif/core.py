@@ -360,7 +360,8 @@ def estimate_markov(
     state_index = {state: i for i, state in enumerate(names)}
     counts = [[0 for _ in names] for _ in names]
     retained = []
-    observed_times = []
+    first_observed = None
+    last_observed = None
     kinds = set()
     entities = set()
     for history in rows:
@@ -376,7 +377,10 @@ def estimate_markov(
                 continue
             counts[state_index[source.state]][state_index[target.state]] += 1
             retained.append([history.entity_id, history.evidence_kind, source.as_dict(), target.as_dict()])
-            observed_times.extend((source.timestamp, target.timestamp))
+            if first_observed is None or source.timestamp < first_observed:
+                first_observed = source.timestamp
+            if last_observed is None or target.timestamp > last_observed:
+                last_observed = target.timestamp
             kinds.add(history.evidence_kind)
             entities.add(history.entity_id)
     matrix = []
@@ -398,8 +402,8 @@ def estimate_markov(
         tuple(tuple(r) for r in counts),
         absorbing,
         alpha,
-        min(observed_times) if observed_times else None,
-        max(observed_times) if observed_times else None,
+        first_observed,
+        last_observed,
         digest(retained),
         tuple(sorted(kinds)),
         len(entities),
