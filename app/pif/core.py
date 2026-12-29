@@ -490,8 +490,9 @@ def _solve(matrix: Sequence[Sequence[float]], rhs: Sequence[float]) -> list[floa
 
 
 def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
+    transition = tuple(distribution(row, len(model.states)) for row in model.matrix)
     absorbing = [
-        i for i, state in enumerate(model.states) if all(p == float(i == j) for j, p in enumerate(model.matrix[i]))
+        i for i, state in enumerate(model.states) if all(p == float(i == j) for j, p in enumerate(transition[i]))
     ]
     transient = [i for i in range(len(model.states)) if i not in absorbing]
     if not absorbing:
@@ -502,14 +503,14 @@ def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
     for _ in model.states:
         if len(reachable) == len(model.states):
             break
-        reachable.update(i for i in transient if any(model.matrix[i][j] > 0 for j in reachable))
+        reachable.update(i for i in transient if any(transition[i][j] > 0 for j in reachable))
     if len(reachable) != len(model.states):
         return {"status": "UNAVAILABLE", "reason": "NONABSORBING_CLOSED_CLASS"}
-    matrix = [[float(i == j) - model.matrix[i][j] for j in transient] for i in transient]
+    matrix = [[float(i == j) - transition[i][j] for j in transient] for i in transient]
     try:
         expected = _solve(matrix, [1.0] * len(transient)) if transient else []
         probabilities = {
-            model.states[j]: _solve(matrix, [model.matrix[i][j] for i in transient]) if transient else []
+            model.states[j]: _solve(matrix, [transition[i][j] for i in transient]) if transient else []
             for j in absorbing
         }
     except ValueError:
@@ -566,19 +567,20 @@ def _irreducible(matrix: Sequence[Sequence[float]]) -> bool:
 
 
 def stationary_distribution(model: MarkovModel) -> dict[str, Any]:
+    transition = tuple(distribution(row, len(model.states)) for row in model.matrix)
     # Distinguish a stationary solution from convergence of P^n. A periodic
     # irreducible chain has a unique stationary law but no general pointwise limit.
     size = len(model.states)
-    if not _irreducible(model.matrix):
+    if not _irreducible(transition):
         return {"status": "NOT_APPLICABLE", "reason": "REDUCIBLE_CHAIN_NO_UNIQUE_LAW_ASSERTED"}
-    matrix = [[model.matrix[j][i] - float(i == j) for j in range(size)] for i in range(size)]
+    matrix = [[transition[j][i] - float(i == j) for j in range(size)] for i in range(size)]
     matrix[-1] = [1.0] * size
     try:
         solution = _solve(matrix, [0.0] * (size - 1) + [1.0])
         probs = distribution([max(0.0, value) for value in solution], size)
     except ValueError:
         return {"status": "UNAVAILABLE", "reason": "NUMERICALLY_SINGULAR_STATIONARY_SYSTEM"}
-    residual = max(abs(math.fsum(probs[i] * model.matrix[i][j] for i in range(size)) - probs[j]) for j in range(size))
+    residual = max(abs(math.fsum(probs[i] * transition[i][j] for i in range(size)) - probs[j]) for j in range(size))
     if not math.isfinite(residual) or residual > 1e-10:
         return {"status": "UNAVAILABLE", "reason": "STATIONARY_RESIDUAL_EXCEEDS_TOLERANCE"}
     return {
