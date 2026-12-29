@@ -124,6 +124,12 @@ def distribution(values: Sequence[float], size: int) -> tuple[float, ...]:
     return tuple(v / total for v in values)
 
 
+def _computed_distribution(values: Sequence[float], size: int) -> tuple[float, ...]:
+    # Roundoff in a stochastic product can put a component just above one.
+    # Keep external input validation strict and tolerate only bounded roundoff.
+    return distribution([1.0 if 1.0 < v <= 1.0 + 1e-12 else v for v in values], size)
+
+
 @dataclass(frozen=True)
 class MarkovModel:
     states: tuple[str, ...]
@@ -263,7 +269,7 @@ class MarkovModel:
         exponent = steps
         while exponent:
             if exponent & 1:
-                current = distribution(
+                current = _computed_distribution(
                     [
                         math.fsum(current[i] * power[i][j] for i in range(len(self.states)))
                         for j in range(len(self.states))
@@ -273,7 +279,7 @@ class MarkovModel:
             exponent >>= 1
             if exponent:
                 power = tuple(
-                    distribution(
+                    _computed_distribution(
                         [
                             math.fsum(power[i][k] * power[k][j] for k in range(len(self.states)))
                             for j in range(len(self.states))
