@@ -60,7 +60,15 @@ def test_invalid_deterministic_input_is_blocked_not_completed(tmp_path,monkeypat
 
 def test_external_surface_has_no_owner_or_legacy_routes():
     from app.interface_server import app
-    paths=set(app.openapi()["paths"])
+    schema_paths = app.openapi()["paths"]
+    operation_ids = [
+        operation["operationId"]
+        for path_item in schema_paths.values()
+        for method, operation in path_item.items()
+        if method in {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
+    ]
+    assert len(operation_ids) == len(set(operation_ids)), "duplicate OpenAPI operation identifiers"
+    paths = set(schema_paths)
     paths.update(route.path for route in app.routes if hasattr(route,"path"))
     allowed_prefixes=('/interface/v1/','/pwa','/integration/')
     bounded_bridge={
