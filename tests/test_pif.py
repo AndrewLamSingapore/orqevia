@@ -681,3 +681,29 @@ def test_linear_solver_rejects_nonfinite_solution():
 
     with pytest.raises(ValueError, match="nonfinite"):
         _solve([[1.0]], [math.inf])
+
+
+def test_hidden_filter_preserves_rare_possible_observation():
+    result = hidden_filter(
+        states=("a", "b"),
+        transitions=((1, 0), (0, 1)),
+        initial=(1e-200, 1.0),
+        emissions={"rare": (1e-200, 0), "common": (1.0, 1.0)},
+        observations=("rare",),
+    )
+    assert result["status"] == "AVAILABLE_OFFLINE"
+    assert result["posterior"] == {"a": 1.0, "b": 0.0}
+    assert result["log_likelihood"] == pytest.approx(2 * math.log(1e-200))
+
+
+def test_hidden_filter_uses_normalized_emissions():
+    result = hidden_filter(
+        states=("a",),
+        transitions=((1,),),
+        initial=(1,),
+        emissions={"x": (0.5,), "y": (0.5 + 5e-11,)},
+        observations=("x",),
+    )
+    assert result["log_likelihood"] == pytest.approx(
+        math.log(0.5 / (1 + 5e-11)), abs=1e-14, rel=0
+    )
