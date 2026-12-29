@@ -397,7 +397,13 @@ def estimate_markov(
             continue
         permitted = {state_index[target] for target in successors[state]}
         total = sum(counts[i]) + alpha * len(permitted)
-        if total:
+        if not math.isfinite(total):
+            # Scale before summation when finite smoothing weights overflow.
+            scale = max(alpha, max(counts[i]))
+            weights = tuple(counts[i][j] / scale + alpha / scale if j in permitted else 0.0 for j in range(len(names)))
+            denominator = math.fsum(weights)
+            row = tuple(weight / denominator for weight in weights)
+        elif total:
             row = tuple((counts[i][j] + alpha) / total if j in permitted else 0.0 for j in range(len(names)))
         else:
             # A normalized computational prior is not an evidence-backed row.
