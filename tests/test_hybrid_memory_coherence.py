@@ -265,8 +265,90 @@ def test_orphan_vectors_are_not_decoded_or_counted(memory, monkeypatch):
     assert [row["memory_key"] for row in results] == ["current"]
     assert memory.last_status["indexed_vectors"] == 1
     assert memory.last_status["compatible_vectors"] == 1
-    # One candidate decode per pass, plus the query vector validation.
-    assert decoded == [[1.0, 0.0]] * 3
+    # Both SQL reads remain, but unchanged raw rows need one validation.
+    assert decoded == [[1.0, 0.0]] * 2
+
+
+@pytest.mark.parametrize("change,expected", [
+    ("vector_json='[0,1]'", 0.0),
+    ("vector_json='[NaN,1]'", 0.0),
+    ("dimensions=3", 0.0),
+    ("content_hash='stale'", 0.0),
+])
+def test_reuse_revalidates_changed_vector_rows(memory, monkeypatch, change, expected):
+    write(memory, "item", "emerald")
+    memory.index_pending()
+    index = memory.index_pending
+
+    def interleaved(**kwargs):
+        result = index(**kwargs)
+        with closing(memory.store.connect()) as db, db:
+            db.execute(f"update memory_embeddings set {change}")
+        return result
+
+    monkeypatch.setattr(memory, "index_pending", interleaved)
+    assert memory.search("emerald")[0]["semantic_score"] == expected
+    assert memory.search("unrelated") == []
+
+
+def test_reuse_does_not_restore_deleted_vector_or_stale_content(memory, monkeypatch):
+    write(memory, "item", "emerald")
+    memory.index_pending()
+    index = memory.index_pending
+
+    def interleaved(**kwargs):
+        result = index(**kwargs)
+        write(memory, "item", "current cobalt")
+        with closing(memory.store.connect()) as db, db:
+            db.execute("delete from memory_embeddings")
+        return result
+
+    monkeypatch.setattr(memory, "index_pending", interleaved)
+    assert memory.search("emerald") == []
+    assert memory.last_status["indexed_vectors"] == 0
+    assert memory.last_status["query_inference_attempted"] is False
+
+
+def test_reuse_is_request_local_and_optional(memory, monkeypatch):
+    import app.hybrid_memory as hybrid_module
+
+    write(memory, "item", "emerald")
+    memory.index_pending()
+    original = memory._validate_vector
+    calls = []
+
+    def validate(value):
+        calls.append(value)
+        return original(value)
+
+    monkeypatch.setattr(memory, "_validate_vector", validate)
+    expected = memory.search("emerald")
+    assert len(calls) == 2
+    calls.clear()
+    assert memory.search("emerald") == expected
+    assert len(calls) == 2
+    calls.clear()
+    monkeypatch.setattr(hybrid_module, "_VECTOR_REUSE_BYTES", 0)
+    assert memory.search("emerald") == expected
+    assert len(calls) == 3
+
+
+def test_reuse_does_not_cross_model_identity(memory, monkeypatch):
+    write(memory, "item", "emerald")
+    memory.index_pending()
+    index = memory.index_pending
+
+    def interleaved(**kwargs):
+        result = index(**kwargs)
+        memory.embedding_model = "different"
+        with closing(memory.store.connect()) as db, db:
+            db.execute("insert into memory_embeddings select memory_kind,memory_key,"
+                       "'different',content_hash,'[0,1]',2,updated_at from memory_embeddings "
+                       "where model='fixture'")
+        return result
+
+    monkeypatch.setattr(memory, "index_pending", interleaved)
+    assert memory.search("emerald")[0]["semantic_score"] == 0.0
 
 
 def test_vector_lookup_across_batches_preserves_exact_identity(memory):

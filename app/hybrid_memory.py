@@ -9,6 +9,7 @@ import json
 import hashlib
 import os
 import sqlite3
+import sys
 import urllib.request
 from contextlib import closing
 from datetime import datetime, timezone
@@ -16,6 +17,10 @@ from typing import Any
 
 from .memory import MemoryStore, embedding_cosine, validate_embedding_vector
 from .settings import SETTINGS, PrimeSettings
+
+# Request-local reuse only; bound retained payload even for large corpora.
+_VECTOR_REUSE_BYTES = 8 * 1024 * 1024
+_VectorSnapshot = dict[tuple[str, str, str], tuple[tuple[Any, Any, Any], list[float]]]
 
 
 class HybridMemory:
@@ -53,12 +58,17 @@ class HybridMemory:
     def _hash(text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
-    def _stored_vectors(self, candidates: list[dict[str, Any]] | None = None) -> dict[tuple[str, str], tuple[str, list[float]]]:
+    def _stored_vectors(self, candidates: list[dict[str, Any]] | None = None, *,
+                        include_vectors: bool = True,
+                        capture: _VectorSnapshot | None = None,
+                        reuse: _VectorSnapshot | None = None) -> dict[tuple[str, str], tuple[str, list[float]]]:
         # Keep SQL reads and JSON decoding within the same durable candidate bound.
         if candidates is None:
             candidates = self.store.all_durable(limit=2000)
         keys = list(dict.fromkeys((item["memory_kind"], item["memory_key"]) for item in candidates))
         stored = {}
+        remaining = _VECTOR_REUSE_BYTES
+        model = self.embedding_model
         if not keys:
             return stored
         with closing(self.store.connect()) as db, db:
@@ -74,26 +84,45 @@ class HybridMemory:
                     "SELECT e.memory_kind,e.memory_key,e.content_hash,e.vector_json,e.dimensions "
                     "FROM wanted CROSS JOIN memory_embeddings AS e "
                     "ON e.memory_kind=wanted.kind AND e.memory_key=wanted.key AND e.model=?",
-                    (*args, self.embedding_model),
+                    (*args, model),
                 )
                 for row in rows:
+                    key = (row["memory_kind"], row["memory_key"])
+                    identity = (model, *key)
+                    raw = (row["content_hash"], row["vector_json"], row["dimensions"])
+                    previous = reuse.pop(identity, None) if reuse is not None else None
+                    if previous is not None and previous[0] == raw:
+                        stored[key] = (raw[0], previous[1] if include_vectors else [])
+                        continue
                     try:
-                        vector = self._validate_vector(json.loads(row["vector_json"]))
-                        if row["dimensions"] != len(vector):
+                        vector = self._validate_vector(json.loads(raw[1]))
+                        if raw[2] != len(vector):
                             continue
                     except (ValueError, TypeError, OverflowError, RecursionError):
                         continue
-                    stored[(row["memory_kind"], row["memory_key"])] = (row["content_hash"], vector)
+                    stored[key] = (raw[0], vector if include_vectors else [])
+                    if capture is not None and remaining > 0:
+                        # Include retained JSON, list and float objects, plus
+                        # conservative key/entry overhead. Oversize rows fall
+                        # back to the original validation path.
+                        size = (sum(sys.getsizeof(x) for x in (*raw, *identity))
+                                + sys.getsizeof(vector) + len(vector) * sys.getsizeof(0.0) + 512)
+                        if size <= remaining:
+                            capture[identity] = (raw, vector)
+                            remaining -= size
         return stored
 
-    def index_pending(self, *, limit: int | None = None) -> dict[str, Any]:
+    def index_pending(self, *, limit: int | None = None, _capture: _VectorSnapshot | None = None) -> dict[str, Any]:
         candidates = self.store.all_durable(limit=2000)
-        stored = self._stored_vectors(candidates)
+        # Index scheduling needs validated content identities, not every
+        # decoded vector. Retain only the bounded foreground snapshot.
+        stored = self._stored_vectors(candidates, include_vectors=False, capture=_capture)
         pending = []
         for item in candidates:
             text = self._text(item); key = (item["memory_kind"], item["memory_key"]); digest = self._hash(text)
             if key not in stored or stored[key][0] != digest:
                 pending.append((item, text, digest))
+        del stored
         # Rotate across pending identities rather than retrying the same failed
         # record indefinitely. Commit the selection before doing network I/O.
         pending.sort(key=lambda row: (row[0]["memory_kind"], row[0]["memory_key"]))
@@ -155,13 +184,18 @@ class HybridMemory:
             # to at most one repair inference and one query inference.
             indexing = {"indexed": 0, "pending": None, "model": self.embedding_model}
             repair_error = None
+            snapshot: _VectorSnapshot = {}
             try:
-                indexing = self.index_pending(limit=1)
+                indexing = self.index_pending(limit=1, _capture=snapshot)
                 repair_error = indexing.get("repair_error")
             except Exception as exc:
                 repair_error = type(exc).__name__
             candidates = self.store.all_durable(limit=2000)
-            stored = self._stored_vectors(candidates)
+            # Always re-read current durable rows and vector rows after repair.
+            # Reuse validation only when model, identity and exact raw fields
+            # are unchanged; no cache survives this search.
+            stored = self._stored_vectors(candidates, reuse=snapshot)
+            snapshot.clear()
             usable = False
             for item in candidates:
                 key = (item["memory_kind"], item["memory_key"])
