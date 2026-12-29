@@ -638,17 +638,24 @@ def hidden_filter(
             if index == 0
             else tuple(math.fsum(belief[i] * matrix[i][j] for i in range(size)) for j in range(size))
         )
-        weights = [prior[i] * normalized_emissions[observation][i] for i in range(size)]
-        scale = math.fsum(weights)
-        if scale == 0:
+        log_weights = [
+            math.log(prior[i]) + math.log(emission)
+            if prior[i] > 0 and emission > 0
+            else -math.inf
+            for i, emission in enumerate(normalized_emissions[observation])
+        ]
+        peak = max(log_weights)
+        if peak == -math.inf:
             return {
                 "status": "IMPOSSIBLE_OBSERVATION",
                 "log_likelihood": None,
                 "filters": filters,
                 "forecasting_quality": "NOT_VALIDATED",
             }
+        weights = [math.exp(value - peak) for value in log_weights]
+        scale = math.fsum(weights)
         belief = tuple(w / scale for w in weights)
-        log_likelihood += math.log(scale)
+        log_likelihood += peak + math.log(scale)
         filters.append(dict(zip(names, belief)))
     return {
         "status": "AVAILABLE_OFFLINE",
