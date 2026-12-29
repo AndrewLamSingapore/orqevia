@@ -23,7 +23,9 @@ class ExecuteRequest(PlanRequest):
     deterministic_operation:Literal['sha256','json_format','json_validate','memory_get']|None=None
 class EventRequest(StrictRequest):
     schema_version:str=Field(pattern=r"^1\.0\.0$"); event_id:str; event_type:str; source:str; occurred_at:str; evidence_level:str; correlation_id:str; subject_id:str|None=None; provenance:list[str]=Field(min_length=1); payload:dict[str,Any]
-class MultiRequest(StrictRequest): intent:str; context:str=""; evidence:str=""; deep:bool=False
+class MultiRequest(StrictRequest):
+    intent:str; context:str=""; evidence:str=""; deep:bool=False
+    specialists:list[Literal["research","data","engineering","strategy","economic","quality"]]|None=Field(default=None,min_length=2,max_length=6)
 class MultiInvocationRequest(StrictRequest):
     objective:str=Field(min_length=1,max_length=12000)
     depth:Depth=Depth.STANDARD
@@ -76,7 +78,8 @@ def cognitive_reason(request:ExecuteRequest,authorization:str|None=Header(defaul
 @router.post("/multi-reason")
 def multi_reason(request:MultiRequest,authorization:str|None=Header(default=None)):
     require_token(authorization)
-    try:return {"ok":True,**multi.run(**request.model_dump())}
+    try:return {"ok":True,**multi.run(**request.model_dump(exclude_none=True))}
+    except ValueError as e:raise HTTPException(status_code=422,detail=str(e)) from e
     except RuntimeError as e:raise HTTPException(status_code=503,detail=str(e)) from e
 @router.post("/multi-invoke")
 def multi_invoke(request:MultiInvocationRequest,authorization:str|None=Header(default=None)):

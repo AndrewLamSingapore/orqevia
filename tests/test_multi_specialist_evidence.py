@@ -1,6 +1,8 @@
 """Offline regression coverage for collective specialist evidence handling."""
 
 import json
+import os
+from unittest.mock import patch
 import unittest
 from types import SimpleNamespace
 
@@ -25,9 +27,11 @@ class FixtureGateway:
     def __init__(self, responses=None):
         self.responses = responses or {}
         self.prompts = {}
+        self.options = {}
 
     def local(self, *, stage, prompt, **kwargs):
         self.prompts[stage] = prompt
+        self.options[stage] = kwargs
         value = self.responses.get(stage, stage + " fixture")
         if isinstance(value, Exception):
             raise value
@@ -114,6 +118,92 @@ class MultiSpecialistEvidenceTests(unittest.TestCase):
         self.assertFalse(provenance["consensus_verified"])
         self.assertEqual(provenance["disagreement_status"], "MODEL_JUDGMENT_ONLY")
         self.assertFalse(result["independently_verified"])
+
+
+class SelectiveSpecialistTests(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict(os.environ, {"ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED": "1",
+                                            "ORQEVIA_RESOURCE_GUARDIAN_PROFILE": "fixture"})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.gateway = FixtureGateway()
+        self.authority = FixtureAuthority()
+        self.runtime = MultiSpecialistRuntime(gateway=self.gateway, authority_runtime=self.authority, workers=1)
+
+    def test_default_unchanged_even_when_candidate_enabled(self):
+        result = self.runtime.run(intent="fixture")
+        self.assertEqual(len(self.gateway.prompts), 8)
+        self.assertEqual(list(result["specialists"]), list(SPECIALISTS))
+        self.assertNotIn("selection_kind", result["collective_provenance"])
+        self.assertTrue(all("require_resource_guardian" not in v for v in self.gateway.options.values()))
+
+    def test_canonical_selection_and_coverage(self):
+        result = self.runtime.run(intent="fixture", specialists=["engineering", "research"])
+        self.assertEqual(list(self.gateway.prompts), ["specialist:research", "specialist:engineering",
+                                                      "specialist_critique", "specialist_synthesis"])
+        self.assertTrue(all(v["require_resource_guardian"] for v in self.gateway.options.values()))
+        self.assertEqual(result["collective_provenance"]["requested_roles"], ["research", "engineering"])
+        self.assertEqual([r["role"] for r in result["contribution_coverage"] if r["status"] == "not_requested"],
+                         ["data", "strategy", "economic", "quality"])
+        self.assertFalse(result["independently_verified"])
+        self.assertFalse(result["executed_external_action"])
+
+    def test_invalid_inputs_never_dispatch(self):
+        for selection in ([], ["research"], ["research","research"], ["research","unknown"],
+                          ["research", []], "research"):
+            with self.subTest(selection=selection), self.assertRaises(ValueError):
+                self.runtime.run(intent="fixture", specialists=selection)
+        self.assertFalse(self.gateway.prompts)
+        self.assertFalse(self.authority.events)
+
+    def test_disabled_and_missing_profile_do_not_dispatch(self):
+        for key in ("ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED", "ORQEVIA_RESOURCE_GUARDIAN_PROFILE"):
+            with patch.dict(os.environ, {key: ""}), self.assertRaises(RuntimeError):
+                self.runtime.run(intent="fixture", specialists=["research", "engineering"])
+        self.assertFalse(self.gateway.prompts)
+
+    def test_partial_coverage_never_falls_back_or_synthesizes(self):
+        self.gateway.responses["specialist:engineering"] = PermissionError("fixture denial")
+        with self.assertRaisesRegex(RuntimeError, "coverage failed"):
+            self.runtime.run(intent="fixture", specialists=["research", "engineering"])
+        self.assertEqual(set(self.gateway.prompts), {"specialist:research", "specialist:engineering"})
+
+    def test_critique_denial_never_synthesizes(self):
+        self.gateway.responses["specialist_critique"] = PermissionError("fixture denial")
+        with self.assertRaisesRegex(RuntimeError, "specialist_critique failed"):
+            self.runtime.run(intent="fixture", specialists=["research", "engineering"])
+        self.assertNotIn("specialist_synthesis", self.gateway.prompts)
+
+    def test_explicit_full_selection_has_no_call_savings(self):
+        self.runtime.run(intent="fixture", specialists=list(reversed(SPECIALISTS)))
+        self.assertEqual(len(self.gateway.prompts), 8)
+
+    def test_real_permit_requires_profile(self):
+        from app.resource_guardian import local_inference_permit
+        with patch.dict(os.environ, {"ORQEVIA_RESOURCE_GUARDIAN_PROFILE": ""}):
+            with self.assertRaises(PermissionError):
+                with local_inference_permit("offline", "offline", context_tokens=1, required=True):
+                    self.fail("required admission bypassed")
+            with local_inference_permit("offline", "offline", context_tokens=1) as (dispatch, complete):
+                dispatch()
+                complete()
+
+    def test_gateway_never_posts_without_required_guardian(self):
+        from app.model_gateway import ModelGateway
+        ledger = SimpleNamespace(record=lambda **kwargs: None)
+        gateway = ModelGateway(ledger=ledger)
+        with patch.dict(os.environ, {"ORQEVIA_RESOURCE_GUARDIAN_PROFILE": ""}), \
+             patch("app.model_gateway.require_compute_capacity"), patch.object(gateway, "_post") as post:
+            with self.assertRaises(PermissionError):
+                gateway.local(prompt="offline", require_resource_guardian=True)
+            post.assert_not_called()
+
+    def test_configured_unavailable_guardian_is_denied(self):
+        from app.resource_guardian import local_inference_permit
+        with patch("app.resource_guardian.ResourceGuardian.from_environment", return_value=None):
+            with self.assertRaises(PermissionError):
+                with local_inference_permit("offline", "offline", context_tokens=1, required=True):
+                    self.fail("required admission bypassed")
 
 
 if __name__ == "__main__":

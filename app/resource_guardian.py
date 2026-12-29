@@ -672,7 +672,7 @@ def background_paused(db):
 
 
 @contextmanager
-def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=None, timeout_seconds=120):
+def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=None, timeout_seconds=120, required=False):
     """Opt-in shared background permit; only a validated closed response settles it.
 
     No configured guardian preserves the historical path. A configured guardian
@@ -680,6 +680,8 @@ def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=Non
     A transport failure retains the reservation until independent reconciliation.
     """
     if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
+        if required:
+            raise PermissionError("Resource guardian required for this inference")
         yield (lambda: None, lambda: None)
         return
     guardian = ResourceGuardian.from_environment()
