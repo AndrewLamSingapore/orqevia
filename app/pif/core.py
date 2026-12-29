@@ -372,7 +372,7 @@ def estimate_markov(
         if state in absorbing:
             matrix.append(tuple(float(i == j) for j in range(len(names))))
             continue
-        permitted = [j for j, target in enumerate(names) if (state, target) in edges]
+        permitted = {j for j, target in enumerate(names) if (state, target) in edges}
         total = sum(counts[i]) + alpha * len(permitted)
         if total:
             row = tuple((counts[i][j] + alpha) / total if j in permitted else 0.0 for j in range(len(names)))
