@@ -588,3 +588,50 @@ def test_irreducibility_handles_tiny_edges_and_directionality():
     assert not _irreducible(((1.0, 0.0), (1e-300, 1.0)))
     # A periodic cycle is irreducible; it must not be described as convergent.
     assert _irreducible(((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)))
+
+
+def test_aggregate_simulation_preserves_seeded_results():
+    _, model = fit_model()
+    full = simulate(model, "pending", steps=5, samples=200, seed=42)
+    compact = simulate(model, "pending", steps=5, samples=200, seed=42, retain_trajectories=False)
+    assert len(full["trajectories"]) == 200
+    assert compact["trajectories"] == []
+    assert compact == {**full, "trajectories": []}
+
+
+def test_model_constructor_freezes_mutable_inputs():
+    from dataclasses import replace
+
+    _, model = fit_model()
+    matrix = [list(row) for row in model.matrix]
+    restored = replace(model, matrix=matrix)
+    version = restored.version
+    matrix[0][0] = 1
+    assert restored.matrix == model.matrix
+    assert restored.version == version
+
+
+def test_computed_probability_roundoff_does_not_relax_external_validation():
+    from app.pif.core import _computed_distribution, distribution
+
+    assert _computed_distribution([1.0 + 2e-16, 0.0], 2) == (1.0, 0.0)
+    with pytest.raises(ValueError):
+        distribution([1.0 + 2e-16, 0.0], 2)
+    with pytest.raises(ValueError):
+        _computed_distribution([1.001, 0.0], 2)
+
+
+def test_scenario_comparison_loads_model_once(tmp_path, monkeypatch):
+    svc, _ = service(tmp_path)
+    original = svc.store.load_model
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(svc.store, "load_model", counted)
+    result = svc.compare_scenarios({"first": "pending", "second": "running"}, steps=2)
+    assert result["status"] == "SHADOW"
+    assert len(calls) == 1
+    assert result["data"]["scenarios"]["first"]["data"]["probabilities"]["failed"] == pytest.approx(0.25)
