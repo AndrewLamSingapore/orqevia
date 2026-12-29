@@ -16,7 +16,9 @@ trusted SHA-256 receipt. No pip, Node, Vercel, credentials, model or network
 is needed for the command-line computation. The original optional loopback
 browser interface is also packaged; do not expose it to a network.
 
-For the next reviewed candidate, build the optional extract-and-run ZIP:
+The [published portable v0.2.0 prerelease](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.2.0) includes the extract-and-run
+ZIP. [Release qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117) passed on Windows, macOS and Linux. To
+reproduce the ZIP from the reviewed release tag:
 
 ```sh
 python -m scripts.build_portable_execution --output release/orqevia-execution.pyz --quickstart-output release/orqevia-quickstart.zip

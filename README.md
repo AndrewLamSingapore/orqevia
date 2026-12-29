@@ -34,7 +34,7 @@ The walkthrough is illustrative; the local synthetic lab runs without API keys. 
 
 ## Research and citation
 
-[Interactive browser laboratory](https://huggingface.co/spaces/Andrew3657/ORQEVIA-Lab) · [Portable Python prerelease](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.1.0). The browser demonstration is a separate JavaScript implementation, owner-tested on 27 December 2026; it is not the qualified Python runtime. Independent public acceptance remains pending.
+[Interactive browser laboratory](https://huggingface.co/spaces/Andrew3657/ORQEVIA-Lab) · [Portable Python prerelease v0.2.0](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.2.0) · [Quickstart ZIP](https://github.com/AndrewLamSingapore/orqevia/releases/download/portable-v0.2.0/orqevia-quickstart.zip). Python 3.12+ is required; the bounded local batch-planning lab is not the private runtime. [Windows, macOS and Linux qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117). The browser demonstration is a separate JavaScript implementation, owner-tested on 27 December 2026; it is not the qualified Python runtime. Independent public acceptance remains pending.
 
 [Technical working paper](docs/ORQEVIA-TECHNICAL-WHITE-PAPER.md) · [Public release acceptance](docs/PUBLIC-RELEASE-CHECKLIST.md) · [Digital footprint register](docs/DIGITAL-FOOTPRINT-REGISTER.md).
 
