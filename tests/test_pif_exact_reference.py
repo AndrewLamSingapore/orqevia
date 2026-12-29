@@ -27,8 +27,10 @@ def exact_solution(matrix, rhs):
     denominator = determinant(rows)
     assert denominator
     return [
-        determinant([[targets[i] if j == col else value for j, value in enumerate(row)]
-                     for i, row in enumerate(rows)]) / denominator
+        determinant(
+            [[targets[i] if j == col else value for j, value in enumerate(row)] for i, row in enumerate(rows)]
+        )
+        / denominator
         for col in range(len(rows))
     ]
 
@@ -47,27 +49,39 @@ def test_exact_reference(scale):
             actual = _solve(matrix, rhs)
             error = max(abs(Fraction(value) - reference) for value, reference in zip(actual, expected))
             norm = max(abs(value) for value in expected)
-            assert error <= Fraction(1, 10**12) * max(Fraction(1), norm)
+            bound = forward_error_bound(matrix, rhs, actual)
+            assert error <= bound <= Fraction(1, 10**12) * max(Fraction(1), norm)
+
+
+def forward_error_bound(matrix, rhs, actual):
+    size = len(matrix)
+    a = [[Fraction(value) for value in row] for row in matrix]
+    b = [Fraction(value) for value in rhs]
+    for i, row in enumerate(a):
+        scale = max(abs(value) for value in row)
+        a[i] = [value / scale for value in row]
+        b[i] /= scale
+    scaled = [[float(value) for value in row] for row in a]
+    columns = [_solve(scaled, [float(i == j) for i in range(size)]) for j in range(size)]
+    r = [[Fraction(value) for value in row] for row in zip(*columns)]
+    x = [Fraction(value) for value in actual]
+    delta = max(
+        sum(abs(Fraction(i == j) - sum(r[i][k] * a[k][j] for k in range(size))) for j in range(size))
+        for i in range(size)
+    )
+    assert delta < 1
+    inverse_bound = max(sum(abs(value) for value in row) for row in r) / (1 - delta)
+    residual = max(abs(target - sum(v * w for v, w in zip(row, x))) for row, target in zip(a, b))
+    return inverse_bound * residual
 
 
 def test_exact_forward_error_certificate():
     matrix = [[3.0, 1.0], [1.0, 2.0]]
     rhs = [1.0, 0.0]
     actual = _solve(matrix, rhs)
-    inverse_columns = [_solve(matrix, unit) for unit in ([1.0, 0.0], [0.0, 1.0])]
-    a = [[Fraction(value) for value in row] for row in matrix]
-    r = [[Fraction(value) for value in row] for row in zip(*inverse_columns)]
-    x = [Fraction(value) for value in actual]
-    delta = max(
-        sum(abs(Fraction(i == j) - sum(r[i][k] * a[k][j] for k in range(2))) for j in range(2))
-        for i in range(2)
-    )
-    assert delta < 1
-    inverse_bound = max(sum(abs(value) for value in row) for row in r) / (1 - delta)
-    residual = max(abs(Fraction(b) - sum(v * w for v, w in zip(row, x))) for row, b in zip(a, rhs))
-    bound = inverse_bound * residual
+    bound = forward_error_bound(matrix, rhs, actual)
     reference = exact_solution(matrix, rhs)
-    assert max(abs(v - w) for v, w in zip(x, reference)) <= bound
+    assert max(abs(Fraction(v) - w) for v, w in zip(actual, reference)) <= bound
     assert bound <= Fraction(1, 10**12)
 
 
