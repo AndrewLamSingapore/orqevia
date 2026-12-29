@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import sqlite3
+import threading
 import tempfile
 import time
 from pathlib import Path
@@ -171,6 +173,21 @@ class SelectiveSpecialistTests(unittest.TestCase):
         self.assertFalse(result["independently_verified"])
         self.assertFalse(result["executed_external_action"])
 
+    def test_automatic_exact_receipt_and_single_qualified_slot(self):
+        self.runtime.workers = 6
+        result = self.runtime.run(intent="fixture", select_qualified_specialists=True)
+        self.assertEqual(result["workers"], 1)
+        self.assertEqual(result["collective_provenance"]["requested_roles"], ["research", "engineering"])
+        self.assertEqual(len(self.gateway.prompts), 4)
+
+    def test_caller_cannot_override_reviewed_coverage(self):
+        self.pin(("research", "engineering", "economic"))
+        with self.assertRaises(CoverageAbstention):
+            self.runtime.run(intent="fixture", select_qualified_specialists=True,
+                             required_specialists=["research", "engineering"])
+        self.assertFalse(self.gateway.prompts)
+        self.assertFalse(self.authority.events)
+
     def test_invalid_inputs_never_dispatch(self):
         for selection in ([], ["research"], ["research","research"], ["research","unknown"],
                           ["research", []], "research"):
@@ -252,6 +269,67 @@ class SelectiveSpecialistTests(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     with permit:
                         self.fail("global mandatory admission bypassed")
+
+    def test_actual_shared_ledger_concurrent_admission_and_ambiguous_recovery(self):
+        from app.resource_guardian import (
+            MODES, Observation, Profile, ResourceGuardian, Workload, _shared_inference_permit,
+        )
+
+        lanes = {"inference": 1, "tools": 1, "build": 1}
+        profile = Profile({
+            "schema": "abex.resource-profile.v1", "mode": "Balanced", "evidence": "synthetic",
+            "hardware": {"logical_processors": 4, "host_memory_bytes": 1000000,
+                         "runtime_memory_bytes": 1000000, "disk_bytes": 1000000},
+            "reserve_fractions": {"host_memory": .1, "runtime_memory": .1, "disk": .1},
+            "thresholds": {"cpu_busy_percent": 90, "cpu_recovery_percent": 70},
+            "freshness_seconds": 60, "qualified_concurrency": lanes,
+            "modes": {mode: lanes for mode in MODES}, "model_memory_bytes": {"fixture": 10000},
+        })
+        guardian = ResourceGuardian(profile, sampler=lambda _: Observation(
+            time.time(), 900000, 10, runtime_available_bytes=900000, disk_available_bytes=900000))
+        path = self.profile.parent / "queue.db"
+        with sqlite3.connect(path) as db:
+            guardian.install(db)
+            db.execute("CREATE TABLE compute_jobs(id, attempts, ram_mb, model, cloud_inflight, local_inflight, status)")
+            db.execute("CREATE TABLE compute_background_admission(id, paused)")
+            db.execute("INSERT INTO compute_background_admission VALUES(1,0)")
+        workload = Workload("inference", 10000, priority=25, inference=True, model="fixture")
+        entered, release = threading.Event(), threading.Event()
+        failures = []
+
+        def owner():
+            try:
+                with _shared_inference_permit(guardian, workload, 30) as (dispatch, complete):
+                    dispatch()
+                    entered.set()
+                    if not release.wait(5):
+                        raise RuntimeError("test timeout")
+                    complete()
+            except Exception as exc:
+                failures.append(exc)
+                entered.set()
+
+        with patch.dict(os.environ, {"ORQEVIA_COMPUTE_QUEUE_DB": str(path)}):
+            thread = threading.Thread(target=owner)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertFalse(failures)
+                with self.assertRaisesRegex(PermissionError, "QUALIFIED_LANE_CAPACITY"):
+                    with _shared_inference_permit(guardian, workload, 30):
+                        self.fail("concurrent inference exceeded envelope")
+            finally:
+                release.set()
+                thread.join(5)
+            self.assertFalse(thread.is_alive())
+            self.assertFalse(failures)
+            with self.assertRaisesRegex(RuntimeError, "ambiguous transport"):
+                with _shared_inference_permit(guardian, workload, 30) as (dispatch, _):
+                    dispatch()
+                    raise RuntimeError("ambiguous transport")
+            with self.assertRaisesRegex(PermissionError, "QUALIFIED_LANE_CAPACITY"):
+                with _shared_inference_permit(guardian, workload, 30):
+                    self.fail("ambiguous RUNNING permit was reclaimed")
 
     def test_real_permit_requires_profile(self):
         from app.resource_guardian import local_inference_permit

@@ -109,8 +109,11 @@ def main():
         "description": "author-written fixtures; balanced paired runs; separately traced allocation trials; p95 nearest rank; no paid or live inference",
         "cases": [],
     }
-    with tempfile.TemporaryDirectory() as tmp, patch.dict(
-        os.environ, {"ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED": "1", "ORQEVIA_RESOURCE_GUARDIAN_PROFILE": "fixture"}
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        patch.dict(
+            os.environ, {"ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED": "1", "ORQEVIA_RESOURCE_GUARDIAN_PROFILE": "fixture"}
+        ),
     ):
         profile = Path(tmp) / "coverage.json"
         for workers in (1, 3):
