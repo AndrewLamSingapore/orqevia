@@ -658,18 +658,14 @@ def test_absorption_rejects_invalid_solver_output(monkeypatch, invalid):
     from app.pif import core
 
     _, model = fit_model()
-    original = core._solve
-    calls = 0
+    original = core._solve_many
 
-    def corrupted(matrix, rhs):
-        nonlocal calls
-        calls += 1
-        result = original(matrix, rhs)
-        if calls == 2:
-            result[0] = invalid
+    def corrupted(matrix, right_sides):
+        result = original(matrix, right_sides)
+        result[1][0] = invalid
         return result
 
-    monkeypatch.setattr(core, "_solve", corrupted)
+    monkeypatch.setattr(core, "_solve_many", corrupted)
     assert absorbing_analysis(model) == {
         "status": "UNAVAILABLE",
         "reason": "INVALID_ABSORPTION_SOLUTION",
@@ -768,9 +764,9 @@ def test_absorption_accepts_bounded_roundoff_after_clipping(monkeypatch):
     from app.pif import core
 
     _, model = fit_model()
-    outputs = iter(([2.0, 1.0], [-9e-11, -9e-11], [1.0, 1.0]))
+    outputs = [[2.0, 1.0], [-9e-11, -9e-11], [1.0, 1.0]]
     # The raw values are within tolerance, and clipping must preserve a valid distribution.
-    monkeypatch.setattr(core, "_solve", lambda matrix, rhs: next(outputs))
+    monkeypatch.setattr(core, "_solve_many", lambda matrix, right_sides: outputs)
     result = absorbing_analysis(model)
     assert result["status"] == "AVAILABLE"
     for state in ("pending", "running"):
@@ -788,3 +784,22 @@ def test_linear_solver_accepts_well_conditioned_equilibrated_system():
     from app.pif.core import _solve
 
     assert _solve([[2e-100, 1e-100], [1e100, 3e100]], [4e-100, 7e100]) == pytest.approx([1.0, 2.0])
+
+
+def test_shared_solver_matches_individual_solutions():
+    from app.pif.core import _solve, _solve_many
+
+    matrix = [[2.0, 1.0], [1.0, 3.0]]
+    right_sides = [[4.0, 7.0], [1.0, 0.0], [0.0, 1.0]]
+    results = _solve_many(matrix, right_sides)
+    for result, rhs in zip(results, right_sides):
+        assert result == pytest.approx(_solve(matrix, rhs))
+    assert results[0] == pytest.approx([1.0, 2.0])
+    assert results[1] == pytest.approx([0.6, -0.2])
+    assert results[2] == pytest.approx([-0.2, 0.4])
+
+
+def test_shared_solver_empty_system():
+    from app.pif.core import _solve_many
+
+    assert _solve_many([], [[], []]) == [[], []]
