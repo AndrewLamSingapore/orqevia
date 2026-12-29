@@ -159,7 +159,7 @@ def main():
     names.extend(['pwa_open_access', 'lan_tls_repair', 'intelligence_read_capacity'])
     names.append('sovereign_plane')
     names.append('staging_model_proxy')
-    names.extend(['observation_integrations', 'semantic_entailment'])
+    names.extend(['observation_integrations', 'event_detection', 'geospatial', 'rag_grounding', 'semantic_entailment'])
     names.extend(['collective_intelligence', 'collective_runtime', 'collective_repair', 'collective_api'])
     names.append('fabric_adapters')
     names.extend(['fabric_registry', 'fabric_verification', 'repository_evaluation'])

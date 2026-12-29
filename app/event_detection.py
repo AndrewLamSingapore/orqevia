@@ -2,9 +2,33 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from pathlib import Path
 from typing import Any
+
+from .geospatial import validate_coordinate
+
+
+def _finite_number(value: object) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _valid_scope(scope: object) -> bool:
+    if not isinstance(scope, (list, tuple)) or len(scope) != 4 or not all(_finite_number(v) for v in scope):
+        return False
+    min_lat, max_lat, min_lon, max_lon = scope
+    try:
+        validate_coordinate(min_lat, min_lon)
+        validate_coordinate(max_lat, max_lon)
+    except ValueError:
+        return False
+    return min_lat <= max_lat and min_lon <= max_lon
 
 
 class DetectionEngine:
@@ -33,11 +57,17 @@ class DetectionEngine:
         cooldown_seconds: int,
         max_distance_km: float | None = None,
     ) -> None:
-        if geo_scope is not None and len(geo_scope) != 4:
-            raise ValueError("geo_scope must be [min_lat, max_lat, min_lon, max_lon]")
+        if max_distance_km is not None:
+            # The stored field predates any supported distance origin/radius
+            # contract. Accepting it would silently widen the caller's rule.
+            raise ValueError("distance constraints are not supported")
+        if not _finite_number(min_magnitude):
+            raise ValueError("min_magnitude must be finite")
+        if geo_scope is not None and not _valid_scope(geo_scope):
+            raise ValueError("geo_scope must contain ordered, finite WGS84 bounds")
         self.data["rules"][rule_id] = {
             "min_magnitude": float(min_magnitude),
-            "geo_scope": geo_scope,
+            "geo_scope": list(geo_scope) if geo_scope is not None else None,
             "severity": severity,
             "cooldown_seconds": int(cooldown_seconds),
             "max_distance_km": max_distance_km,
@@ -80,17 +110,26 @@ class DetectionEngine:
 
     @staticmethod
     def _eligible(event: dict[str, Any], rule: dict[str, Any]) -> bool:
-        magnitude = event.get("magnitude")
-        if not isinstance(magnitude, (int, float)) or magnitude < rule["min_magnitude"]:
+        event_id = event.get("event_id")
+        if not isinstance(event_id, str) or not event_id.strip() or rule.get("max_distance_km") is not None:
+            return False
+        magnitude, threshold = event.get("magnitude"), rule.get("min_magnitude")
+        if not _finite_number(magnitude) or not _finite_number(threshold) or magnitude < threshold:
             return False
         loc = event.get("location")
         if not isinstance(loc, dict):
             return False
         lat, lon = loc.get("lat"), loc.get("lon")
-        if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        if not _finite_number(lat) or not _finite_number(lon):
+            return False
+        try:
+            lat, lon = validate_coordinate(lat, lon)
+        except ValueError:
             return False
         scope = rule["geo_scope"]
         if scope is not None:
+            if not _valid_scope(scope):
+                return False
             min_lat, max_lat, min_lon, max_lon = scope
             if not (min_lat <= lat <= max_lat and min_lon <= lon <= max_lon):
                 return False

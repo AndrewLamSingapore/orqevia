@@ -92,3 +92,28 @@ def test_wide_reducible_nearly_absorbing_long_horizon(monkeypatch, escape):
     expected = model.forecast("s0", 1_000_000)
     monkeypatch.setenv("ORQEVIA_PIF_NUMPY_ENABLED", "1")
     assert model.forecast("s0", 1_000_000) == pytest.approx(expected, abs=1e-12, rel=1e-12)
+
+
+def test_reference_and_acceleration_benchmarks_share_the_seeded_fixture():
+    pytest.importorskip("numpy")
+    pytest.importorskip("psutil")
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    # baseline sets numerical-library thread settings for its standalone CLI.
+    # Keep those settings out of this process and the other test suites.
+    result = subprocess.run(
+        [
+            sys.executable, "-I", "-c",
+            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "from benchmarks.native_acceleration import baseline, fixtures; "
+            "assert baseline.fixture is fixtures.fixture; assert baseline.fixture(8) == fixtures.fixture(8)",
+            str(root),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

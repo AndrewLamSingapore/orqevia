@@ -15,10 +15,11 @@ import os
 import re
 from pathlib import Path
 import time
-import uuid
 import xml.etree.ElementTree as ET
 
 import httpx
+
+from .atomic_json import atomic_write_bytes
 
 INTERVAL = 900
 MAX_BYTES = 2 * 1024 * 1024
@@ -286,11 +287,12 @@ async def _collect(name, client):
             ) as response:
                 if response.status_code != 200:
                     raise RuntimeError("PROVIDER_HTTP_" + str(response.status_code))
-                raw = b""
+                buffer = bytearray()
                 async for part in response.aiter_bytes():
-                    raw += part
-                    if len(raw) > MAX_BYTES:
+                    if len(buffer) + len(part) > MAX_BYTES:
                         raise ValueError("PROVIDER_RESPONSE_LIMIT")
+                    buffer.extend(part)
+        raw = bytes(buffer)
         records, provider_time = PARSERS[name](raw)
         result.update(
             last_attempt_ok=True,
@@ -319,10 +321,7 @@ async def _collect(name, client):
             else "PROVIDER_UNAVAILABLE_OR_INVALID",
         )
     root = directory()
-    root.mkdir(parents=True, exist_ok=True)
-    temporary = root / (name + "." + uuid.uuid4().hex + ".tmp")
-    temporary.write_text(json.dumps(result, allow_nan=False) + "\n", encoding="utf-8")
-    os.replace(temporary, root / (name + ".json"))
+    atomic_write_bytes(root / (name + ".json"), (json.dumps(result, allow_nan=False) + "\n").encode("utf-8"))
     journal = {
         key: result.get(key)
         for key in (

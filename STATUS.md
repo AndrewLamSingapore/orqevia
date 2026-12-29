@@ -29,6 +29,7 @@ commercial-readiness classification. Final operational acceptance remains with t
 - Qualify accessible installation, onboarding, progress monitoring and independently usable outcomes.
 - Complete independent product delivery and predictive qualification under [#548](https://github.com/AndrewLamSingapore/orqevia/issues/548); neither is established by source tests alone.
 - Continue reversible source remediation and remove proven redundancy without compromising security, data integrity or recovery.
+- Source-only historical-to-current remediation candidate based on `0037648de2a0357703b281bd17bc987b1984d076` ([consolidation #617](https://github.com/AndrewLamSingapore/orqevia/issues/617)): lock/CI consistency, alert input and unsupported distance-rule denial, shared atomic observation publication, seeded benchmark fixture reuse and unused-import reduction. The dated [October 21-task runner](https://github.com/AndrewLamSingapore/orqevia/blob/0037648de2a0357703b281bd17bc987b1984d076/scripts/run_final_21_workflow.py) is removed from active source, with original history and evidence retained; registered workflows and all 21 identities/29 responsibilities remain. Focused offline suite: 112 passed; broader CI, deployment and independent acceptance are separate.
 
 ## Operational boundaries
 

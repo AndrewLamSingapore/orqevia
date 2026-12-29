@@ -274,7 +274,7 @@ jobs:
           print(f"PASS: {len(expected)} exact Windows lock pairs resolved and no known advisory matches")
           PY
       - name: Create clean locked Python environment
-        run: uv sync --frozen --python 3.12 --all-groups
+        run: uv sync --locked --python 3.12 --all-groups
       - name: Verify locked tool versions
         run: |
           uv --version

@@ -12,10 +12,9 @@ import hashlib
 import json
 import math
 import re
-import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from .geospatial import haversine_km, validate_coordinate
 
@@ -122,7 +121,6 @@ class DocumentStore:
         return doc_id in self._docs
 
     def save(self, path: Path | str) -> None:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "docs": self._docs,
             "passages": [

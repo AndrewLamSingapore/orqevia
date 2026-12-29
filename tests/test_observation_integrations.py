@@ -151,3 +151,55 @@ def test_restart_near_collection_deadline_waits_only_until_the_next_due_poll(mon
     monkeypatch.setattr(observations.time, "time", lambda: current)
     monkeypatch.setattr(observations, "_read", lambda name: {"attempted_at": attempted})
     assert observations.next_poll_delay() == pytest.approx(5)
+
+
+def test_failed_snapshot_commit_preserves_prior_and_leaves_no_temporary_file(tmp_path, monkeypatch):
+    from app import atomic_json
+
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    root = observations.directory()
+    root.mkdir()
+    prior = root / "aviation.json"
+    original = b'{"records":[],"last_attempt_ok":false}\n'
+    prior.write_bytes(original)
+    upstream = httpx.MockTransport(lambda request: httpx.Response(200, content=fixtures()["aviation"]))
+
+    def fail_replace(source, target):
+        assert target == prior
+        raise OSError("controlled publication failure")
+
+    monkeypatch.setattr(atomic_json.os, "replace", fail_replace)
+
+    async def collect():
+        async with httpx.AsyncClient(transport=upstream) as client:
+            await observations._collect("aviation", client)
+
+    with pytest.raises(OSError, match="controlled publication"):
+        asyncio.run(collect())
+    assert prior.read_bytes() == original
+    assert list(root.iterdir()) == [prior]
+
+
+def test_stream_response_limit_refuses_overflow_before_parsing(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(observations, "MAX_BYTES", 5)
+
+    class OversizeResponse(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"1234"
+            yield b"56"
+
+    def forbidden_parse(raw):
+        pytest.fail("oversized response reached the parser")
+
+    monkeypatch.setitem(observations.PARSERS, "aviation", forbidden_parse)
+    upstream = httpx.MockTransport(lambda request: httpx.Response(200, stream=OversizeResponse()))
+
+    async def collect():
+        async with httpx.AsyncClient(transport=upstream) as client:
+            await observations._collect("aviation", client)
+
+    asyncio.run(collect())
+    record = json.loads((observations.directory() / "aviation.json").read_text())
+    assert record["last_attempt_ok"] is False
+    assert record["error"] == "PROVIDER_UNAVAILABLE_OR_INVALID"
