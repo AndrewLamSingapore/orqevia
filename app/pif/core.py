@@ -628,34 +628,43 @@ def hidden_filter(
         name: tuple(column[j] for column in columns)
         for j, name in enumerate(emission_names)
     }
+    def log_probability(value: float) -> float:
+        return math.log(value) if value > 0 else -math.inf
+
+    def log_sum(values: Sequence[float]) -> float:
+        peak = max(values)
+        if peak == -math.inf:
+            return peak
+        return peak + math.log(math.fsum(math.exp(value - peak) for value in values))
+
+    log_matrix = tuple(tuple(log_probability(p) for p in row) for row in matrix)
+    log_belief = tuple(log_probability(p) for p in belief)
+    log_emissions = {
+        name: tuple(log_probability(p) for p in row)
+        for name, row in normalized_emissions.items()
+    }
     log_likelihood = 0.0
     filters = []
     for index, observation in enumerate(observations):
-        if observation not in emissions:
+        if observation not in log_emissions:
             raise ValueError("unknown observation")
         prior = (
-            belief
+            log_belief
             if index == 0
-            else tuple(math.fsum(belief[i] * matrix[i][j] for i in range(size)) for j in range(size))
+            else tuple(log_sum([log_belief[i] + log_matrix[i][j] for i in range(size)]) for j in range(size))
         )
-        log_weights = [
-            math.log(prior[i]) + math.log(emission)
-            if prior[i] > 0 and emission > 0
-            else -math.inf
-            for i, emission in enumerate(normalized_emissions[observation])
-        ]
-        peak = max(log_weights)
-        if peak == -math.inf:
+        log_weights = tuple(p + e for p, e in zip(prior, log_emissions[observation]))
+        scale = log_sum(log_weights)
+        if scale == -math.inf:
             return {
                 "status": "IMPOSSIBLE_OBSERVATION",
                 "log_likelihood": None,
                 "filters": filters,
                 "forecasting_quality": "NOT_VALIDATED",
             }
-        weights = [math.exp(value - peak) for value in log_weights]
-        scale = math.fsum(weights)
-        belief = tuple(w / scale for w in weights)
-        log_likelihood += peak + math.log(scale)
+        log_belief = tuple(value - scale for value in log_weights)
+        belief = _computed_distribution([math.exp(value) for value in log_belief], size)
+        log_likelihood += scale
         filters.append(dict(zip(names, belief)))
     return {
         "status": "AVAILABLE_OFFLINE",
