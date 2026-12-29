@@ -28,7 +28,7 @@ These observations are based on owner-provided screenshots, not independent API 
 | AI attribution | Manually record dated public search responses and their cited sources; distinguish errors from verified facts | Not measured here |
 | Developer adoption | GitHub release downloads, genuine issues and contributions | Not measured here |
 | Research reach | Verified archive identifiers and independent citations | No archive identifier verified |
-| Distribution quality | Release qualification results and reported installation failures | Pending qualified release |
+| Distribution quality | Release qualification results and reported installation failures | [v0.2.0 automated qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117); independent physical-device acceptance pending |
 
 Record observation date, source URL, exact metric, evidence and limitations. Use unknown rather than zero for unavailable data. Search positions vary by location and personalization; do not treat one result as a global ranking. Use official APIs or manual observation, not automated scraping of search engines.
 
@@ -48,3 +48,7 @@ This register is a measurement specification, not a running monitoring service o
 - Portable prerelease: https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.1.0 (owner-confirmed publication; anonymous download verification pending).
 - Static browser demonstration: https://huggingface.co/spaces/Andrew3657/ORQEVIA-Lab (owner-tested; separate JavaScript implementation, not Python runtime certification).
 - PyPI and Zenodo deferred following authentication errors; dedicated domain deferred.
+
+## Distribution update — 29 December 2026
+
+- [Portable prerelease v0.2.0](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.2.0): public extract-and-run [Quickstart ZIP](https://github.com/AndrewLamSingapore/orqevia/releases/download/portable-v0.2.0/orqevia-quickstart.zip), Python 3.12+ prerequisite. [Release qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117) passed on Windows, macOS and Linux. Published ZIP downloaded via signed-in GitHub and its digest matched the reproducible build; local launch, bounded Quick Apply, receipt and ledger verification and unsupported-objective denial passed. Anonymous download and independent physical-device acceptance remain unverified. Previous v0.1.0 record retained above.

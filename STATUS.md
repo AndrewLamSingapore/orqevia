@@ -21,6 +21,8 @@ commercial-readiness classification. Final operational acceptance remains with t
 
 ## Current priorities
 
+- [Public portable v0.2.0 prerelease](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.2.0) is published; see [Quick Install / Launch / Apply](docs/PUBLIC-INSTALLATION.md) and [release qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117). Scope: bounded local batch planning, unsigned PARTIAL evidence; not private runtime or independent physical-device acceptance.
+
 - Deliver a simple goal-to-outcome experience using existing authorized execution, durable workflows and evidence.
 - Qualify accessible installation, onboarding, progress monitoring and independently usable outcomes.
 - Complete independent product delivery and predictive qualification under [#548](https://github.com/AndrewLamSingapore/orqevia/issues/548); neither is established by source tests alone.
