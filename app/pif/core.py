@@ -478,6 +478,10 @@ def _solve(matrix: Sequence[Sequence[float]], rhs: Sequence[float]) -> list[floa
         if not all(math.isfinite(value) for value in scaled):
             raise ValueError("nonfinite scaled linear system")
         augmented.append(scaled)
+    # Track the inverse of the equilibrated coefficient matrix during elimination.
+    coefficient_norm = max((math.fsum(abs(v) for v in row[:-1]) for row in augmented), default=0.0)
+    for i, row in enumerate(augmented):
+        row.extend(float(i == j) for j in range(size))
     for col in range(size):
         pivot = max(range(col, size), key=lambda row: abs(augmented[row][col]))
         if abs(augmented[pivot][col]) < 1e-12:
@@ -489,7 +493,11 @@ def _solve(matrix: Sequence[Sequence[float]], rhs: Sequence[float]) -> list[floa
             if row != col:
                 factor = augmented[row][col]
                 augmented[row] = [a - factor * b for a, b in zip(augmented[row], augmented[col])]
-    solution = [row[-1] for row in augmented]
+    inverse_norm = max((math.fsum(abs(v) for v in row[size + 1:]) for row in augmented), default=0.0)
+    condition = coefficient_norm * inverse_norm
+    if not math.isfinite(condition) or condition > 1e10:
+        raise ValueError("ill-conditioned linear system; reliable solution unsupported")
+    solution = [row[size] for row in augmented]
     if not all(math.isfinite(value) for value in solution):
         raise ValueError("nonfinite linear solution")
     for row, target in zip(matrix, rhs):
