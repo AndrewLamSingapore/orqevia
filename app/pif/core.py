@@ -475,7 +475,18 @@ def _solve(matrix: Sequence[Sequence[float]], rhs: Sequence[float]) -> list[floa
             if row != col:
                 factor = augmented[row][col]
                 augmented[row] = [a - factor * b for a, b in zip(augmented[row], augmented[col])]
-    return [row[-1] for row in augmented]
+    solution = [row[-1] for row in augmented]
+    if not all(math.isfinite(value) for value in solution):
+        raise ValueError("nonfinite linear solution")
+    for row, target in zip(matrix, rhs):
+        products = [a * x for a, x in zip(row, solution)]
+        if not all(math.isfinite(value) for value in products):
+            raise ValueError("nonfinite linear residual")
+        residual = abs(math.fsum(products) - target)
+        scale = max(1.0, abs(target), math.fsum(abs(value) for value in products))
+        if residual > 1e-10 * scale:
+            raise ValueError("linear solution residual exceeds tolerance")
+    return solution
 
 
 def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
@@ -556,6 +567,8 @@ def stationary_distribution(model: MarkovModel) -> dict[str, Any]:
     except ValueError:
         return {"status": "UNAVAILABLE", "reason": "NUMERICALLY_SINGULAR_STATIONARY_SYSTEM"}
     residual = max(abs(math.fsum(probs[i] * model.matrix[i][j] for i in range(size)) - probs[j]) for j in range(size))
+    if not math.isfinite(residual) or residual > 1e-10:
+        return {"status": "UNAVAILABLE", "reason": "STATIONARY_RESIDUAL_EXCEEDS_TOLERANCE"}
     return {
         "status": "AVAILABLE",
         "probabilities": dict(zip(model.states, probs)),
