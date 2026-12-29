@@ -750,3 +750,28 @@ def test_linear_solver_rejects_invalid_dimensions():
 
     with pytest.raises(ValueError, match="dimensions"):
         _solve([[1.0, 2.0]], [1.0])
+
+
+@pytest.mark.parametrize("invalid", [-0.01, 1.01, math.nan, math.inf])
+def test_stationary_rejects_materially_invalid_solver_output(monkeypatch, invalid):
+    from app.pif import core
+
+    model = estimate_markov([history(i, ("a", "b", "a")) for i in range(10)], states=("a", "b"), alpha=0)
+    monkeypatch.setattr(core, "_solve", lambda matrix, rhs: [invalid, 1.0])
+    assert stationary_distribution(model) == {
+        "status": "UNAVAILABLE",
+        "reason": "INVALID_STATIONARY_SOLUTION",
+    }
+
+
+def test_absorption_accepts_bounded_roundoff_after_clipping(monkeypatch):
+    from app.pif import core
+
+    _, model = fit_model()
+    outputs = iter(([2.0, 1.0], [-9e-11, -9e-11], [1.0, 1.0]))
+    # The raw values are within tolerance, and clipping must preserve a valid distribution.
+    monkeypatch.setattr(core, "_solve", lambda matrix, rhs: next(outputs))
+    result = absorbing_analysis(model)
+    assert result["status"] == "AVAILABLE"
+    for state in ("pending", "running"):
+        assert sum(result["states"][state]["absorption_probabilities"].values()) == pytest.approx(1.0)
