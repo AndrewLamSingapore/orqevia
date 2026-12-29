@@ -78,8 +78,11 @@ def test_completed_replay_uses_one_owned_connection(tmp_path, monkeypatch):
     assert len(opened) == 1
     reads = [sql for sql in statements if sql.lower().startswith("select") and "event_projections" in sql.lower()]
     assert len(reads) == 1
-    commit = next(index for index, sql in enumerate(statements) if sql.upper() == "COMMIT")
-    assert commit < statements.index(reads[0])
+    # A completed replay now compares the immutable inbox row before reading
+    # the receipts. It must neither request a writer nor open a transaction.
+    assert len(statements) == 2
+    assert statements[0].lower().startswith("select") and "portfolio_events" in statements[0].lower()
+    assert statements[1] == reads[0]
     with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
         opened[0].execute("SELECT 1")
     with pytest.raises(ValueError, match="different canonical event"):
