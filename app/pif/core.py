@@ -343,7 +343,8 @@ def estimate_markov(
         if allowed_edges is not None
         else {(a, b) for a in names for b in names if a not in absorbing or a == b}
     )
-    if any(a not in names or b not in names for a, b in edges):
+    state_index = {state: i for i, state in enumerate(names)}
+    if any(a not in state_index or b not in state_index for a, b in edges):
         raise ValueError("unknown state in topology")
     successors = {state: set() for state in names}
     for source, target in edges:
@@ -357,7 +358,6 @@ def estimate_markov(
     upper = timestamp(until) if until else None
     if lower and upper and lower > upper:
         raise ValueError("invalid time window")
-    state_index = {state: i for i, state in enumerate(names)}
     counts = [[0 for _ in names] for _ in names]
     evidence_hash = hashlib.sha256(b"[")
     first_transition = True
