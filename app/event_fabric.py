@@ -119,16 +119,28 @@ class EventFabric:
         value=dict(assert_contract("portfolio-event-v1",dict(event)))
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
         completed = {}
+        lookup = ("select schema_version,event_type,source,occurred_at,evidence_level,"
+                  "correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?")
+        key = (value["event_id"],)
         with closing(self.connect()) as db:
-            with db:
-                inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
-                if inserted:
-                    db.execute("insert into portfolio_recovery_v1(event_id) values(?)",(value["event_id"],))
-                else:
-                    existing=db.execute("select schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?",(value["event_id"],)).fetchone()
-                    incoming=row[1:-1]
-                    if not existing or tuple(existing)!=incoming:raise ValueError("event_id already exists with a different canonical event")
+            # An existing inbox row is immutable through the fabric. Exact
+            # replay and conflicting replay can be classified with a read,
+            # without acquiring the SQLite single-writer reservation.
+            existing = db.execute(lookup, key).fetchone()
+            inserted = False
+            if existing is None:
+                with db:
+                    # Another connection can insert after the read miss.
+                    # Only the winning insert writes the recovery marker;
+                    # the loser must compare the authoritative row again.
+                    inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
+                    if inserted:
+                        db.execute("insert into portfolio_recovery_v1(event_id) values(?)",key)
+                    else:
+                        existing = db.execute(lookup, key).fetchone()
             if not inserted:
+                if existing is None or tuple(existing) != row[1:-1]:
+                    raise ValueError("event_id already exists with a different canonical event")
                 # The write transaction has ended; do not extend its lock while
                 # reading immutable successful receipts. Reuse those receipts
                 # even for incomplete events; retry only unfinished projectors.
