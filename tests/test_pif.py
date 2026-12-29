@@ -707,3 +707,30 @@ def test_hidden_filter_uses_normalized_emissions():
     assert result["log_likelihood"] == pytest.approx(
         math.log(0.5 / (1 + 5e-11)), abs=1e-14, rel=0
     )
+
+
+def test_hidden_filter_recovers_state_below_float_probability_range():
+    result = hidden_filter(
+        states=("a", "b"),
+        transitions=((1, 0), (0, 1)),
+        initial=(1e-200, 1.0),
+        emissions={"weak": (1e-200, 0.5), "reveal": (0.5, 0), "other": (0.5, 0.5)},
+        observations=("weak", "weak", "reveal"),
+    )
+    assert result["status"] == "AVAILABLE_OFFLINE"
+    assert result["filters"][1]["a"] == 0.0
+    assert result["posterior"] == {"a": 1.0, "b": 0.0}
+    assert result["log_likelihood"] == pytest.approx(3 * math.log(1e-200) + math.log(0.5))
+
+
+def test_hidden_filter_preserves_rare_transition_path():
+    result = hidden_filter(
+        states=("a", "b", "c"),
+        transitions=((1, 1e-200, 0), (0, 1, 0), (0, 0, 1)),
+        initial=(1e-200, 0, 1),
+        emissions={"common": (1, 0, 1), "reveal": (0, 1, 0)},
+        observations=("common", "reveal"),
+    )
+    assert result["status"] == "AVAILABLE_OFFLINE"
+    assert result["posterior"] == {"a": 0.0, "b": 1.0, "c": 0.0}
+    assert result["log_likelihood"] == pytest.approx(2 * math.log(1e-200))
