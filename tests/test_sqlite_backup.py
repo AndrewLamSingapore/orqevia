@@ -338,3 +338,44 @@ def test_recovery_set_requires_all_pinned_inventory_and_restores_each(tmp_path):
     assert bad["status"] == "FAIL"
     assert bad["restored"][-1]["status"] == "FAIL"
     assert integrity_report(root / names[1])["integrity"] == "ok"
+
+
+def test_backup_inventory_rejects_hard_link_alias_before_copy(tmp_path):
+    import os
+
+    root = tmp_path / "source"
+    first = _make_db(root / "a.db")
+    try:
+        os.link(first, root / "b.db")
+    except (OSError, NotImplementedError):
+        pytest.skip("hard links unavailable")
+    output = tmp_path / "backup"
+    with pytest.raises(ValueError, match="Invalid or duplicate"):
+        run_backup(root, output, inventory=["a.db", "b.db"])
+    assert not output.exists()
+
+
+def test_recovery_set_rejects_hard_link_alias_even_with_pinned_manifest(tmp_path):
+    import json
+    import os
+    from scripts.sqlite_backup import verify_recovery_set
+
+    root, output = tmp_path / "source", tmp_path / "backup"
+    names = ["a.db", "b.db"]
+    for name in names:
+        _make_db(root / name)
+    manifest = run_backup(root, output, inventory=names)
+    first, second = [Path(row["backup"]) for row in manifest["databases"]]
+    second.unlink()
+    try:
+        os.link(first, second)
+    except (OSError, NotImplementedError):
+        pytest.skip("hard links unavailable")
+    manifest["databases"][1]["sha256"] = manifest["databases"][0]["sha256"]
+    raw = json.dumps(manifest).encode()
+    path = tmp_path / "manifest.json"
+    path.write_bytes(raw)
+    result = verify_recovery_set(path, output, inventory=names, expected_sha256=hashlib.sha256(raw).hexdigest())
+    assert result["status"] == "FAIL"
+    assert result["reason"] == "INVALID_RECOVERY_SET"
+    assert result["restored"] == []

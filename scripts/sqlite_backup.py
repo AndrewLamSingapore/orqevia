@@ -167,6 +167,7 @@ def run_backup(
     items = ([p.name for p in discover_databases(root)] if inventory is None else inventory)
     sources = []
     seen = set()
+    source_identities = set()
     for item in items:
         rel = Path(item)
         if rel.is_absolute() or ".." in rel.parts or rel.suffix != ".db":
@@ -174,6 +175,11 @@ def run_backup(
         source = (root / rel).resolve(strict=True)
         if root not in source.parents or not source.is_file() or source in seen:
             raise ValueError("Invalid or duplicate SQLite inventory entry")
+        identity = source.stat()
+        file_id = (identity.st_dev, identity.st_ino)
+        if file_id in source_identities:
+            raise ValueError("Invalid or duplicate SQLite inventory entry")
+        source_identities.add(file_id)
         seen.add(source)
         destination = (output / rel.parent).resolve()
         if (destination != output and output not in destination.parents) or (
@@ -248,6 +254,7 @@ def verify_recovery_set(manifest_path: str | Path, backup_root: str | Path, *,
         root = Path(backup_root).resolve(strict=True)
         items = {}
         artifacts = set()
+        artifact_identities = set()
         for row in manifest["databases"]:
             if type(row) is not dict or row.get("status") != "PASS":
                 raise ValueError("invalid database receipt")
@@ -261,6 +268,11 @@ def verify_recovery_set(manifest_path: str | Path, backup_root: str | Path, *,
             artifact = (root / rel.parent / name).resolve(strict=True)
             if root not in artifact.parents or artifact in artifacts or not artifact.is_file():
                 raise ValueError("backup path escapes or aliases another store")
+            identity = artifact.stat()
+            file_id = (identity.st_dev, identity.st_ino)
+            if file_id in artifact_identities:
+                raise ValueError("backup path escapes or aliases another store")
+            artifact_identities.add(file_id)
             digest = row.get("sha256")
             counts = row.get("row_counts")
             if (type(digest) is not str or not re.fullmatch(r"[0-9a-f]{64}", digest)
