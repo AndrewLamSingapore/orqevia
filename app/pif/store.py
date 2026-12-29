@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -141,7 +142,7 @@ class PIFStore:
         with self.connect() as db:
             db.execute(
                 "INSERT INTO pif_predictions VALUES(?,?,?,?,?)",
-                (result["trace_id"], tenant, payload, digest(result), utcnow()),
+                (result["trace_id"], tenant, payload, hashlib.sha256(payload.encode()).hexdigest(), utcnow()),
             )
 
     def prediction(self, tenant: str, trace_id: str) -> dict[str, Any]:
