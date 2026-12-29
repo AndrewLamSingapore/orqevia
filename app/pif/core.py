@@ -515,7 +515,9 @@ def _solve_many(matrix: Sequence[Sequence[float]], right_sides: Sequence[Sequenc
             raise ValueError("nonfinite linear solution")
         max_backward_error = 0.0
         for row, target in zip(matrix, rhs):
-            products = [a * x for a, x in zip(row, solution)]
+            row_scale = max(abs(value) for value in row)
+            target /= row_scale
+            products = [(a / row_scale) * x for a, x in zip(row, solution)]
             if not all(math.isfinite(value) for value in products):
                 raise ValueError("nonfinite linear residual")
             scale = max(abs(target), max((abs(value) for value in products), default=0.0))
