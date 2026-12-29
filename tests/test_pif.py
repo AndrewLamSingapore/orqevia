@@ -775,3 +775,16 @@ def test_absorption_accepts_bounded_roundoff_after_clipping(monkeypatch):
     assert result["status"] == "AVAILABLE"
     for state in ("pending", "running"):
         assert sum(result["states"][state]["absorption_probabilities"].values()) == pytest.approx(1.0)
+
+
+def test_linear_solver_rejects_excessive_condition_number():
+    from app.pif.core import _solve
+
+    with pytest.raises(ValueError, match="ill-conditioned"):
+        _solve([[1.0, 1.0], [1.0, 1.0 + 1e-11]], [2.0, 2.0 + 1e-11])
+
+
+def test_linear_solver_accepts_well_conditioned_equilibrated_system():
+    from app.pif.core import _solve
+
+    assert _solve([[2e-100, 1e-100], [1e100, 3e100]], [4e-100, 7e100]) == pytest.approx([1.0, 2.0])
