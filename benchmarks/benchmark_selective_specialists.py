@@ -126,8 +126,11 @@ def main():
         "description": "synthetic task-pinned coverage; author-written fixtures; selected worker capped at one; balanced paired runs; separately traced allocation trials; p95 nearest rank; no paid or live inference",
         "cases": [],
     }
-    with tempfile.TemporaryDirectory() as directory, patch.dict(
-        os.environ, {"ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED": "1", "ORQEVIA_RESOURCE_GUARDIAN_PROFILE": "fixture"}
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        patch.dict(
+            os.environ, {"ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED": "1", "ORQEVIA_RESOURCE_GUARDIAN_PROFILE": "fixture"}
+        ),
     ):
         for workers in (1, 3):
             for name, required, selected, declared in cases:
