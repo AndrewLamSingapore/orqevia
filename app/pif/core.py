@@ -463,7 +463,21 @@ def wilson(successes: int, observations: int, z: float = 1.959963984540054) -> t
 
 def _solve(matrix: Sequence[Sequence[float]], rhs: Sequence[float]) -> list[float]:
     size = len(rhs)
-    augmented = [list(row) + [rhs[i]] for i, row in enumerate(matrix)]
+    if len(matrix) != size or any(len(row) != size for row in matrix):
+        raise ValueError("invalid linear system dimensions")
+    if not all(math.isfinite(value) for row in matrix for value in row) or not all(
+        math.isfinite(value) for value in rhs
+    ):
+        raise ValueError("nonfinite linear system")
+    augmented = []
+    for row, target in zip(matrix, rhs):
+        scale = max(abs(value) for value in row)
+        if scale == 0:
+            raise ValueError("singular system; zero coefficient row")
+        scaled = [value / scale for value in row] + [target / scale]
+        if not all(math.isfinite(value) for value in scaled):
+            raise ValueError("nonfinite scaled linear system")
+        augmented.append(scaled)
     for col in range(size):
         pivot = max(range(col, size), key=lambda row: abs(augmented[row][col]))
         if abs(augmented[pivot][col]) < 1e-12:
