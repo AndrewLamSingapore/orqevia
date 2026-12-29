@@ -539,7 +539,10 @@ def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
             or not math.isclose(math.fsum(values), 1.0, rel_tol=0, abs_tol=1e-10)
         ):
             return {"status": "UNAVAILABLE", "reason": "INVALID_ABSORPTION_SOLUTION"}
-        validated[i] = distribution([min(1.0, max(0.0, p)) for p in values], len(absorbing))
+        try:
+            validated[i] = distribution([min(1.0, max(0.0, p)) for p in values], len(absorbing))
+        except ValueError:
+            return {"status": "UNAVAILABLE", "reason": "INVALID_ABSORPTION_SOLUTION"}
     positions = {i: position for position, i in enumerate(transient)}
     result = {}
     for i, state in enumerate(model.states):
@@ -591,7 +594,9 @@ def stationary_distribution(model: MarkovModel) -> dict[str, Any]:
     matrix[-1] = [1.0] * size
     try:
         solution = _solve(matrix, [0.0] * (size - 1) + [1.0])
-        probs = distribution([max(0.0, value) for value in solution], size)
+        if any(not math.isfinite(p) or p < -1e-10 or p > 1.0 + 1e-10 for p in solution):
+            return {"status": "UNAVAILABLE", "reason": "INVALID_STATIONARY_SOLUTION"}
+        probs = distribution([min(1.0, max(0.0, value)) for value in solution], size)
     except ValueError:
         return {"status": "UNAVAILABLE", "reason": "NUMERICALLY_SINGULAR_STATIONARY_SYSTEM"}
     residual = max(abs(math.fsum(probs[i] * transition[i][j] for i in range(size)) - probs[j]) for j in range(size))
