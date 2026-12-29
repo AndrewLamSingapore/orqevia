@@ -635,3 +635,19 @@ def test_scenario_comparison_loads_model_once(tmp_path, monkeypatch):
     assert result["status"] == "SHADOW"
     assert len(calls) == 1
     assert result["data"]["scenarios"]["first"]["data"]["probabilities"]["failed"] == pytest.approx(0.25)
+
+
+def test_analytical_methods_share_normalized_transition_rows():
+    from dataclasses import replace
+
+    _, model = fit_model()
+    matrix = list(model.matrix)
+    matrix[1] = (0, 0, 0.75, 0.25 + 5e-11)
+    perturbed = replace(model, matrix=matrix)
+    forecast = perturbed.forecast("running", 1)
+    absorption = absorbing_analysis(perturbed)
+    assert absorption["status"] == "AVAILABLE"
+    for state in ("completed", "failed"):
+        assert absorption["states"]["running"]["absorption_probabilities"][state] == pytest.approx(
+            forecast[state], abs=1e-12, rel=0
+        )
