@@ -359,7 +359,8 @@ def estimate_markov(
         raise ValueError("invalid time window")
     state_index = {state: i for i, state in enumerate(names)}
     counts = [[0 for _ in names] for _ in names]
-    retained = []
+    evidence_hash = hashlib.sha256(b"[")
+    first_transition = True
     first_observed = None
     last_observed = None
     kinds = set()
@@ -376,13 +377,19 @@ def estimate_markov(
             if lower and source.timestamp < lower or upper and target.timestamp > upper:
                 continue
             counts[state_index[source.state]][state_index[target.state]] += 1
-            retained.append([history.entity_id, history.evidence_kind, source.as_dict(), target.as_dict()])
+            if not first_transition:
+                evidence_hash.update(b",")
+            evidence_hash.update(
+                canonical([history.entity_id, history.evidence_kind, source.as_dict(), target.as_dict()]).encode()
+            )
+            first_transition = False
             if first_observed is None or source.timestamp < first_observed:
                 first_observed = source.timestamp
             if last_observed is None or target.timestamp > last_observed:
                 last_observed = target.timestamp
             kinds.add(history.evidence_kind)
             entities.add(history.entity_id)
+    evidence_hash.update(b"]")
     matrix = []
     for i, state in enumerate(names):
         if state in absorbing:
@@ -404,7 +411,7 @@ def estimate_markov(
         alpha,
         first_observed,
         last_observed,
-        digest(retained),
+        evidence_hash.hexdigest(),
         tuple(sorted(kinds)),
         len(entities),
         tuple(sorted(edges)),
