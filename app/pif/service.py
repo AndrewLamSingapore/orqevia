@@ -341,6 +341,7 @@ class PIFService:
         steps: int,
         samples: int,
         seed: int,
+        retain_trajectories: bool = True,
         model_id: str = "queue-state",
         version: str | None = None,
     ) -> dict[str, Any]:
@@ -348,7 +349,9 @@ class PIFService:
         integer(seed)
         model, result = self._forecast("simulate_scenario", start, steps=steps, model_id=model_id, version=version)
         if model:
-            result["data"]["simulation"] = simulate(model, start, steps=steps, samples=samples, seed=seed)
+            result["data"]["simulation"] = simulate(
+                model, start, steps=steps, samples=samples, seed=seed, retain_trajectories=retain_trajectories
+            )
         return self._record(result)
 
     def infer_hidden_state(self, *args, **kwargs) -> dict[str, Any]:
