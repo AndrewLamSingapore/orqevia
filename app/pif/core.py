@@ -725,15 +725,18 @@ def hidden_filter(
             else tuple(log_sum([log_belief[i] + log_matrix[i][j] for i in range(size)]) for j in range(size))
         )
         log_weights = tuple(p + e for p, e in zip(prior, log_emissions[observation]))
-        scale = log_sum(log_weights)
-        if scale == -math.inf:
+        peak = max(log_weights)
+        if peak == -math.inf:
             return {
                 "status": "IMPOSSIBLE_OBSERVATION",
                 "log_likelihood": None,
                 "filters": filters,
                 "forecasting_quality": "NOT_VALIDATED",
             }
-        log_belief = tuple(value - scale for value in log_weights)
+        shifted = tuple(value - peak for value in log_weights)
+        correction = math.log(math.fsum(math.exp(value) for value in shifted))
+        scale = peak + correction
+        log_belief = tuple(value - correction for value in shifted)
         belief = _computed_distribution([math.exp(value) for value in log_belief], size)
         log_likelihood += scale
         filters.append(dict(zip(names, belief)))
