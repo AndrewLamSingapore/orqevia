@@ -619,8 +619,15 @@ def hidden_filter(
         raise ValueError("invalid emission dimension")
     for name in emissions:
         identifier(name)
-    for i in range(size):
-        distribution([emissions[name][i] for name in emissions], len(emissions))
+    emission_names = tuple(emissions)
+    columns = tuple(
+        distribution([emissions[name][i] for name in emission_names], len(emission_names))
+        for i in range(size)
+    )
+    normalized_emissions = {
+        name: tuple(column[j] for column in columns)
+        for j, name in enumerate(emission_names)
+    }
     log_likelihood = 0.0
     filters = []
     for index, observation in enumerate(observations):
@@ -631,7 +638,7 @@ def hidden_filter(
             if index == 0
             else tuple(math.fsum(belief[i] * matrix[i][j] for i in range(size)) for j in range(size))
         )
-        weights = [prior[i] * emissions[observation][i] for i in range(size)]
+        weights = [prior[i] * normalized_emissions[observation][i] for i in range(size)]
         scale = math.fsum(weights)
         if scale == 0:
             return {
