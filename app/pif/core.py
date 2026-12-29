@@ -462,24 +462,29 @@ def wilson(successes: int, observations: int, z: float = 1.959963984540054) -> t
 
 
 def _solve(matrix: Sequence[Sequence[float]], rhs: Sequence[float]) -> list[float]:
-    size = len(rhs)
-    if len(matrix) != size or any(len(row) != size for row in matrix):
+    return _solve_many(matrix, [rhs])[0]
+
+
+def _solve_many(matrix: Sequence[Sequence[float]], right_sides: Sequence[Sequence[float]]) -> list[list[float]]:
+    size = len(matrix)
+    width = len(right_sides)
+    if any(len(row) != size for row in matrix) or any(len(rhs) != size for rhs in right_sides):
         raise ValueError("invalid linear system dimensions")
     if not all(math.isfinite(value) for row in matrix for value in row) or not all(
-        math.isfinite(value) for value in rhs
+        math.isfinite(value) for rhs in right_sides for value in rhs
     ):
         raise ValueError("nonfinite linear system")
     augmented = []
-    for row, target in zip(matrix, rhs):
+    for i, row in enumerate(matrix):
         scale = max(abs(value) for value in row)
         if scale == 0:
             raise ValueError("singular system; zero coefficient row")
-        scaled = [value / scale for value in row] + [target / scale]
+        scaled = [value / scale for value in row] + [rhs[i] / scale for rhs in right_sides]
         if not all(math.isfinite(value) for value in scaled):
             raise ValueError("nonfinite scaled linear system")
         augmented.append(scaled)
     # Track the inverse of the equilibrated coefficient matrix during elimination.
-    coefficient_norm = max((math.fsum(abs(v) for v in row[:-1]) for row in augmented), default=0.0)
+    coefficient_norm = max((math.fsum(abs(v) for v in row[:size]) for row in augmented), default=0.0)
     for i, row in enumerate(augmented):
         row.extend(float(i == j) for j in range(size))
     for col in range(size):
@@ -493,34 +498,37 @@ def _solve(matrix: Sequence[Sequence[float]], rhs: Sequence[float]) -> list[floa
             if row != col:
                 factor = augmented[row][col]
                 augmented[row] = [a - factor * b for a, b in zip(augmented[row], augmented[col])]
-    inverse_norm = max((math.fsum(abs(v) for v in row[size + 1:]) for row in augmented), default=0.0)
+    inverse_norm = max((math.fsum(abs(v) for v in row[size + width:]) for row in augmented), default=0.0)
     condition = coefficient_norm * inverse_norm
     if not math.isfinite(condition) or condition > 1e10:
         raise ValueError("ill-conditioned linear system; reliable solution unsupported")
-    solution = [row[size] for row in augmented]
-    if not all(math.isfinite(value) for value in solution):
-        raise ValueError("nonfinite linear solution")
-    max_backward_error = 0.0
-    for row, target in zip(matrix, rhs):
-        products = [a * x for a, x in zip(row, solution)]
-        if not all(math.isfinite(value) for value in products):
-            raise ValueError("nonfinite linear residual")
-        scale = max(abs(target), max((abs(value) for value in products), default=0.0))
-        if scale == 0.0:
-            continue
-        scaled_products = [value / scale for value in products]
-        scaled_target = target / scale
-        residual = abs(math.fsum(scaled_products) - scaled_target)
-        magnitude = abs(scaled_target) + math.fsum(abs(value) for value in scaled_products)
-        backward_error = residual / magnitude
-        if backward_error > 1e-10:
-            raise ValueError("linear solution residual exceeds tolerance")
-        max_backward_error = max(max_backward_error, backward_error)
-    # Componentwise backward error is also a bound on normwise backward
-    # error for the row-equilibrated system. Reject excessive amplification.
-    if 2.0 * condition * max_backward_error > 1e-6:
-        raise ValueError("linear solution sensitivity exceeds error budget")
-    return solution
+    solutions = []
+    for j, rhs in enumerate(right_sides):
+        solution = [row[size + j] for row in augmented]
+        if not all(math.isfinite(value) for value in solution):
+            raise ValueError("nonfinite linear solution")
+        max_backward_error = 0.0
+        for row, target in zip(matrix, rhs):
+            products = [a * x for a, x in zip(row, solution)]
+            if not all(math.isfinite(value) for value in products):
+                raise ValueError("nonfinite linear residual")
+            scale = max(abs(target), max((abs(value) for value in products), default=0.0))
+            if scale == 0.0:
+                continue
+            scaled_products = [value / scale for value in products]
+            scaled_target = target / scale
+            residual = abs(math.fsum(scaled_products) - scaled_target)
+            magnitude = abs(scaled_target) + math.fsum(abs(value) for value in scaled_products)
+            backward_error = residual / magnitude
+            if backward_error > 1e-10:
+                raise ValueError("linear solution residual exceeds tolerance")
+            max_backward_error = max(max_backward_error, backward_error)
+        # Componentwise backward error is also a bound on normwise backward
+        # error for the row-equilibrated system. Reject excessive amplification.
+        if 2.0 * condition * max_backward_error > 1e-6:
+            raise ValueError("linear solution sensitivity exceeds error budget")
+        solutions.append(solution)
+    return solutions
 
 
 def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
@@ -545,11 +553,10 @@ def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
         return {"status": "UNAVAILABLE", "reason": "NONABSORBING_CLOSED_CLASS"}
     matrix = [[float(i == j) - transition[i][j] for j in transient] for i in transient]
     try:
-        expected = _solve(matrix, [1.0] * len(transient)) if transient else []
-        probabilities = {
-            model.states[j]: _solve(matrix, [transition[i][j] for i in transient]) if transient else []
-            for j in absorbing
-        }
+        expected, *columns = _solve_many(
+            matrix, [[1.0] * len(transient)] + [[transition[i][j] for i in transient] for j in absorbing]
+        )
+        probabilities = dict(zip((model.states[j] for j in absorbing), columns))
     except ValueError:
         return {"status": "UNAVAILABLE", "reason": "NUMERICALLY_SINGULAR_ABSORPTION_SYSTEM"}
     validated = {}
