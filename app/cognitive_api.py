@@ -27,6 +27,7 @@ class MultiRequest(StrictRequest):
     intent:str; context:str=""; evidence:str=""; deep:bool=False
     specialists:list[Literal["research","data","engineering","strategy","economic","quality"]]|None=Field(default=None,min_length=2,max_length=6)
     required_specialists:list[Literal["research","data","engineering","strategy","economic","quality"]]|None=Field(default=None,min_length=1,max_length=6)
+    select_qualified_specialists:bool=False
 class MultiInvocationRequest(StrictRequest):
     objective:str=Field(min_length=1,max_length=12000)
     depth:Depth=Depth.STANDARD

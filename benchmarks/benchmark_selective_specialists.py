@@ -5,8 +5,10 @@ import json
 import os
 import platform
 import statistics
+import tempfile
 import time
 import tracemalloc
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -48,7 +50,7 @@ class Gateway:
         return SimpleNamespace(as_dict=lambda: {"text": answer, "provider": "fixture", "model": "offline"})
 
 
-def trial(required, selected, workers, memory=False, declared=None):
+def trial(required, selected, workers, memory=False, declared=None, *, automatic=False, intent):
     gateway = Gateway()
     runtime = MultiSpecialistRuntime(gateway=gateway, authority_runtime=Authority(), workers=workers)
     if memory:
@@ -56,14 +58,18 @@ def trial(required, selected, workers, memory=False, declared=None):
     start, cpu = time.perf_counter_ns(), time.process_time_ns()
     result = None
     denial = None
+    declaration = None
+    if selected is not None and not automatic:
+        declaration = required if declared is None else declared
     try:
         result = runtime.run(
-            intent="Offline evidence reconciliation",
-            specialists=selected,
-            required_specialists=(required if declared is None else declared) if selected is not None else None,
+            intent=intent,
+            specialists=None if automatic else selected,
+            select_qualified_specialists=automatic,
+            required_specialists=declaration,
         )
     except ValueError as exc:
-        if str(exc) != "selected specialists omit declared required roles":
+        if str(exc) != "selected specialists omit declared required roles" and "abstain" not in str(exc):
             raise
         denial = str(exc)
     elapsed, consumed = (time.perf_counter_ns() - start) / 1e6, (time.process_time_ns() - cpu) / 1e6
@@ -117,14 +123,30 @@ def main():
     report = {
         "python": platform.python_version(),
         "platform": platform.platform(),
-        "description": "author-written fixtures; balanced paired runs; separately traced allocation trials; p95 nearest rank; no paid or live inference",
+        "description": "synthetic task-pinned coverage; author-written fixtures; selected worker capped at one; balanced paired runs; separately traced allocation trials; p95 nearest rank; no paid or live inference",
         "cases": [],
     }
-    with patch.dict(
+    with tempfile.TemporaryDirectory() as directory, patch.dict(
         os.environ, {"ORQEVIA_SELECTIVE_SPECIALISTS_ENABLED": "1", "ORQEVIA_RESOURCE_GUARDIAN_PROFILE": "fixture"}
     ):
         for workers in (1, 3):
             for name, required, selected, declared in cases:
+                intent = f"Offline evidence reconciliation: {name}"
+                payload = {"intent": intent, "context": "", "evidence": "", "deep": False}
+                task_digest = hashlib.sha256(
+                    json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest()
+                receipt = {
+                    "schema": "orqevia.specialist-coverage.v1",
+                    "task_sha256": task_digest,
+                    "required_roles": required,
+                    "review_evidence_sha256": "a" * 64,
+                }
+                raw = json.dumps(receipt).encode()
+                receipt_path = Path(directory) / "coverage.json"
+                receipt_path.write_bytes(raw)
+                os.environ["ORQEVIA_SPECIALIST_COVERAGE_RECEIPT"] = str(receipt_path)
+                os.environ["ORQEVIA_SPECIALIST_COVERAGE_SHA256"] = hashlib.sha256(raw).hexdigest()
                 rows = {"default": [], "selected": []}
                 traced = {"default": [], "selected": []}
                 for memory, repeats, target in ((False, 20, rows), (True, 6, traced)):
@@ -132,7 +154,15 @@ def main():
                         order = ("default", "selected") if i % 2 == 0 else ("selected", "default")
                         for mode in order:
                             target[mode].append(
-                                trial(required, None if mode == "default" else selected, workers, memory, declared)
+                                trial(
+                                    required,
+                                    None if mode == "default" else selected,
+                                    workers,
+                                    memory,
+                                    declared,
+                                    automatic=mode == "selected" and name.startswith("aligned"),
+                                    intent=intent,
+                                )
                             )
                 report["cases"].append(
                     {
