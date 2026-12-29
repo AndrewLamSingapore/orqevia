@@ -803,3 +803,12 @@ def test_shared_solver_empty_system():
     from app.pif.core import _solve_many
 
     assert _solve_many([], [[], []]) == [[], []]
+
+
+def test_linear_solver_residual_avoids_unscaled_product_overflow():
+    from app.pif.core import _solve
+
+    # Individual unscaled products overflow, but the equations and solution
+    # remain finite after equilibration.
+    matrix = [[1e308, -1e308], [1.0, 1.0]]
+    assert _solve(matrix, [0.0, 4.0]) == pytest.approx([2.0, 2.0])
