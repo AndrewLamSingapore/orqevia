@@ -402,11 +402,14 @@ def estimate_markov(
 
 
 def simulate(
-    model: MarkovModel, start: str | Mapping[str, float], *, steps: int, samples: int, seed: int
+    model: MarkovModel, start: str | Mapping[str, float], *, steps: int, samples: int, seed: int,
+    retain_trajectories: bool = True,
 ) -> dict[str, Any]:
     integer(steps)
     integer(samples, minimum=1)
     integer(seed)
+    if type(retain_trajectories) is not bool:
+        raise ValueError("retain_trajectories must be boolean")
     rng = random.Random(seed)
     initial = model.initial(start)
     final = [0] * len(model.states)
@@ -416,15 +419,17 @@ def simulate(
     row_cumulative = {}
     for _ in range(samples):
         state = rng.choices(population, cum_weights=initial_cumulative, k=1)[0]
-        trajectory = [model.states[state]]
+        trajectory = [model.states[state]] if retain_trajectories else []
         for _ in range(steps):
             cumulative = row_cumulative.get(state)
             if cumulative is None:
                 cumulative = row_cumulative[state] = tuple(accumulate(model.matrix[state]))
             state = rng.choices(population, cum_weights=cumulative, k=1)[0]
-            trajectory.append(model.states[state])
+            if retain_trajectories:
+                trajectory.append(model.states[state])
         final[state] += 1
-        trajectories.append(trajectory)
+        if retain_trajectories:
+            trajectories.append(trajectory)
     frequencies = {state: final[i] / samples for i, state in enumerate(model.states)}
     # Wilson intervals quantify Monte Carlo sampling variation, not model or
     # real-world uncertainty. The latter remains separately unvalidated.
