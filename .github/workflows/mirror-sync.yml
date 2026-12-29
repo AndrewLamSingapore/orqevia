@@ -1,38 +1,105 @@
 name: Mirror sync (Gitee + AtomGit)
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_tags:
+        description: Publish only the two existing portable tags (false = read-only)
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  sync:
+  tags-only:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dot/portable-tags-only-maintenance-20261229'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      PUBLISH_TAGS: ${{ inputs.publish_tags }}
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+      ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-      - name: Sync Gitee
-        env:
-          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+      - name: Preflight both mirrors and optionally publish existing tags
+        shell: bash
         run: |
-          if [ -n "$GITEE_TOKEN" ]; then
-            git remote add gitee "https://AndrewLamSingapore:${GITEE_TOKEN}@gitee.com/AndrewLamSingapore/orqevia.git"
-            git push gitee HEAD:refs/heads/main
-          else
-            echo "GITEE_TOKEN not set; skipping Gitee sync"
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          git init --bare -q
+          source=https://github.com/AndrewLamSingapore/orqevia.git
+          main=0037648de2a0357703b281bd17bc987b1984d076
+          mainref=refs/heads/main
+          tags=(refs/tags/portable-v0.1.0 refs/tags/portable-v0.2.0)
+          mirrors=(https://gitee.com/AndrewLamSingapore/orqevia.git https://atomgit.com/AndrewLamSingapore/orqevia.git)
+          read_refs() { git ls-remote --refs "$1" "$mainref" "${tags[@]}" | sort -k2; }
+          ref_sha() { awk -v ref="$2" '$2 == ref {print $1}' "$1"; }
+          read_refs "$source" > source.before
+          test "$(wc -l < source.before)" -eq 3
+          test "$(ref_sha source.before "$mainref")" = "$main"
+          git fetch --no-tags "$source" "$mainref:$mainref" "${tags[0]}:${tags[0]}" "${tags[1]}:${tags[1]}"
+          test "$(git rev-parse "$mainref")" = "$main"
+          test "$(git rev-parse "${tags[0]}^{commit}")" = a05387a038abd55dfcb04a974a73b1becdf8246a
+          test "$(git rev-parse "${tags[1]}^{commit}")" = 483345969a6de98f6dab78f8b44ebdcfa7889cf6
+          for tag in "${tags[@]}"; do
+            test "$(git rev-parse "$tag")" = "$(ref_sha source.before "$tag")"
+            git merge-base --is-ancestor "$tag^{commit}" "$mainref"
+          done
+          printf 'Canonical exact refs:\n'; cat source.before
+          for i in 0 1; do
+            read_refs "${mirrors[$i]}" > "mirror.$i.before"
+            test "$(ref_sha "mirror.$i.before" "$mainref")" = "$main"
+            for tag in "${tags[@]}"; do
+              existing="$(ref_sha "mirror.$i.before" "$tag")"
+              test -z "$existing" || test "$existing" = "$(ref_sha source.before "$tag")"
+            done
+            printf 'Mirror %s before:\n' "$i"; cat "mirror.$i.before"
+          done
+          read_refs "$source" > source.prepush
+          cmp source.before source.prepush
+          if [[ "$PUBLISH_TAGS" != true ]]; then
+            echo 'READ-ONLY preflight PASS; no writes'
+            exit 0
           fi
-      - name: Sync AtomGit
-        env:
-          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
-        run: |
-          if [ -n "$ATOMGIT_TOKEN" ]; then
-            git remote add atomgit "https://oauth2:${ATOMGIT_TOKEN}@atomgit.com/AndrewLamSingapore/orqevia.git"
-            git push atomgit HEAD:refs/heads/main
-          else
-            echo "ATOMGIT_TOKEN not set; skipping AtomGit sync"
-          fi
+          test -n "$GITEE_TOKEN" && test -n "$ATOMGIT_TOKEN"
+          cat > askpass <<'SH'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "$FORGE_USER" ;;
+            *Password*) printf '%s\n' "$FORGE_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          SH
+          chmod 700 askpass
+          export GIT_ASKPASS="$work/askpass"
+          for i in 0 1; do
+            read_refs "${mirrors[$i]}" > "mirror.$i.prepush"
+            test "$(ref_sha "mirror.$i.prepush" "$mainref")" = "$main"
+            missing=()
+            for tag in "${tags[@]}"; do
+              existing="$(ref_sha "mirror.$i.prepush" "$tag")"
+              if [[ -z "$existing" ]]; then
+                missing+=("$tag:$tag")
+              else
+                test "$existing" = "$(ref_sha source.before "$tag")"
+              fi
+            done
+            if (( ${#missing[@]} )); then
+              if [[ "$i" == 0 ]]; then
+                FORGE_USER=AndrewLamSingapore FORGE_TOKEN="$GITEE_TOKEN" git push --atomic "${mirrors[$i]}" "${missing[@]}"
+              else
+                FORGE_USER=oauth2 FORGE_TOKEN="$ATOMGIT_TOKEN" git push --atomic "${mirrors[$i]}" "${missing[@]}"
+              fi
+            fi
+            read_refs "${mirrors[$i]}" > "mirror.$i.after"
+            cmp source.before "mirror.$i.after"
+            printf 'Mirror %s exact refs after:\n' "$i"; cat "mirror.$i.after"
+          done
+          read_refs "$source" > source.after
+          cmp source.before source.after
+          echo 'TAG-ONLY parity PASS; no main push, no force, no deletion'
