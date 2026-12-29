@@ -286,12 +286,13 @@ class MarkovModel:
         integer(steps)
         integer(minimum_observations, minimum=1)
         reachable = {self.states[i] for i, p in enumerate(self.initial(start)) if p > 0}
+        state_index = {state: i for i, state in enumerate(self.states)}
         unsupported = set()
         seen: set[str] = set()
         for _ in range(min(steps, len(self.states))):
             next_states = set()
             for state in reachable - seen:
-                i = self.states.index(state)
+                i = state_index[state]
                 if state not in self.absorbing_states and sum(self.counts[i]) < minimum_observations:
                     unsupported.add(state)
                 next_states.update(self.states[j] for j, p in enumerate(self.matrix[i]) if p > 0)
