@@ -262,6 +262,55 @@ def test_profile_loader_rejects_duplicate_model_identity(tmp_path):
         load_capability_profiles(path)
 
 
+@pytest.mark.parametrize("conflict", [
+    {},
+    {"available": False},
+    {"verified_capabilities": frozenset({"reasoning"})},
+    {"median_latency_seconds": 9.0},
+    {"location": "cloud"},
+    {"verified_capabilities": "coding"},
+])
+@pytest.mark.parametrize("saturated", [False, True])
+@pytest.mark.parametrize("with_fallback", [False, True])
+def test_duplicate_runtime_evidence_identity_abstains_or_selects_unrelated_fallback(
+        conflict, saturated, with_fallback):
+    from dataclasses import replace
+    from itertools import permutations
+    from app.capability_router import select_runtime_capability_candidate
+
+    original = CapabilityBackend("fast", "fast:1", "local", 0.1, frozenset({"coding"}))
+    contradictory = replace(original, **conflict)
+    fallback = CapabilityBackend("safe", "safe:1", "local", 2.0, frozenset({"coding"}))
+    rows = (original, contradictory, fallback) if with_fallback else (original, contradictory)
+    expected = fallback if with_fallback else None
+    state = ("QUEUED" if saturated else "READY") if with_fallback else "UNAVAILABLE"
+    for ordered in permutations(rows):
+        direct = select_capability_route(ordered, capability="coding", classification="LOCAL_ONLY",
+                                         local_saturated=saturated)
+        runtime = select_runtime_capability_candidate(
+            ordered, capability="coding", classification="LOCAL_ONLY",
+            configured_models=("fast:1", "safe:1"), observed_models=("fast:1", "safe:1"),
+            local_saturated=saturated,
+        )
+        for route in (direct, runtime):
+            assert route.state == state
+            assert route.backend == expected
+            assert route.grants_execution_authority is False
+
+
+@pytest.mark.parametrize("model", [" ", " gemma3:1b", "gemma3:1b ", "gemma3:1b\n"])
+def test_runtime_candidate_rejects_noncanonical_model_identity(model):
+    from app.capability_router import select_runtime_capability_candidate
+
+    for configured, observed in (((model,), ("gemma3:1b",)), (("gemma3:1b",), (model,))):
+        route = select_runtime_capability_candidate(
+            profiles(), capability="coding", classification="LOCAL_ONLY",
+            configured_models=configured, observed_models=observed,
+        )
+        assert route.state == "DENIED"
+        assert route.backend is None
+
+
 @pytest.mark.parametrize("available", [False, "false", "true", 1, 0, None, []])
 def test_profile_availability_cannot_be_ignored_or_coerced(tmp_path, available):
     row = {"name": "local", "model": "candidate", "location": "local",
