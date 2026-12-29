@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from app.pif.core import _solve
+from app.pif.core import _solve, hidden_filter
 
 
 def determinant(matrix):
@@ -69,3 +69,16 @@ def test_exact_forward_error_certificate():
     reference = exact_solution(matrix, rhs)
     assert max(abs(v - w) for v, w in zip(x, reference)) <= bound
     assert bound <= Fraction(1, 10**12)
+
+
+def test_hidden_filter_equal_subnormal_emissions_preserve_prior():
+    result = hidden_filter(
+        states=("a", "b"),
+        transitions=((1.0, 0.0), (0.0, 1.0)),
+        initial=(0.25, 0.75),
+        emissions={"rare": (5e-324, 5e-324), "common": (1.0, 1.0)},
+        observations=("rare",) * 100,
+    )
+    assert result["status"] == "AVAILABLE_OFFLINE"
+    assert result["posterior"] == pytest.approx({"a": 0.25, "b": 0.75}, abs=1e-11)
+    assert all(sum(row.values()) == pytest.approx(1.0, abs=1e-14) for row in result["filters"])
