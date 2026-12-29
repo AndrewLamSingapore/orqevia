@@ -423,7 +423,7 @@ def simulate(
         for _ in range(steps):
             cumulative = row_cumulative.get(state)
             if cumulative is None:
-                cumulative = row_cumulative[state] = tuple(accumulate(model.matrix[state]))
+                cumulative = row_cumulative[state] = tuple(accumulate(distribution(model.matrix[state], len(model.states))))
             state = rng.choices(population, cum_weights=cumulative, k=1)[0]
             if retain_trajectories:
                 trajectory.append(model.states[state])
