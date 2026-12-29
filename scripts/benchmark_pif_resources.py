@@ -1,4 +1,5 @@
 """Offline paired resource benchmark; no production performance claim."""
+
 import json
 import platform
 import statistics
@@ -18,7 +19,8 @@ def measure(model, retain):
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    return elapsed, peak, result["final_distribution"]
+    result.pop("trajectories")
+    return elapsed, peak, result
 
 
 def main():
@@ -31,7 +33,7 @@ def main():
         for retain in order:
             results[retain].append(measure(model, retain))
     assert all(row[2] == results[True][0][2] for rows in results.values() for row in rows)
-    print(json.dumps({
+    report = {
         "python": platform.python_version(),
         "platform": platform.platform(),
         "samples": 2000,
@@ -46,7 +48,8 @@ def main():
             }
             for retain, rows in results.items()
         },
-    }, indent=2))
+    }
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
