@@ -475,10 +475,16 @@ def wilson(successes: int, observations: int, z: float = 1.959963984540054) -> t
     integer(observations, minimum=1)
     if successes > observations:
         raise ValueError("successes exceed observations")
+    if type(z) not in (int, float) or not math.isfinite(z) or z < 0:
+        raise ValueError("invalid Wilson critical value")
     p = successes / observations
-    denominator = 1 + z * z / observations
-    center = (p + z * z / (2 * observations)) / denominator
-    radius = z * math.sqrt(p * (1 - p) / observations + z * z / (4 * observations**2)) / denominator
+    t = z / math.sqrt(observations)
+    # Normalize before squaring to avoid overflow for large finite z.
+    norm = math.hypot(1.0, t)
+    a = 1.0 / norm
+    b = t / norm
+    center = p * a * a + 0.5 * b * b
+    radius = b * math.hypot(a * math.sqrt(p * (1 - p)), 0.5 * b)
     return max(0.0, center - radius), min(1.0, center + radius)
 
 
