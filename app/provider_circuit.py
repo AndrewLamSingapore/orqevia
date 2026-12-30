@@ -70,8 +70,8 @@ class ProviderCircuits:
             if type(value) is not int or not low <= value <= high:
                 raise ValueError('Invalid circuit bound')
         if (type(cooldown_seconds) not in (int, float) or
-                not math.isfinite(cooldown_seconds) or
-                not 0 < cooldown_seconds <= 86400 or not callable(clock)):
+                not 0 < cooldown_seconds <= 86400 or
+                not math.isfinite(cooldown_seconds) or not callable(clock)):
             raise ValueError('Invalid circuit timing')
         self.failure_threshold = failure_threshold
         self.cooldown_seconds = float(cooldown_seconds)
@@ -85,8 +85,18 @@ class ProviderCircuits:
 
     def _now(self) -> float:
         value = self._clock()
-        if (type(value) not in (int, float) or not math.isfinite(value) or
-                value < 0 or (self._last_now is not None and value < self._last_now)):
+        try:
+            valid = type(value) in (int, float) and math.isfinite(value)
+            if valid:
+                value = float(value)
+                deadline = value + self.cooldown_seconds
+                valid = (value >= 0 and math.isfinite(deadline) and deadline > value
+                         and (self._last_now is None or value >= self._last_now))
+        except OverflowError:
+            valid = False
+        # A finite clock must also represent a future cooldown. Otherwise float
+        # rounding can make an opened circuit immediately eligible for a probe.
+        if not valid:
             raise CircuitRejected('CIRCUIT_CLOCK_INVALID')
         self._last_now = float(value)
         return float(value)
