@@ -114,3 +114,61 @@ def test_bad_repair_never_becomes_trusted_and_retry_limit_is_enforced():
 def test_unsupported_schema_keyword_is_rejected_not_ignored():
     with pytest.raises(StructuredOutputError, match="unsupported"):
         validate_schema({}, {"type": "object", "oneOf": []})
+
+
+@pytest.mark.parametrize("raw", [
+    "1e999", "-1e999", "1e309", "-1e309",
+    '{"value":1e999}', '[1e999]',
+])
+def test_overflowing_json_numbers_fail_before_schema_acceptance(raw):
+    result = evaluate_structured_output(raw, {"type": "number"})
+    assert not result.accepted
+    assert result.disposition == "VERIFY_REQUIRED"
+    assert result.value is None
+    assert result.violations[0].startswith("$:parse:")
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_direct_number_schema_rejects_nonfinite_values(value):
+    assert validate_schema(value, {"type": "number"}) == ["$:expected_number"]
+
+
+@pytest.mark.parametrize("raw", ["0", "-0.0", "1e308", "-1e308", "1e-999", "12345678901234567890"])
+def test_finite_json_numbers_remain_accepted(raw):
+    result = evaluate_structured_output(raw, {"type": "number"})
+    assert result.accepted and not result.grants_tool_authority
+
+
+def test_parser_recursion_is_a_rejection_not_an_escaping_exception(monkeypatch):
+    def exhausted(*args, **kwargs):
+        raise RecursionError("synthetic parser exhaustion")
+
+    monkeypatch.setattr(json, "loads", exhausted)
+    result = evaluate_structured_output("{}", {"type": "object"})
+    assert not result.accepted
+    assert result.disposition == "VERIFY_REQUIRED"
+    assert result.violations[0].startswith("$:parse:")
+
+
+def test_decoder_value_error_is_a_rejection_not_an_escaping_exception(monkeypatch):
+    def rejected(*args, **kwargs):
+        raise ValueError("synthetic decoder integer limit")
+
+    monkeypatch.setattr(json, "loads", rejected)
+    result = evaluate_structured_output("1", {"type": "number"})
+    assert not result.accepted
+    assert result.value is None
+
+
+def test_overflowing_repair_is_revalidated_and_never_accepted():
+    calls = []
+
+    def repair(raw, violations):
+        calls.append((raw, violations))
+        return "1e999"
+
+    result = evaluate_structured_output("invalid", {"type": "number"}, repair=repair)
+    assert not result.accepted
+    assert result.attempts == 2
+    assert result.repair_used
+    assert len(calls) == 1
