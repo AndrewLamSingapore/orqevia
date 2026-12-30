@@ -194,9 +194,7 @@ def scenario_lane(retain):
         identifiers.add(trace)
         payload = result["data"]["simulation"]
         require(payload["samples"] == SAMPLES and payload["seed"] == seed)
-        require(
-            payload["analytic_distribution"] == {"pending": 0.0, "running": 0.0, "completed": 0.75, "failed": 0.25}
-        )
+        require(payload["analytic_distribution"] == {"pending": 0.0, "running": 0.0, "completed": 0.75, "failed": 0.25})
         if retain:
             require(len(payload["trajectories"]) == SAMPLES)
             require(all(len(row) == STEPS + 1 for row in payload["trajectories"]))

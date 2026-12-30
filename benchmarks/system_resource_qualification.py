@@ -1,4 +1,5 @@
 """Measure the common cgroup for a disposable, three-role core stack on hosted Linux CI."""
+
 from __future__ import annotations
 
 import argparse
@@ -27,8 +28,13 @@ def require(condition, message):
 
 def run(*args, env=None, timeout=180):
     return subprocess.run(
-        args, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        timeout=timeout, env=env,
+        args,
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+        env=env,
     ).stdout.strip()
 
 
@@ -58,8 +64,11 @@ def snapshot(path):
 
 def host_memory():
     rows = (Path("/proc/meminfo").read_text()).splitlines()
-    return {row.split()[0].rstrip(":"): int(row.split()[1]) * 1024
-            for row in rows if row.startswith(("MemAvailable:", "MemTotal:"))}
+    return {
+        row.split()[0].rstrip(":"): int(row.split()[1]) * 1024
+        for row in rows
+        if row.startswith(("MemAvailable:", "MemTotal:"))
+    }
 
 
 def group_for(pid):
@@ -145,9 +154,24 @@ def trial(mode, pair, *, driver, revision):
         with tempfile.TemporaryDirectory(prefix="oqqual-tls-") as tmp:
             tls = Path(tmp) / "tls"
             tls.mkdir()
-            code = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                    "-subj", "/CN=interface", "-addext", "subjectAltName=DNS:interface",
-                    "-keyout", str(tls / "server.key"), "-out", str(tls / "server.crt")]
+            code = [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=interface",
+                "-addext",
+                "subjectAltName=DNS:interface",
+                "-keyout",
+                str(tls / "server.key"),
+                "-out",
+                str(tls / "server.crt"),
+            ]
             run(*code)
             tls.chmod(0o755)
             # Docker can mount the files regardless of host directory permissions.
@@ -157,25 +181,65 @@ def trial(mode, pair, *, driver, revision):
             started = time.perf_counter_ns()
             for role in ("ollama", "backend", "interface"):
                 limit = str(LIMITS[role]) + "m"
-                args = ["run", "-d", "--name", containers[role], "--network", name,
-                        "--network-alias", role, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-                        "--cgroupns", "private", "--cgroup-parent", parent_arg,
-                        "--memory", limit, "--memory-swap", limit, "--cpus", "2"]
+                args = [
+                    "run",
+                    "-d",
+                    "--name",
+                    containers[role],
+                    "--network",
+                    name,
+                    "--network-alias",
+                    role,
+                    "--cap-drop",
+                    "ALL",
+                    "--security-opt",
+                    "no-new-privileges",
+                    "--cgroupns",
+                    "private",
+                    "--cgroup-parent",
+                    parent_arg,
+                    "--memory",
+                    limit,
+                    "--memory-swap",
+                    limit,
+                    "--cpus",
+                    "2",
+                ]
                 if role == "ollama":
                     args += ["-e", "OLLAMA_NO_CLOUD=1", "-v", volumes[1] + ":/root/.ollama", OLLAMA]
                 else:
                     args += env_args + ["-v", volumes[0] + ":/data"]
                     if role == "backend":
-                        args += ["-v", str(BENCHMARKS) + ":/qualification:ro",
-                                 "-v", str(tls / "server.crt") + ":/qualification-ca.crt:ro", IMAGE]
+                        args += [
+                            "-v",
+                            str(BENCHMARKS) + ":/qualification:ro",
+                            "-v",
+                            str(tls / "server.crt") + ":/qualification-ca.crt:ro",
+                            IMAGE,
+                        ]
                     else:
-                        args += ["-e", "ORQEVIA_BACKEND_BASE_URL=http://backend:8000",
-                                 "-e", "ORQEVIA_PWA_ORIGIN=https://interface:8443",
-                                 "-v", str(tls) + ":/run/orqevia-tls:ro", IMAGE,
-                                 "python", "-m", "uvicorn", "app.interface_server:app",
-                                 "--host", "0.0.0.0", "--port", "8443", "--no-proxy-headers",
-                                 "--ssl-keyfile", "/run/orqevia-tls/server.key",
-                                 "--ssl-certfile", "/run/orqevia-tls/server.crt"]
+                        args += [
+                            "-e",
+                            "ORQEVIA_BACKEND_BASE_URL=http://backend:8000",
+                            "-e",
+                            "ORQEVIA_PWA_ORIGIN=https://interface:8443",
+                            "-v",
+                            str(tls) + ":/run/orqevia-tls:ro",
+                            IMAGE,
+                            "python",
+                            "-m",
+                            "uvicorn",
+                            "app.interface_server:app",
+                            "--host",
+                            "0.0.0.0",
+                            "--port",
+                            "8443",
+                            "--no-proxy-headers",
+                            "--ssl-keyfile",
+                            "/run/orqevia-tls/server.key",
+                            "--ssl-certfile",
+                            "/run/orqevia-tls/server.crt",
+                        ]
                 docker(*args, env=env)
             wait_ready(containers["backend"])
             output["startup_ns"] = time.perf_counter_ns() - started
@@ -195,8 +259,10 @@ def trial(mode, pair, *, driver, revision):
             require(len(parents) == 1, "Services have no unique common cgroup")
             parent = parents.pop()
             require(parent.name == parent_name, "Unexpected aggregate cgroup")
-            require({path for path in parent.iterdir() if path.is_dir()} == set(groups.values()),
-                    "Unrelated cgroups inside aggregate")
+            require(
+                {path for path in parent.iterdir() if path.is_dir()} == set(groups.values()),
+                "Unrelated cgroups inside aggregate",
+            )
             groups["aggregate"] = parent
             output["startup"] = read_groups(groups)
             cmd = ("docker", "exec", containers["backend"], "python", "/qualification/system_resource_workload.py")
@@ -228,23 +294,30 @@ def trial(mode, pair, *, driver, revision):
             for phase in ("startup", "idle", "after", "settled"):
                 validate_snapshot(output[phase])
             require(bool(samples), "No aggregate samples")
-            require({path for path in parent.iterdir() if path.is_dir()} ==
-                    {path for role, path in groups.items() if role != "aggregate"}, "Cgroup membership changed")
+            require(
+                {path for path in parent.iterdir() if path.is_dir()}
+                == {path for role, path in groups.items() if role != "aggregate"},
+                "Cgroup membership changed",
+            )
             for role, identifier in containers.items():
                 state = inspect(identifier)["State"]
                 require(state["Running"] and not state["OOMKilled"], f"{role}: unhealthy")
             workload = output["workload"]
-            require([workload[key]["passed"] for key in ("deterministic", "simulation", "interface")] ==
-                    [50, 12, 24], "Workload incomplete")
-            require(workload["deterministic"]["model_calls"] == workload["models_installed_or_loaded"] == 0,
-                    "Unexpected model invocation")
+            require(
+                [workload[key]["passed"] for key in ("deterministic", "simulation", "interface")] == [50, 12, 24],
+                "Workload incomplete",
+            )
+            require(
+                workload["deterministic"]["model_calls"] == workload["models_installed_or_loaded"] == 0,
+                "Unexpected model invocation",
+            )
             output["metrics"] = {
                 "lifetime_peak_bytes": output["settled"]["aggregate"]["peak_bytes"],
                 "sampled_workload_peak_bytes": max(samples),
                 "idle_bytes": output["idle"]["aggregate"]["current_bytes"],
                 "settled_bytes": output["settled"]["aggregate"]["current_bytes"],
-                "workload_cpu_usec": output["after"]["aggregate"]["cpu_stat"]["usage_usec"] -
-                output["idle"]["aggregate"]["cpu_stat"]["usage_usec"],
+                "workload_cpu_usec": output["after"]["aggregate"]["cpu_stat"]["usage_usec"]
+                - output["idle"]["aggregate"]["cpu_stat"]["usage_usec"],
                 "workload_wall_ns": workload["elapsed_ns"],
                 "scenario_response_bytes": workload["simulation"]["response_bytes"],
             }
@@ -252,10 +325,16 @@ def trial(mode, pair, *, driver, revision):
         output["error"] = str(exc)
     finally:
         for identifier in containers.values():
-            subprocess.run(("docker", "rm", "-f", identifier), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            subprocess.run(
+                ("docker", "rm", "-f", identifier), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30
+            )
         for volume in volumes:
-            subprocess.run(("docker", "volume", "rm", volume), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-        subprocess.run(("docker", "network", "rm", name), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            subprocess.run(
+                ("docker", "volume", "rm", volume), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30
+            )
+        subprocess.run(
+            ("docker", "network", "rm", name), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30
+        )
     return output
 
 
@@ -265,16 +344,25 @@ def summarize(trials):
     require(len(digests[0]) == 12 and all(item == digests[0] for item in digests), "Seeded results differ")
     summary = {}
     for field in trials[0]["metrics"]:
-        values = {mode: [item["metrics"][field] for item in trials if item["mode"] == mode]
-                  for mode in ("retain", "compact")}
+        values = {
+            mode: [item["metrics"][field] for item in trials if item["mode"] == mode] for mode in ("retain", "compact")
+        }
         require(all(len(row) == 3 for row in values.values()), "Expected three repetitions per mode")
-        summary[field] = {mode: {"median": statistics.median(row), "min": min(row), "max": max(row)}
-                          for mode, row in values.items()}
-    require(all(
-        next(t for t in trials if t["pair"] == pair and t["mode"] == "compact")["metrics"]["scenario_response_bytes"] <
-        next(t for t in trials if t["pair"] == pair and t["mode"] == "retain")["metrics"]["scenario_response_bytes"]
-        for pair in (1, 2, 3)
-    ), "Compact mode did not reduce response bytes in every pair")
+        summary[field] = {
+            mode: {"median": statistics.median(row), "min": min(row), "max": max(row)} for mode, row in values.items()
+        }
+    require(
+        all(
+            next(t for t in trials if t["pair"] == pair and t["mode"] == "compact")["metrics"][
+                "scenario_response_bytes"
+            ]
+            < next(t for t in trials if t["pair"] == pair and t["mode"] == "retain")["metrics"][
+                "scenario_response_bytes"
+            ]
+            for pair in (1, 2, 3)
+        ),
+        "Compact mode did not reduce response bytes in every pair",
+    )
     return summary
 
 
@@ -282,12 +370,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted",
-            "Only isolated GitHub-hosted runners are permitted")
-    require(os.getenv("DOCKER_HOST", "unix:///var/run/docker.sock") == "unix:///var/run/docker.sock",
-            "Remote Docker is forbidden")
-    require(json.loads(docker("context", "inspect"))[0]["Endpoints"]["docker"]["Host"] ==
-            "unix:///var/run/docker.sock", "Unexpected Docker context")
+    require(
+        os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted",
+        "Only isolated GitHub-hosted runners are permitted",
+    )
+    require(
+        os.getenv("DOCKER_HOST", "unix:///var/run/docker.sock") == "unix:///var/run/docker.sock",
+        "Remote Docker is forbidden",
+    )
+    require(
+        json.loads(docker("context", "inspect"))[0]["Endpoints"]["docker"]["Host"] == "unix:///var/run/docker.sock",
+        "Unexpected Docker context",
+    )
     info = json.loads(docker("info", "--format", "{{json .}}"))
     driver = info["CgroupDriver"]
     require(info["CgroupVersion"] == "2" and driver in ("systemd", "cgroupfs"), "Unsupported cgroup layout")
@@ -312,7 +406,7 @@ def main():
     }
     try:
         for pair in (1, 2, 3):
-            for mode in (("retain", "compact") if pair % 2 else ("compact", "retain")):
+            for mode in ("retain", "compact") if pair % 2 else ("compact", "retain"):
                 result = trial(mode, pair, driver=driver, revision=revision)
                 report["trials"].append(result)
                 args.output.write_text(json.dumps(report, indent=2))

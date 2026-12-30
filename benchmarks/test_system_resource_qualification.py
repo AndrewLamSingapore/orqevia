@@ -5,11 +5,14 @@ from system_resource_qualification import summarize, validate_snapshot
 
 def fixture_trials():
     return [
-        {"pair": pair, "mode": mode,
-         "workload": {"simulation": {"summary_sha256": ["a"] * 12}},
-         "metrics": {"scenario_response_bytes": 10 if mode == "retain" else 1,
-                     "lifetime_peak_bytes": pair * 100}}
-        for pair in (1, 2, 3) for mode in ("retain", "compact")
+        {
+            "pair": pair,
+            "mode": mode,
+            "workload": {"simulation": {"summary_sha256": ["a"] * 12}},
+            "metrics": {"scenario_response_bytes": 10 if mode == "retain" else 1, "lifetime_peak_bytes": pair * 100},
+        }
+        for pair in (1, 2, 3)
+        for mode in ("retain", "compact")
     ]
 
 
@@ -35,7 +38,11 @@ class QualificationTest(unittest.TestCase):
             summarize(rows)
 
     def test_oom_fails(self):
-        sample = {"swap_bytes": 0, "memory_events": {"oom": 1, "oom_kill": 0, "max": 0},
-                  "peak_bytes": 10, "current_bytes": 9}
+        sample = {
+            "swap_bytes": 0,
+            "memory_events": {"oom": 1, "oom_kill": 0, "max": 0},
+            "peak_bytes": 10,
+            "current_bytes": 9,
+        }
         with self.assertRaisesRegex(RuntimeError, "memory limit event"):
             validate_snapshot({"aggregate": sample})
