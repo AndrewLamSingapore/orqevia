@@ -10,13 +10,25 @@ from __future__ import annotations
 def forecast(matrix, initial, steps):
     import numpy as np
 
+    if type(steps) is not int or steps < 0:
+        raise ValueError("Invalid forecast horizon")
     size = len(initial)
+    if size == 0:
+        raise ValueError("Empty probability distribution")
     power = np.asarray(matrix, dtype=np.float64)
     current = np.asarray(initial, dtype=np.float64)
     if power.shape != (size, size) or current.shape != (size,):
         raise ValueError("Invalid probability dimensions")
     if not np.isfinite(power).all() or not np.isfinite(current).all():
         raise ValueError("Nonfinite probability input")
+    if (power < 0).any() or (power > 1).any() or (current < 0).any() or (current > 1).any():
+        raise ValueError("Invalid probability input")
+    if not np.allclose(power.sum(axis=1), 1.0, rtol=0, atol=1e-10) or not np.isclose(
+        current.sum(), 1.0, rtol=0, atol=1e-10
+    ):
+        raise ValueError("Probability mass must sum to one")
+    power = power / power.sum(axis=1, keepdims=True)
+    current = current / current.sum()
     exponent = steps
     with np.errstate(over="raise", divide="raise", invalid="raise"):
         while exponent:
