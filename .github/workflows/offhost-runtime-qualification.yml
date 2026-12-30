@@ -51,9 +51,11 @@ jobs:
         run: |
           set -euo pipefail
           limits=(--cpus=2 --memory=2g --memory-swap=2g --cap-drop ALL --security-opt no-new-privileges)
+          source_revision=1878b5cfcffd7fe5061f8ee6a21614ee03f37d34
+          image_id="$(docker image inspect orqevia:offhost --format '{{.Id}}')"
           docker volume create orqevia-qualification-data
           launch() {
-            docker run -d "${limits[@]}" --name orqevia-qualification --network none --cgroupns private               --mount type=volume,source=orqevia-qualification-data,target=/data               --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly"               -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1               -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_PWA_ACCESS_MODE=pairing -e ORQEVIA_BACKGROUND_INFERENCE_LIMIT=0 -e ORQEVIA_HIGGSFIELD_ENABLED=0 -e ORQEVIA_PUBLIC_AGENT_TRACE=0               -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only               -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0               -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0               orqevia:offhost
+            docker run -d "${limits[@]}" --name orqevia-qualification --network none --cgroupns private               --mount type=volume,source=orqevia-qualification-data,target=/data               --mount "type=bind,source=$RUNNER_TEMP/runtime-source/benchmarks,target=/qualification,readonly"               -e ORQEVIA_RUNTIME_REVISION="$source_revision" -e ORQEVIA_RUNTIME_IMAGE_DIGEST="$image_id" -e ORQEVIA_INTERFACE_HOST_ID="github-hosted-$GITHUB_RUN_ID-$EXPECTED_ARCH" -e ORQEVIA_INTERFACE_RUNTIME_VERSION="git-1878b5cfcffd" -e ORQEVIA_DATA_DIR=/data -e ORQEVIA_LOCAL_ONLY=1               -e ORQEVIA_CHINA_CLOUD=0 -e ORQEVIA_OPEN_ACCESS=0 -e ORQEVIA_PWA_ACCESS_MODE=pairing -e ORQEVIA_BACKGROUND_INFERENCE_LIMIT=0 -e ORQEVIA_HIGGSFIELD_ENABLED=0 -e ORQEVIA_PUBLIC_AGENT_TRACE=0               -e ORQEVIA_SPINE_TOKEN=disposable-fixture-only               -e ORQEVIA_REGISTRY_V1_ENABLED=1 -e ORQEVIA_OTEL_ENABLED=0               -e ORQEVIA_MAX_JOB_COST_USD=0 -e ORQEVIA_DAILY_COST_USD=0               orqevia:offhost
             test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' orqevia-qualification)" = none
             docker exec -i orqevia-qualification python - <<'PY'
           import json, socket, time, urllib.request
@@ -144,7 +146,7 @@ jobs:
               "oom_events": workload["memory_events"]["oom"],
           }, sort_keys=True))
           PY
-          # Run a bounded, paced 120-second deterministic soak while recording the
+          # Run a bounded, paced 300-second deterministic soak while recording the
           # actual service cgroup. No model or outbound network is enabled.
           docker exec -i orqevia-qualification python - <<'PY' | tee evidence/sustained-load.json
           import json, sys, time, concurrent.futures, hashlib
@@ -166,7 +168,7 @@ jobs:
               return {'memory_current':int((root/'memory.current').read_text()),
                       'memory_peak':int((root/'memory.peak').read_text()), 'cpu_usec':cpu['usage_usec'],
                       'io_stat':(root/'io.stat').read_text(), 'events':events}
-          begin=time.monotonic(); deadline=begin+120; rows=[]; num=0
+          begin=time.monotonic(); deadline=begin+300; rows=[]; num=0
           while time.monotonic()<deadline:
               tick=time.monotonic()
               with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
@@ -176,11 +178,80 @@ jobs:
               num+=20; rows.append({'elapsed_seconds':time.monotonic()-begin,'counts':result,'resources':snap()})
               time.sleep(max(0,min(deadline-time.monotonic(),5-(time.monotonic()-tick))))
           elapsed=time.monotonic()-begin
-          assert elapsed>=120 and num>=40
+          assert elapsed>=300 and num>=40
           print(json.dumps({'scope':'bounded two-lane model-free backend soak, not full stack or production SLA',
                             'elapsed_seconds':elapsed,'cases':num,'model_calls':0,'identity_count':len(ids),
                             'responsibility_count':len(responsibilities),'registry_sha256':hashlib.sha256(Path('/app/config/agent_registry.json').read_bytes()).hexdigest(),
                             'samples':rows},sort_keys=True))
+          PY
+          # Verify each owned responsibility through the actual local HTTP path.
+          docker exec -i orqevia-qualification python - <<'PY' | tee evidence/fleet-initialization.json
+          import hashlib, json, os, urllib.error, urllib.request
+          from pathlib import Path
+          from app.agent_cert_cases import challenge
+          base = 'http://127.0.0.1:8000'
+          registry_bytes = Path('/app/config/agent_registry.json').read_bytes()
+          registry_sha = hashlib.sha256(registry_bytes).hexdigest()
+          registry = json.loads(registry_bytes)
+          pairs = [(a, r) for a in registry['agents'] for r in a['responsibilities']]
+          assert len(registry['agents']) == 21 and len(pairs) == 29
+          assert len({r['id'] for a, r in pairs}) == 29
+          def fetch(path, body=None, headers=None):
+              h = {'Origin':base,'Content-Type':'application/json'} if body is not None else {}
+              h.update(headers or {})
+              req = urllib.request.Request(base + path, data=json.dumps(body).encode() if body is not None else None, headers=h)
+              with urllib.request.urlopen(req,timeout=15) as response:
+                  return response.status, response.read(), {k.lower():v for k,v in response.headers.items()}
+          def denied(path, body, status, headers=None):
+              try:
+                  fetch(path, body, headers)
+              except urllib.error.HTTPError as e:
+                  assert e.code == status, (e.code, status)
+              else:
+                  raise AssertionError('invalid request accepted')
+          results = []
+          for agent, responsibility in pairs:
+              actor, capability = agent['agent_id'], responsibility['id']
+              case = challenge('baseline:initialization',agent_id=actor,capability_id=capability)
+              code, response, _ = fetch('/control/api/objectives',case['request'])
+              assert code == 202
+              completed = json.loads(response)
+              task = completed['id']
+              code, response, _ = fetch('/control/api/objectives/'+task)
+              observed = json.loads(response)
+              assert code == 200 and observed['state'] == 'COMPLETED', (actor,capability,observed)
+              dispatch = observed['steps'][0]['dispatch']
+              assert dispatch['task_id'] == task and dispatch['agent_id'] == actor and dispatch['capability'] == capability
+              assert dispatch['state'] == 'COMPLETED' and dispatch['model_calls'] == 0
+              artifact = dispatch['artifact']
+              code, raw, headers = fetch('/control/api/artifacts/'+artifact['artifact_id'])
+              digest = hashlib.sha256(raw).hexdigest()
+              assert code == 200 and digest == artifact['sha256'] and headers['x-artifact-sha256'] == digest
+              report = json.loads(raw)
+              assert report['task_id'] == task and report['agent_id'] == actor and report['capability_id'] == capability
+              assert report['runtime']['source_revision'] == os.environ['ORQEVIA_RUNTIME_REVISION']
+              assert report['runtime']['image_digest'] == os.environ['ORQEVIA_RUNTIME_IMAGE_DIGEST']
+              owned = report['owned_domains']
+              assert owned['registry']['source_sha256'] == registry_sha
+              assert all(agent[k] == v for k,v in owned['definition'].items())
+              assert (actor, capability) == ('a19','responsibility.a19') or owned['selected_capability'] == responsibility
+              assert report['certification'] == 'UNVERIFIED' and report['evidence_gaps']['role_completion'] == 'NOT_ESTABLISHED'
+              assert report['execution']['model_calls'] == 0
+              actions = [json.loads(l) for l in Path('/data/action-records.jsonl').read_text().splitlines()]
+              matching = [a for a in actions if a['task_id'] == task and a['action_type'] == 'agent.certification.initialization.artifact']
+              assert [a['phase'] for a in matching] == ['started','completed']
+              assert all(a['agent_id'] == actor for a in matching)
+              assert matching[-1]['success'] is True and matching[-1]['result_summary']['sha256'] == digest
+              results.append({'agent_id':actor,'capability':capability,'task':task,'artifact':artifact['artifact_id'],'artifact_sha256':digest,'action_id':matching[-1]['action_id'],'certification':'UNVERIFIED'})
+          assert len({r['task'] for r in results}) == len({r['artifact'] for r in results}) == 29
+          bad = dict(challenge('baseline:initialization',agent_id='a19',capability_id='responsibility.a19')['request'])
+          denied('/control/api/dispatch',dict(bad,context='caller-forged definition'),422)
+          denied('/control/api/dispatch',dict(bad,capability='responsibility.a99'),422)
+          denied('/control/api/dispatch',bad,403,{'Origin':'https://invalid.example'})
+          denied('/control/api/agent-capabilities',None,401)
+          code, projection,_=fetch('/control/api/agent-capabilities',headers={'Authorization':'Bearer disposable-fixture-only'})
+          assert code==200 and json.loads(projection)['reported_source_revision']==os.environ['ORQEVIA_RUNTIME_REVISION']
+          print(json.dumps({'scope':'actual owned initialization dispatch + original objective/artifact/action linkage, not role performance, live model, signed attestation or independent reviewer approval','identities':21,'responsibilities':29,'passed':len(results),'denied':4,'model_calls':0,'registry_sha256':registry_sha,'results':results},sort_keys=True))
           PY
           docker exec -i orqevia-qualification python - <<'PY' > evidence/recovery-receipt.json
           import hashlib, json, urllib.error, urllib.request
