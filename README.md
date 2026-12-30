@@ -83,11 +83,11 @@ Existing source components are inspectable; cross-repository interoperability, c
 
 ### Independent AI candidate · 自主人工智能
 
-Follow the [independent AI profile and China cloud candidate](docs/INDEPENDENT-AI-PROFILE.md) for the current source configuration, adapter inventory, offline precedence and qualification gates. No live configuration or production qualification is implied.
+The [independent AI profile and China cloud candidate](docs/INDEPENDENT-AI-PROFILE.md) documents adapters, offline precedence, source configuration and qualification gates.
 
 ### Local-only inference migration profile
 
-The [same profile](docs/INDEPENDENT-AI-PROFILE.md) contains isolation, model review and verification instructions. This is an isolated migration candidate, not removal of legacy code from all installations.
+The same profile documents isolation, model review and verification. The candidate does not remove legacy code from existing installations.
 
 ## Independent local execution laboratory
 
@@ -99,9 +99,9 @@ python -m scripts.public_execution_lab --serve
 python -m unittest discover -s tests -p test_public_execution_lab.py -v
 ```
 
-The first command has an expected result of 12 batches and 40 unused units. The lab checks receipt integrity and rejects a modified receipt. External reviewers can reproduce this baseline without an AI account; it does not establish external AI interoperability.
+Expected CLI result: 12 batches and 40 unused units. Reviewers can reproduce the receipt-integrity baseline without an AI account.
 
-Open `http://127.0.0.1:8765/` for the optional local browser interface. It runs a bounded synthetic batch calculation, invokes the actual portable evidence SDK in a new temporary SQLite ledger, checks the receipt and chain, and rejects an altered receipt. The calculation is local and the receipt is unsigned, with PARTIAL verification. No private workspace, host tasks, production records or trusted signer are accessed. The loopback server is not a public deployment and must not be exposed to the network. The demonstration proves only the scoped local calculation and integrity checks, not independent operation of all ORQEVIA capabilities.
+Open `http://127.0.0.1:8765/` for the optional local browser interface. It runs a bounded synthetic batch calculation, invokes the actual portable evidence SDK in a new temporary SQLite ledger, checks the receipt and chain, and rejects an altered receipt. The calculation is local and the receipt is unsigned, with PARTIAL verification. No private workspace, host tasks, production records or trusted signer are accessed. The loopback server is not a public deployment and must not be exposed to the network. The demonstration does not qualify external AI interoperability or the full runtime.
 
 ## Public verification pathway
 

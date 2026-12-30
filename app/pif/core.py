@@ -124,6 +124,12 @@ def distribution(values: Sequence[float], size: int) -> tuple[float, ...]:
     return tuple(v / total for v in values)
 
 
+def _computed_distribution(values: Sequence[float], size: int) -> tuple[float, ...]:
+    # Roundoff in a stochastic product can put a component just above one.
+    # Keep external input validation strict and tolerate only bounded roundoff.
+    return distribution([1.0 if 1.0 < v <= 1.0 + 1e-12 else v for v in values], size)
+
+
 @dataclass(frozen=True)
 class MarkovModel:
     states: tuple[str, ...]
@@ -139,6 +145,11 @@ class MarkovModel:
     allowed_edges: tuple[tuple[str, str], ...]
 
     def __post_init__(self) -> None:
+        # Freeze nested sequences as well as the dataclass attributes.
+        for field in ("states", "absorbing_states", "evidence_kinds"):
+            object.__setattr__(self, field, tuple(getattr(self, field)))
+        for field in ("matrix", "counts", "allowed_edges"):
+            object.__setattr__(self, field, tuple(tuple(row) for row in getattr(self, field)))
         if not self.states or len(set(self.states)) != len(self.states):
             raise ValueError("states must be nonempty and unique")
         for state in self.states:
@@ -152,16 +163,18 @@ class MarkovModel:
             distribution(probs, n)
             if len(counts) != n or any(type(c) is not int or c < 0 for c in counts):
                 raise ValueError("invalid transition counts")
-        if not set(self.absorbing_states) <= set(self.states):
+        state_set = set(self.states)
+        absorbing_set = set(self.absorbing_states)
+        if not absorbing_set <= state_set:
             raise ValueError("unknown absorbing state")
         allowed = set(self.allowed_edges)
-        if not allowed or any(a not in self.states or b not in self.states for a, b in allowed):
+        if not allowed or any(a not in state_set or b not in state_set for a, b in allowed):
             raise ValueError("invalid transition topology")
         for i, state in enumerate(self.states):
             for j, target in enumerate(self.states):
                 if (state, target) not in allowed and (self.matrix[i][j] or self.counts[i][j]):
                     raise ValueError("probability outside permitted topology")
-            if state in self.absorbing_states:
+            if state in absorbing_set:
                 if any(self.matrix[i][j] != float(i == j) for j in range(n)):
                     raise ValueError("absorbing state is not exact")
         if not re.fullmatch(r"[0-9a-f]{64}", self.evidence_digest):
@@ -243,22 +256,25 @@ class MarkovModel:
     def forecast(self, start: str | Mapping[str, float], steps: int) -> dict[str, float]:
         integer(steps)
         current = self.initial(start)
+        if steps == 0:
+            return dict(zip(self.states, current))
+        matrix = tuple(distribution(row, len(self.states)) for row in self.matrix)
         # The operational eight-state model stays on the existing path. Wider
         # models can opt into the already-installed numerical backend after
         # service-level benchmarks; no mandatory native module is introduced.
         if len(self.states) >= 24 and steps >= 2 and os.getenv('ORQEVIA_PIF_NUMPY_ENABLED', '0') == '1':
             try:
                 from .numpy_backend import forecast as numpy_forecast
-                return dict(zip(self.states, numpy_forecast(self.matrix, current, steps)))
+                return dict(zip(self.states, numpy_forecast(matrix, current, steps)))
             except (ImportError, ValueError, ArithmeticError):
                 pass  # Original validated implementation remains available.
         # Exponentiation avoids a horizon-sized loop. Matrix multiplication is
         # intentionally CPU/stdlib for these small discrete state models.
-        power = self.matrix
+        power = matrix
         exponent = steps
         while exponent:
             if exponent & 1:
-                current = distribution(
+                current = _computed_distribution(
                     [
                         math.fsum(current[i] * power[i][j] for i in range(len(self.states)))
                         for j in range(len(self.states))
@@ -268,7 +284,7 @@ class MarkovModel:
             exponent >>= 1
             if exponent:
                 power = tuple(
-                    distribution(
+                    _computed_distribution(
                         [
                             math.fsum(power[i][k] * power[k][j] for k in range(len(self.states)))
                             for j in range(len(self.states))
@@ -286,12 +302,13 @@ class MarkovModel:
         integer(steps)
         integer(minimum_observations, minimum=1)
         reachable = {self.states[i] for i, p in enumerate(self.initial(start)) if p > 0}
+        state_index = {state: i for i, state in enumerate(self.states)}
         unsupported = set()
         seen: set[str] = set()
         for _ in range(min(steps, len(self.states))):
             next_states = set()
             for state in reachable - seen:
-                i = self.states.index(state)
+                i = state_index[state]
                 if state not in self.absorbing_states and sum(self.counts[i]) < minimum_observations:
                     unsupported.add(state)
                 next_states.update(self.states[j] for j, p in enumerate(self.matrix[i]) if p > 0)
@@ -318,35 +335,42 @@ def estimate_markov(
         raise ValueError("states must be unique and nonempty")
     for state in names:
         identifier(state)
-    absorbing = tuple(sorted(set(absorbing_states)))
-    if not set(absorbing) <= set(names):
+    absorbing_set = set(absorbing_states)
+    absorbing = tuple(sorted(absorbing_set))
+    if not absorbing_set <= set(names):
         raise ValueError("unknown absorbing states")
     if type(alpha) not in (int, float) or not math.isfinite(alpha) or alpha < 0:
         raise ValueError("invalid smoothing alpha")
     edges = (
         set(allowed_edges)
         if allowed_edges is not None
-        else {(a, b) for a in names for b in names if a not in absorbing or a == b}
+        else {(a, b) for a in names for b in names if a not in absorbing_set or a == b}
     )
-    if any(a not in names or b not in names for a, b in edges):
+    state_index = {state: i for i, state in enumerate(names)}
+    if any(a not in state_index or b not in state_index for a, b in edges):
         raise ValueError("unknown state in topology")
+    successors = {state: set() for state in names}
+    for source, target in edges:
+        successors[source].add(target)
     for state in names:
-        if not any(a == state for a, _ in edges):
+        if not successors[state]:
             raise ValueError("state has no permitted successors")
-        if state in absorbing and {b for a, b in edges if a == state} != {state}:
+        if state in absorbing_set and successors[state] != {state}:
             raise ValueError("absorbing topology has outgoing transition")
     lower = timestamp(since) if since else None
     upper = timestamp(until) if until else None
     if lower and upper and lower > upper:
         raise ValueError("invalid time window")
     counts = [[0 for _ in names] for _ in names]
-    retained = []
-    observed_times = []
+    evidence_hash = hashlib.sha256(b"[")
+    first_transition = True
+    first_observed = None
+    last_observed = None
     kinds = set()
     entities = set()
     for history in rows:
         for observation in history.observations:
-            if observation.state not in names:
+            if observation.state not in state_index:
                 raise ValueError("unknown observed state")
         for source, target in zip(history.observations, history.observations[1:]):
             if (source.state, target.state) not in edges:
@@ -355,19 +379,34 @@ def estimate_markov(
             # a pre-window state or post-cutoff outcome into the fit.
             if lower and source.timestamp < lower or upper and target.timestamp > upper:
                 continue
-            counts[names.index(source.state)][names.index(target.state)] += 1
-            retained.append([history.entity_id, history.evidence_kind, source.as_dict(), target.as_dict()])
-            observed_times.extend((source.timestamp, target.timestamp))
+            counts[state_index[source.state]][state_index[target.state]] += 1
+            if not first_transition:
+                evidence_hash.update(b",")
+            evidence_hash.update(
+                canonical([history.entity_id, history.evidence_kind, source.as_dict(), target.as_dict()]).encode()
+            )
+            first_transition = False
+            if first_observed is None or source.timestamp < first_observed:
+                first_observed = source.timestamp
+            if last_observed is None or target.timestamp > last_observed:
+                last_observed = target.timestamp
             kinds.add(history.evidence_kind)
             entities.add(history.entity_id)
+    evidence_hash.update(b"]")
     matrix = []
     for i, state in enumerate(names):
-        if state in absorbing:
+        if state in absorbing_set:
             matrix.append(tuple(float(i == j) for j in range(len(names))))
             continue
-        permitted = [j for j, target in enumerate(names) if (state, target) in edges]
+        permitted = {state_index[target] for target in successors[state]}
         total = sum(counts[i]) + alpha * len(permitted)
-        if total:
+        if not math.isfinite(total):
+            # Scale before summation when finite smoothing weights overflow.
+            scale = max(alpha, max(counts[i]))
+            weights = tuple(counts[i][j] / scale + alpha / scale if j in permitted else 0.0 for j in range(len(names)))
+            denominator = math.fsum(weights)
+            row = tuple(weight / denominator for weight in weights)
+        elif total:
             row = tuple((counts[i][j] + alpha) / total if j in permitted else 0.0 for j in range(len(names)))
         else:
             # A normalized computational prior is not an evidence-backed row.
@@ -379,9 +418,9 @@ def estimate_markov(
         tuple(tuple(r) for r in counts),
         absorbing,
         alpha,
-        min(observed_times) if observed_times else None,
-        max(observed_times) if observed_times else None,
-        digest(retained),
+        first_observed,
+        last_observed,
+        evidence_hash.hexdigest(),
         tuple(sorted(kinds)),
         len(entities),
         tuple(sorted(edges)),
@@ -389,11 +428,14 @@ def estimate_markov(
 
 
 def simulate(
-    model: MarkovModel, start: str | Mapping[str, float], *, steps: int, samples: int, seed: int
+    model: MarkovModel, start: str | Mapping[str, float], *, steps: int, samples: int, seed: int,
+    retain_trajectories: bool = True,
 ) -> dict[str, Any]:
     integer(steps)
     integer(samples, minimum=1)
     integer(seed)
+    if type(retain_trajectories) is not bool:
+        raise ValueError("retain_trajectories must be boolean")
     rng = random.Random(seed)
     initial = model.initial(start)
     final = [0] * len(model.states)
@@ -403,15 +445,17 @@ def simulate(
     row_cumulative = {}
     for _ in range(samples):
         state = rng.choices(population, cum_weights=initial_cumulative, k=1)[0]
-        trajectory = [model.states[state]]
+        trajectory = [model.states[state]] if retain_trajectories else []
         for _ in range(steps):
             cumulative = row_cumulative.get(state)
             if cumulative is None:
-                cumulative = row_cumulative[state] = tuple(accumulate(model.matrix[state]))
+                cumulative = row_cumulative[state] = tuple(accumulate(distribution(model.matrix[state], len(model.states))))
             state = rng.choices(population, cum_weights=cumulative, k=1)[0]
-            trajectory.append(model.states[state])
+            if retain_trajectories:
+                trajectory.append(model.states[state])
         final[state] += 1
-        trajectories.append(trajectory)
+        if retain_trajectories:
+            trajectories.append(trajectory)
     frequencies = {state: final[i] / samples for i, state in enumerate(model.states)}
     # Wilson intervals quantify Monte Carlo sampling variation, not model or
     # real-world uncertainty. The latter remains separately unvalidated.
@@ -433,16 +477,45 @@ def wilson(successes: int, observations: int, z: float = 1.959963984540054) -> t
     integer(observations, minimum=1)
     if successes > observations:
         raise ValueError("successes exceed observations")
+    if type(z) not in (int, float) or not math.isfinite(z) or z < 0:
+        raise ValueError("invalid Wilson critical value")
     p = successes / observations
-    denominator = 1 + z * z / observations
-    center = (p + z * z / (2 * observations)) / denominator
-    radius = z * math.sqrt(p * (1 - p) / observations + z * z / (4 * observations**2)) / denominator
+    t = z / math.sqrt(observations)
+    # Normalize before squaring to avoid overflow for large finite z.
+    norm = math.hypot(1.0, t)
+    a = 1.0 / norm
+    b = t / norm
+    center = p * a * a + 0.5 * b * b
+    radius = b * math.hypot(a * math.sqrt(p * (1 - p)), 0.5 * b)
     return max(0.0, center - radius), min(1.0, center + radius)
 
 
 def _solve(matrix: Sequence[Sequence[float]], rhs: Sequence[float]) -> list[float]:
-    size = len(rhs)
-    augmented = [list(row) + [rhs[i]] for i, row in enumerate(matrix)]
+    return _solve_many(matrix, [rhs])[0]
+
+
+def _solve_many(matrix: Sequence[Sequence[float]], right_sides: Sequence[Sequence[float]]) -> list[list[float]]:
+    size = len(matrix)
+    width = len(right_sides)
+    if any(len(row) != size for row in matrix) or any(len(rhs) != size for rhs in right_sides):
+        raise ValueError("invalid linear system dimensions")
+    if not all(math.isfinite(value) for row in matrix for value in row) or not all(
+        math.isfinite(value) for rhs in right_sides for value in rhs
+    ):
+        raise ValueError("nonfinite linear system")
+    augmented = []
+    for i, row in enumerate(matrix):
+        scale = max(abs(value) for value in row)
+        if scale == 0:
+            raise ValueError("singular system; zero coefficient row")
+        scaled = [value / scale for value in row] + [rhs[i] / scale for rhs in right_sides]
+        if not all(math.isfinite(value) for value in scaled):
+            raise ValueError("nonfinite scaled linear system")
+        augmented.append(scaled)
+    # Track the inverse of the equilibrated coefficient matrix during elimination.
+    coefficient_norm = max((math.fsum(abs(v) for v in row[:size]) for row in augmented), default=0.0)
+    for i, row in enumerate(augmented):
+        row.extend(float(i == j) for j in range(size))
     for col in range(size):
         pivot = max(range(col, size), key=lambda row: abs(augmented[row][col]))
         if abs(augmented[pivot][col]) < 1e-12:
@@ -453,13 +526,52 @@ def _solve(matrix: Sequence[Sequence[float]], rhs: Sequence[float]) -> list[floa
         for row in range(size):
             if row != col:
                 factor = augmented[row][col]
-                augmented[row] = [a - factor * b for a, b in zip(augmented[row], augmented[col])]
-    return [row[-1] for row in augmented]
+                if factor != 0.0:
+                    augmented[row] = [a - factor * b for a, b in zip(augmented[row], augmented[col])]
+    if not all(math.isfinite(value) for row in augmented for value in row):
+        raise ValueError("nonfinite elimination result")
+    try:
+        inverse_norm = max((math.fsum(abs(v) for v in row[size + width:]) for row in augmented), default=0.0)
+    except OverflowError as exc:
+        raise ValueError("ill-conditioned linear system; inverse norm overflow") from exc
+    condition = coefficient_norm * inverse_norm
+    if not math.isfinite(condition) or condition > 1e10:
+        raise ValueError("ill-conditioned linear system; reliable solution unsupported")
+    solutions = []
+    for j, rhs in enumerate(right_sides):
+        solution = [row[size + j] for row in augmented]
+        if not all(math.isfinite(value) for value in solution):
+            raise ValueError("nonfinite linear solution")
+        max_backward_error = 0.0
+        for row, target in zip(matrix, rhs):
+            row_scale = max(abs(value) for value in row)
+            target /= row_scale
+            products = [(a / row_scale) * x for a, x in zip(row, solution)]
+            if not all(math.isfinite(value) for value in products):
+                raise ValueError("nonfinite linear residual")
+            scale = max(abs(target), max((abs(value) for value in products), default=0.0))
+            if scale == 0.0:
+                continue
+            scaled_products = [value / scale for value in products]
+            scaled_target = target / scale
+            residual = abs(math.fsum(scaled_products) - scaled_target)
+            magnitude = abs(scaled_target) + math.fsum(abs(value) for value in scaled_products)
+            backward_error = residual / magnitude
+            if backward_error > 1e-10:
+                raise ValueError("linear solution residual exceeds tolerance")
+            max_backward_error = max(max_backward_error, backward_error)
+        # Componentwise backward error is also a bound on normwise backward
+        # error for the row-equilibrated system. Reject excessive amplification.
+        if 2.0 * condition * max_backward_error > 1e-6:
+            raise ValueError("linear solution sensitivity exceeds error budget")
+        solutions.append(solution)
+    return solutions
 
 
 def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
+    transition = tuple(distribution(row, len(model.states)) for row in model.matrix)
     absorbing = [
-        i for i, state in enumerate(model.states) if all(p == float(i == j) for j, p in enumerate(model.matrix[i]))
+        i for i, state in enumerate(model.states) if all(p == float(i == j) for j, p in enumerate(transition[i]))
     ]
     transient = [i for i in range(len(model.states)) if i not in absorbing]
     if not absorbing:
@@ -467,31 +579,48 @@ def absorbing_analysis(model: MarkovModel) -> dict[str, Any]:
     # Every nonabsorbing state must reach absorption; otherwise I-Q is singular
     # and a finite expected absorption time cannot be asserted for all states.
     reachable = set(absorbing)
-    for _ in model.states:
-        if len(reachable) == len(model.states):
-            break
-        reachable.update(i for i in transient if any(model.matrix[i][j] > 0 for j in reachable))
+    pending = list(absorbing)
+    while pending and len(reachable) < len(model.states):
+        target = pending.pop()
+        for source in transient:
+            if source not in reachable and transition[source][target] > 0:
+                reachable.add(source)
+                pending.append(source)
     if len(reachable) != len(model.states):
         return {"status": "UNAVAILABLE", "reason": "NONABSORBING_CLOSED_CLASS"}
-    matrix = [[float(i == j) - model.matrix[i][j] for j in transient] for i in transient]
+    matrix = [[float(i == j) - transition[i][j] for j in transient] for i in transient]
     try:
-        expected = _solve(matrix, [1.0] * len(transient)) if transient else []
-        probabilities = {
-            model.states[j]: _solve(matrix, [model.matrix[i][j] for i in transient]) if transient else []
-            for j in absorbing
-        }
+        expected, *columns = _solve_many(
+            matrix, [[1.0] * len(transient)] + [[transition[i][j] for i in transient] for j in absorbing]
+        )
+        probabilities = dict(zip((model.states[j] for j in absorbing), columns))
     except ValueError:
         return {"status": "UNAVAILABLE", "reason": "NUMERICALLY_SINGULAR_ABSORPTION_SYSTEM"}
+    validated = {}
+    for position, i in enumerate(transient):
+        values = [probabilities[model.states[j]][position] for j in absorbing]
+        if (
+            not math.isfinite(expected[position])
+            or expected[position] < 1.0 - 1e-10
+            or any(not math.isfinite(p) or p < -1e-10 or p > 1.0 + 1e-10 for p in values)
+            or not math.isclose(math.fsum(values), 1.0, rel_tol=0, abs_tol=1e-10)
+        ):
+            return {"status": "UNAVAILABLE", "reason": "INVALID_ABSORPTION_SOLUTION"}
+        try:
+            validated[i] = distribution([min(1.0, max(0.0, p)) for p in values], len(absorbing))
+        except ValueError:
+            return {"status": "UNAVAILABLE", "reason": "INVALID_ABSORPTION_SOLUTION"}
+    positions = {i: position for position, i in enumerate(transient)}
     result = {}
     for i, state in enumerate(model.states):
-        position = transient.index(i) if i in transient else None
+        position = positions.get(i)
         result[state] = {
             "expected_state_changes_to_absorption": expected[position] if position is not None else 0.0,
             "absorption_probabilities": {
-                model.states[j]: min(1.0, max(0.0, probabilities[model.states[j]][position]))
+                model.states[j]: validated[i][k]
                 if position is not None
                 else float(i == j)
-                for j in absorbing
+                for k, j in enumerate(absorbing)
             },
         }
     return {"status": "AVAILABLE", "states": result}
@@ -522,19 +651,24 @@ def _irreducible(matrix: Sequence[Sequence[float]]) -> bool:
 
 
 def stationary_distribution(model: MarkovModel) -> dict[str, Any]:
+    transition = tuple(distribution(row, len(model.states)) for row in model.matrix)
     # Distinguish a stationary solution from convergence of P^n. A periodic
     # irreducible chain has a unique stationary law but no general pointwise limit.
     size = len(model.states)
-    if not _irreducible(model.matrix):
+    if not _irreducible(transition):
         return {"status": "NOT_APPLICABLE", "reason": "REDUCIBLE_CHAIN_NO_UNIQUE_LAW_ASSERTED"}
-    matrix = [[model.matrix[j][i] - float(i == j) for j in range(size)] for i in range(size)]
+    matrix = [[transition[j][i] - float(i == j) for j in range(size)] for i in range(size)]
     matrix[-1] = [1.0] * size
     try:
         solution = _solve(matrix, [0.0] * (size - 1) + [1.0])
-        probs = distribution([max(0.0, value) for value in solution], size)
+        if any(not math.isfinite(p) or p < -1e-10 or p > 1.0 + 1e-10 for p in solution):
+            return {"status": "UNAVAILABLE", "reason": "INVALID_STATIONARY_SOLUTION"}
+        probs = distribution([min(1.0, max(0.0, value)) for value in solution], size)
     except ValueError:
         return {"status": "UNAVAILABLE", "reason": "NUMERICALLY_SINGULAR_STATIONARY_SYSTEM"}
-    residual = max(abs(math.fsum(probs[i] * model.matrix[i][j] for i in range(size)) - probs[j]) for j in range(size))
+    residual = max(abs(math.fsum(probs[i] * transition[i][j] for i in range(size)) - probs[j]) for j in range(size))
+    if not math.isfinite(residual) or residual > 1e-10:
+        return {"status": "UNAVAILABLE", "reason": "STATIONARY_RESIDUAL_EXCEEDS_TOLERANCE"}
     return {
         "status": "AVAILABLE",
         "probabilities": dict(zip(model.states, probs)),
@@ -571,29 +705,55 @@ def hidden_filter(
         raise ValueError("invalid emission dimension")
     for name in emissions:
         identifier(name)
-    for i in range(size):
-        distribution([emissions[name][i] for name in emissions], len(emissions))
+    emission_names = tuple(emissions)
+    columns = tuple(
+        distribution([emissions[name][i] for name in emission_names], len(emission_names))
+        for i in range(size)
+    )
+    normalized_emissions = {
+        name: tuple(column[j] for column in columns)
+        for j, name in enumerate(emission_names)
+    }
+    def log_probability(value: float) -> float:
+        return math.log(value) if value > 0 else -math.inf
+
+    def log_sum(values: Sequence[float]) -> float:
+        peak = max(values)
+        if peak == -math.inf:
+            return peak
+        return peak + math.log(math.fsum(math.exp(value - peak) for value in values))
+
+    log_matrix = tuple(tuple(log_probability(p) for p in row) for row in matrix)
+    log_belief = tuple(log_probability(p) for p in belief)
+    log_emissions = {
+        name: tuple(log_probability(p) for p in row)
+        for name, row in normalized_emissions.items()
+    }
     log_likelihood = 0.0
     filters = []
     for index, observation in enumerate(observations):
-        if observation not in emissions:
+        if observation not in log_emissions:
             raise ValueError("unknown observation")
         prior = (
-            belief
+            log_belief
             if index == 0
-            else tuple(math.fsum(belief[i] * matrix[i][j] for i in range(size)) for j in range(size))
+            else tuple(log_sum([log_belief[i] + log_matrix[i][j] for i in range(size)]) for j in range(size))
         )
-        weights = [prior[i] * emissions[observation][i] for i in range(size)]
-        scale = math.fsum(weights)
-        if scale == 0:
+        log_weights = tuple(p + e for p, e in zip(prior, log_emissions[observation]))
+        peak = max(log_weights)
+        if peak == -math.inf:
             return {
                 "status": "IMPOSSIBLE_OBSERVATION",
                 "log_likelihood": None,
                 "filters": filters,
                 "forecasting_quality": "NOT_VALIDATED",
             }
-        belief = tuple(w / scale for w in weights)
-        log_likelihood += math.log(scale)
+        shifted = tuple(value - peak for value in log_weights)
+        correction = math.log(math.fsum(math.exp(value) for value in shifted))
+        scale = peak + correction
+        log_belief = tuple(value - correction for value in shifted)
+        belief = _computed_distribution([math.exp(value) for value in log_belief], size)
+        log_likelihood += scale
         filters.append(dict(zip(names, belief)))
     return {
         "status": "AVAILABLE_OFFLINE",

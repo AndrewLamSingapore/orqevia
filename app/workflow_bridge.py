@@ -107,10 +107,8 @@ async def _forward(request: Request, path: str, *, mutation: bool, notebook: boo
     )
 
 
-@router.api_route(
-    "/pwa/api/project-workflows{path:path}",
-    methods=["GET", "POST"],
-)
+@router.get("/pwa/api/project-workflows{path:path}")
+@router.post("/pwa/api/project-workflows{path:path}")
 async def project_workflows(request: Request, path: str):
     if path and (not path.startswith("/") or ".." in path or "\\" in path or ":" in path):
         raise HTTPException(404, "Unavailable route")
@@ -118,17 +116,19 @@ async def project_workflows(request: Request, path: str):
     return await _forward(request, "/api/project-workflows" + path, mutation=mutation)
 
 
-@router.api_route('/pwa/api/academy{path:path}', methods=['GET','POST'])
+@router.get("/pwa/api/academy{path:path}")
+@router.post("/pwa/api/academy{path:path}")
 async def academy(request: Request, path: str):
     if not path.startswith('/') or any(part in path for part in ('..','\\',':','%')):
         raise HTTPException(404,'Unavailable route')
     return await _forward(request, '/api/academy'+path, mutation=request.method != 'GET')
 
 
-@router.api_route(
-    "/pwa/api/notebooks{path:path}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-)
+@router.get("/pwa/api/notebooks{path:path}")
+@router.post("/pwa/api/notebooks{path:path}")
+@router.put("/pwa/api/notebooks{path:path}")
+@router.patch("/pwa/api/notebooks{path:path}")
+@router.delete("/pwa/api/notebooks{path:path}")
 async def notebooks(request: Request, path: str):
     if path and (not path.startswith("/") or ".." in path or "\\" in path):
         raise HTTPException(404, "Unavailable route")

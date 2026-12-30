@@ -85,8 +85,7 @@ def main() -> int:
             "--no-cache",
             "--select",
             "E9,F",
-            "--ignore",
-            "F403,F405",
+
             *added,
         ],
         cwd=ROOT,
