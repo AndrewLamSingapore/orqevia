@@ -7,6 +7,8 @@ numbers. A human/independent verifier must still review the full response.
 from __future__ import annotations
 
 import json
+
+from .atomic_json import reject_duplicate_keys as _unique_object
 import re
 from fractions import Fraction
 
@@ -23,15 +25,6 @@ def _integer(value: object, name: str) -> int:
     if type(value) is not int or not 1 <= value <= 10_000:
         raise ValueError(f"{name} must be a bounded positive integer")
     return value
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON field")
-        result[key] = value
-    return result
 
 
 def priority_facts(source: dict) -> dict:
@@ -77,7 +70,7 @@ def review_priority_json(source: dict, response: str) -> tuple[bool, tuple[str, 
         return False, ("response_not_bounded_text",)
     try:
         answer = json.loads(response, object_pairs_hook=_unique_object)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return False, ("not_strict_json",)
     if not isinstance(answer, dict) or set(answer) != _FIELDS:
         return False, ("field_contract_mismatch",)
