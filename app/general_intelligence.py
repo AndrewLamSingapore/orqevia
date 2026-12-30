@@ -5,7 +5,7 @@ They never execute tools, mutate production, or grant authority.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from graphlib import TopologicalSorter, CycleError
 from itertools import islice

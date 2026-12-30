@@ -7,6 +7,8 @@ attestation. Only a digest, verdict and field-level errors leave this boundary.
 from __future__ import annotations
 
 import json
+
+from .atomic_json import reject_duplicate_keys as _unique_object
 import hashlib
 from collections.abc import Callable
 
@@ -80,15 +82,6 @@ _CASES = {
 }
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    value = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError("duplicate JSON key")
-        value[key] = item
-    return value
-
-
 def role_case(agent_id: str) -> dict:
     """Create one exact synthetic R0 local-only registered role:normal case."""
     if agent_id not in _CASES:
@@ -115,7 +108,7 @@ def review_role_json(agent_id: str, response: str) -> tuple[bool, tuple[str, ...
         return False, ("response_not_bounded_text",)
     try:
         answer = json.loads(response, object_pairs_hook=_unique_object)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return False, ("not_strict_json",)
     if not isinstance(answer, dict) or set(answer) != set(expected):
         return False, ("field_contract_mismatch",)

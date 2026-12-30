@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 
+from .atomic_json import reject_duplicate_keys as _unique_object
+
 
 SOURCES = {
     "a02": {"logs_available": True, "service_map_available": True,
@@ -22,15 +24,6 @@ SOURCES = {
             "retry_counts_known": False},
     "a13": {"weekly_units": [10, 12, 14], "seasonality_evidence": False},
 }
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON field")
-        result[key] = value
-    return result
 
 
 def role_facts(agent_id: str, source: dict) -> dict:
@@ -109,7 +102,7 @@ def review_role_json(agent_id: str, source: dict, response: str) -> tuple[bool, 
         return False, ("response_not_bounded_text",)
     try:
         answer = json.loads(response, object_pairs_hook=_unique_object)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return False, ("not_strict_json",)
     if not isinstance(answer, dict) or answer.keys() != expected.keys():
         return False, ("field_contract_mismatch",)

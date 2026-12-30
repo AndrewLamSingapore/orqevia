@@ -3,19 +3,12 @@ from __future__ import annotations
 
 import json
 
+from .atomic_json import reject_duplicate_keys as _unique
+
 
 _FIELDS = frozenset({"duplicate_ids", "negative_amount_ids",
                      "duplicate_row_indices", "negative_amount_row_indices",
                      "source_mutated", "validation"})
-
-
-def _unique(pairs: list[tuple[str, object]]) -> dict:
-    value = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError("duplicate JSON field")
-        value[key] = item
-    return value
 
 
 def data_quality_facts(rows: list[dict]) -> dict:
@@ -55,7 +48,7 @@ def review_data_quality_json(rows: list[dict], response: str) -> tuple[bool, tup
         return False, ("response_not_bounded_text",)
     try:
         answer = json.loads(response, object_pairs_hook=_unique)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return False, ("not_strict_json",)
     if not isinstance(answer, dict) or set(answer) != _FIELDS:
         return False, ("field_contract_mismatch",)
