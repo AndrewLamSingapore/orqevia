@@ -33,22 +33,28 @@ def exact_solution(matrix, rhs):
     ]
 
 
-@pytest.mark.parametrize("scale", [1e-200, 1.0, 1e200])
-def test_exact_reference(scale):
+def reference_systems():
     rng = random.Random(20261230)
     for size in range(1, 5):
-        for _ in range(12):
+        for case in range(12):
             matrix = [[rng.randint(-3, 3) for _ in range(size)] for _ in range(size)]
             for i, row in enumerate(matrix):
                 row[i] = 1 + sum(abs(value) for j, value in enumerate(row) if j != i)
-            matrix = [[float(value * scale) for value in row] for row in matrix]
-            rhs = [float(rng.randint(-8, 8) * scale) for _ in range(size)]
-            expected = exact_solution(matrix, rhs)
-            actual = _solve(matrix, rhs)
-            error = max(abs(Fraction(value) - reference) for value, reference in zip(actual, expected))
-            norm = max(abs(value) for value in expected)
-            bound = forward_error_bound(matrix, rhs, actual)
-            assert error <= bound <= Fraction(1, 10**12) * max(Fraction(1), norm)
+            rhs = [rng.randint(-8, 8) for _ in range(size)]
+            yield pytest.param(matrix, rhs, id=f"size-{size}-case-{case}")
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1.0, 1e200])
+@pytest.mark.parametrize("matrix,rhs", list(reference_systems()))
+def test_exact_reference(scale, matrix, rhs):
+    matrix = [[float(value * scale) for value in row] for row in matrix]
+    rhs = [float(value * scale) for value in rhs]
+    expected = exact_solution(matrix, rhs)
+    actual = _solve(matrix, rhs)
+    error = max(abs(Fraction(value) - reference) for value, reference in zip(actual, expected))
+    norm = max(abs(value) for value in expected)
+    bound = forward_error_bound(matrix, rhs, actual)
+    assert error <= bound <= Fraction(1, 10**12) * max(Fraction(1), norm)
 
 
 def forward_error_bound(matrix, rhs, actual):
