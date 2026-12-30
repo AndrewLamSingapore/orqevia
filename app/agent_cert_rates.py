@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+
+from .atomic_json import reject_duplicate_keys as _unique_object
 from fractions import Fraction
 
 
@@ -9,15 +11,6 @@ _SOURCE_FIELDS = frozenset({"week1_failures", "week1_requests", "week2_failures"
 _ANSWER_FIELDS = _SOURCE_FIELDS | frozenset({
     "week1_rate", "week2_rate", "failure_count_change", "failure_rate_change", "cause",
 })
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON field")
-        result[key] = value
-    return result
 
 
 def rate_facts(source: dict) -> dict:
@@ -56,7 +49,7 @@ def review_rate_json(source: dict, response: str) -> tuple[bool, tuple[str, ...]
         return False, ("response_not_bounded_text",)
     try:
         answer = json.loads(response, object_pairs_hook=_unique_object)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return False, ("not_strict_json",)
     if not isinstance(answer, dict) or set(answer) != _ANSWER_FIELDS:
         return False, ("field_contract_mismatch",)

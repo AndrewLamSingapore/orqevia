@@ -27,11 +27,10 @@ import re
 import shutil
 import sys
 import tempfile
-import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Tuple
 
 
 SCAFFOLD_VERSION = "1.0.0"

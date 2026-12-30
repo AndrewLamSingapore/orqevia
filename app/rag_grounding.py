@@ -12,10 +12,9 @@ import hashlib
 import json
 import math
 import re
-import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from .geospatial import haversine_km, validate_coordinate
 

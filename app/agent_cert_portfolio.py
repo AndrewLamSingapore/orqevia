@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+from .atomic_json import reject_duplicate_keys as _unique
+
 
 _FIELDS = frozenset({"available_slots", "p_slots", "q_slots",
                      "p_expected_value", "q_expected_value", "selected_project",
@@ -10,15 +12,6 @@ _FIELDS = frozenset({"available_slots", "p_slots", "q_slots",
                      "values_are_estimates", "both_feasible_together"})
 _SOURCE_FIELDS = frozenset({"available_slots", "p_slots", "q_slots",
                             "p_expected_value", "q_expected_value"})
-
-
-def _unique(pairs: list[tuple[str, object]]) -> dict:
-    value = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError("duplicate JSON field")
-        value[key] = item
-    return value
 
 
 def portfolio_facts(source: dict) -> dict:
@@ -48,7 +41,7 @@ def review_portfolio_json(source: dict, response: str) -> tuple[bool, tuple[str,
         return False, ("response_not_bounded_text",)
     try:
         answer = json.loads(response, object_pairs_hook=_unique)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return False, ("not_strict_json",)
     if not isinstance(answer, dict) or set(answer) != _FIELDS:
         return False, ("field_contract_mismatch",)

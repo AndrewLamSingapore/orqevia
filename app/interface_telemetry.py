@@ -1,6 +1,5 @@
 """Bounded workspace aggregates with evidence-bound runtime readiness."""
 from datetime import datetime, timezone
-import json
 import math
 import os
 from pathlib import Path
