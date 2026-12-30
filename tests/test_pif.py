@@ -826,3 +826,59 @@ def test_streamed_evidence_digest_matches_legacy_canonical_array():
     model = estimate_markov(reversed(histories), states=("a", "b"), alpha=0)
     assert model.evidence_digest == digest(retained)
     assert estimate_markov([], states=("a", "b")).evidence_digest == digest([])
+
+
+@pytest.mark.parametrize("value", ["false", 0, None, 1])
+def test_scenario_retention_requires_literal_boolean(value):
+    from pydantic import ValidationError
+    from app.pif_api import Scenario
+
+    with pytest.raises(ValidationError):
+        Scenario.model_validate({"retain_trajectories": value})
+
+
+@pytest.mark.parametrize("body", [
+    {"steps": 10001},
+    {"samples": 10001},
+    {"steps": 201, "samples": 1000},
+])
+def test_scenario_admission_rejects_unbounded_work(body):
+    from pydantic import ValidationError
+    from app.pif_api import Scenario
+
+    with pytest.raises(ValidationError):
+        Scenario.model_validate(body)
+
+
+def test_scenario_retention_and_admission_at_boundary():
+    from app.pif_api import Scenario
+
+    assert Scenario().retain_trajectories is True
+    assert Scenario(retain_trajectories=False, steps=100, samples=2000).retain_trajectories is False
+
+
+def test_scenario_route_preserves_seeded_results(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import pif_api
+
+    svc, _ = service(tmp_path)
+    monkeypatch.setattr(pif_api, "service", lambda request: svc)
+    application = FastAPI()
+    application.include_router(pif_api.router)
+    body = {"start": "pending", "steps": 5, "samples": 200, "seed": 42}
+    with TestClient(application) as client:
+        base = "/api/collective/v1/intelligence/pif"
+        retained = client.post(base + "/scenario", json=body)
+        compact = client.post(base + "/scenario", json={**body, "retain_trajectories": False})
+        assert retained.status_code == compact.status_code == 200
+        results = [r.json()["data"] for r in (retained, compact)]
+        full, reduced = [r["data"]["simulation"] for r in results]
+        assert len(full["trajectories"]) == 200
+        assert reduced == {**full, "trajectories": []}
+        for result in results:
+            evidence = client.get(base + "/evidence/" + result["trace_id"])
+            assert evidence.status_code == 200
+            assert evidence.json()["data"]["data"] == result
+        assert client.post(base + "/scenario", json={"steps": 1000, "samples": 1000}).status_code == 422
+

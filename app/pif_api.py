@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .collective_api import _principal, _response
 from .pif import PIFService
@@ -25,9 +25,22 @@ class Forecast(BaseModel):
     version: str | None = None
 
 
+MAX_SCENARIO_STEPS = 10_000
+MAX_SCENARIO_SAMPLES = 10_000
+MAX_SCENARIO_TRANSITIONS = 200_000
+
+
 class Scenario(Forecast):
-    samples: int = Field(default=100, ge=1, strict=True)
+    steps: int = Field(default=2, ge=0, le=MAX_SCENARIO_STEPS, strict=True)
+    samples: int = Field(default=100, ge=1, le=MAX_SCENARIO_SAMPLES, strict=True)
     seed: int = Field(default=0, strict=True)
+    retain_trajectories: bool = Field(default=True, strict=True)
+
+    @model_validator(mode="after")
+    def bounded_work(self):
+        if self.samples * self.steps > MAX_SCENARIO_TRANSITIONS:
+            raise ValueError("scenario transition budget exceeded")
+        return self
 
 
 class Fit(BaseModel):
@@ -121,6 +134,7 @@ def scenario(request: Request, body: Scenario):
             steps=body.steps,
             samples=body.samples,
             seed=body.seed,
+            retain_trajectories=body.retain_trajectories,
             model_id=body.model_id,
             version=body.version,
         ),
