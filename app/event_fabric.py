@@ -11,6 +11,20 @@ from .memory import MemoryStore
 SALIENCE={"E0":.1,"E1":.25,"E2":.45,"E3":.65,"E4":.8,"E5":.95}
 def now()->str:return datetime.now(timezone.utc).isoformat()
 
+
+def _graph_identity(event: Mapping[str, Any]) -> tuple[str, str]:
+    """Retain legacy node IDs, but distinguish explicit from generated IDs."""
+    payload = event["payload"]
+    for value in (event.get("subject_id"), payload.get("entity_id"),
+                  payload.get("hypothesis_id"), payload.get("simulation_id")):
+        if value is None:
+            continue
+        if type(value) is not str or not value.strip():
+            raise ValueError("graph subject identity must be a nonempty string")
+        return value, "subject"
+    return f"event:{event['event_id']}", "event"
+
+
 class EventFabric:
     def __init__(self,path:str|None=None,memory:MemoryStore|None=None):
         data=os.getenv("ORQEVIA_DATA_DIR","/data").strip() or "/data";self.path=path or str(Path(data)/"portfolio-events.db");self.memory=memory or MemoryStore(str(Path(self.path).with_name("orqevia-memory.db")));Path(self.path).parent.mkdir(parents=True,exist_ok=True)
@@ -42,8 +56,7 @@ class EventFabric:
         return {"episode_id":episode["episode_id"],"authority":"candidate-only","auto_promoted":False}
     def _graph(self, event: Mapping[str, Any]) -> dict[str, Any]:
         payload = event["payload"]
-        node_id = str(event.get("subject_id") or payload.get("entity_id") or payload.get("hypothesis_id")
-                      or payload.get("simulation_id") or f"event:{event['event_id']}")
+        node_id, identity_kind = _graph_identity(event)
         node_type = str(payload.get("entity_type") or event["event_type"].split(".", 1)[0])
         label = str(payload.get("title") or payload.get("name") or payload.get("label") or node_id)
         attributes = {"source": event["source"], "event_type": event["event_type"],
@@ -60,7 +73,8 @@ class EventFabric:
             # Serialize the read/compare/write across SQLite connections.
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                "SELECT n.last_event_id, n.attributes_json, e.source, e.occurred_at "
+                "SELECT n.last_event_id, n.attributes_json, e.source, e.occurred_at, "
+                "e.subject_id, e.payload_json "
                 "FROM semantic_graph_nodes n LEFT JOIN portfolio_events e ON e.event_id=n.last_event_id "
                 "WHERE n.node_id=?", (node_id,)
             ).fetchone()
@@ -69,6 +83,17 @@ class EventFabric:
                     raise ValueError("graph subject ownership conflict; explicit reconciliation required")
                 if json.loads(existing["attributes_json"]).get("source") != existing["source"]:
                     raise ValueError("graph subject provenance conflict")
+                # The immutable owning event is the identity authority, not
+                # the display node or a new caller's chosen string. This also
+                # detects pre-existing ambiguous legacy identities without
+                # renaming or rewriting stored references.
+                prior_id, prior_kind = _graph_identity({
+                    "event_id": existing["last_event_id"],
+                    "subject_id": existing["subject_id"],
+                    "payload": json.loads(existing["payload_json"]),
+                })
+                if prior_id != node_id or prior_kind != identity_kind:
+                    raise ValueError("graph subject identity conflict; explicit reconciliation required")
                 prior = ordering(existing["occurred_at"], existing["last_event_id"])
                 if incoming < prior:
                     return {"node_id": node_id, "node_type": node_type, "applied": False,
@@ -119,16 +144,28 @@ class EventFabric:
         value=dict(assert_contract("portfolio-event-v1",dict(event)))
         row=(value["event_id"],value["schema_version"],value["event_type"],value["source"],value["occurred_at"],value["evidence_level"],value["correlation_id"],value.get("subject_id"),json.dumps(value["provenance"],sort_keys=True),json.dumps(value["payload"],sort_keys=True),now())
         completed = {}
+        lookup = ("select schema_version,event_type,source,occurred_at,evidence_level,"
+                  "correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?")
+        key = (value["event_id"],)
         with closing(self.connect()) as db:
-            with db:
-                inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
-                if inserted:
-                    db.execute("insert into portfolio_recovery_v1(event_id) values(?)",(value["event_id"],))
-                else:
-                    existing=db.execute("select schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json from portfolio_events where event_id=?",(value["event_id"],)).fetchone()
-                    incoming=row[1:-1]
-                    if not existing or tuple(existing)!=incoming:raise ValueError("event_id already exists with a different canonical event")
+            # An existing inbox row is immutable through the fabric. Exact
+            # replay and conflicting replay can be classified with a read,
+            # without acquiring the SQLite single-writer reservation.
+            existing = db.execute(lookup, key).fetchone()
+            inserted = False
+            if existing is None:
+                with db:
+                    # Another connection can insert after the read miss.
+                    # Only the winning insert writes the recovery marker;
+                    # the loser must compare the authoritative row again.
+                    inserted=db.execute("insert or ignore into portfolio_events(event_id,schema_version,event_type,source,occurred_at,evidence_level,correlation_id,subject_id,provenance_json,payload_json,received_at) values(?,?,?,?,?,?,?,?,?,?,?)",row).rowcount==1
+                    if inserted:
+                        db.execute("insert into portfolio_recovery_v1(event_id) values(?)",key)
+                    else:
+                        existing = db.execute(lookup, key).fetchone()
             if not inserted:
+                if existing is None or tuple(existing) != row[1:-1]:
+                    raise ValueError("event_id already exists with a different canonical event")
                 # The write transaction has ended; do not extend its lock while
                 # reading immutable successful receipts. Reuse those receipts
                 # even for incomplete events; retry only unfinished projectors.

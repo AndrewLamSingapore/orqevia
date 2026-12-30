@@ -37,13 +37,17 @@ permissions:
   contents: read
 jobs:
   synthetic:
+    if: github.repository == 'AndrewLamSingapore/orqevia' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
           path: orqevia
+          ref: 1878b5cfcffd7fe5061f8ee6a21614ee03f37d34
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: AndrewLamSingapore/maxwell-operations-toolkit
@@ -108,6 +112,11 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
-          name: maxwell-synthetic-receipt
-          path: ${{ runner.temp }}/maxwell-demo-evidence/
+          name: five-product-synthetic-receipts
+          path: |
+            ${{ runner.temp }}/maxwell-demo-evidence/
+            ${{ runner.temp }}/velyqua-demo-evidence/
+            ${{ runner.temp }}/portal-demo-evidence/
+            ${{ runner.temp }}/living-worlds-demo-evidence/
+            ${{ runner.temp }}/genesis-demo-evidence/
           retention-days: 14

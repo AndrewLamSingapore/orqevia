@@ -72,3 +72,55 @@ def test_aef_red_team_rejects_false_success(package_fixture,mutation):
     elif mutation=='manifest_changed':package['manifest_sha256']='3'*64
     if mutation!='manifest_changed':resign_manifest(package)
     assert verify((package,repo,artifact,evidence,remote))['verdict']=='REJECT'
+
+
+@pytest.mark.parametrize("mutation", [
+    "boolean_counts", "float_counts", "duplicate_counts", "boolean_security",
+    "numeric_source", "list_branch",
+])
+def test_provenance_rejects_ambiguous_evidence_and_malformed_identity(package_fixture,mutation):
+    package,repo,artifact,evidence,remote=package_fixture
+    if mutation in {"boolean_counts","float_counts","duplicate_counts"}:
+        value=json.loads((evidence/"tests.json").read_text())
+        if mutation=="boolean_counts":
+            value.update(exit_code=False,passed=True,failed=False,skipped=False)
+        elif mutation=="float_counts":
+            value["failed"]=0.0
+        package["test_receipts"][0]=write_receipt(evidence,"tests.json",value)
+        if mutation=="duplicate_counts":
+            path=evidence/"tests.json"
+            raw=path.read_text().replace('"passed": 12','"passed": 0, "passed": 12')
+            path.write_text(raw)
+            package["test_receipts"][0]["sha256"]=hashlib.sha256(path.read_bytes()).hexdigest()
+    elif mutation=="boolean_security":
+        value=json.loads((evidence/"security.json").read_text())
+        value["secret_findings"]=False
+        package["security_receipt"]=write_receipt(evidence,"security.json",value)
+    elif mutation=="numeric_source":
+        package["source_sha"]=123
+    elif mutation=="list_branch":
+        package["branch"]=["candidate"]
+    resign_manifest(package)
+    assert verify(package_fixture)["verdict"]=="REJECT"
+
+
+def test_receipt_hash_and_parsing_bind_same_snapshot(package_fixture,monkeypatch):
+    from app import candidate_provenance as module
+
+    package,repo,artifact,evidence,remote=package_fixture
+    path=evidence/"tests.json"
+    clean=path.read_bytes()
+    changed=json.loads(clean)
+    changed["failed"]=1
+    package["test_receipts"][0]=write_receipt(evidence,"tests.json",changed)
+    resign_manifest(package)
+    original=module._sha256
+
+    def hash_then_replace(receipt_path):
+        digest=original(receipt_path)
+        if receipt_path==path:
+            path.write_bytes(clean)
+        return digest
+
+    monkeypatch.setattr(module,"_sha256",hash_then_replace)
+    assert verify(package_fixture)["verdict"]=="REJECT"

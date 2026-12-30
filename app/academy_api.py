@@ -10,7 +10,8 @@ from fastapi import APIRouter, Header, HTTPException
 
 from .client_auth import authenticate_owner
 from .coaching_observation import coaching_snapshot
-from .probability_curriculum import catalog, learning_path, LESSONS, VERSION
+from .probability_curriculum import catalog, learning_path
+from .agent_coaching import retained_methods
 from .agent_registry import RegistryError, registered_agent_ids
 from .settings import SETTINGS
 
@@ -19,32 +20,6 @@ router = APIRouter(prefix="/api/academy", tags=["academy"])
 
 def data_root():
     return Path(os.getenv("ORQEVIA_DATA_DIR", "/data"))
-
-
-def retained_methods(agent, root=None):
-    """Read only fixed lesson methods backed by an original PASS event."""
-    learning_path(agent)  # Canonical registry validation.
-    path = Path(root or data_root()) / "agent-coaching.db"
-    if not path.is_file():
-        return []
-    try:
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
-            db.row_factory = sqlite3.Row
-            rows = db.execute(
-                "SELECT m.* FROM academy_retained_methods m JOIN coaching_events e "
-                "ON e.id=m.assessment_event_id WHERE m.agent=? AND m.version=? AND e.agent=m.agent "
-                "AND e.job_id=m.assessment_job_id AND e.source_revision=m.source_revision "
-                "AND e.phase='acceptance' AND e.outcome='PASS' LIMIT 14",
-                (agent, VERSION),
-            ).fetchall()
-            known = {topic: method for topic, _, method in LESSONS}
-            return [
-                {**dict(row), "grants_execution_authority": False}
-                for row in rows
-                if known.get(row["topic_id"]) == row["method"]
-            ]
-    except (OSError, sqlite3.Error):
-        return []
 
 
 @router.get("/probability")
@@ -64,7 +39,7 @@ def agent_learning(agent: str, authorization: str | None = Header(None)):
         return {
             **learning_path(agent),
             "retained_methods": retained_methods(agent),
-            "retention_policy": "METHODS_ONLY_AFTER_INDEPENDENT_UNSEEN_PASS",
+            "retention_policy": "CURRENT_SOURCE_METHODS_ONLY_AFTER_INDEPENDENT_UNSEEN_PASS",
         }
     except (ValueError, RegistryError):
         raise HTTPException(404, "Unknown registered agent") from None

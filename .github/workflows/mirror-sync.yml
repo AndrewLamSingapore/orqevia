@@ -10,29 +10,32 @@ permissions:
 
 jobs:
   sync:
+    # Never publish an unqualified branch through manual dispatch.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      GIT_TERMINAL_PROMPT: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - name: Sync Gitee
+          persist-credentials: false
+      - name: Qualify non-force mirror synchronization in disposable repositories
+        run: python3 -m unittest discover -s tests -p test_sync_portable_mirror.py -v
+      - name: Sync Gitee main and approved portable tags
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
         run: |
-          if [ -n "$GITEE_TOKEN" ]; then
-            git remote add gitee "https://AndrewLamSingapore:${GITEE_TOKEN}@gitee.com/AndrewLamSingapore/orqevia.git"
-            git push gitee HEAD:refs/heads/main
-          else
-            echo "GITEE_TOKEN not set; skipping Gitee sync"
-          fi
-      - name: Sync AtomGit
+          set -euo pipefail
+          test -n "$GITEE_TOKEN" || { echo "Gitee token missing; sync not qualified"; exit 1; }
+          git remote add gitee "https://AndrewLamSingapore:${GITEE_TOKEN}@gitee.com/AndrewLamSingapore/orqevia.git"
+          python3 scripts/sync_portable_mirror.py gitee "$GITHUB_SHA"
+      - name: Sync AtomGit main and approved portable tags
         env:
           ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
         run: |
-          if [ -n "$ATOMGIT_TOKEN" ]; then
-            git remote add atomgit "https://oauth2:${ATOMGIT_TOKEN}@atomgit.com/AndrewLamSingapore/orqevia.git"
-            git push atomgit HEAD:refs/heads/main
-          else
-            echo "ATOMGIT_TOKEN not set; skipping AtomGit sync"
-          fi
+          set -euo pipefail
+          test -n "$ATOMGIT_TOKEN" || { echo "AtomGit token missing; sync not qualified"; exit 1; }
+          git remote add atomgit "https://oauth2:${ATOMGIT_TOKEN}@atomgit.com/AndrewLamSingapore/orqevia.git"
+          python3 scripts/sync_portable_mirror.py atomgit "$GITHUB_SHA"

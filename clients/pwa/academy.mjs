@@ -16,7 +16,7 @@ if(panel){
     const current=epoch,agent=select.value;
     retained.textContent='Loading retained methods…';
     try{const record=await read('agents/'+encodeURIComponent(agent));if(current!==epoch||agent!==select.value)return;
-      retained.textContent=record.retained_methods.length?`${record.retained_methods.length} methods retained after an independent unseen assessment. Source ${record.retained_methods[0].source_revision.slice(0,7)}. Educational evidence grants no execution authority.`:'No independently passed, retained probability methods recorded for this agent yet.';
+      retained.textContent=record.retained_methods.length?`${record.retained_methods.length} methods retained after an independent unseen assessment. Source ${record.retained_methods[0].source_revision.slice(0,7)}. Educational evidence grants no execution authority.`:'No current-source qualified probability methods available. Historical assessments remain in coaching history.';
     }catch{if(current===epoch)retained.textContent=navigator.onLine?'Learning record unavailable. Refresh to retry.':'Offline. Reconnect and refresh.';}
   }
   async function load(){

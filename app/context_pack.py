@@ -41,7 +41,18 @@ class ContextCandidate:
 
 
 def _encoded_size(value: object) -> int:
-    return len(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return len(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+
+
+def _finite_number(value: object) -> bool:
+    # Reject booleans and integers outside the finite floating-point range;
+    # neither represents a valid observation or freshness deadline.
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def build_context_pack(
@@ -70,7 +81,7 @@ def build_context_pack(
     canonical = canonical_agent_id(agent_id)
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
         raise ContextPackError("positive max_bytes is required")
-    if not isinstance(now, (int, float)) or not math.isfinite(now):
+    if not _finite_number(now):
         raise ContextPackError("finite now is required")
     if not constraints or any(not isinstance(x, str) or not x.strip() for x in constraints):
         raise ContextPackError("nonempty trusted constraints are required")
@@ -117,11 +128,11 @@ def build_context_pack(
                 raise ContextPackError("receipt-only context cannot claim source freshness")
             if item.invalidation_key is not None or item.invalidation_version is not None:
                 raise ContextPackError("receipt-only context cannot claim source invalidation")
-        elif (not isinstance(item.observed_at, (int, float))
-              or not isinstance(item.max_age_seconds, (int, float))
-              or not math.isfinite(item.observed_at) or not math.isfinite(item.max_age_seconds)
+        elif (not _finite_number(item.observed_at)
+              or not _finite_number(item.max_age_seconds)
               or item.max_age_seconds < 0 or item.observed_at > now
-              or now - item.observed_at > item.max_age_seconds):
+              or now - item.observed_at > item.max_age_seconds
+              or not _finite_number(item.observed_at + item.max_age_seconds)):
             counts["stale_or_unknown"] += 1
             continue
         if (item.invalidation_key is None) != (item.invalidation_version is None):
