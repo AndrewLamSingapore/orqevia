@@ -25,6 +25,13 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _usage_units(value: Any) -> int | None:
+    """A measured count is an exact nonnegative SQLite integer or unknown."""
+    if type(value) is int and 0 <= value <= 2**63 - 1:
+        return value
+    return None
+
+
 class ComputeLedger:
     def __init__(self, path: str | None = None):
         data_dir = os.getenv("ORQEVIA_DATA_DIR", "/data").strip() or "/data"
@@ -50,7 +57,7 @@ class ComputeLedger:
         event = {
             "event_id": str(uuid.uuid4()), "task_id": task_id, "stage": stage,
             "provider": provider, "model": model, "latency_ms": max(0, int(latency_ms)),
-            "input_units": input_units, "output_units": output_units,
+            "input_units": _usage_units(input_units), "output_units": _usage_units(output_units),
             "success": 1 if success else 0,
             "confidence": confidence, "verification": verification,
             "metadata_json": json.dumps(metadata or {}, sort_keys=True), "created_at": _now(),
@@ -105,7 +112,8 @@ class ComputeLedger:
             group = groups.setdefault(key, {
                 "provider": event["provider"], "model": event["model"], "execution_class": execution_class, "calls": 0,
                 "successful_calls": 0, "latency_ms": 0, "input_units": 0,
-                "output_units": 0, "output_tokens_per_second_samples": [],
+                "output_units": 0, "unknown_input_units_event_count": 0,
+                "unknown_output_units_event_count": 0, "output_tokens_per_second_samples": [],
                 "latency_samples": [], "stages": set(), "last_seen_at": "",
             })
             group["calls"] += 1
@@ -114,8 +122,15 @@ class ComputeLedger:
             group["latency_samples"].append(float(event["latency_ms"] or 0))
             group["stages"].add(event["stage"])
             group["last_seen_at"] = max(group["last_seen_at"], event["created_at"])
-            group["input_units"] += int(event["input_units"] or 0)
-            group["output_units"] += int(event["output_units"] or 0)
+            # Historical SQLite rows predate the exact counter contract. Do
+            # not coerce malformed values, crash reports, or present unknown
+            # counts as measured zero. Keep the legacy totals as known subtotals.
+            for key in ("input_units", "output_units"):
+                units = _usage_units(event[key])
+                if units is None:
+                    group[f"unknown_{key}_event_count"] += 1
+                else:
+                    group[key] += units
             rate = event.get("metadata", {}).get("output_tokens_per_second")
             if execution_class == "model" and event["success"] and cls._valid_measurement(rate):
                 group["output_tokens_per_second_samples"].append(float(rate))
@@ -134,7 +149,8 @@ class ComputeLedger:
         output.sort(key=lambda item: (item["provider"], item["model"]))
         return {"window": len(events), "groups": output,
                 "execution_counts": counts, "distinct_task_count": len(tasks),
-                "accounting_scope": "bounded_ledger_events_not_total_system_compute"}
+                "accounting_scope": "bounded_ledger_events_not_total_system_compute",
+                "usage_accounting_scope": "known_unit_subtotals_with_separate_unknown_event_counts"}
 
     def scorecard(self, limit: int = 500) -> dict[str, Any]:
         """Rank measured model routes without granting execution authority."""

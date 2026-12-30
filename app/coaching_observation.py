@@ -1,6 +1,5 @@
 """Bounded read-only historical coaching aggregates; no task text or credentials."""
 from datetime import datetime, timezone
-import json
 from pathlib import Path
 import sqlite3
 import time

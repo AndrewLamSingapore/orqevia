@@ -16,6 +16,22 @@ trusted SHA-256 receipt. No pip, Node, Vercel, credentials, model or network
 is needed for the command-line computation. The original optional loopback
 browser interface is also packaged; do not expose it to a network.
 
+The [published portable v0.2.0 prerelease](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.2.0) includes the extract-and-run
+ZIP. [Release qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117) passed on Windows, macOS and Linux. To
+reproduce the ZIP from the reviewed release tag:
+
+```sh
+python -m scripts.build_portable_execution --output release/orqevia-execution.pyz --quickstart-output release/orqevia-quickstart.zip
+```
+
+See [public installation](PUBLIC-INSTALLATION.md) for the launchers, guided
+objective and actual evidence download. The bundle adds no runtime dependency
+or second execution engine. Its test launches the packaged code from an
+extracted folder with spaces and Unicode, checks the actual platform launcher,
+and verifies the loopback result, unsupported-objective denial and exact
+downloaded evidence. Browser assurance additionally exercises the downloaded
+receipt using the existing browser suite.
+
 The archive contains an allowlist of the actual SDK and demonstration source
 files. The four exact package inputs use LF checkout attributes; the
 qualification matrix compares each input to its Git blob before building.

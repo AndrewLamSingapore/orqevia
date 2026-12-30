@@ -1643,3 +1643,31 @@ def test_batch_finalization_excludes_reuse_that_lost_original_integrity(tmp_path
     report=_batch_artifact(service,latest)
     assert report["summary"]["reused"]==1 and report["summary"]["verified"]==1
     assert len(queue.payloads)==2
+
+
+def test_project_task_applies_only_relevant_qualified_learning(tmp_path, monkeypatch):
+    from app import agent_coaching, agent_conditioning
+
+    monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
+    store = ProjectWorkflowStore(tmp_path / "workflow.db")
+    service = ProjectWorkflowService(store=store)
+    request = ProjectWorkflowRequest(project_key="ORQ-ACADEMY-REUSE", title="Learning reuse",
+                                    idempotency_key="test-academy-reuse-01", inputs=INPUTS)
+    run_id = store.create(request, actor="owner", template=service.template,
+                          financials=calculate_financials(INPUTS, ScenarioParameters()))["run_id"]
+    queue = CompletedQueue()
+    monkeypatch.setattr(project_workflows, "_live_queue", lambda: queue)
+    monkeypatch.setattr(agent_conditioning, "condition_prompt", lambda prompt, _: prompt)
+    monkeypatch.setattr(service, "_prompt_for_task", lambda *_: "base fixture")
+    monkeypatch.setattr(agent_coaching, "retained_methods", lambda agent: [
+        {"topic_id": "conditional", "method": "Use the conditional denominator.", "assessment_event_id": "a"*32},
+        {"topic_id": "bayes", "method": "Use Bayes.", "assessment_event_id": "b"*32},
+    ])
+    task = dict(store.tasks(run_id)[0])
+    task["instruction"] = "Calculate conditional probability"
+    service._submit(run_id, task, 1)
+    prompt = queue.payloads[0]["prompt"]
+    assert "conditional: Use the conditional denominator." in prompt
+    assert "bayes: Use Bayes." not in prompt
+    assert queue.payloads[0]["allow_cloud"] is False
+    assert queue.payloads[0]["data_classification"] == "LOCAL_ONLY"

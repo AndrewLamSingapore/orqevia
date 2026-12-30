@@ -6,6 +6,7 @@ authority. A real tokenized reward system remains an Owner product decision.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import re
 import uuid
@@ -28,7 +29,7 @@ class ContributionLedger:
 
     def __init__(self, path):
         self.path = str(path)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute(_SCHEMA)
             db.commit()
 
@@ -38,11 +39,11 @@ class ContributionLedger:
     def record(self, contributor, kind, units=1, detail=None, source_revision="UNKNOWN"):
         if not _CONTRIBUTOR.fullmatch(contributor) or not _KIND.fullmatch(kind):
             raise ValueError("bounded contributor and kind required")
-        if not isinstance(units, int) or not 1 <= units <= 1000000:
+        if type(units) is not int or not 1 <= units <= 1000000:
             raise ValueError("bounded units required")
         row_id = uuid.uuid4().hex
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute(
                 "INSERT INTO contributions VALUES(?,?,?,?,?,?,?)",
                 (row_id, contributor, kind, units,
@@ -52,12 +53,12 @@ class ContributionLedger:
         return row_id
 
     def totals(self):
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             return [dict(row) for row in db.execute(
                 "SELECT contributor, SUM(units) AS units FROM contributions GROUP BY contributor ORDER BY units DESC")]
 
     def recent(self, limit=20):
         limit = max(1, min(int(limit), 100))
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             return [dict(row) for row in db.execute(
                 "SELECT * FROM contributions ORDER BY recorded_at DESC LIMIT ?", (limit,))]

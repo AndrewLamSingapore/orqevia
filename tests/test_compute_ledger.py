@@ -30,8 +30,9 @@ def test_deterministic_and_unknown_events_do_not_enter_model_ranking(tmp_path):
     result = ledger.report(5)
     assert result["summary"]["execution_counts"] == {"deterministic": 2, "model": 2, "unclassified": 1}
     assert result["summary"]["distinct_task_count"] == 3
-    assert result["summary"]["unknown_cost_event_count"] == 4
-    assert result["summary"]["known_estimated_cost_usd"] == 0.01
+    assert "unknown_cost_event_count" not in result["summary"]
+    assert "known_estimated_cost_usd" not in result["summary"]
+    assert all("estimated_cost_usd" not in event for event in result["events"])
     assert {group["provider"] for group in result["scorecard"]["ranking"]} == {"ollama", "frontier"}
     assert next(group for group in result["summary"]["groups"] if group["provider"] == "frontier")["average_output_tokens_per_second"] is None
 
@@ -49,7 +50,9 @@ def test_report_reads_single_consistent_bounded_snapshot(tmp_path, monkeypatch):
     report = ledger.report(2)
     assert reads == [2]
     assert len(report["events"]) == report["summary"]["window"] == report["scorecard"]["window"] == 2
-    assert report["summary"]["known_estimated_cost_usd"] is None
+    assert "known_estimated_cost_usd" not in report["summary"]
+    assert sum(group["unknown_input_units_event_count"] for group in report["summary"]["groups"]) == 2
+    assert sum(group["unknown_output_units_event_count"] for group in report["summary"]["groups"]) == 2
 
 
 def test_invalid_throughput_not_used_for_model_ranking(tmp_path):
@@ -57,3 +60,38 @@ def test_invalid_throughput_not_used_for_model_ranking(tmp_path):
     for value in (True, -1, float("nan"), float("inf"), "12", 12):
         ledger.record(task_id="a", stage="answer", provider="ollama", model="local", latency_ms=1, success=True, metadata={"output_tokens_per_second": value})
     assert ledger.summary()["groups"][0]["average_output_tokens_per_second"] == 12
+
+
+def test_usage_counters_reject_non_integer_negative_or_unrepresentable_values(tmp_path):
+    ledger = ComputeLedger(str(tmp_path / "compute.db"))
+    args = dict(task_id="a", stage="answer", provider="ollama", model="local",
+                latency_ms=1, success=True)
+    for bad in (True, -1, "5", 2.5, 10**400, float("nan"), None):
+        row = ledger.record(**args, input_units=bad, output_units=bad)
+        assert row["input_units"] is None and row["output_units"] is None
+    ledger.record(**args, input_units=7, output_units=0)
+    group = ledger.summary()["groups"][0]
+    assert group["input_units"] == 7
+    assert group["output_units"] == 0
+    assert group["unknown_input_units_event_count"] == 7
+    assert group["unknown_output_units_event_count"] == 7
+
+
+def test_corrupt_historical_usage_counts_do_not_break_accounting(tmp_path):
+    import sqlite3
+
+    ledger = ComputeLedger(str(tmp_path / "compute.db"))
+    args = dict(task_id="a", stage="answer", provider="ollama", model="local",
+                latency_ms=1, success=True)
+    ledger.record(**args, input_units=7, output_units=0)
+    row = ledger.record(**args, input_units=9, output_units=9)
+    with sqlite3.connect(ledger.path) as db:
+        db.execute("UPDATE compute_events SET input_units=?, output_units=? WHERE event_id=?",
+                   ("unknown", -9, row["event_id"]))
+    report = ledger.report()
+    group = report["summary"]["groups"][0]
+    assert group["input_units"] == 7 and group["output_units"] == 0
+    assert group["unknown_input_units_event_count"] == 1
+    assert group["unknown_output_units_event_count"] == 1
+    assert report["summary"]["usage_accounting_scope"] == "known_unit_subtotals_with_separate_unknown_event_counts"
+    assert report["scorecard"]["ranking"][0]["unknown_input_units_event_count"] == 1

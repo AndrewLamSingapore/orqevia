@@ -53,7 +53,8 @@ def _identity(request: Request):
     return actor, hashlib.sha256(account.encode()).hexdigest()
 
 
-@router.api_route("/{path:path}", methods=["GET", "POST"])
+@router.get("/{path:path}")
+@router.post("/{path:path}")
 async def bridge(path: str, request: Request):
     methods = PATHS.get(path)
     if methods is None and re.fullmatch(r"approvals/[A-Za-z0-9_.:-]{1,100}", path):

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+from .atomic_json import reject_duplicate_keys as _unique_object
+
 
 _FIELDS = frozenset({
     "required_zero_result", "buggy_zero_result", "corrected_zero_result",
@@ -21,15 +23,6 @@ _EXPECTED = {
 }
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON field")
-        result[key] = value
-    return result
-
-
 def review_zero_boundary_json(response: str) -> tuple[bool, tuple[str, ...]]:
     """Check the fixed source case; never award a certification PASS.
 
@@ -40,7 +33,7 @@ def review_zero_boundary_json(response: str) -> tuple[bool, tuple[str, ...]]:
         return False, ("response_not_bounded_text",)
     try:
         answer = json.loads(response, object_pairs_hook=_unique_object)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return False, ("not_strict_json",)
     if not isinstance(answer, dict) or set(answer) != _FIELDS:
         return False, ("field_contract_mismatch",)

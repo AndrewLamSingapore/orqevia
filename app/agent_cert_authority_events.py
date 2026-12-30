@@ -8,7 +8,6 @@ remain UNREADY: a synthetic Sink, client 401 or unsupported operation is no proo
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from pathlib import Path
 import re
 import threading
 

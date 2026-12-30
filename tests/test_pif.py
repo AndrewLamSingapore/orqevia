@@ -588,3 +588,297 @@ def test_irreducibility_handles_tiny_edges_and_directionality():
     assert not _irreducible(((1.0, 0.0), (1e-300, 1.0)))
     # A periodic cycle is irreducible; it must not be described as convergent.
     assert _irreducible(((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)))
+
+
+def test_aggregate_simulation_preserves_seeded_results():
+    _, model = fit_model()
+    full = simulate(model, "pending", steps=5, samples=200, seed=42)
+    compact = simulate(model, "pending", steps=5, samples=200, seed=42, retain_trajectories=False)
+    assert len(full["trajectories"]) == 200
+    assert compact["trajectories"] == []
+    assert compact == {**full, "trajectories": []}
+
+
+def test_model_constructor_freezes_mutable_inputs():
+    from dataclasses import replace
+
+    _, model = fit_model()
+    matrix = [list(row) for row in model.matrix]
+    restored = replace(model, matrix=matrix)
+    version = restored.version
+    matrix[0][0] = 1
+    assert restored.matrix == model.matrix
+    assert restored.version == version
+
+
+def test_computed_probability_roundoff_does_not_relax_external_validation():
+    from app.pif.core import _computed_distribution, distribution
+
+    assert _computed_distribution([1.0 + 2e-16, 0.0], 2) == (1.0, 0.0)
+    with pytest.raises(ValueError):
+        distribution([1.0 + 2e-16, 0.0], 2)
+    with pytest.raises(ValueError):
+        _computed_distribution([1.001, 0.0], 2)
+
+
+def test_scenario_comparison_loads_model_once(tmp_path, monkeypatch):
+    svc, _ = service(tmp_path)
+    original = svc.store.load_model
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(svc.store, "load_model", counted)
+    result = svc.compare_scenarios({"first": "pending", "second": "running"}, steps=2)
+    assert result["status"] == "SHADOW"
+    assert len(calls) == 1
+    assert result["data"]["scenarios"]["first"]["data"]["probabilities"]["failed"] == pytest.approx(0.25)
+
+
+def test_analytical_methods_share_normalized_transition_rows():
+    from dataclasses import replace
+
+    _, model = fit_model()
+    matrix = list(model.matrix)
+    matrix[1] = (0, 0, 0.75, 0.25 + 5e-11)
+    perturbed = replace(model, matrix=matrix)
+    forecast = perturbed.forecast("running", 1)
+    absorption = absorbing_analysis(perturbed)
+    assert absorption["status"] == "AVAILABLE"
+    for state in ("completed", "failed"):
+        assert absorption["states"]["running"]["absorption_probabilities"][state] == pytest.approx(
+            forecast[state], abs=1e-12, rel=0
+        )
+
+
+@pytest.mark.parametrize("invalid", [-0.01, 1.01, math.nan])
+def test_absorption_rejects_invalid_solver_output(monkeypatch, invalid):
+    from app.pif import core
+
+    _, model = fit_model()
+    original = core._solve_many
+
+    def corrupted(matrix, right_sides):
+        result = original(matrix, right_sides)
+        result[1][0] = invalid
+        return result
+
+    monkeypatch.setattr(core, "_solve_many", corrupted)
+    assert absorbing_analysis(model) == {
+        "status": "UNAVAILABLE",
+        "reason": "INVALID_ABSORPTION_SOLUTION",
+    }
+
+
+def test_linear_solver_rejects_nonfinite_solution():
+    from app.pif.core import _solve
+
+    with pytest.raises(ValueError, match="nonfinite"):
+        _solve([[1.0]], [math.inf])
+
+
+def test_hidden_filter_preserves_rare_possible_observation():
+    result = hidden_filter(
+        states=("a", "b"),
+        transitions=((1, 0), (0, 1)),
+        initial=(1e-200, 1.0),
+        emissions={"rare": (1e-200, 0), "common": (1.0, 1.0)},
+        observations=("rare",),
+    )
+    assert result["status"] == "AVAILABLE_OFFLINE"
+    assert result["posterior"] == {"a": 1.0, "b": 0.0}
+    assert result["log_likelihood"] == pytest.approx(2 * math.log(1e-200))
+
+
+def test_hidden_filter_uses_normalized_emissions():
+    result = hidden_filter(
+        states=("a",),
+        transitions=((1,),),
+        initial=(1,),
+        emissions={"x": (0.5,), "y": (0.5 + 5e-11,)},
+        observations=("x",),
+    )
+    assert result["log_likelihood"] == pytest.approx(
+        math.log(0.5 / (1 + 5e-11)), abs=1e-14, rel=0
+    )
+
+
+def test_hidden_filter_recovers_state_below_float_probability_range():
+    result = hidden_filter(
+        states=("a", "b"),
+        transitions=((1, 0), (0, 1)),
+        initial=(1e-200, 1.0),
+        emissions={"weak": (1e-200, 0.5), "reveal": (0.5, 0), "other": (0.5, 0.5)},
+        observations=("weak", "weak", "reveal"),
+    )
+    assert result["status"] == "AVAILABLE_OFFLINE"
+    assert result["filters"][1]["a"] == 0.0
+    assert result["posterior"] == {"a": 1.0, "b": 0.0}
+    assert result["log_likelihood"] == pytest.approx(3 * math.log(1e-200) + math.log(0.5))
+
+
+def test_hidden_filter_preserves_rare_transition_path():
+    result = hidden_filter(
+        states=("a", "b", "c"),
+        transitions=((1, 1e-200, 0), (0, 1, 0), (0, 0, 1)),
+        initial=(1e-200, 0, 1),
+        emissions={"common": (1, 0, 1), "reveal": (0, 1, 0)},
+        observations=("common", "reveal"),
+    )
+    assert result["status"] == "AVAILABLE_OFFLINE"
+    assert result["posterior"] == {"a": 0.0, "b": 1.0, "c": 0.0}
+    assert result["log_likelihood"] == pytest.approx(2 * math.log(1e-200))
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1.0, 1e200])
+def test_linear_solver_is_invariant_to_uniform_scaling(scale):
+    from app.pif.core import _solve
+
+    assert _solve([[2 * scale, scale], [scale, 3 * scale]], [4 * scale, 7 * scale]) == pytest.approx(
+        [1.0, 2.0]
+    )
+
+
+def test_linear_solver_rejects_invalid_dimensions():
+    from app.pif.core import _solve
+
+    with pytest.raises(ValueError, match="dimensions"):
+        _solve([[1.0, 2.0]], [1.0])
+
+
+@pytest.mark.parametrize("invalid", [-0.01, 1.01, math.nan, math.inf])
+def test_stationary_rejects_materially_invalid_solver_output(monkeypatch, invalid):
+    from app.pif import core
+
+    model = estimate_markov([history(i, ("a", "b", "a")) for i in range(10)], states=("a", "b"), alpha=0)
+    monkeypatch.setattr(core, "_solve", lambda matrix, rhs: [invalid, 1.0])
+    assert stationary_distribution(model) == {
+        "status": "UNAVAILABLE",
+        "reason": "INVALID_STATIONARY_SOLUTION",
+    }
+
+
+def test_absorption_accepts_bounded_roundoff_after_clipping(monkeypatch):
+    from app.pif import core
+
+    _, model = fit_model()
+    outputs = [[2.0, 1.0], [-9e-11, -9e-11], [1.0, 1.0]]
+    # The raw values are within tolerance, and clipping must preserve a valid distribution.
+    monkeypatch.setattr(core, "_solve_many", lambda matrix, right_sides: outputs)
+    result = absorbing_analysis(model)
+    assert result["status"] == "AVAILABLE"
+    for state in ("pending", "running"):
+        assert sum(result["states"][state]["absorption_probabilities"].values()) == pytest.approx(1.0)
+
+
+def test_linear_solver_rejects_excessive_condition_number():
+    from app.pif.core import _solve
+
+    with pytest.raises(ValueError, match="ill-conditioned"):
+        _solve([[1.0, 1.0], [1.0, 1.0 + 1e-11]], [2.0, 2.0 + 1e-11])
+
+
+def test_linear_solver_accepts_well_conditioned_equilibrated_system():
+    from app.pif.core import _solve
+
+    assert _solve([[2e-100, 1e-100], [1e100, 3e100]], [4e-100, 7e100]) == pytest.approx([1.0, 2.0])
+
+
+def test_shared_solver_matches_individual_solutions():
+    from app.pif.core import _solve, _solve_many
+
+    matrix = [[2.0, 1.0], [1.0, 3.0]]
+    right_sides = [[4.0, 7.0], [1.0, 0.0], [0.0, 1.0]]
+    results = _solve_many(matrix, right_sides)
+    for result, rhs in zip(results, right_sides):
+        assert result == pytest.approx(_solve(matrix, rhs))
+    assert results[0] == pytest.approx([1.0, 2.0])
+    assert results[1] == pytest.approx([0.6, -0.2])
+    assert results[2] == pytest.approx([-0.2, 0.4])
+
+
+def test_shared_solver_empty_system():
+    from app.pif.core import _solve_many
+
+    assert _solve_many([], [[], []]) == [[], []]
+
+
+def test_linear_solver_residual_avoids_unscaled_product_overflow():
+    from app.pif.core import _solve
+
+    # Individual unscaled products overflow, but the equations and solution
+    # remain finite after equilibration.
+    matrix = [[1e308, -1e308], [1.0, 1.0]]
+    assert _solve(matrix, [0.0, 4.0]) == pytest.approx([2.0, 2.0])
+
+
+def test_streamed_evidence_digest_matches_legacy_canonical_array():
+    from app.pif.core import digest
+
+    histories = [history(i, ("a", "b", "a")) for i in range(12)]
+    retained = [
+        [row.entity_id, row.evidence_kind, source.as_dict(), target.as_dict()]
+        for row in sorted(histories, key=lambda item: item.entity_id)
+        for source, target in zip(row.observations, row.observations[1:])
+    ]
+    model = estimate_markov(reversed(histories), states=("a", "b"), alpha=0)
+    assert model.evidence_digest == digest(retained)
+    assert estimate_markov([], states=("a", "b")).evidence_digest == digest([])
+
+
+@pytest.mark.parametrize("value", ["false", 0, None, 1])
+def test_scenario_retention_requires_literal_boolean(value):
+    from pydantic import ValidationError
+    from app.pif_api import Scenario
+
+    with pytest.raises(ValidationError):
+        Scenario.model_validate({"retain_trajectories": value})
+
+
+@pytest.mark.parametrize("body", [
+    {"steps": 10001},
+    {"samples": 10001},
+    {"steps": 201, "samples": 1000},
+])
+def test_scenario_admission_rejects_unbounded_work(body):
+    from pydantic import ValidationError
+    from app.pif_api import Scenario
+
+    with pytest.raises(ValidationError):
+        Scenario.model_validate(body)
+
+
+def test_scenario_retention_and_admission_at_boundary():
+    from app.pif_api import Scenario
+
+    assert Scenario().retain_trajectories is True
+    assert Scenario(retain_trajectories=False, steps=100, samples=2000).retain_trajectories is False
+
+
+def test_scenario_route_preserves_seeded_results(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import pif_api
+
+    svc, _ = service(tmp_path)
+    monkeypatch.setattr(pif_api, "service", lambda request: svc)
+    application = FastAPI()
+    application.include_router(pif_api.router)
+    body = {"start": "pending", "steps": 5, "samples": 200, "seed": 42}
+    with TestClient(application) as client:
+        base = "/api/collective/v1/intelligence/pif"
+        retained = client.post(base + "/scenario", json=body)
+        compact = client.post(base + "/scenario", json={**body, "retain_trajectories": False})
+        assert retained.status_code == compact.status_code == 200
+        results = [r.json()["data"] for r in (retained, compact)]
+        full, reduced = [r["data"]["simulation"] for r in results]
+        assert len(full["trajectories"]) == 200
+        assert reduced == {**full, "trajectories": []}
+        for result in results:
+            evidence = client.get(base + "/evidence/" + result["trace_id"])
+            assert evidence.status_code == 200
+            assert evidence.json()["data"]["data"] == result
+        assert client.post(base + "/scenario", json={"steps": 1000, "samples": 1000}).status_code == 422
+

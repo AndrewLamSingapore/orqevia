@@ -4,7 +4,6 @@ import asyncio
 import json
 import hashlib
 import httpx
-import math
 import os
 import time
 from urllib.request import Request
@@ -258,15 +257,20 @@ async def infer(
                 )
                 response.raise_for_status()
                 data = response.json()
-                vectors = data.get("embedding")
-                if not isinstance(vectors, list):
-                    nested = data.get("embeddings")
-                    vectors = nested[0] if isinstance(nested, list) and nested and isinstance(nested[0], list) else None
-                if not isinstance(vectors, list) or not vectors:
+                if not isinstance(data, dict):
                     raise RuntimeError("Malformed embedding response")
-                vector = [float(value) for value in vectors]
-                if not vector or not all(math.isfinite(value) for value in vector):
-                    raise RuntimeError("Invalid embedding vector")
+                vectors = data.get("embedding")
+                if vectors is None:
+                    nested = data.get("embeddings")
+                    vectors = nested[0] if isinstance(nested, list) and len(nested) == 1 else None
+                # Match off-queue memory indexing: never coerce strings or
+                # booleans, accept zero norms, or discard extra returned vectors.
+                from .memory import validate_embedding_vector
+
+                try:
+                    vector = validate_embedding_vector(vectors)
+                except (ValueError, OverflowError) as exc:
+                    raise RuntimeError("Invalid embedding vector") from exc
                 if first_token_at is None:
                     first_token_at = time.monotonic()
                     if coordinated:

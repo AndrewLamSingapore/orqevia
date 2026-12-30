@@ -290,7 +290,7 @@ class AgentLibrary:
             "AND json_extract(body,'$.provenance.source_revision')=? AND json_extract(body,'$.suite_sha256')=?",
             (owner, digest(artifact), self.store.revision, academy.suite_digest())).fetchone()
         if admission is None:
-            PersistentAcademy(self.store).validate_builtin(db, owner, artifact)
+            academy.validate_builtin(db, owner, artifact)
         else:
             evidence = self.store.get(db, "skill_validation", admission[0], owner)
             if (not evidence["passed"] or evidence["candidate_sha256"] != digest(artifact)

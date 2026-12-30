@@ -71,6 +71,80 @@ def record_execution_gap(root, job, source_revision):
             (job['id'],job['agent'],source_revision,job['error'],time.time()))
         return cursor.rowcount == 1
 
+def retained_methods(agent, root=None):
+    """Read only current-source fixed methods with a bound acceptance record.
+
+    Historical assessments remain in the coaching ledger. This read grants
+    neither certification nor execution authority.
+    """
+    from .probability_curriculum import catalog, learning_path, LESSONS, PROGRAM_ID, VERSION as probability_version
+    learning_path(agent)
+    source = os.getenv('ORQEVIA_RUNTIME_REVISION', '')
+    if not re.fullmatch('[a-f0-9]{40}', source):
+        return []
+    path = Path(root or os.getenv('ORQEVIA_DATA_DIR', '/data')) / 'agent-coaching.db'
+    if not path.is_file():
+        return []
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, timeout=.2)) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute(
+                """SELECT m.*, e.details_json, s.request_sha256, s.prompt_sha256, s.baseline_request_sha256
+                FROM academy_retained_methods m
+                JOIN coaching_events e ON e.id=m.assessment_event_id
+                JOIN coaching_sessions s ON s.id=e.session_id AND s.cohort_id=e.correlation_id
+                JOIN coaching_cohorts c ON c.id=s.cohort_id
+                JOIN coaching_programs p ON p.cohort_id=c.id
+                WHERE m.agent=? AND m.version=? AND m.source_revision=?
+                AND e.agent=m.agent AND s.agent=m.agent AND e.job_id=m.assessment_job_id
+                AND e.source_revision=m.source_revision AND c.source_revision=m.source_revision
+                AND e.phase='acceptance' AND e.outcome='PASS'
+                AND s.state='DONE' AND s.phase='acceptance' AND s.acceptance_pass=1
+                AND p.program_id=? AND p.version=m.version AND p.curriculum_sha256=?
+                AND EXISTS (SELECT 1 FROM coaching_events submitted
+                    WHERE submitted.session_id=e.session_id AND submitted.correlation_id=e.correlation_id
+                    AND submitted.agent=e.agent AND submitted.job_id=e.job_id
+                    AND submitted.source_revision=e.source_revision AND submitted.phase=e.phase
+                    AND submitted.outcome='SUBMITTED' AND submitted.event_epoch<=e.event_epoch)
+                ORDER BY m.topic_id LIMIT 14""",
+                (agent, probability_version, source, PROGRAM_ID, digest(catalog())),
+            ).fetchall()
+        known = {topic: method for topic, _, method in LESSONS}
+        accepted = []
+        for row in rows:
+            if (known.get(row['topic_id']) != row['method'] or
+                    not re.fullmatch('[a-f0-9]{32}', row['assessment_event_id'])):
+                continue
+            try:
+                details = json.loads(row['details_json'])
+                record = details['academy_record']
+                if not (
+                    details['passed'] is True and details['program_id'] == PROGRAM_ID
+                    and details['oracle'] == 'native.'+probability_version
+                    and details['job_status'] == 'completed' and details['certification_awarded'] is False
+                    and details['request_sha256'] == row['request_sha256']
+                    and details['effective_prompt_sha256'] == row['prompt_sha256']
+                    and re.fullmatch('[a-f0-9]{64}', row['baseline_request_sha256'] or '')
+                    and row['baseline_request_sha256'] != row['request_sha256']
+                    and all(re.fullmatch('[a-f0-9]{64}', details[key]) for key in
+                            ('request_sha256','effective_prompt_sha256','result_sha256'))
+                    and record['agent_id'] == agent and record['room_id'] == 'autonomy-safety'
+                    and record['scenario_id'] == 's-probability-acceptance'
+                    and record['status'] == 'assessed_not_certified'
+                    and record['outcome']['passed'] is True
+                    and record['outcome']['certification_awarded'] is False
+                ):
+                    continue
+            except (KeyError, TypeError, ValueError):
+                continue
+            accepted.append({**{key: row[key] for key in row.keys() if key not in
+                               ('details_json','request_sha256','prompt_sha256','baseline_request_sha256')},
+                             'grants_execution_authority': False})
+        return accepted
+    except (OSError, sqlite3.Error):
+        return []
+
+
 def request_for(agent, phase, seed, program='role'):
     if program == 'probability-foundations':
         from .probability_curriculum import assessment_request

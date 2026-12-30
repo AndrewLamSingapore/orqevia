@@ -44,6 +44,7 @@ def main():
     names.append('memory_durability_verifier')
     names.extend(['canonical_secret_scan', 'status_authority'])
     names.append('structured_output')
+    names.append('contribution_ledger')
     names.append('structured_output_verifier')
     names.append('semantic_evidence_adversarial')
     names.extend(['exposure_intelligence', 'exposure_api'])
@@ -74,6 +75,8 @@ def main():
     names.append('competence_frontier_evaluation')
     names.append('portfolio_reconciliation')
     names.extend(['portfolio_connection_lifecycle', 'sql_python_fabric_qualification', 'portfolio_graph_integrity'])
+    names.extend(['compute_ledger', 'portfolio_replay_admission', 'sync_portable_mirror'])
+    names.append('cost_accounting_retirement')
     names.append('evidence_lens_qualification_receipt')
     names.append('lens_claim_authority_current')
     names.append('evidence_lens_live_slice')
@@ -98,6 +101,7 @@ def main():
     names.append('agent_cert_cases')
     names.append('agent_capability_observatory')
     names.append('agent_cert_numeric')
+    names.append('agent_cert_json_boundaries')
     names.append('agent_cert_numeric_boundaries')
     names.append('agent_cert_rates')
     names.append('agent_cert_weighted')
@@ -218,6 +222,6 @@ def main():
     # Missing suites must fail visibly rather than silently reducing coverage.
     missing=[str(p.relative_to(ROOT)) for p in paths if not p.is_file()]
     if missing:raise RuntimeError({'missing_test_suites':missing})
-    return pytest.main(['-p','no:cacheprovider','-p','no:tmpdir','-q',
+    return pytest.main(['-p','no:cacheprovider','-p','no:tmpdir','-q','-rs',
                        '--junitxml',str(data/'canonical-ci.xml'),*[str(p) for p in paths]],plugins=[Fixtures()])
 if __name__=='__main__':raise SystemExit(main())

@@ -99,6 +99,35 @@ LESSONS = (
 )
 
 
+# Explicit task-level signals, not retrieved text or generic words such as
+# "risk", "variance", or "evidence". Conservative recall is intentional.
+_TOPIC_SIGNALS = {
+    "counting": ("combinatorics", "combinations without replacement"),
+    "axioms": ("probability axioms", "sample space"),
+    "conditional": ("conditional probability", "条件概率"),
+    "independence": ("statistical independence", "independent events"),
+    "bayes": ("bayesian updating", "bayes theorem", "bayes' theorem", "贝叶斯"),
+    "joint": ("joint distribution", "marginal distribution"),
+    "random_variables": ("random variable", "probability mass function"),
+    "moments": ("expected value", "probability variance"),
+    "markov": ("markov transition", "transition matrix"),
+    "long_run": ("stationary distribution", "absorbing state"),
+    "hidden_state": ("hidden markov", "hidden-state inference"),
+    "scoring": ("brier score", "log loss"),
+    "decision": ("expected utility", "decision under uncertainty"),
+    "provenance": ("forecast provenance", "probability forecast evidence"),
+}
+
+
+def relevant_topics(objective):
+    """Select at most three fixed lesson topics from an explicit objective."""
+    normalized = " ".join(objective.casefold().split())
+    return tuple(topic for topic, signals in _TOPIC_SIGNALS.items()
+                 if any((signal in normalized if not signal.isascii() else
+                         re.search(r"(?<!\w)"+re.escape(signal)+r"(?!\w)", normalized))
+                        for signal in signals))[:3]
+
+
 def catalog():
     return {
         "program_id": PROGRAM_ID,

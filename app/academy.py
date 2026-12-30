@@ -12,18 +12,13 @@ from math import isfinite
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .agent_registry import registered_agent_ids
 from .probability_curriculum import LESSONS as PROBABILITY_LESSONS
 
 
 ACADEMY_VERSION = "1.0.0"
 
-REGISTERED_AGENT_IDS: frozenset[str] = frozenset(
-    {
-        "a01", "a02", "a04", "a05", "a06", "a07", "a09", "a10", "a12",
-        "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20", "a21",
-        "a26", "a28", "a29",
-    }
-)
+REGISTERED_AGENT_IDS: frozenset[str] = frozenset(registered_agent_ids(include_orchestrator=False))
 
 TEN_ROOMS: tuple[dict[str, Any], ...] = (
     {
@@ -171,6 +166,10 @@ class AcademyError(ValueError):
     """Raised on unknown agents/rooms, invalid state, or resource overrun."""
 
 
+class AcademyBudgetExceeded(AcademyError):
+    """A bounded learning budget is exhausted, not a failure of the owning task."""
+
+
 def training_rooms() -> tuple[dict[str, Any], ...]:
     return TEN_ROOMS
 
@@ -237,18 +236,18 @@ class Academy:
         if scenario["unseen"]:
             raise AcademyError("held-out scenario cannot be used for training")
         if type(tokens) is not int or not 0 <= tokens <= room["max_tokens"]:
-            raise AcademyError("training attempt exceeds token budget")
+            raise AcademyBudgetExceeded("training attempt exceeds token budget")
         if (type(wall_seconds) not in (int, float)
                 or not 0 <= wall_seconds <= room["max_wall_seconds"]
                 or not isfinite(wall_seconds)):
-            raise AcademyError("training attempt exceeds wall-clock budget")
+            raise AcademyBudgetExceeded("training attempt exceeds wall-clock budget")
         count = sum(
             1
             for attempt in self.training_attempts
             if attempt["agent_id"] == agent_id and attempt["room_id"] == room_id
         )
         if count >= room["max_attempts"]:
-            raise AcademyError("training attempt exceeds attempt budget")
+            raise AcademyBudgetExceeded("training attempt exceeds attempt budget")
         attempt = {
             "attempt_id": f"t-{len(self.training_attempts) + 1:04d}",
             "agent_id": agent_id,
@@ -384,8 +383,17 @@ class PersistentAcademy(Academy):
         from .activity_pockets.contracts import ExecutionEvent
         import json
         actor = json.loads(pocket["manifest"])["agent_ids"][-1]
-        attempt = self._load(db, pocket["owner"]).submit_training_attempt(actor, "autonomy-safety", "s-autonomy-01", tokens=0,
-            wall_seconds=0, result={"execution_evidence": evidence_id, "observed_fields": observed_fields, "failure_code": failure_code})
+        try:
+            attempt = self._load(db, pocket["owner"]).submit_training_attempt(
+                actor, "autonomy-safety", "s-autonomy-01", tokens=0, wall_seconds=0,
+                result={"execution_evidence": evidence_id, "observed_fields": observed_fields, "failure_code": failure_code})
+        except AcademyBudgetExceeded:
+            # The original execution.failed event is already durable within
+            # this transaction. Do not lose it or strand the lease because
+            # optional learning cannot admit another attempt.
+            self.store.event(db, pocket["id"], pocket["owner"], "academy", "coaching.deferred",
+                             {"evidence_id": evidence_id, "code": "ACADEMY_BUDGET_EXHAUSTED"})
+            return None
         from uuid import uuid4
         attempt["attempt_id"] = uuid4().hex
         feedback = ExecutionEvent(owner=pocket["owner"], pocket_id=pocket["id"], actor=actor,
@@ -403,24 +411,11 @@ class PersistentAcademy(Academy):
         return proposal
 
     def evaluate_candidate(self, db, proposal):
-        import hashlib
-        import json
-        from pathlib import Path
         from .activity_pockets.contracts import EvaluationRecord, ExecutionEvent
         from .activity_pockets.store import digest
-        from .activity_pockets.web import extract, QualityError
-        root = Path(__file__).parent / "activity_pockets" / "fixtures" / "heldout"
-        corpus = json.loads((root / "cases.json").read_text(encoding="utf-8"))
-        results, suite = [], []
-        for case in corpus:
-            body = (root / case["file"]).read_text(encoding="utf-8")
-            suite.append({**case, "body_sha256": hashlib.sha256(body.encode()).hexdigest()})
-            try:
-                records = extract(body, proposal.proposed_change)
-                passed = not case.get("reject", False) and records == case.get("expected")
-            except (QualityError, ValueError):
-                passed = case.get("reject", False)
-            results.append({"case_id": case["id"], "passed": bool(passed), "category": case["category"]})
+
+        suite = _pocket_suite()
+        results = _evaluate_pocket_suite(proposal.proposed_change, suite)
         category = lambda name: all(row["passed"] for row in results if row["category"] == name)
         baseline = db.execute("SELECT id FROM pocket_records WHERE kind='library_skill' AND owner=? "
                               "AND json_extract(body,'$.version')=?", (proposal.owner, proposal.from_version)).fetchone()
@@ -428,7 +423,7 @@ class PersistentAcademy(Academy):
         if original is None or digest(original["artifact"]) == digest(proposal.proposed_change):
             results.append({"case_id": "candidate-must-change-the-observed-behavior", "passed": False, "category": "correctness"})
         evaluation = EvaluationRecord(owner=proposal.owner, proposal_id=proposal.id, evaluator="a18",
-            candidate_sha256=digest(proposal.proposed_change), suite_sha256=digest(suite),
+            candidate_sha256=digest(proposal.proposed_change), suite_sha256=_pocket_suite_digest(suite),
             passed=all(row["passed"] for row in results), regression_results=tuple(results),
             safety_passed=category("safety"), correctness_passed=category("correctness"),
             traceability_passed=category("traceability"), generalization_passed=category("generalization"),
@@ -447,40 +442,94 @@ class PersistentAcademy(Academy):
         return evaluation
 
     def suite_digest(self):
-        import hashlib
-        import json
-        from pathlib import Path
-        from .activity_pockets.store import digest
-        root = Path(__file__).parent / "activity_pockets" / "fixtures" / "heldout"
-        cases = json.loads((root / "cases.json").read_text(encoding="utf-8"))
-        return digest([{**case, "body_sha256": hashlib.sha256((root / case["file"]).read_text(encoding="utf-8").encode()).hexdigest()}
-                       for case in cases])
+        return _pocket_suite_digest(_pocket_suite())
 
     def validate_builtin(self, db, owner, artifact):
         """Scoped admission of reviewed bundled behavior, not general certification."""
         from .activity_pockets.contracts import EvaluationRecord
         from .activity_pockets.store import digest
-        from .activity_pockets.web import extract, QualityError
-        import json
-        from pathlib import Path
-        root = Path(__file__).parent / "activity_pockets" / "fixtures" / "heldout"
-        cases = json.loads((root / "cases.json").read_text(encoding="utf-8"))
-        results = []
-        for case in cases:
-            if case["category"] == "generalization":
-                continue  # The baseline does not claim support for new layout aliases.
-            try:
-                actual = extract((root / case["file"]).read_text(encoding="utf-8"), artifact)
-                passed = not case.get("reject", False) and actual == case.get("expected")
-            except QualityError:
-                passed = case.get("reject", False)
-            results.append({"case_id": case["id"], "passed": passed, "category": case["category"]})
+
+        suite = _pocket_suite()
+        results = _evaluate_pocket_suite(artifact, suite, builtin=True)
         if not results or not all(result["passed"] for result in results):
             raise AcademyError("bundled skill failed scoped baseline admission")
         record = EvaluationRecord(owner=owner, proposal_id="bundled:1.0.0", evaluator="a18",
-            candidate_sha256=digest(artifact), suite_sha256=self.suite_digest(), passed=True,
+            candidate_sha256=digest(artifact), suite_sha256=_pocket_suite_digest(suite), passed=True,
             regression_results=tuple(results), safety_passed=True, correctness_passed=True,
             traceability_passed=True, generalization_passed=False,
             provenance=self.store.provenance("academy", "bundled-original-layout-admission-only"))
         self.store.put(db, "skill_validation", record)
         return record
+
+
+def _pocket_cases():
+    import json
+    from pathlib import Path
+    root = Path(__file__).parent / "activity_pockets" / "fixtures" / "heldout"
+    return json.loads((root / "cases.json").read_text(encoding="utf-8"))
+
+
+def _pocket_suite():
+    from pathlib import Path
+    root = Path(__file__).parent / "activity_pockets" / "fixtures" / "heldout"
+    return [(case, (root / case["file"]).read_text(encoding="utf-8")) for case in _pocket_cases()]
+
+
+def _pocket_suite_digest(suite):
+    import hashlib
+    from .activity_pockets.store import digest
+    return digest([{**case, "body_sha256": hashlib.sha256(body.encode()).hexdigest()} for case, body in suite])
+
+
+def _evaluate_pocket_suite(artifact, suite, *, builtin=False):
+    from .activity_pockets.web import extract, QualityError
+    results = []
+    for case, body in suite:
+        if builtin and case["category"] == "generalization":
+            continue  # The baseline does not claim new-layout support.
+        try:
+            actual = extract(body, artifact)
+            passed = not case.get("reject", False) and actual == case.get("expected")
+        except QualityError:
+            passed = case.get("reject", False)
+        except ValueError:
+            if builtin:
+                raise
+            passed = case.get("reject", False)
+        results.append({"case_id": case["id"], "passed": bool(passed), "category": case["category"]})
+    return results
+
+
+def complete_pocket_acceptance(record, *, builtin=False):
+    """Require passing per-case evidence for the exact scoped held-out suite."""
+    flags = ("passed", "safety_passed", "correctness_passed", "traceability_passed")
+    if not all(record.get(flag) is True for flag in flags):
+        return False
+    if record.get("generalization_passed") is not (not builtin):
+        return False
+    if (record.get("provenance", {}).get("component") != "academy"
+            or record.get("evaluator") != "a18"
+            or (record.get("proposal_id") == "bundled:1.0.0") != builtin):
+        return False
+    cases = _pocket_cases()
+    expected = {case["id"]: case["category"] for case in cases
+                if not builtin or case["category"] != "generalization"}
+    categories = {"safety", "correctness", "traceability"}
+    if not builtin:
+        categories.add("generalization")
+    if not categories <= set(expected.values()) or len(expected) != sum(
+            not builtin or case["category"] != "generalization" for case in cases):
+        return False
+    rows = record.get("regression_results")
+    if type(rows) not in (list, tuple) or len(rows) != len(expected):
+        return False
+    seen = set()
+    for row in rows:
+        if type(row) is not dict or row.get("passed") is not True:
+            return False
+        case_id = row.get("case_id")
+        if (type(case_id) is not str or case_id in seen or case_id not in expected
+                or row.get("category") != expected[case_id]):
+            return False
+        seen.add(case_id)
+    return seen == set(expected)

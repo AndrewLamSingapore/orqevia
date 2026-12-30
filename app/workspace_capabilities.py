@@ -5,7 +5,6 @@ No arbitrary command, path, agent activation or deployment is accepted here.
 import json
 from pathlib import Path
 import subprocess
-import sys
 import threading
 import uuid
 from .local_knowledge import atomic_json,now,worker_python,worker_options

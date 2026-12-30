@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -109,16 +110,20 @@ class PIFStore:
             identifier(version)
         with self.connect() as db:
             if version is None:
-                active = db.execute(
-                    "SELECT version FROM pif_active WHERE tenant=? AND model_id=?", (tenant, model_id)
+                row = db.execute(
+                    "SELECT m.version,m.artifact_json,m.metadata_json FROM pif_active AS a "
+                    "JOIN pif_models AS m ON m.tenant=a.tenant AND m.model_id=a.model_id AND m.version=a.version "
+                    "WHERE a.tenant=? AND a.model_id=?",
+                    (tenant, model_id),
                 ).fetchone()
-                if not active:
+                if not row:
                     raise KeyError("no model selected")
-                version = active["version"]
-            row = db.execute(
-                "SELECT artifact_json,metadata_json FROM pif_models WHERE tenant=? AND model_id=? AND version=?",
-                (tenant, model_id, version),
-            ).fetchone()
+                version = row["version"]
+            else:
+                row = db.execute(
+                    "SELECT artifact_json,metadata_json FROM pif_models WHERE tenant=? AND model_id=? AND version=?",
+                    (tenant, model_id, version),
+                ).fetchone()
         if not row:
             raise KeyError("model unavailable")
         try:
@@ -137,7 +142,7 @@ class PIFStore:
         with self.connect() as db:
             db.execute(
                 "INSERT INTO pif_predictions VALUES(?,?,?,?,?)",
-                (result["trace_id"], tenant, payload, digest(result), utcnow()),
+                (result["trace_id"], tenant, payload, hashlib.sha256(payload.encode()).hexdigest(), utcnow()),
             )
 
     def prediction(self, tenant: str, trace_id: str) -> dict[str, Any]:

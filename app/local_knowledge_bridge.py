@@ -28,7 +28,8 @@ def identity(request):
     if not isinstance(account,str) or not account:raise HTTPException(403,'A bound owner account is required for private documents')
     return actor,hashlib.sha256(account.encode()).hexdigest()
 
-@router.api_route('/api/orqevia/knowledge/{path:path}',methods=['GET','POST'])
+@router.get("/api/orqevia/knowledge/{path:path}")
+@router.post("/api/orqevia/knowledge/{path:path}")
 async def knowledge(request:Request,path:str):
     if path not in PATHS:raise HTTPException(404,'Unavailable knowledge route')
     if request.method not in PATHS[path]:raise HTTPException(405,'Unavailable method')

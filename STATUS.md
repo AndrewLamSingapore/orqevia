@@ -21,6 +21,10 @@ commercial-readiness classification. Final operational acceptance remains with t
 
 ## Current priorities
 
+- [Public portable v0.2.0 prerelease](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.2.0) is published; see [Quick Install / Launch / Apply](docs/PUBLIC-INSTALLATION.md) and [release qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117). Scope: bounded local batch planning, unsigned PARTIAL evidence; not private runtime or independent physical-device acceptance.
+
+- [Combined architecture qualification draft #1117](https://github.com/AndrewLamSingapore/orqevia/pull/1117) integrates eight candidate branches without changing the 21 identities/29 responsibilities. At exact head `05c6c8dc11b8332e71d8b763bb47949ef9bf835c`, all six observed workflows completed successfully, including [canonical CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52458728438). [Paired offline qualification results](https://github.com/AndrewLamSingapore/orqevia/pull/1117#issuecomment-8175840500) include adverse mixed-load latency/throughput and memory trade-offs, not universal performance gains. Independent review, representative resource admission, selective specialist execution, ordinary-human outcome, trusted interoperability and actual-host recovery remain separate acceptance gates. Draft stays isolated; no production merge or activation.
+- [Digital footprint register](docs/DIGITAL-FOOTPRINT-REGISTER.md) tracks public identification, distribution and dated observations. Public release-link synchronization is separate from runtime qualification and measured external adoption.
 - Deliver a simple goal-to-outcome experience using existing authorized execution, durable workflows and evidence.
 - Qualify accessible installation, onboarding, progress monitoring and independently usable outcomes.
 - Complete independent product delivery and predictive qualification under [#548](https://github.com/AndrewLamSingapore/orqevia/issues/548); neither is established by source tests alone.

@@ -164,7 +164,7 @@ def test_forged_cross_instance_and_duplicate_permits_rejected():
         circuits.abandon(permit)
 
 
-@pytest.mark.parametrize('value', [True, -1, float('nan'), float('inf'), '100'])
+@pytest.mark.parametrize('value', [True, -1, float('nan'), float('inf'), '100', 10**1000, 1e300])
 def test_invalid_clock_fails_closed_without_dispatch(value):
     circuits = ProviderCircuits(clock=lambda: value)
     with pytest.raises(CircuitRejected, match='CIRCUIT_CLOCK_INVALID'):
@@ -199,7 +199,22 @@ def test_existing_dispatch_id_bound_is_supported():
     {'failure_threshold': True}, {'failure_threshold': 0}, {'max_providers': 129},
     {'max_inflight_per_provider': 65}, {'cooldown_seconds': 0},
     {'cooldown_seconds': float('nan')}, {'cooldown_seconds': True}, {'clock': None},
+    {'cooldown_seconds': 10**1000},
 ])
 def test_configuration_is_bounded_and_strict(kwargs):
     with pytest.raises(ValueError):
         ProviderCircuits(**kwargs)
+
+
+def test_invalid_clock_preserves_permit_and_last_valid_time_for_recovery():
+    circuits, clock = fixture()
+    permit = circuits.acquire('hf-router')
+    clock.now = 1e300
+    with pytest.raises(CircuitRejected, match='CIRCUIT_CLOCK_INVALID'):
+        circuits.fail(permit, 'PROVIDER_TIMEOUT')
+    clock.now = 101.0
+    assert circuits.snapshot('hf-router')['active_permits'] == 1
+    circuits.fail(permit, 'PROVIDER_TIMEOUT')
+    assert circuits.snapshot('hf-router')['active_permits'] == 0
+    circuits.fail(circuits.acquire('hf-router'), 'RATE_LIMIT', pre_execution=True)
+    assert circuits.snapshot('hf-router')['retry_after_seconds'] == 10

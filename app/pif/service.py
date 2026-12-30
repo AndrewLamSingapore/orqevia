@@ -251,6 +251,12 @@ class PIFService:
         model, metadata, failure = self._load(operation, model_id, version)
         if failure:
             return None, failure
+        return self._forecast_loaded(operation, start, steps=steps, model_id=model_id, model=model, metadata=metadata)
+
+    def _forecast_loaded(
+        self, operation: str, start: str | Mapping[str, float], *, steps: int,
+        model_id: str, model: MarkovModel, metadata: dict[str, Any]
+    ) -> tuple[MarkovModel | None, dict[str, Any]]:
         model.initial(start)  # Validate even for zero-horizon or insufficient fits.
         minimum = max(self.min_transitions, metadata["min_transitions"])
         source_minimum = max(self.min_source_transitions, metadata["min_source_transitions"])
@@ -341,6 +347,7 @@ class PIFService:
         steps: int,
         samples: int,
         seed: int,
+        retain_trajectories: bool = True,
         model_id: str = "queue-state",
         version: str | None = None,
     ) -> dict[str, Any]:
@@ -348,7 +355,9 @@ class PIFService:
         integer(seed)
         model, result = self._forecast("simulate_scenario", start, steps=steps, model_id=model_id, version=version)
         if model:
-            result["data"]["simulation"] = simulate(model, start, steps=steps, samples=samples, seed=seed)
+            result["data"]["simulation"] = simulate(
+                model, start, steps=steps, samples=samples, seed=seed, retain_trajectories=retain_trajectories
+            )
         return self._record(result)
 
     def infer_hidden_state(self, *args, **kwargs) -> dict[str, Any]:
@@ -376,11 +385,13 @@ class PIFService:
         integer(steps)
         for name in scenarios:
             identifier(name)
-        model, _, failure = self._load("compare_scenarios", model_id, version)
+        model, metadata, failure = self._load("compare_scenarios", model_id, version)
         if failure:
             return failure
         results = {
-            name: self.forecast_state(start, steps=steps, model_id=model_id, version=model.version)
+            name: self._record(self._forecast_loaded(
+                "forecast_state", start, steps=steps, model_id=model_id, model=model, metadata=metadata
+            )[1])
             for name, start in scenarios.items()
         }
         if any(result["status"] != "SHADOW" for result in results.values()):
