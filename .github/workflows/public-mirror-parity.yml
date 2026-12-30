@@ -1,0 +1,73 @@
+name: Public ORQEVIA mirror main and tag parity
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/public-mirror-parity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-refs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare anonymous ORQEVIA main and tag refs
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import subprocess
+          from datetime import datetime, timezone
+
+          MAIN = "refs/heads/main"
+          def refs(host):
+              url = f"https://{host}/AndrewLamSingapore/orqevia.git"
+              try:
+                  output = subprocess.check_output(
+                      ["git", "-c", "credential.helper=", "ls-remote", "--refs", url,
+                       MAIN, "refs/tags/*"],
+                      text=True, timeout=35, stderr=subprocess.DEVNULL,
+                  )
+                  result = {}
+                  for line in output.splitlines():
+                      sha, ref = line.split()
+                      if not re.fullmatch(r"[0-9a-f]{40}", sha) or ref in result:
+                          return None
+                      if ref != MAIN and not ref.startswith("refs/tags/"):
+                          return None
+                      result[ref] = sha
+                  return result if MAIN in result else None
+              except (subprocess.SubprocessError, OSError, ValueError):
+                  return None
+
+          source = refs("github.com")
+          mirrors = {host: refs(host) for host in ("gitee.com", "atomgit.com")}
+          source_after = refs("github.com")
+          stable = source is not None and source == source_after
+          rows = []
+          for host, target in mirrors.items():
+              row = {"forge": host, "readable": target is not None,
+                     "github_main": source.get(MAIN) if source else None,
+                     "mirror_main": target.get(MAIN) if target else None,
+                     "main_equal": None, "tags_equal": None}
+              if stable and target is not None:
+                  expected = {k:v for k,v in source.items() if k.startswith("refs/tags/")}
+                  observed = {k:v for k,v in target.items() if k.startswith("refs/tags/")}
+                  row.update(main_equal=source[MAIN] == target[MAIN],
+                             tags_equal=expected == observed,
+                             missing_tags=sorted(expected.keys() - observed.keys()),
+                             extra_tags=sorted(observed.keys() - expected.keys()),
+                             changed_tags=sorted(k for k in expected.keys() & observed.keys()
+                                                 if expected[k] != observed[k]))
+              rows.append(row)
+          print(json.dumps({"scope": "anonymous ORQEVIA main and tag refs only; not LFS or release binaries",
+                            "observed_utc": datetime.now(timezone.utc).isoformat(),
+                            "source_stable": stable, "rows": rows}, sort_keys=True))
+          if not all(row["main_equal"] is True and row["tags_equal"] is True for row in rows):
+              raise SystemExit("Mirror parity mismatch or unavailable read-back")
+          PY

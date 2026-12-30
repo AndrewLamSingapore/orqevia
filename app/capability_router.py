@@ -56,6 +56,26 @@ def _capabilities(value: object) -> frozenset[str]:
     return labels
 
 
+def _unambiguous_backends(backends):
+    """Reject duplicate evidence identities just as the file loader does.
+
+    Keep an unrelated qualified fallback; never let ordering, availability or
+    a faster conflicting row erase another observation of the same identity.
+    This is candidate selection only, not model or execution authorization.
+    """
+    by_identity = {}
+    for backend in backends:
+        if (isinstance(backend, CapabilityBackend)
+                and _valid_identifier(backend.name)
+                and _valid_identifier(backend.model)):
+            identity = (backend.name, backend.model)
+            if identity in by_identity:
+                by_identity[identity] = None
+            else:
+                by_identity[identity] = backend
+    return (backend for backend in by_identity.values() if backend is not None)
+
+
 def load_capability_profiles(path: Path = PROFILE_PATH) -> tuple[CapabilityBackend, ...]:
     from .deterministic_ops import parse_strict_json
 
@@ -106,8 +126,8 @@ def select_capability_route(
     local = min(
         (
             backend
-            for backend in backends
-            if isinstance(backend, CapabilityBackend)
+            for backend in _unambiguous_backends(backends)
+            if type(backend.location) is str
             and backend.location == "local"
             and backend.available is True
             and _valid_identifier(backend.name)
@@ -148,14 +168,15 @@ def select_runtime_capability_candidate(
         type(local_saturated) is not bool
         or type(configured_models) is not tuple
         or type(observed_models) is not tuple
-        or any(type(model) is not str or not model.strip() for model in configured_models + observed_models)
+        or any(not _valid_identifier(model) for model in configured_models + observed_models)
     ):
         return CapabilityRoute("DENIED", capability if type(capability) is str else "", "Invalid runtime eligibility metadata")
+    present_models = set(configured_models).intersection(observed_models)
     eligible = tuple(
         backend for backend in backends
         if isinstance(backend, CapabilityBackend)
-        and backend.model in configured_models and backend.model in observed_models
-        and backend.available is True
+        and _valid_identifier(backend.model)
+        and backend.model in present_models
     )
     return select_capability_route(
         eligible, capability=capability, classification=classification, local_saturated=local_saturated

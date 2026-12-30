@@ -1259,6 +1259,11 @@ class ProjectWorkflowService:
                     prompt = condition_prompt(prompt, task["agent_id"])
                 except Exception:
                     pass
+                try:
+                    from .agent_conditioning import append_retained_learning
+                    prompt = append_retained_learning(prompt, task["agent_id"], task["instruction"])
+                except Exception:
+                    pass
             # Strict batch excerpt tasks do not need optional style or notebook
             # retrieval. Their immutable registered prompt owns the contract.
             role = task["model_role"] if task["model_role"] in {"fast", "deep"} else "fast"
