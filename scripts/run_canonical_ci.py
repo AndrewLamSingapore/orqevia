@@ -44,6 +44,7 @@ def main():
     names.append('memory_durability_verifier')
     names.extend(['canonical_secret_scan', 'status_authority'])
     names.append('structured_output')
+    names.append('contribution_ledger')
     names.append('structured_output_verifier')
     names.append('semantic_evidence_adversarial')
     names.extend(['exposure_intelligence', 'exposure_api'])
