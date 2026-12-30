@@ -163,16 +163,18 @@ class MarkovModel:
             distribution(probs, n)
             if len(counts) != n or any(type(c) is not int or c < 0 for c in counts):
                 raise ValueError("invalid transition counts")
-        if not set(self.absorbing_states) <= set(self.states):
+        state_set = set(self.states)
+        absorbing_set = set(self.absorbing_states)
+        if not absorbing_set <= state_set:
             raise ValueError("unknown absorbing state")
         allowed = set(self.allowed_edges)
-        if not allowed or any(a not in self.states or b not in self.states for a, b in allowed):
+        if not allowed or any(a not in state_set or b not in state_set for a, b in allowed):
             raise ValueError("invalid transition topology")
         for i, state in enumerate(self.states):
             for j, target in enumerate(self.states):
                 if (state, target) not in allowed and (self.matrix[i][j] or self.counts[i][j]):
                     raise ValueError("probability outside permitted topology")
-            if state in self.absorbing_states:
+            if state in absorbing_set:
                 if any(self.matrix[i][j] != float(i == j) for j in range(n)):
                     raise ValueError("absorbing state is not exact")
         if not re.fullmatch(r"[0-9a-f]{64}", self.evidence_digest):
