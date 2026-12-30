@@ -68,7 +68,7 @@ deployment is established by these checks.
 | PR | Disposition and concrete remaining qualification |
 | --- | --- |
 | #1116 | Retain isolated memory optimization. Existing paired measurements show higher retained allocations and approximately 10% higher RSS for the intermediate corpus; actual intended corpus/profile headroom is unqualified. The combined batch retains main's memory implementation. |
-| #1117 | Its seven correctness candidates are consolidated here; the memory optimization remains separate. Original branch/history retained. |
+| #1117 | Closed as superseded after its seven correctness candidates merged through #1137. The memory optimization remains separate; original branch/history retained. |
 | #1118 | Retain selective-specialist experiment. Its deliberately omitted-role trials scored 0/20 correct; explicit role selection is not independently task-qualified. |
 | #1120 | Retain coverage/admission/recovery experiment. No production coverage receipt, actual held-out model qualification or whole-workspace consistency evidence exists. Default-off behavior remains. |
 | #1083 | Retain document-revision persistence candidate. Optional PostgreSQL remains parked; disposable revision-1 to revision-2 migration, RLS/native-extension integration and rollback qualification are still required. No Docker executable is available in this execution environment. |
@@ -79,3 +79,29 @@ classification is changed. ABEX runtime acceptance requires authorized actual
 host access; DELL remains parked. Preserved draft branches, original adverse
 benchmarks, signed evidence and historical records must not be deleted to make
 the pending count appear smaller.
+
+
+## Published result and current task boundary
+
+Thirteen compatible PRs merged through #1137 at main
+`c7a245876105aa1d6b05c86bf0112065ece4b19b`. Exact-head GitHub CI ran the
+newly registered suites as well: **8,051 canonical tests, 3,694 subtests and
+183 browser tests passed**. Two native-Windows-only tests were skipped. All
+26 observed checks completed without failures; the CodeQL aggregate was neutral
+with its individual language analyses successful.
+
+Mirror run `52864150011` verified exact main and both approved portable release
+tag refs on Gitee and AtomGit. These refs do not establish LFS/release-binary
+parity or runtime deployment.
+
+#1117 closed as a duplicate, leaving five qualification drafts. #1087 has
+subsequently been reconciled to this main revision; its current exact-source
+regression and CI receipts live on that existing PR. Original failures and
+historical receipts remain preserved.
+
+Lam explicitly instructed **skip ABEX** during this task. ABEX operation and
+acceptance are excluded, rather than treated as unfinished work in this bounded
+repository/publication batch. Other actual model-quality, resource-profile,
+parked PostgreSQL migration and consequential policy-review requirements remain
+visible on their retained candidates. No Owner-only Verified classification was
+changed.
