@@ -1,0 +1,61 @@
+name: ORQEVIA isolated core-stack resource qualification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/system-resource-qualification.yml'
+      - 'benchmarks/system_resource_*.py'
+      - 'app/**'
+      - 'Dockerfile'
+      - 'requirements*.txt'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/system-resource-qualification.yml'
+      - 'benchmarks/system_resource_*.py'
+      - 'app/**'
+      - 'Dockerfile'
+      - 'requirements*.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resource-qualification:
+    if: github.repository == 'AndrewLamSingapore/orqevia' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Build exact source image and pull pinned empty-model runtime
+        env:
+          QUALIFICATION_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          docker build --build-arg ORQEVIA_RUNTIME_REVISION="$(git rev-parse HEAD)" -t orqevia:resource-qualification .
+          test "$(docker image inspect orqevia:resource-qualification --format '{{.Architecture}}')" = "$QUALIFICATION_ARCH"
+          docker pull ollama/ollama@sha256:da6e0dc5651df159e45686fd663c4dbe1624a52c44d7280eeac1551d8f865532
+      - name: Verify qualification harness
+        run: python3 -m unittest discover -s benchmarks -p 'test_system_resource_qualification.py'
+      - name: Execute three fresh, paired isolated core-stack trials
+        run: python3 benchmarks/system_resource_qualification.py --output "$RUNNER_TEMP/core-stack-resource.json"
+      - name: Preserve measurements and partial failure evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: core-stack-resource-${{ matrix.arch }}
+          path: ${{ runner.temp }}/core-stack-resource.json
+          if-no-files-found: error
