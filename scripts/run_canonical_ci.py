@@ -218,6 +218,6 @@ def main():
     # Missing suites must fail visibly rather than silently reducing coverage.
     missing=[str(p.relative_to(ROOT)) for p in paths if not p.is_file()]
     if missing:raise RuntimeError({'missing_test_suites':missing})
-    return pytest.main(['-p','no:cacheprovider','-p','no:tmpdir','-q',
+    return pytest.main(['-p','no:cacheprovider','-p','no:tmpdir','-q','-rs',
                        '--junitxml',str(data/'canonical-ci.xml'),*[str(p) for p in paths]],plugins=[Fixtures()])
 if __name__=='__main__':raise SystemExit(main())

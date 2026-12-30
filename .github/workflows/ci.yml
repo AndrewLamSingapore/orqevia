@@ -386,3 +386,9 @@ jobs:
       - name: Qualify native observation, guarded operation and read-only evidence
         if: steps.scope.outputs.required == 'true'
         run: python -m pytest --noconftest -q -s tests/test_host_metrics.py
+      - name: Qualify canonical Windows-only storage and rollback exclusions
+        if: steps.scope.outputs.required == 'true' && runner.os == 'Windows'
+        run: >-
+          python -m pytest --noconftest -v -rs
+          tests/test_docker_storage.py::test_windows_share_none_handle_prevents_live_reopen_and_copies_fixture
+          tests/test_rollback_delta.py::test_windows_junction_outside_fenced_tree_is_rejected
