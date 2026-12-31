@@ -14,6 +14,9 @@ __pycache__
 **/.pytest_cache
 *.py[cod]
 .venv
+# Exclude isolated developer/audit environments from the transmitted context.
+.venv-*
+**/.venv-*
 venv
 node_modules
 **/node_modules

@@ -18,6 +18,7 @@ from .agent_registry import RegistryError, agent_record, canonical_agent_id, res
 from .capability_selection import select_capability
 from . import compute_queue_api
 from .client_auth import authenticate_owner
+from .atomic_json import reject_duplicate_keys
 from .ready_work import WorkItem, run_ready_work
 
 router=APIRouter(prefix='/api/agents/objectives',tags=['governed-objectives'])
@@ -85,13 +86,6 @@ def inference_attempt_projection(jobs):
             not math.isfinite(value) or not 0<=value<=maximum):raise ValueError()
         return value
 
-    def unique_json(pairs):
-        value={}
-        for key,item in pairs:
-            if key in value:raise ValueError()
-            value[key]=item
-        return value
-
     try:
         if len(jobs)>6:raise ValueError()
         bound={}
@@ -126,7 +120,7 @@ def inference_attempt_projection(jobs):
             seen.add(aid)
             if jid not in bound or tier not in {'NANO','MINI','FLAGSHIP'}:raise ValueError()
             if type(detail_size) is not int or not 2<=detail_size<=32768:raise ValueError()
-            detail=json.loads(raw,object_pairs_hook=unique_json,
+            detail=json.loads(raw,object_pairs_hook=reject_duplicate_keys,
                 parse_constant=lambda _:(_ for _ in ()).throw(ValueError()))
             if not isinstance(detail,dict) or set(detail)-(_INFERENCE_DETAILS|_INFERENCE_ATTRIBUTION):raise ValueError()
             job=bound[jid]
