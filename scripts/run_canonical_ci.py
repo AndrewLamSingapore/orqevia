@@ -42,7 +42,7 @@ def main():
     names.append('next_integration')
     names.append('cognitive_exact_execution')
     names.append('memory_durability_verifier')
-    names.extend(['canonical_secret_scan', 'status_authority'])
+    names.extend(['canonical_secret_scan', 'canonical_json_files', 'status_authority'])
     names.append('structured_output')
     names.append('contribution_ledger')
     names.append('structured_output_verifier')
