@@ -280,14 +280,30 @@ class HuggingFaceProvider(ChatCompletionProvider):
                 'stream_options':{'include_usage':True},'max_tokens':output_tokens}
 
 
+def _validate_timeout(timeout):
+    # bool is numeric in Python; huge integers can overflow math.isfinite.
+    if type(timeout) not in (int, float):
+        raise ProviderFailure('INVALID_TIMEOUT', pre_execution=True)
+    try:
+        valid = timeout > 0 and math.isfinite(timeout)
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise ProviderFailure('INVALID_TIMEOUT', pre_execution=True)
+
+
 async def complete(provider,model,messages,*,output_tokens,timeout=60,cancelled=lambda:False,on_delta=lambda text:None,max_retries=1,circuits=None):
     if not isinstance(messages,list) or any(not isinstance(x,dict) or not isinstance(x.get('content',''),str) for x in messages):
         raise ProviderFailure('INVALID_MESSAGES',pre_execution=True)
     if type(max_retries) is not int or not 0<=max_retries<=2:raise ProviderFailure('INVALID_RETRY_LIMIT',pre_execution=True)
-    if not isinstance(timeout,(int,float)) or not math.isfinite(timeout) or timeout<=0:raise ProviderFailure('INVALID_TIMEOUT',pre_execution=True)
-    if not 0<output_tokens<=model.output_tokens:raise ProviderFailure('OUTPUT_BUDGET_INVALID')
+    _validate_timeout(timeout)
+    if type(output_tokens) is not int or not 0<output_tokens<=model.output_tokens:
+        raise ProviderFailure('OUTPUT_BUDGET_INVALID',pre_execution=True)
     # Byte count is a conservative bound, not a fabricated tokenizer measurement.
-    upper=sum(len(str(x.get('content','')).encode())+16 for x in messages)+output_tokens
+    try:
+        upper=sum(len(x.get('content','').encode())+16 for x in messages)+output_tokens
+    except UnicodeEncodeError:
+        raise ProviderFailure('INVALID_MESSAGES',pre_execution=True) from None
     if upper>model.context_tokens:raise ProviderFailure('CONTEXT_BUDGET_EXCEEDED')
     async def run():
         retry_errors=[]
@@ -367,8 +383,7 @@ async def complete_with_fallback(candidates,messages,*,authorize_candidate,outpu
     """
     if not callable(authorize_candidate) or not 1<=len(candidates)<=4:
         raise ProviderFailure('FALLBACK_CONFIGURATION_INVALID',pre_execution=True)
-    if not isinstance(timeout,(int,float)) or not math.isfinite(timeout) or timeout<=0:
-        raise ProviderFailure('INVALID_TIMEOUT',pre_execution=True)
+    _validate_timeout(timeout)
     start=asyncio.get_running_loop().time()
     failures=[];total_retries=0
     def progress(error):

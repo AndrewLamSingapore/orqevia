@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+from contextlib import closing
 import uuid
 
 from fastapi import APIRouter, Header, HTTPException
@@ -111,7 +112,7 @@ def inference_attempt_projection(jobs):
         pairs={(entry['id'],entry['model']) for entry in load_catalog()}
         pairs.update((entry.name,entry.model) for entry in local_model_backends())
         placeholders=','.join('?' for _ in bound)
-        with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as db, db:
             rows=db.execute('SELECT id,task_id,tier,seconds,tokens,cost,length(details),'
                 'substr(details,1,32769) FROM reasoning_attempts WHERE task_id IN ('+
                 placeholders+') ORDER BY task_id,id LIMIT 65',tuple(bound)).fetchall()

@@ -7,6 +7,7 @@ import time
 import re
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 
 from fastapi import APIRouter,Header,HTTPException,Response
 from pydantic import BaseModel,Field
@@ -27,7 +28,7 @@ def _observed_count(path: Path, query: str, parameters=()):
     if not path.is_file():
         return {'status':'UNAVAILABLE','count':None}
     try:
-        with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as db, db:
             return {'status':'OBSERVED','count':db.execute(query,parameters).fetchone()[0]}
     except (OSError,sqlite3.Error,TypeError,ValueError):
         return {'status':'UNAVAILABLE','count':None}
@@ -43,7 +44,7 @@ def evidence_aggregates():
     try:
         path=root/'pwa-sessions.db'
         if path.is_file():
-            with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
+            with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as db, db:
                 stored,non_revoked,active=db.execute(
                     'SELECT COUNT(*),SUM(CASE WHEN revoked=0 THEN 1 ELSE 0 END),'
                     'SUM(CASE WHEN revoked=0 AND expires>? THEN 1 ELSE 0 END) FROM sessions',
@@ -58,7 +59,7 @@ def evidence_aggregates():
     try:
         path=root/'compute-queue.db'
         if path.is_file():
-            with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
+            with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as db, db:
                 rows=db.execute('SELECT status,COUNT(*) FROM compute_jobs GROUP BY status').fetchall()
             job_states={'status':'OBSERVED','counts':{str(state):count for state,count in rows}}
     except (OSError,sqlite3.Error,TypeError,ValueError):
