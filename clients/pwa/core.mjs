@@ -1,5 +1,8 @@
+import {feedbackModel} from './feedback/model.mjs';
+export {mountFeedback} from './feedback/web.mjs';
+export {feedbackModel} from './feedback/model.mjs';
 export const PROTOCOL = 'orqevia.interface.v1';
-export const terminal = state => ['COMPLETED','FAILED','CANCELLED','COMPLETED_WITH_FAILURES'].includes(state);
+export const terminal = state => feedbackModel({state}).terminal;
 export const safeID = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value) && !['.','..'].includes(value);
 export class ClientError extends Error { constructor(code, status = 0) { super(code); this.code = code; this.status = status; } }
 export function errorMessage(error) {

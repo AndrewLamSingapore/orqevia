@@ -197,6 +197,7 @@ jobs:
       - name: PWA protocol, voice fallback, idempotency and revision tests
         run: |
           node -e "if(Number(process.versions.node.split('.')[0])<20)process.exit(1); console.log(process.versions.node)"
+          node --test clients/pwa/feedback-tests.mjs
           node clients/pwa/tests.mjs
           node clients/pwa/followup-tests.mjs
           node clients/pwa/revision-tests.mjs

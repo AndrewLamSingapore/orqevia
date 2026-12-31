@@ -59,3 +59,5 @@ EXPOSE 8000
 RUN mkdir -p /data /home/orqevia && chown 1001:0 /data /run/orqevia-tls /home/orqevia
 USER 1001
 CMD ["python", "-X", "faulthandler", "-m", "uvicorn", "app.production_entry:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+
+COPY clients/pwa/feedback ./app/pwa_static/feedback
