@@ -39,8 +39,8 @@ class FailsafeError(RuntimeError):
 class Failsafe:
     """Durable fail-closed containment state.
 
-    Recovery is intentionally two-step: request_recovery() then
-    validate_recovery(). HARD_LOCK additionally requires owner authorization.
+    Recovery requires request_recovery(), begin_validation(), then
+    validate_recovery(). Restoring NOMINAL requires owner authorization.
     """
 
     VALID_STATES = {
@@ -71,6 +71,13 @@ class Failsafe:
                 changed_at TEXT NOT NULL, generation INTEGER NOT NULL)""")
             db.execute("INSERT OR IGNORE INTO failsafe_state VALUES(1,'NOMINAL','initial state','system',?,0)", (_now(),))
 
+    @classmethod
+    def _validated_snapshot(cls, row) -> FailsafeSnapshot:
+        if (row is None or row["state"] not in cls.VALID_STATES
+                or type(row["generation"]) is not int or not 0 <= row["generation"] <= 2**63-1):
+            raise FailsafeError("failsafe state invalid")
+        return FailsafeSnapshot(row["state"], row["reason"], row["changed_by"], row["changed_at"], row["generation"])
+
     def snapshot(self) -> FailsafeSnapshot:
         try:
             with owned_connection(self.connect) as db:
@@ -78,9 +85,7 @@ class Failsafe:
         except sqlite3.Error as exc:
             # If FAILSAFE state cannot be proven, callers must fail closed.
             raise FailsafeError("failsafe state unavailable") from exc
-        if row is None or row["state"] not in self.VALID_STATES:
-            raise FailsafeError("failsafe state invalid")
-        return FailsafeSnapshot(row["state"], row["reason"], row["changed_by"], row["changed_at"], row["generation"])
+        return self._validated_snapshot(row)
 
     def _transition(self, to_state: str, *, reason: str, changed_by: str, expected_state: str | None = None, expected_generation: int | None = None) -> FailsafeSnapshot:
         if to_state not in self.VALID_STATES:
@@ -94,9 +99,7 @@ class Failsafe:
                     row = db.execute("SELECT * FROM failsafe_state WHERE singleton=1").fetchone()
                     if row is None:
                         raise FailsafeError("failsafe state missing")
-                    current = FailsafeSnapshot(row["state"], row["reason"], row["changed_by"], row["changed_at"], row["generation"])
-                    if current.state not in self.VALID_STATES:
-                        raise FailsafeError("failsafe state invalid")
+                    current = self._validated_snapshot(row)
                     if ((expected_state is not None and current.state != expected_state)
                             or (expected_generation is not None and current.generation != expected_generation)):
                         raise FailsafeError("failsafe state changed during recovery")
@@ -106,7 +109,9 @@ class Failsafe:
                         return current
                     if current.state == "HARD_LOCK" and to_state in {"EXECUTION_FREEZE", "CONTAINED"}:
                         return current
-                    generation = int(row["generation"]) + 1
+                    if current.generation == 2**63-1:
+                        raise FailsafeError("failsafe generation exhausted")
+                    generation = current.generation + 1
                     changed_at = _now()
                     db.execute("UPDATE failsafe_state SET state=?,reason=?,changed_by=?,changed_at=?,generation=? WHERE singleton=1",
                                (to_state, reason.strip(), changed_by.strip(), changed_at, generation))
@@ -145,6 +150,8 @@ class Failsafe:
 
     def validate_recovery(self, *, checks_passed: bool, reason: str, changed_by: str,
                           owner_approval_id: str | None = None) -> FailsafeSnapshot:
+        if type(checks_passed) is not bool:
+            raise FailsafeError("recovery checks must be boolean")
         current = self.snapshot()
         if current.state != "VALIDATION":
             raise FailsafeError("recovery completion requires VALIDATION")

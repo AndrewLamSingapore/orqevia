@@ -158,3 +158,41 @@ def test_failed_event_write_rolls_back_state_and_generation(tmp_path):
     assert fs.snapshot() == before
     with pytest.raises(PermissionError):
         fs.assert_consequential_execution_allowed()
+
+
+@pytest.mark.parametrize('checks', ['false', 'true', 1, 0, None, [], {}])
+def test_recovery_requires_an_actual_boolean_result(tmp_path, checks):
+    fs = Failsafe(tmp_path / 'fs.db')
+    fs.freeze(reason='fault')
+    fs.request_recovery(reason='request', changed_by='fixture')
+    fs.begin_validation(reason='validation', changed_by='fixture')
+    before = fs.snapshot()
+    with pytest.raises(FailsafeError, match='boolean'):
+        fs.validate_recovery(checks_passed=checks, reason='untyped result', changed_by='fixture', owner_approval_id='fixture-owner')
+    assert fs.snapshot() == before
+
+
+@pytest.mark.parametrize('generation', [-1, 1.5, 'invalid'])
+def test_corrupt_persisted_generation_fails_closed(tmp_path, generation):
+    from contextlib import closing
+    fs = Failsafe(tmp_path / 'fs.db')
+    with closing(fs.connect()) as db, db:
+        db.execute('UPDATE failsafe_state SET generation=? WHERE singleton=1', (generation,))
+    with pytest.raises(FailsafeError, match='invalid'):
+        fs.snapshot()
+    with pytest.raises(FailsafeError):
+        fs.assert_consequential_execution_allowed()
+
+
+def test_exhausted_generation_has_controlled_failure(tmp_path):
+    from contextlib import closing
+    fs = Failsafe(tmp_path / 'fs.db')
+    fs.freeze(reason='existing freeze')
+    with closing(fs.connect()) as db, db:
+        db.execute('UPDATE failsafe_state SET generation=? WHERE singleton=1', (2**63-1,))
+    before = fs.snapshot()
+    with pytest.raises(FailsafeError, match='generation'):
+        fs.freeze(reason='new fault')
+    assert fs.snapshot() == before
+    with pytest.raises(PermissionError):
+        fs.assert_consequential_execution_allowed()
