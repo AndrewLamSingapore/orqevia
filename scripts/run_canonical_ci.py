@@ -216,6 +216,7 @@ def main():
     names.extend(['academy_heldout_integrity', 'library_acceptance_integrity', 'retrieval_qualification'])
     names.extend(['civilian_observation_fixture', 'civilian_predictive_benchmark',
                   'civilian_predictive_decision', 'civilian_institutional_learning', 'civilian_metacognitive_audit', 'civilian_empirical_co2'])
+    names.extend(['source_audit_boundaries', 'failsafe'])
     names.extend(['agent_notebooks', 'notebook_registry_migration', 'notebook_certification_transport', 'qualify_semantic_holdout'])
     paths=[ROOT/'tests'/('test_'+name+'.py') for name in names]
     # Missing suites must fail visibly rather than silently reducing coverage.

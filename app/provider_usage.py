@@ -7,6 +7,7 @@ import json
 import math
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from .agent_registry import registered_agent_ids,canonical_agent_id,RegistryError
 
@@ -26,7 +27,7 @@ def usage_projection(path, policy, *, limit=500, evidence_scope='LOCAL_RECORDED_
     path=Path(path)
     if path.exists():
         try:
-            with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=5) as db:
+            with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as db, db:
                 # rowid is the existing insertion order, not a fabricated date.
                 rows=db.execute('SELECT tokens,cost,details FROM reasoning_attempts ORDER BY rowid DESC LIMIT ?', (limit,)).fetchall()
             state='RECORDED' if rows else 'NO_RECORDS'

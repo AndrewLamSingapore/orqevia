@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+from contextlib import closing
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -56,7 +57,7 @@ def _queue_state(root: Path) -> dict:
     if not path.is_file():
         return {"status": "UNAVAILABLE", "counts": {}}
     try:
-        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db, db:
             db.execute("PRAGMA query_only=ON")
             counts = dict(db.execute("SELECT status,count(*) FROM compute_jobs GROUP BY status"))
             row = db.execute("SELECT paused,generation FROM compute_background_admission WHERE id=1").fetchone()

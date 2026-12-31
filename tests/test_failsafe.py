@@ -52,3 +52,109 @@ def test_hard_lock_is_not_downgraded_by_watchdog(tmp_path):
     fs.freeze(reason="invariant violation", hard=True)
     assert fs.degrade(reason="later minor fault").state == "HARD_LOCK"
     assert fs.contain(reason="later containment").state == "HARD_LOCK"
+
+
+@pytest.mark.parametrize('state', ['EXECUTION_FREEZE', 'CONTAINED', 'RECOVERY_PENDING', 'VALIDATION', 'HARD_LOCK'])
+def test_watchdog_degradation_cannot_release_frozen_execution(tmp_path, state):
+    fs = Failsafe(tmp_path / 'fs.db')
+    frozen = fs._transition(state, reason='fixture containment', changed_by='fixture')
+    result = fs.degrade(reason='less severe observation')
+    assert result == frozen
+    with pytest.raises(PermissionError):
+        fs.assert_consequential_execution_allowed()
+
+
+def test_stale_watchdog_snapshot_cannot_overwrite_new_freeze(tmp_path, monkeypatch):
+    fs = Failsafe(tmp_path / 'fs.db')
+    snapshot = fs.snapshot
+    def stale_snapshot():
+        previous = snapshot()
+        fs.freeze(reason='new hard lock', hard=True)
+        return previous
+    monkeypatch.setattr(fs, 'snapshot', stale_snapshot)
+    assert fs.degrade(reason='stale minor fault').state == 'HARD_LOCK'
+    assert snapshot().state == 'HARD_LOCK'
+
+
+def test_soft_freeze_does_not_downgrade_hard_lock(tmp_path):
+    fs = Failsafe(tmp_path / 'fs.db')
+    locked = fs.freeze(reason='hard lock', hard=True)
+    assert fs.freeze(reason='later soft freeze') == locked
+
+
+@pytest.mark.parametrize('operation', ['begin', 'complete'])
+def test_stale_recovery_cannot_overwrite_new_hard_lock(tmp_path, monkeypatch, operation):
+    fs = Failsafe(tmp_path / 'fs.db')
+    fs.freeze(reason='initial freeze')
+    fs.request_recovery(reason='request', changed_by='fixture')
+    if operation == 'complete':
+        fs.begin_validation(reason='validation', changed_by='fixture')
+    snapshot = fs.snapshot
+    def stale_snapshot():
+        previous = snapshot()
+        fs.freeze(reason='new independent fault', hard=True)
+        return previous
+    monkeypatch.setattr(fs, 'snapshot', stale_snapshot)
+    with pytest.raises(FailsafeError, match='changed'):
+        if operation == 'begin':
+            fs.begin_validation(reason='stale validation', changed_by='fixture')
+        else:
+            fs.validate_recovery(checks_passed=True, reason='stale completion', changed_by='fixture', owner_approval_id='fixture-owner')
+    assert snapshot().state == 'HARD_LOCK'
+
+
+def test_owned_connections_close_after_init_reads_transitions_and_failure(tmp_path, monkeypatch):
+    import sqlite3
+    opened = []
+    connect = Failsafe.connect
+    def tracked(self):
+        db = connect(self)
+        opened.append(db)
+        return db
+    monkeypatch.setattr(Failsafe, 'connect', tracked)
+    try:
+        fs = Failsafe(tmp_path / 'fs.db')
+        fs.snapshot()
+        fs.freeze(reason='fixture')
+        with connect(fs) as db:
+            db.execute('DROP TABLE failsafe_state')
+        db.close()
+        with pytest.raises(FailsafeError):
+            fs.snapshot()
+        for db in opened:
+            with pytest.raises(sqlite3.ProgrammingError):
+                db.execute('SELECT 1')
+    finally:
+        for db in opened:
+            db.close()
+
+
+def test_stale_success_cannot_clear_a_new_generation_of_validation(tmp_path, monkeypatch):
+    fs = Failsafe(tmp_path / 'fs.db')
+    fs.freeze(reason='old fault')
+    fs.request_recovery(reason='old request', changed_by='fixture')
+    fs.begin_validation(reason='old validation', changed_by='fixture')
+    snapshot = fs.snapshot
+    old = snapshot()
+    fs.freeze(reason='new fault', hard=True)
+    fs.request_recovery(reason='new request', changed_by='fixture')
+    current = fs.begin_validation(reason='new validation', changed_by='fixture')
+    monkeypatch.setattr(fs, 'snapshot', lambda: old)
+    with pytest.raises(FailsafeError, match='changed'):
+        fs.validate_recovery(checks_passed=True, reason='old checks', changed_by='fixture', owner_approval_id='fixture-owner')
+    assert snapshot() == current
+    assert current.execution_frozen
+
+
+def test_failed_event_write_rolls_back_state_and_generation(tmp_path):
+    from contextlib import closing
+    fs = Failsafe(tmp_path / 'fs.db')
+    fs.freeze(reason='existing freeze')
+    before = fs.snapshot()
+    with closing(fs.connect()) as db, db:
+        db.execute("CREATE TRIGGER reject_event BEFORE INSERT ON failsafe_events BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
+    with pytest.raises(FailsafeError, match='could not be recorded'):
+        fs.freeze(reason='later fault', hard=True)
+    assert fs.snapshot() == before
+    with pytest.raises(PermissionError):
+        fs.assert_consequential_execution_allowed()

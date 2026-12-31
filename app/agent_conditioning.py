@@ -14,7 +14,7 @@ from typing import Any
 
 from .agent_notebooks import AgentNotebookStore, get_notebook_store, utcnow
 from .agent_registry import canonical_agent_id, orchestrator_id
-from .sqlite_connections import connect_rows
+from .sqlite_connections import connect_rows, owned_connection
 
 
 @dataclass(frozen=True)
@@ -59,7 +59,7 @@ class BehaviorProfileStore:
         canonical = canonical_agent_id(agent_id)
         if canonical == orchestrator_id():
             raise ValueError("orchestrator conditioning is not supported")
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             row = db.execute(
                 "SELECT profile_json FROM notebook_conditioning_profiles WHERE agent_id=?",
                 (canonical,),
@@ -76,7 +76,7 @@ class BehaviorProfileStore:
             raise ValueError("orchestrator conditioning is not supported")
         import json
 
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             prior = db.execute(
                 "SELECT version FROM notebook_conditioning_profiles WHERE agent_id=?",
                 (canonical,),
