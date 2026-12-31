@@ -51,14 +51,14 @@ try{
       await expect(page.getByRole('alert')).toContainText('Published articles could not load');
       fail=false;await page.getByRole('button',{name:'Try loading articles again'}).click();
       await expect(page.locator('.oq-feedback[data-state="completed"]')).toContainText('1 article found.');
-      await expect(page.getByRole('link',{name:'Fixture article'})).toBeVisible();await reflow(page);
+      await expect(page.getByRole('link',{name:'Fixture article',exact:true})).toBeVisible();await reflow(page);
     }finally{await context.close();await server.close();}
   });
   await check('The Portal: failed submission retains input, next submission renders briefing',async()=>{
     const server=await staticServer(resolve(workspace,'the-portal'));const {context,page}=await pageFor(server.origin);
     try{
       let fail=true;
-      await page.route('**/api/discover',route=>route.fulfill({status:fail?503:200,contentType:'application/json',body:JSON.stringify(fail?{error:'Fixture service unavailable'}:{seed:{text:'Fixture discovery'},stages:{},grounding:{},session:{turn:1}})}));
+      await page.route('**/api/discover',route=>route.fulfill({status:fail?503:200,contentType:'application/json',body:JSON.stringify(fail?{error:'Fixture service unavailable'}:{seed:{text:'Fixture discovery'},stages:{explore:{shared_concepts:[]}},grounding:{},session:{turn:1}})}));
       await page.goto(server.origin);await page.locator('#discoveryQuery').fill('Explore a fixture idea');await page.locator('#discoverySubmit').click();
       await expect(page.locator('#discoveryStatus')).toHaveAttribute('data-state','failed');await expect(page.locator('#discoveryQuery')).toHaveValue('Explore a fixture idea');
       fail=false;await page.locator('#discoverySubmit').click();await expect(page.locator('#discoveryStatus')).toHaveAttribute('data-state','completed');
