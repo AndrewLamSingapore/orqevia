@@ -1,5 +1,7 @@
 """Repository JSON must remain unambiguous and usable by finite-number consumers."""
+
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,23 +13,34 @@ from scripts import validate_canonical
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("raw", [
-    b'{"key":1,"key":2}',
-    b'{"nested":{"key":1,"k\\u0065y":2}}',
-    b'{"value":NaN}', b'{"value":Infinity}', b'{"value":-Infinity}',
-    b'{"value":1e9999}', b'{"value":-1e9999}',
-    b'{"value":}', b'{"value":"\xff"}',
-])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"key":1,"key":2}',
+        b'{"nested":{"key":1,"k\\u0065y":2}}',
+        b'{"value":NaN}',
+        b'{"value":Infinity}',
+        b'{"value":-Infinity}',
+        b'{"value":1e9999}',
+        b'{"value":-1e9999}',
+        b'{"value":}',
+        b'{"value":"\xff"}',
+    ],
+)
 def test_rejects_ambiguous_or_unusable_json(raw):
     with pytest.raises((ValueError, UnicodeError)):
         validate_canonical.validate_json(raw)
 
 
-@pytest.mark.parametrize("raw", [
-    b'{"value":1.25}', b'[null,true,false,0,"text"]',
-    b'\xef\xbb\xbf{"preserved":"BOM"}',
-    '{"unicode":"中文"}'.encode(),
-])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"value":1.25}',
+        b'[null,true,false,0,"text"]',
+        b'\xef\xbb\xbf{"preserved":"BOM"}',
+        '{"unicode":"中文"}'.encode(),
+    ],
+)
 def test_accepts_existing_json_encodings_and_root_types(raw):
     assert validate_canonical.validate_json(raw) == json.loads(raw)
 
@@ -35,7 +48,8 @@ def test_accepts_existing_json_encodings_and_root_types(raw):
 def test_collects_paths_without_disclosing_values_or_modifying_files(tmp_path, monkeypatch):
     manifest = json.loads((ROOT / "system.manifest.json").read_text())
     required = {
-        "system.manifest.json", manifest["configuration_schemas"]["registry"],
+        "system.manifest.json",
+        manifest["configuration_schemas"]["registry"],
         *(item["path"] for item in manifest["components"].values()),
     }
     for name in required:
@@ -44,7 +58,9 @@ def test_collects_paths_without_disclosing_values_or_modifying_files(tmp_path, m
         shutil.copy2(ROOT / name, target)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     bad = {
-        "duplicate\nname.json": b'{"private-value":1,"private-value":2}',
+        (
+            "duplicate\nname.json" if os.name != "nt" else "duplicate name.json"
+        ): b'{"private-value":1,"private-value":2}',
         "manifest.webmanifest": b'{"value":Infinity}',
         "overflow.JSON": b'{"value":1e9999}',
         "syntax.json": b'{"private-value":}',
