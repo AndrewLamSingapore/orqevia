@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .sqlite_connections import connect_rows
+from .sqlite_connections import connect_rows, owned_connection
 
 
 def _now() -> str:
@@ -58,7 +58,7 @@ class Failsafe:
         return connect_rows(self.db_path, timeout=20, check_same_thread=False, busy_timeout_ms=15000)
 
     def _init(self) -> None:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""CREATE TABLE IF NOT EXISTS failsafe_state(
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -73,7 +73,7 @@ class Failsafe:
 
     def snapshot(self) -> FailsafeSnapshot:
         try:
-            with self.connect() as db:
+            with owned_connection(self.connect) as db:
                 row = db.execute("SELECT * FROM failsafe_state WHERE singleton=1").fetchone()
         except sqlite3.Error as exc:
             # If FAILSAFE state cannot be proven, callers must fail closed.
@@ -82,18 +82,30 @@ class Failsafe:
             raise FailsafeError("failsafe state invalid")
         return FailsafeSnapshot(row["state"], row["reason"], row["changed_by"], row["changed_at"], row["generation"])
 
-    def _transition(self, to_state: str, *, reason: str, changed_by: str) -> FailsafeSnapshot:
+    def _transition(self, to_state: str, *, reason: str, changed_by: str, expected_state: str | None = None, expected_generation: int | None = None) -> FailsafeSnapshot:
         if to_state not in self.VALID_STATES:
             raise ValueError("invalid failsafe state")
         if not reason.strip() or not changed_by.strip():
             raise ValueError("reason and changed_by are required")
         with self.lock:
             try:
-                with self.connect() as db:
+                with owned_connection(self.connect) as db:
                     db.execute("BEGIN IMMEDIATE")
                     row = db.execute("SELECT * FROM failsafe_state WHERE singleton=1").fetchone()
                     if row is None:
                         raise FailsafeError("failsafe state missing")
+                    current = FailsafeSnapshot(row["state"], row["reason"], row["changed_by"], row["changed_at"], row["generation"])
+                    if current.state not in self.VALID_STATES:
+                        raise FailsafeError("failsafe state invalid")
+                    if ((expected_state is not None and current.state != expected_state)
+                            or (expected_generation is not None and current.generation != expected_generation)):
+                        raise FailsafeError("failsafe state changed during recovery")
+                    # Compare persisted state under the write transaction: a stale
+                    # watchdog observation must never clear a newer freeze.
+                    if to_state == "DEGRADED" and current.execution_frozen:
+                        return current
+                    if current.state == "HARD_LOCK" and to_state in {"EXECUTION_FREEZE", "CONTAINED"}:
+                        return current
                     generation = int(row["generation"]) + 1
                     changed_at = _now()
                     db.execute("UPDATE failsafe_state SET state=?,reason=?,changed_by=?,changed_at=?,generation=? WHERE singleton=1",
@@ -129,7 +141,7 @@ class Failsafe:
         current = self.snapshot()
         if current.state != "RECOVERY_PENDING":
             raise FailsafeError("recovery validation requires RECOVERY_PENDING")
-        return self._transition("VALIDATION", reason=reason, changed_by=changed_by)
+        return self._transition("VALIDATION", reason=reason, changed_by=changed_by, expected_state="RECOVERY_PENDING", expected_generation=current.generation)
 
     def validate_recovery(self, *, checks_passed: bool, reason: str, changed_by: str,
                           owner_approval_id: str | None = None) -> FailsafeSnapshot:
@@ -137,11 +149,11 @@ class Failsafe:
         if current.state != "VALIDATION":
             raise FailsafeError("recovery completion requires VALIDATION")
         if not checks_passed:
-            return self._transition("CONTAINED", reason=reason, changed_by=changed_by)
+            return self._transition("CONTAINED", reason=reason, changed_by=changed_by, expected_state="VALIDATION", expected_generation=current.generation)
         # Clearing containment always requires an explicit owner approval reference.
         if not owner_approval_id or not owner_approval_id.strip():
             raise FailsafeError("owner approval required to restore NOMINAL")
-        return self._transition("NOMINAL", reason=f"{reason}; owner_approval={owner_approval_id.strip()}", changed_by=changed_by)
+        return self._transition("NOMINAL", reason=f"{reason}; owner_approval={owner_approval_id.strip()}", changed_by=changed_by, expected_state="VALIDATION", expected_generation=current.generation)
 
     def assert_consequential_execution_allowed(self) -> None:
         """PEP/Executor hook: call immediately before consequential execution."""
