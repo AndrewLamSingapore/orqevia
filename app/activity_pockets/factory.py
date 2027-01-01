@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import time
 from uuid import uuid4
@@ -103,13 +104,14 @@ class Factory:
                 raise PermissionError("pinned skill and permitted team/tool scope differ")
             self._record_role_evidence(db, manifest)
             now = self.clock()
+            manifest_json = canonical(manifest)
             db.execute(
                 "INSERT INTO pockets(id,owner,manifest,state,version,due,updated,idempotency_key,request_digest) "
                 "VALUES(?,?,?,'READY',?,?,?,?,?)",
                 (
                     manifest.id,
                     manifest.owner,
-                    canonical(manifest),
+                    manifest_json,
                     manifest.skill_version,
                     max(now, manifest.not_before.timestamp()),
                     now,
@@ -123,7 +125,7 @@ class Factory:
                 manifest.owner,
                 principal.actor,
                 "pocket.created",
-                {"manifest_sha256": digest(manifest), "skill_version": manifest.skill_version},
+                {"manifest_sha256": hashlib.sha256(manifest_json.encode()).hexdigest(), "skill_version": manifest.skill_version},
             )
             return self._snapshot(db, self._row(db, manifest.id, principal))
 

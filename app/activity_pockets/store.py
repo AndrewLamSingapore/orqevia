@@ -85,8 +85,9 @@ class Store:
 
     def put(self, db, kind, record, pocket_id=""):
         body = record.model_dump(mode="json")
+        encoded = canonical(body)
         db.execute(
-            "INSERT INTO pocket_records VALUES(?,?,?,?,?)", (kind, record.id, record.owner, pocket_id, canonical(body))
+            "INSERT INTO pocket_records VALUES(?,?,?,?,?)", (kind, record.id, record.owner, pocket_id, encoded)
         )
         self.event(
             db,
@@ -94,7 +95,7 @@ class Store:
             record.owner,
             record.provenance.component,
             "evidence.recorded",
-            {"kind": kind, "id": record.id, "sha256": digest(body)},
+            {"kind": kind, "id": record.id, "sha256": hashlib.sha256(encoded.encode()).hexdigest()},
         )
         return body
 

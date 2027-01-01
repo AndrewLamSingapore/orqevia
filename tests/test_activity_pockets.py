@@ -1088,3 +1088,32 @@ def test_worker_bounded_drain_waits_on_nonprogress_and_budget():
         worker.stop_event.wait.assert_not_called()
         worker._wait_after(result)
         worker.stop_event.wait.assert_called_once_with(2)
+
+
+def test_record_write_encodes_once_and_independent_read_checks_hash(tmp_path, monkeypatch):
+    from app.activity_pockets import store as storage
+    from app.activity_pockets.contracts import ExecutionEvent
+
+    store = Store(tmp_path / "write-encoding.db", REVISION, origin="controlled-fixture")
+    record = ExecutionEvent(owner="fixture", pocket_id="fixture", event_type="fixture.result",
+                            actor="fixture", details={"text": "中文"},
+                            provenance=store.provenance("factory", "fixture"))
+    expected = record.model_dump(mode="json")
+    original = storage.canonical
+    calls = []
+
+    def observed(value):
+        if value == expected:
+            calls.append(value.copy())
+        return original(value)
+
+    monkeypatch.setattr(storage, "canonical", observed)
+    with store.transaction() as db:
+        store.put(db, "output", record, "fixture")
+        assert calls == [expected]
+        row = db.execute("SELECT body FROM pocket_records").fetchone()
+        event = json.loads(db.execute("SELECT body FROM pocket_events").fetchone()[0])
+        assert event["details"]["sha256"] == hashlib.sha256(row["body"].encode()).hexdigest()
+        assert store.get(db, "output", record.id, record.owner, "fixture") == expected
+        assert calls == [expected, expected]
+        assert store.verify_events(db)
