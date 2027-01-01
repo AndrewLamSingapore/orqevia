@@ -824,3 +824,12 @@ def test_shared_atomic_receipt_writer_preserves_previous_target_on_failure(tmp_p
     atomic_json.atomic_write_bytes(destination, replacement)
     assert destination.read_bytes() == replacement
     assert list(destination.parent.iterdir()) == [destination]
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "invalid"])
+def test_nonfinite_media_poll_config_uses_documented_defaults(monkeypatch, raw):
+    from app.higgsfield_media import HiggsfieldMediaSettings
+    monkeypatch.setenv("ORQEVIA_MEDIA_POLL_INITIAL_SECONDS", raw)
+    monkeypatch.setenv("ORQEVIA_MEDIA_POLL_MAX_SECONDS", raw)
+    settings = HiggsfieldMediaSettings.from_env()
+    assert settings.poll_initial_seconds == 2.0
+    assert settings.poll_max_seconds == 10.0
