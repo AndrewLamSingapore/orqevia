@@ -1020,3 +1020,71 @@ def test_untrusted_document_structure_is_bounded():
         extract("<div>" * 129, config)
     with pytest.raises(QualityError):
         extract('<article data-id="x"><span data-field="title">' + "x" * 513 + "</span></article>", config)
+
+
+def test_full_chain_verification_preserves_record_scope_and_denies_tampering(tmp_path):
+    from app.activity_pockets.contracts import ExecutionEvent
+
+    store = Store(tmp_path / "verify.db", REVISION, origin="controlled-fixture")
+    with store.transaction() as db:
+        for owner in ("lam", "other"):
+            record = ExecutionEvent(
+                owner=owner,
+                pocket_id="fixture",
+                event_type="fixture.result",
+                actor="fixture",
+                details={"value": 1},
+                provenance=store.provenance("factory", "fixture"),
+            )
+            store.put(db, "output", record, "fixture")
+        assert store.verify_events(db)
+        for statement in (
+            "UPDATE pocket_records SET body='{}' WHERE rowid=1",
+            "UPDATE pocket_records SET owner='wrong' WHERE rowid=1",
+            "UPDATE pocket_events SET sha256='bad' WHERE sequence=1",
+            "UPDATE pocket_events SET body=' '||body WHERE sequence=1",
+            "UPDATE pocket_events SET owner='wrong' WHERE sequence=1",
+            "UPDATE pocket_events SET pocket_id='wrong' WHERE sequence=1",
+            "UPDATE pocket_records SET pocket_id='wrong' WHERE rowid=1",
+            "UPDATE pocket_records SET body=' '||body WHERE rowid=1",
+            "UPDATE pocket_events SET previous_sha256='wrong' WHERE sequence=2",
+        ):
+            db.execute("SAVEPOINT corrupt")
+            db.execute(statement)
+            assert not store.verify_events(db)
+            db.execute("ROLLBACK TO corrupt")
+            db.execute("RELEASE corrupt")
+            assert store.verify_events(db)
+        db.execute("SAVEPOINT duplicate")
+        event = json.loads(db.execute("SELECT body FROM pocket_events WHERE sequence=1").fetchone()[0])
+        store.event(db, event["pocket_id"], event["owner"], event["actor"], event["event_type"], event["details"])
+        assert not store.verify_events(db)
+        db.execute("ROLLBACK TO duplicate")
+        db.execute("RELEASE duplicate")
+        assert store.verify_events(db)
+    with store.connect() as db:
+        assert store.verify_events(db)
+        assert not db.in_transaction
+
+
+def test_worker_bounded_drain_waits_on_nonprogress_and_budget():
+    from unittest.mock import Mock
+
+    worker = Worker(None)
+    worker.stop_event = Mock()
+    for _ in range(7):
+        worker._wait_after({"status": "COMPLETED", "output_id": "fixture"})
+    worker.stop_event.wait.assert_not_called()
+    worker._wait_after({"status": "READY", "output_id": "fixture"})
+    worker.stop_event.wait.assert_called_once_with(2)
+    for result in (
+        {"status": "READY", "reason": "NOT_DUE_OR_ALREADY_CLAIMED"},
+        {"status": "DEPENDENCY_UNAVAILABLE"},
+        {"status": "IDLE"},
+        None,
+    ):
+        worker.stop_event.wait.reset_mock()
+        worker._wait_after({"status": "EVALUATED", "evaluation": {"fixture": True}})
+        worker.stop_event.wait.assert_not_called()
+        worker._wait_after(result)
+        worker.stop_event.wait.assert_called_once_with(2)
