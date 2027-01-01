@@ -1,4 +1,5 @@
 """Protected memory must not reach unapproved model transports."""
+
 import os
 import tempfile
 import unittest
@@ -17,21 +18,29 @@ class ProtectedMemoryEgressTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        env = patch.dict(os.environ, {
-            "ORQEVIA_DATA_DIR": folder.name,
-            "ORQEVIA_COGNITIVE_BOARD_ENABLED": "0",
-            "ORQEVIA_INDEPENDENT_AI": "0",
-            "ORQEVIA_CHINA_CLOUD": "0",
-        })
+        env = patch.dict(
+            os.environ,
+            {
+                "ORQEVIA_DATA_DIR": folder.name,
+                "ORQEVIA_COGNITIVE_BOARD_ENABLED": "0",
+                "ORQEVIA_INDEPENDENT_AI": "0",
+                "ORQEVIA_CHINA_CLOUD": "0",
+            },
+        )
         env.start()
         self.addCleanup(env.stop)
         self.store = MemoryStore(str(Path(folder.name) / "mem.db"))
-        self.store.put_governed(memory_class="protected", key="secret-fixture",
-                                value={"summary": "protected synthetic canary"}, authority="owner")
+        self.store.put_governed(
+            memory_class="protected",
+            key="secret-fixture",
+            value={"summary": "protected synthetic canary"},
+            authority="owner",
+        )
 
     def test_protected_embedding_refuses_unapproved_endpoint(self):
-        hybrid = HybridMemory(self.store, SimpleNamespace(
-            ollama_base_url="https://unapproved.invalid", embedding_model="fixture"))
+        hybrid = HybridMemory(
+            self.store, SimpleNamespace(ollama_base_url="https://unapproved.invalid", embedding_model="fixture")
+        )
         with patch.object(hybrid, "_embed", side_effect=AssertionError("transport must not be called")) as embed:
             result = hybrid.index_pending(limit=1)
             self.assertEqual(result["indexed"], 0)
@@ -39,8 +48,9 @@ class ProtectedMemoryEgressTests(unittest.TestCase):
             embed.assert_not_called()
 
     def test_protected_embedding_preserves_approved_local_route(self):
-        hybrid = HybridMemory(self.store, SimpleNamespace(
-            ollama_base_url="http://127.0.0.1:11434", embedding_model="fixture"))
+        hybrid = HybridMemory(
+            self.store, SimpleNamespace(ollama_base_url="http://127.0.0.1:11434", embedding_model="fixture")
+        )
         with patch.object(hybrid, "_embed", return_value=[1.0, 0.0]) as embed:
             self.assertEqual(hybrid.index_pending(limit=1)["indexed"], 1)
             embed.assert_called_once()
@@ -52,12 +62,18 @@ class ProtectedMemoryEgressTests(unittest.TestCase):
         engine.portal = PortalGrounder(base_url="")
         engine.routing = RoutingPolicy()
         engine.gateway = SimpleNamespace(
-            ollama_url=endpoint, local_fast="fixture", local_deep="fixture", local_evaluator="fixture",
-            frontier_available=True, local=lambda **kwargs: ModelResult(
-                "trace", "local_ai", "ollama", "fixture", "derived protected draft", 1, {}),
+            ollama_url=endpoint,
+            local_fast="fixture",
+            local_deep="fixture",
+            local_evaluator="fixture",
+            frontier_available=True,
+            local=lambda **kwargs: ModelResult(
+                "trace", "local_ai", "ollama", "fixture", "derived protected draft", 1, {}
+            ),
         )
         engine.authority_runtime = SimpleNamespace(
-            resolve_path=lambda *a: ["a01"], begin_path=lambda *a, **k: "trace",
+            resolve_path=lambda *a: ["a01"],
+            begin_path=lambda *a, **k: "trace",
             stage=lambda **k: None,
         )
         return engine
@@ -66,10 +82,18 @@ class ProtectedMemoryEgressTests(unittest.TestCase):
         engine = self.engine("http://127.0.0.1:11434")
         plan = engine.plan(intent="secret-fixture", allow_frontier=True)
         self.assertFalse(plan.reasoning_route["frontier_allowed"])
-        with patch.object(engine.gateway, "frontier", create=True, side_effect=AssertionError("frontier denied")) as frontier:
-            with patch("app.cognitive_orchestrator.evaluate_generated_answer", return_value={
-                "released": False, "score": 0.4, "blocking_metrics": [], "evidence_gaps": [],
-            }):
+        with patch.object(
+            engine.gateway, "frontier", create=True, side_effect=AssertionError("frontier denied")
+        ) as frontier:
+            with patch(
+                "app.cognitive_orchestrator.evaluate_generated_answer",
+                return_value={
+                    "released": False,
+                    "score": 0.4,
+                    "blocking_metrics": [],
+                    "evidence_gaps": [],
+                },
+            ):
                 result = engine.execute(intent="secret-fixture", allow_frontier=True)
             frontier.assert_not_called()
             self.assertFalse(result["escalated"])
