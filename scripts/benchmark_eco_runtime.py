@@ -10,6 +10,7 @@ import argparse
 import ctypes
 import datetime as dt
 import json
+import inspect
 import os
 from pathlib import Path
 import statistics
@@ -17,6 +18,33 @@ import subprocess
 import time
 
 from scripts.observe_ollama_load import CGROUP_PATHS, OLLAMA, command, parse_cgroup
+from scripts.benchmark_local_models import NoRedirect, request_json
+
+
+def summarize_embedding_responses(responses):
+    """Report all three embedding calls using the production measurement contract."""
+    from app.compute_ledger import measured_units
+    from app.memory import embedding_cosine, validate_embedding_vector
+
+    if type(responses) is not list or len(responses) != 3 or any(type(row) is not dict for row in responses):
+        raise ValueError("expected three embedding response objects")
+    vectors = [validate_embedding_vector(row.get("embedding")) for row in responses]
+    if any(len(vector) != len(vectors[0]) for vector in vectors):
+        raise ValueError("embedding dimensions differ")
+
+    def aggregate(field):
+        values = [measured_units(row.get(field)) for row in responses]
+        return measured_units(sum(values)) if all(value is not None for value in values) else None
+
+    similarity = embedding_cosine(vectors[0], vectors[1])
+    metrics = {field: aggregate(field) for field in ("total_duration", "load_duration", "prompt_eval_count")}
+    return {
+        "vectors": len(vectors),
+        "dimensions": len(vectors[0]),
+        "identical_input_similarity": similarity,
+        "different_input_similarity": embedding_cosine(vectors[0], vectors[2]),
+        "quality_scope": "identical-input agreement only; semantic accuracy not qualified",
+    }, metrics, similarity > .999
 
 
 WORKER = r"""
@@ -24,6 +52,8 @@ import asyncio,dataclasses,datetime,inspect,json,math,os,sqlite3,sys,time,types,
 from app.compute_queue_api import queue,providers
 from app.settings import SETTINGS
 from app.compute_profile import require_compute_capacity
+from app.local_inference_policy import validate_local_runtime
+from app.structured_output import parse_json
 spec=SPEC
 for name,source in SOURCES.items():
  module=types.ModuleType(name);module.__package__='app';sys.modules[name]=module
@@ -63,24 +93,18 @@ try:
    time.sleep(3)
  if not claimed:raise RuntimeError('OWNER_TEST_ADMISSION_UNAVAILABLE')
  provider=next(p for p in available if p.name==claimed['provider'])
+ validate_local_runtime(SETTINGS.ollama_base_url, (provider.model,))
  settings=dataclasses.replace(SETTINGS,context_tokens=spec['context'],max_output_tokens=128,keep_alive='2m')
  options={'num_thread':spec['threads'],'temperature':0,'seed':11}
  if spec['role']=='embedding':
-  payload={'model':provider.model,'input':spec['inputs'],'keep_alive':'2m','options':options}
   # This installed Ollama exposes /api/embeddings; match the live provider route.
-  vectors=[];raw={}
+  responses=[]
   for text in spec['inputs']:
    payload={'model':provider.model,'prompt':text,'keep_alive':'2m','options':options}
-   req=urllib.request.Request(SETTINGS.ollama_base_url+'/api/embeddings',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'})
-   with urllib.request.urlopen(req,timeout=180) as response:raw=json.load(response)
-   vectors.append(raw.get('embedding',[]))
-  valid=len(vectors)==3 and len(vectors[0])>0 and all(len(v)==len(vectors[0]) and all(isinstance(x,(int,float)) and math.isfinite(x) for x in v) for v in vectors)
-  def cos(a,b):return sum(x*y for x,y in zip(a,b))/math.sqrt(sum(x*x for x in a)*sum(y*y for y in b))
-  similarity=cos(vectors[0],vectors[1]) if valid else None
-  quality=bool(valid and similarity>.999)
-  result={'result':json.dumps({'vectors':len(vectors),'dimensions':len(vectors[0]) if vectors else 0,'identical_input_similarity':similarity}),
-   'input_tokens':int(raw.get('prompt_eval_count',0)),'output_tokens':0,'actual_cost_usd':0}
-  metrics={k:raw.get(k) for k in ('total_duration','load_duration','prompt_eval_count')}
+   responses.append(request_json(SETTINGS.ollama_base_url.rstrip('/')+'/api/embeddings',payload,timeout=180))
+  summary,metrics,quality=summarize_embedding_responses(responses)
+  result={'result':json.dumps(summary,allow_nan=False),
+   'input_tokens':metrics['prompt_eval_count'],'output_tokens':0,'actual_cost_usd':0}
   cross_check=None;oracle_matches_deterministic=None
  else:
   claimed['lifecycle_state']='ADMITTED'
@@ -90,7 +114,7 @@ try:
    stage=lambda phase:stages.append({'phase':phase,'elapsed_seconds':time.monotonic()-began})))
   metrics=result.get('timing_metrics',{})
   try:
-   observed=json.loads(result['result']);expected=spec['expected']
+   observed,_=parse_json(result['result'],allow_fence_normalization=False);expected=spec['expected']
    quality=not result.get('error') and type(observed) is dict and observed.keys()==expected.keys() and all(type(observed[k]) is type(v) and observed[k]==v for k,v in expected.items())
   except ValueError:
    quality=False;observed=None
@@ -251,7 +275,12 @@ def main():
     for rep in range(args.repetitions):
         for threads in candidates:
             spec = trial_spec(model, threads, args.role)
-            program = "SPEC=" + repr(spec) + "\nSOURCES=" + repr(sources) + "\n" + WORKER
+            program = (
+                "import urllib.request, urllib.error, json\n"
+                + "SPEC=" + repr(spec) + "\nSOURCES=" + repr(sources) + "\n"
+                + inspect.getsource(NoRedirect) + "\n" + inspect.getsource(request_json) + "\n"
+                + inspect.getsource(summarize_embedding_responses) + "\n" + WORKER
+            )
             observations = [{**metrics(), "explorer": shell_responsiveness()}]
             began = time.monotonic()
             exec_args = ["docker", "exec", "-i", "orqevia-epoch-20261016-backend-1", "python", "-B", "-"]

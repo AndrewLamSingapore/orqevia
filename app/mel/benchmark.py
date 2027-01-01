@@ -157,22 +157,41 @@ def aggregate(workers: list[dict]) -> dict:
 def quality_summary(baseline_vectors, candidate_vectors, document_count: int) -> dict:
     import numpy as np
 
-    baseline = np.asarray(baseline_vectors, dtype=np.float64)
-    candidate = np.asarray(candidate_vectors, dtype=np.float64)
+    if type(document_count) is not int or document_count <= 0:
+        raise ValueError("document count must be a positive integer")
+    baseline = np.asarray(baseline_vectors)
+    candidate = np.asarray(candidate_vectors)
     if baseline.shape != candidate.shape or baseline.shape != (2 * document_count, 384):
         raise ValueError("embedding dimensions do not match the retained MiniLM contract")
+    if baseline.dtype.kind not in "iuf" or candidate.dtype.kind not in "iuf":
+        raise ValueError("benchmark embeddings must be numeric")
+    baseline = baseline.astype(np.float64, copy=False)
+    candidate = candidate.astype(np.float64, copy=False)
     if not np.isfinite(baseline).all() or not np.isfinite(candidate).all():
         raise ValueError("non-finite benchmark output")
-    denominator = np.linalg.norm(baseline, axis=1) * np.linalg.norm(candidate, axis=1)
-    if (denominator <= 0).any():
-        raise ValueError("zero-norm embedding output")
-    cosine = np.clip(np.sum(baseline * candidate, axis=1) / denominator, -1, 1)
-    base_ranks = np.argmax(baseline[document_count:] @ baseline[:document_count].T, axis=1)
-    candidate_ranks = np.argmax(candidate[document_count:] @ candidate[:document_count].T, axis=1)
+
+    def normalize(vectors):
+        # Scale before evaluating the norm. Never multiply two raw norms,
+        # which can overflow even when the cosine itself is representable.
+        scale = np.max(np.abs(vectors), axis=1, keepdims=True)
+        if (scale <= 0).any():
+            raise ValueError("zero-norm embedding output")
+        scaled = vectors / scale
+        return scaled / np.linalg.norm(scaled, axis=1, keepdims=True)
+
+    base_unit, candidate_unit = normalize(baseline), normalize(candidate)
+    cosine = np.clip(np.sum(base_unit * candidate_unit, axis=1), -1, 1)
+    # Compare cosine retrieval agreement, not magnitude-dependent dot products.
+    base_ranks = np.argmax(base_unit[document_count:] @ base_unit[:document_count].T, axis=1)
+    candidate_ranks = np.argmax(candidate_unit[document_count:] @ candidate_unit[:document_count].T, axis=1)
+    with np.errstate(over="ignore", invalid="ignore"):
+        max_error = float(np.max(np.abs(baseline - candidate)))
+    if not math.isfinite(max_error):
+        raise ValueError("unrepresentable embedding difference")
     return {
         "mean_cosine": float(np.mean(cosine)),
         "min_cosine": float(np.min(cosine)),
-        "max_absolute_error": float(np.max(np.abs(baseline - candidate))),
+        "max_absolute_error": max_error,
         "top1_agreement": float(np.mean(base_ranks == candidate_ranks)),
         "critical_task_quality_validated": False,
         "task_quality_loss": None,
