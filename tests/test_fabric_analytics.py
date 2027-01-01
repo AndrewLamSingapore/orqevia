@@ -305,3 +305,24 @@ def test_unknown_fabric_or_operation_is_rejected():
         execute("f01", "inventory_simulate", {})
     with pytest.raises(ValueError):
         execute("f35", "arbitrary_python", {"expression": "print('not executed')"})
+
+def test_ranking_full_bounds_matches_independent_oracle_and_is_order_invariant():
+    rng = random.Random(314159)
+    criteria = [{"id": f"c{i}", "weight": i + 1,
+                 "direction": "minimize" if i % 2 else "maximize"} for i in range(32)]
+    alternatives = [{"id": f"a{i:02}", "values": {c["id"]: rng.randrange(-100, 101)
+                     for c in criteria}} for i in range(64)]
+    payload = {"criteria": criteria, "alternatives": alternatives}
+    result = run("f22", payload)
+    expected = {}
+    for row in alternatives:
+        normalized = {}
+        for c in criteria:
+            key = c["id"]
+            values = sorted(a["values"][key] for a in alternatives)
+            n = 0.5 if values[0] == values[-1] else (row["values"][key] - values[0]) / (values[-1] - values[0])
+            normalized[key] = 1 - n if c["direction"] == "minimize" else n
+        expected[row["id"]] = math.fsum(c["weight"] / sum(x["weight"] for x in criteria)
+                                         * normalized[c["id"]] for c in criteria)
+    assert [(r["id"], r["score"]) for r in result["ranking"]] == sorted(expected.items(), key=lambda r: (-r[1], r[0]))
+    assert run("f22", {"criteria": criteria, "alternatives": list(reversed(alternatives))})["ranking"] == result["ranking"]

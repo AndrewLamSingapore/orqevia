@@ -19,6 +19,7 @@ import httpx
 
 from .evidence_product import EvidenceLedger, canonical_bytes
 from .semantic_evidence import verify_evidence_claims
+from .privacy_masking import PATTERNS
 
 KEV_URL = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'
 KEV_LICENSE = 'https://www.cisa.gov/about/contact-us/policies'
@@ -26,12 +27,6 @@ ID = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}\Z')
 CVE = re.compile(r'CVE-\d{4}-\d{4,8}\Z')
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 KINDS = frozenset({'repository', 'domain', 'account', 'document', 'cloud'})
-PATTERNS = {
-    'github_token': re.compile(r'\bgh[pousr]_[A-Za-z0-9]{30,255}\b'),
-    'aws_access_key_id': re.compile(r'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b'),
-    'private_key_header': re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'),
-    'assigned_secret': re.compile(r'(?im)\b(?:password|api_key|access_token|secret)\s*[:=]\s*[\"\x27]?[^\s\"\x27]{12,256}'),
-}
 
 
 class _PrivateNotificationLogFilter(logging.Filter):

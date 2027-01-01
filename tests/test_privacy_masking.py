@@ -19,3 +19,21 @@ def test_mask_text():
     assert "9123 4567" not in masked
     assert "abcdefgh12345" not in masked
     assert "a***e@example.com" in masked
+
+def test_bearer_masking_covers_case_and_standard_token_characters():
+    for token in ("abc+def/ghi==", "123456789012345", "abc~def_ghi", "short"):
+        for scheme in ("Bearer", "bearer", "BEARER"):
+            assert mask_text(f"{scheme} {token} next") == f"{scheme} [REDACTED] next"
+
+def test_quoted_and_truncated_secret_values_do_not_leak_suffixes():
+    from app.privacy_masking import redact_secret_text
+    for text in (
+        'password="fixture-before quote\\\" fixture-after"',
+        "secret='fixture-before quote\\' fixture-after'",
+        'api_key="fixture-before fixture-after',
+        "password=short",
+    ):
+        redacted = redact_secret_text(text)
+        assert "fixture-before" not in redacted
+        assert "fixture-after" not in redacted
+        assert "short" not in redacted

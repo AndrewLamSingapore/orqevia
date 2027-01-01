@@ -18,9 +18,8 @@ import re
 import sqlite3
 from typing import Any
 
-from .agent_notebooks import SENSITIVE_PATTERNS
+from .privacy_masking import PATTERNS, redact_secret_text
 from .atomic_json import canonical_json
-from .exposure_intelligence import PATTERNS
 from .response_schema import closed_object_schema as _object
 
 MAX_TEXT = 65_536
@@ -33,10 +32,7 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _SHA = re.compile(r"[a-f0-9]{64}\Z")
 _EMAIL = re.compile(r"(?i)\b[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}\b")
 _SENSITIVE_KEY = re.compile(r"(?i)(?:password|passwd|secret|token|api[_-]?key|authorization|private[_-]?key)")
-_PRIVATE_KEY = re.compile(
-    r"-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----.*?(?:-----END (?:[A-Z0-9]+ )?PRIVATE KEY-----|\Z)",
-    re.S,
-)
+
 
 
 def _array(items, maximum, minimum=0):
@@ -202,7 +198,7 @@ CONTRACTS = {
                         "scope": {"const": "TOP_LEVEL_ALLOWLIST_RECURSIVE_SENSITIVE_KEY_AND_PATTERN_REDACTION"},
                     }
                 ),
-                "Allowlisted fields only, recursively removing recognized sensitive keys and redacting text values.",
+                "Allowlisted fields only, recursively removing sensitive field names and recognized secrets or email addresses in keys; redact text values.",
             ),
         ],
         "limitations": [
@@ -414,17 +410,12 @@ def _scan(text: str) -> dict:
 
 
 def _redact_text(text: str) -> str:
-    text = _PRIVATE_KEY.sub("[REDACTED PRIVATE KEY]", text)
-    for pattern, replacement in SENSITIVE_PATTERNS:
-        text = pattern.sub(replacement, text)
-    for pattern in PATTERNS.values():
-        text = pattern.sub("[REDACTED]", text)
-    return _EMAIL.sub("[REDACTED EMAIL]", text)
+    return _EMAIL.sub("[REDACTED EMAIL]", redact_secret_text(text))
 
 
 def _minimize(value: Any) -> Any:
     if isinstance(value, dict):
-        return {key: _minimize(child) for key, child in value.items() if not _SENSITIVE_KEY.search(key)}
+        return {key: _minimize(child) for key, child in value.items() if not _SENSITIVE_KEY.search(key) and _redact_text(key) == key}
     if isinstance(value, list):
         return [_minimize(child) for child in value]
     return _redact_text(value) if isinstance(value, str) else value
