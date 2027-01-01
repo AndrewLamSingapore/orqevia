@@ -67,6 +67,10 @@ ORQEVIA 是一个智能与执行工作区。它将“观察到的事实”“模
 
 以下内容为可选源码候选方案，不是现行生产依赖。源码合并或合成测试通过不等于部署或独立验收。参见[生命周期边界](ORQEVIA-CURRENT-STATE.md#source-lifecycle-boundaries)。
 
+### 本地模型基准资质验证
+
+[2027 年 1 月 1 日源码资质验证（PR #1149）](https://github.com/AndrewLamSingapore/orqevia/pull/1149) · [候选版本精确 CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/53137786312)。消除了五项结构化测试的误判通过；100 对归一化余弦质量数值在 1e-12 误差范围内保持一致。两项小型合成神经网络实验未通过资质门槛。真实开放权重模型对比、设备无障碍及生产延迟验收仍为独立门槛；未启用付费推理或部署。
+
 ### 可验证的智能体智能 —— AI × Web3
 
 [Trust Fabric 提案、证据登记册与发布门槛](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [可移植动作信封源码](app/evidence_product.py) · [Ed25519 验证器源码](app/agent_cert_ed25519.py) · [只读以太坊证据实验室](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
