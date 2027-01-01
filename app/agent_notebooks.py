@@ -26,6 +26,7 @@ from .atomic_json import canonical_json
 from .sqlite_connections import connect_rows, immediate_transaction, owned_connection
 from .agent_registry import RegistryError, canonical_agent_id, load_agent_registry, registered_agent_ids, orchestrator_id
 from .memory import validate_embedding_vector
+from .privacy_masking import credential_field, redact_secret_text
 
 SCHEMA_VERSION = 1
 PENDING_INDEX_PREDICATE = "embedding_json IS NULL AND deleted_at IS NULL AND superseded_by IS NULL"
@@ -84,14 +85,7 @@ RETENTION_DAYS = {
     "owner_controlled": None,
 }
 TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_-]{2,}")
-SENSITIVE_PATTERNS = (
-    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)((?:api[_-]?key|token|password|secret)\s*[:=]\s*)[^\s,;]{8,}"), r"\1[REDACTED]"),
-    (
-        re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
-        "[REDACTED PRIVATE KEY]",
-    ),
-)
+
 
 
 def utcnow() -> str:
@@ -103,17 +97,20 @@ def _tokens(text: str) -> set[str]:
 
 
 def _redact(value: Any) -> tuple[Any, bool]:
-    text = value if isinstance(value, str) else canonical_json(value)
-    redacted = text
-    for pattern, replacement in SENSITIVE_PATTERNS:
-        redacted = pattern.sub(replacement, redacted)
-    changed = redacted != text
-    if isinstance(value, str):
-        return redacted, changed
-    try:
-        return json.loads(redacted), changed
-    except (TypeError, ValueError):
-        return {"text": redacted}, True
+    # Normalize once, then inspect keys and values structurally rather than
+    # running text regexes across JSON punctuation and escaping.
+    original = value if isinstance(value, str) else json.loads(canonical_json(value))
+
+    def protect(item):
+        if isinstance(item, dict):
+            return {key: "[REDACTED]" if credential_field(key) else protect(child)
+                    for key, child in item.items() if redact_secret_text(key) == key}
+        if isinstance(item, list):
+            return [protect(child) for child in item]
+        return redact_secret_text(item) if isinstance(item, str) else item
+
+    redacted = protect(original)
+    return redacted, redacted != original
 
 
 def _normalize_content(value: Any) -> dict[str, Any]:

@@ -365,3 +365,21 @@ def test_named_atomic_preview_matches_execution_graph_without_executing(environm
                            json={"objective": "Reconcile tabular totals and deploy"})
     assert [step["id"] for step in response.json()["steps"]] == ["scope", "reason", "verify"]
     assert not list(root.iterdir())
+
+def test_approval_review_suppresses_secret_map_keys_and_refuses_incomplete_review(environment):
+    root, client = environment
+    store = SpineStore(str(root / "spine.db"))
+    marker = "ghp_" + "R" * 36
+    store.queue_approval({
+        "tenant_id": "personal", "idempotency_key": "fixture-private-key",
+        "correlation_id": "fixture", "action": "public.publish",
+        "parameters": {"target": "stage", marker: "data"},
+        "context": {"title": "Review bounded fixture", "reversibility": "reversible"},
+    }, {"state": "GATED"})
+    response = client.get("/api/osip/v1/approvals", headers=headers())
+    row = next(row for row in response.json()["approvals"] if row["idempotency_key"] == "fixture-private-key")
+    assert marker not in response.text
+    assert row["review"] == {"title": "Action cannot be safely summarized; use its originating interface"}
+    assert row["reviewable"] is False
+    body = {"decision": "approve", "note": "Fixture", "envelope_sha256": row["envelope_sha256"]}
+    assert client.post("/api/osip/v1/approvals/fixture-private-key", headers=headers(), json=body).status_code == 409

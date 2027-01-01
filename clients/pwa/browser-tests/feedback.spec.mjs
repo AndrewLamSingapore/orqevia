@@ -51,3 +51,20 @@ test('Orqevia offline recovery retains partial output and never resubmits a miss
   await expect(page.locator('#progress-track')).toBeHidden();await expect(page.locator('#task-feedback')).not.toContainText('Progress saved.');
   await context.setOffline(false);await expect(page.locator('#task-feedback')).toHaveAttribute('data-state','running');expect(submissions).toBe(1);
 });
+
+test('shared feedback omits unlabeled actions and retains all distinct usable controls',async({page})=>{
+  await page.route('**/pwa/feedback-probe.html',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><body></body></html>'}));
+  await page.goto('/pwa/feedback-probe.html');
+  await page.evaluate(async()=>{
+    const {mountFeedback}=await import('/pwa/feedback/web.mjs');
+    const root=document.createElement('div');root.id='feedback-probe';document.body.replaceChildren(root);
+    const run=()=>{};
+    mountFeedback(root).update({state:'running',label:'   ',actions:[{id:'empty',label:' ',run},
+      ...Array.from({length:5},()=>({id:'refresh',label:'Refresh',run})),{id:'help',label:'Help',run}]});
+  });
+  const root=page.locator('#feedback-probe');
+  await expect(root.getByRole('status')).toHaveText('Running');
+  await expect(root.getByRole('button')).toHaveCount(2);
+  await expect(root.getByRole('button',{name:'Refresh'})).toBeVisible();
+  await expect(root.getByRole('button',{name:'Help'})).toBeVisible();
+});

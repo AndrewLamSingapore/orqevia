@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -36,6 +37,9 @@ def sync(destination):
     )
     if any(str((SOURCE / name).relative_to(ROOT)) not in tracked for name in FILES):
         raise ValueError("Commit canonical feedback sources before distribution")
+    versions = re.findall(r"^export const VERSION = '([0-9]+\.[0-9]+\.[0-9]+)';$", (SOURCE / "model.mjs").read_text(encoding="utf-8"), re.M)
+    if len(versions) != 1:
+        raise ValueError("Canonical feedback version is missing or ambiguous")
     destination = Path(destination).resolve()
     if destination == SOURCE.resolve() or destination.is_relative_to(SOURCE.resolve()):
         raise ValueError("Consumer must be separate from canonical source")
@@ -46,7 +50,7 @@ def sync(destination):
         digests[name] = hashlib.sha256(raw).hexdigest()
         shutil.copyfile(SOURCE / name, destination / name)
     manifest = {
-        "version": "1.0.0",
+        "version": versions[0],
         "repository": "AndrewLamSingapore/orqevia",
         "sourceRevision": revision,
         "sourcePath": "clients/pwa/feedback",
