@@ -126,6 +126,9 @@ class CognitiveOrchestrator:
             action = {"action": "external.action.proposal", "parameters": {"intent": intent},
                       "context": {"department": department, "reason": "Consequential intent requires Stable Spine classification."}}
         gaps: list[str] = []
+        if any(item.get("memory_kind") == "protected" for item in memory_context):
+            allow_frontier = False
+            gaps.append("Protected memory requires isolated local reasoning; frontier escalation is disabled.")
         board_context = {"state": "DISABLED", "entries": []}
         if os.getenv("ORQEVIA_COGNITIVE_BOARD_ENABLED", "0") == "1":
             allow_frontier = False
@@ -269,6 +272,13 @@ Rules:
             return self._execute_exact(intent=intent, department=department, context=context,
                                        operation=deterministic_operation)
         plan = self.plan(intent=intent, department=department, context=context, allow_frontier=allow_frontier)
+        if any(item.get("memory_kind") == "protected" for item in plan.memory_context):
+            # The local draft may itself contain protected material. Never
+            # release either the original prompt or the derived draft to frontier.
+            allow_frontier = False
+            from .local_inference_policy import validate_local_runtime
+            validate_local_runtime(self.gateway.ollama_url, (
+                self.gateway.local_fast, self.gateway.local_deep, self.gateway.local_evaluator))
         if plan.board_context["state"] != "DISABLED":
             allow_frontier = False
             from .local_inference_policy import local_only, validate_local_runtime
