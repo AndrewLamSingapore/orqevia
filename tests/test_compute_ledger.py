@@ -123,3 +123,20 @@ def test_finite_measurements_do_not_emit_nonfinite_aggregates(tmp_path):
     assert report["summary"]["unknown_cost_event_count"] == 0
     assert report["summary"]["groups"][0]["average_output_tokens_per_second"] == 1e308
     json.dumps(report, allow_nan=False)
+
+
+def test_inference_measurements_reject_coercion_and_preserve_unknown():
+    from app.compute_ledger import measured_units, measured_seconds, tokens_per_second
+
+    for value in (None, True, False, "3", 3.0, 3.9, -1, float("inf"), float("nan"), 2**63, 10**400):
+        assert measured_units(value) is None
+        assert measured_seconds(value) is None
+        assert tokens_per_second(value, 1_000_000_000) is None
+        assert tokens_per_second(3, value) is None
+    assert measured_units(0) == 0
+    assert measured_seconds(0) == 0
+    assert tokens_per_second(0, 1_000_000_000) == 0
+    assert tokens_per_second(3, 0) is None
+    assert tokens_per_second(3, 2_000_000_000) == 1.5
+    assert tokens_per_second(1, 3_000_000_000) == 0.333
+    assert tokens_per_second(2**63 - 1, 1) > 0

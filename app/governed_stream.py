@@ -5,6 +5,8 @@ import json
 
 import httpx
 
+from .compute_ledger import measured_units
+
 
 async def infer(job, provider, *, settings, harness, validate, capacity, options):
     envelope = json.loads(job['harness_envelope'])
@@ -50,10 +52,10 @@ async def infer(job, provider, *, settings, harness, validate, capacity, options
                         validate(job)
                         if final is None:
                             raise RuntimeError('Incomplete model response')
-                        return {'result':''.join(parts),'input_tokens':int(final.get('prompt_eval_count',0)),
-                                'output_tokens':int(final.get('eval_count',0)),'actual_cost_usd':0,
-                                'model_load_ns':int(final.get('load_duration',0)),
-                                'inference_ns':int(final.get('eval_duration',0))}
+                        return {'result':''.join(parts),'input_tokens':measured_units(final.get('prompt_eval_count')),
+                                'output_tokens':measured_units(final.get('eval_count')),'actual_cost_usd':0,
+                                'model_load_ns':measured_units(final.get('load_duration')),
+                                'inference_ns':measured_units(final.get('eval_duration'))}
         except asyncio.CancelledError as exc:
             raise PermissionError('lease revoked, expired, or policy changed; stream closed') from exc
         except TimeoutError as exc:

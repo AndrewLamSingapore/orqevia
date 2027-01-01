@@ -56,6 +56,18 @@ def test_evaluator_role_and_throughput_are_recorded(monkeypatch,tmp_path):
         summary = ledger.summary()
         assert summary["groups"][0]["success_rate"] == 1.0
         assert summary["groups"][0]["average_output_tokens_per_second"] == 10.0
+        gateway._post = lambda *args: {
+            "response": "valid answer with unknown usage", "done": True,
+            "prompt_eval_count": True, "eval_count": 3.9,
+            "prompt_eval_duration": "1000000000", "eval_duration": 2**63,
+        }
+        result = gateway.local(prompt="evaluate", role="evaluator")
+        assert result.text == "valid answer with unknown usage"
+        assert all(value is None for value in result.usage.values())
+        group = ledger.summary()["groups"][0]
+        assert group["unknown_input_units_event_count"] == 1
+        assert group["unknown_output_units_event_count"] == 1
+        assert group["average_output_tokens_per_second"] == 10.0
         compute_profile.load_compute_profile.cache_clear()
         compute_profile.runtime_compute_profile.cache_clear()
 

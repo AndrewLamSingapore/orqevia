@@ -177,3 +177,30 @@ def test_queued_embedding_validates_single_numeric_nonzero_vector(payload, valid
             with pytest.raises(RuntimeError, match="embedding"):
                 asyncio.run(call)
     assert len(completions) == int(valid)
+
+
+def test_direct_stream_preserves_unknown_provider_measurements(monkeypatch, tmp_path):
+    import json
+    for name in ('ORQEVIA_LOCAL_ADMISSION_MODE', 'ORQEVIA_BACKEND_MEMORY_RECEIPT',
+                 'ORQEVIA_MEASURED_COMPUTE_PROFILE', 'ORQEVIA_MEASURED_COMPUTE_PROFILE_SHA256',
+                 'ORQEVIA_SSD_THERMAL_ENFORCE', 'ORQEVIA_RESOURCE_GUARDIAN_PROFILE'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('ORQEVIA_COMPUTE_QUEUE_DB', str(tmp_path / 'queue.db'))
+    def reply(request):
+        return httpx.Response(200, text=json.dumps({
+            'done': True, 'message': {'content': 'verified fixture'},
+            'prompt_eval_count': True, 'eval_count': 3.9,
+            'load_duration': '9', 'eval_duration': 2**63,
+        }) + '\n')
+    client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+    with patch('app.direct_stream.httpx.AsyncClient', return_value=client):
+        result = asyncio.run(infer(
+            {'timeout_seconds': 5, 'prompt': 'fixture', 'ram_mb': 1024},
+            SimpleNamespace(model='gemma3:1b'),
+            settings=SimpleNamespace(ollama_base_url='http://fixture', keep_alive=0,
+                                     context_tokens=128, max_output_tokens=8),
+            capacity=lambda _: None, options=lambda: {}))
+    assert result['result'] == 'verified fixture'
+    for field in ('input_tokens', 'output_tokens', 'model_load_ns', 'inference_ns'):
+        assert result[field] is None
+    assert result['actual_cost_usd'] == 0

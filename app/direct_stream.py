@@ -8,6 +8,8 @@ import os
 import time
 from urllib.request import Request
 
+from .compute_ledger import measured_units, measured_seconds, tokens_per_second
+
 
 def offqueue_embedding(text, model, endpoint, *, settings, timeout, opener, validate,
                        allow_empty=False):
@@ -281,19 +283,19 @@ async def infer(
                     pass
                 result = {
                     "result": json.dumps({"embedding": vector, "dimensions": len(vector)}),
-                    "input_tokens": int(data.get("prompt_eval_count", 0)),
+                    "input_tokens": measured_units(data.get("prompt_eval_count")),
                     "output_tokens": 0,
                     "actual_cost_usd": 0,
-                    "model_load_ns": int(data.get("load_duration", 0)),
-                    "inference_ns": int(data.get("total_duration", 0)),
+                    "model_load_ns": measured_units(data.get("load_duration")),
+                    "inference_ns": measured_units(data.get("total_duration")),
                     "inference_receipt": inference_receipt,
                 }
                 if coordinated:
                     result["timing_metrics"] = {
                         "first_token_seconds": first_token_at - started_at,
                         "request_seconds": time.monotonic() - started_embed,
-                        "model_load_seconds": int(data.get("load_duration", 0)) / 1e9,
-                        "prompt_evaluation_seconds": int(data.get("prompt_eval_duration", 0)) / 1e9,
+                        "model_load_seconds": measured_seconds(data.get("load_duration")),
+                        "prompt_evaluation_seconds": measured_seconds(data.get("prompt_eval_duration")),
                         "token_generation_seconds": 0.0,
                         "tokens_per_second": None,
                         "loading_phase_scope": "EMBEDDING_ROUTE",
@@ -374,23 +376,21 @@ async def infer(
                         contract_error = "STRICT_JSON_CONTRACT_FAILED"
                 result = {
                     "result": combined,
-                    "input_tokens": int(final.get("prompt_eval_count", 0)),
-                    "output_tokens": int(final.get("eval_count", 0)),
+                    "input_tokens": measured_units(final.get("prompt_eval_count")),
+                    "output_tokens": measured_units(final.get("eval_count")),
                     "actual_cost_usd": 0,
-                    "model_load_ns": int(final.get("load_duration", 0)),
-                    "inference_ns": int(final.get("eval_duration", 0)),
+                    "model_load_ns": measured_units(final.get("load_duration")),
+                    "inference_ns": measured_units(final.get("eval_duration")),
                     "inference_receipt": inference_receipt,
                 }
                 if coordinated:
                     result["timing_metrics"] = {
                         "first_token_seconds": first_token_at - started_at if first_token_at is not None else None,
                         "request_seconds": time.monotonic() - started_at,
-                        "model_load_seconds": int(final.get("load_duration", 0)) / 1e9,
-                        "prompt_evaluation_seconds": int(final.get("prompt_eval_duration", 0)) / 1e9,
-                        "token_generation_seconds": int(final.get("eval_duration", 0)) / 1e9,
-                        "tokens_per_second": int(final.get("eval_count", 0)) / (int(final["eval_duration"]) / 1e9)
-                        if int(final.get("eval_duration", 0)) > 0
-                        else None,
+                        "model_load_seconds": measured_seconds(final.get("load_duration")),
+                        "prompt_evaluation_seconds": measured_seconds(final.get("prompt_eval_duration")),
+                        "token_generation_seconds": measured_seconds(final.get("eval_duration")),
+                        "tokens_per_second": tokens_per_second(final.get("eval_count"), final.get("eval_duration")),
                         "loading_phase_scope": "AWAITING_FIRST_TOKEN_INCLUDES_PROMPT_EVALUATION",
                     }
                 if contract_error:

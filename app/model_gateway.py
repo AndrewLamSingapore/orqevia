@@ -9,7 +9,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from .compute_ledger import ComputeLedger
+from .compute_ledger import ComputeLedger, measured_units, tokens_per_second
 from .settings import SETTINGS, PrimeSettings
 from .compute_profile import require_compute_capacity, generation_options
 from .resource_guardian import local_inference_permit
@@ -27,14 +27,6 @@ class ModelResult:
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
-
-
-def _tokens_per_second(tokens: Any, duration_ns: Any) -> float | None:
-    try:
-        count, duration = int(tokens), int(duration_ns)
-        return round(count / (duration / 1_000_000_000), 3) if count >= 0 and duration > 0 else None
-    except (TypeError, ValueError, ZeroDivisionError):
-        return None
 
 
 def _bounded_int(value: str, default: int, minimum: int, maximum: int) -> int:
@@ -158,13 +150,13 @@ class ModelGateway:
                 text = response.strip()
                 complete()
             usage = {
-                key: data.get(key) for key in (
+                key: measured_units(data.get(key)) for key in (
                     "prompt_eval_count", "eval_count", "total_duration", "load_duration",
                     "prompt_eval_duration", "eval_duration",
                 )
             }
-            usage["prompt_tokens_per_second"] = _tokens_per_second(usage["prompt_eval_count"], usage["prompt_eval_duration"])
-            usage["output_tokens_per_second"] = _tokens_per_second(usage["eval_count"], usage["eval_duration"])
+            usage["prompt_tokens_per_second"] = tokens_per_second(usage["prompt_eval_count"], usage["prompt_eval_duration"])
+            usage["output_tokens_per_second"] = tokens_per_second(usage["eval_count"], usage["eval_duration"])
             self.ledger.record(
                 task_id=task_id, stage=stage, provider="ollama", model=model, latency_ms=latency,
                 success=True, input_units=usage["prompt_eval_count"], output_units=usage["eval_count"], metadata=usage,
