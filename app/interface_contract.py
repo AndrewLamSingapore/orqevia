@@ -278,9 +278,10 @@ def artifacts(task_id: str, request: Request, offset: int = 0, limit: int = 100)
     items = []
     # Only application-owned, integrity-verified metadata is published. No paths,
     # raw prompts, other-client artifacts or process-wide records are returned.
+    # Filter unrelated task metadata before opening or hashing their payloads.
     for folder in sorted(factory.root.iterdir()):
         try:
-            metadata, raw = factory.retrieve(folder.name)
+            metadata, raw = factory.retrieve(folder.name, expected={"task_id": task_id})
         except (ValueError, KeyError, FileNotFoundError, OSError):
             continue
         if metadata.get('task_id') == task_id:

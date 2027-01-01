@@ -180,6 +180,33 @@ class ContractTests(unittest.TestCase):
         (factory.root / item['artifact_id'] / item['location']).write_text('tamper')
         assert self.client.get(path, headers=self.headers).status_code == 404
 
+    def test_artifact_listing_does_not_open_unrelated_payloads(self):
+        assert self.submit().status_code == 202
+        factory = ArtifactFactory(Path(self.tmp.name) / 'artifacts')
+        owned = factory.create(kind='json', content='{"owned":true}', task_id=self.task_id,
+                               creator='fixture', provenance='test')
+        other = factory.create(kind='json', content='{"other":true}', task_id='different-task',
+                               creator='fixture', provenance='test')
+        unrelated_path = factory.root / other['artifact_id'] / other['location']
+        original_open = Path.open
+        reads = []
+
+        def track_open(path, *args, **kwargs):
+            if path == unrelated_path:
+                reads.append(path)
+            return original_open(path, *args, **kwargs)
+
+        url = f'/interface/v1/tasks/{self.task_id}/artifacts'
+        with patch.object(Path, 'open', track_open):
+            response = self.client.get(url, headers=self.headers)
+        assert response.status_code == 200
+        listed = {item['artifact_id'] for item in response.json()['artifacts']}
+        assert owned['artifact_id'] in listed and other['artifact_id'] not in listed
+        assert reads == []
+        (factory.root / owned['artifact_id'] / owned['location']).write_text('tampered')
+        listing = self.client.get(url, headers=self.headers)
+        assert owned['artifact_id'] not in {item['artifact_id'] for item in listing.json()['artifacts']}
+
     def test_terminal_artifact_materializes_once_through_adopted_get(self):
         self.submit()
         url = f'/interface/v1/tasks/{self.task_id}/artifacts'
