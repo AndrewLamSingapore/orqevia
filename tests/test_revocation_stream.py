@@ -83,7 +83,9 @@ def test_governed_stream_checks_capacity_before_transport_and_pins_options(tmp_p
             pass
 
         async def aiter_lines(self):
-            yield json.dumps({'message': {'content': 'ok'}, 'done': True})
+            yield json.dumps({'message': {'content': 'ok'}, 'done': True,
+                              'prompt_eval_count': False, 'eval_count': '3',
+                              'load_duration': -1, 'eval_duration': 2**63})
 
     class Client:
         def __init__(self, **kwargs):
@@ -113,7 +115,10 @@ def test_governed_stream_checks_capacity_before_transport_and_pins_options(tmp_p
             asyncio.run(scenario())
         assert events == ['validate', 'capacity']
     else:
-        assert asyncio.run(scenario())['result'] == 'ok'
+        result = asyncio.run(scenario())
+        assert result['result'] == 'ok'
+        assert all(result[field] is None for field in
+                   ('input_tokens', 'output_tokens', 'model_load_ns', 'inference_ns'))
         assert events == ['validate', 'capacity', 'options', 'validate', 'client', 'dispatch',
                           'validate', 'capacity', 'validate']
     assert not harness._revocation_listeners
