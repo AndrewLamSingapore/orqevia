@@ -71,6 +71,10 @@ Access, TLS and server-side session authorization.
 
 The following are optional source candidates, not active production dependencies. A merged implementation or a passing synthetic test is not deployment or independent acceptance. See the [lifecycle boundaries](ORQEVIA-CURRENT-STATE.md#source-lifecycle-boundaries).
 
+### Local benchmark qualification
+
+[1 January 2027 source qualification (PR #1149)](https://github.com/AndrewLamSingapore/orqevia/pull/1149) · [Exact-candidate canonical CI](https://github.com/AndrewLamSingapore/orqevia/actions/runs/53137786312). Five false structured-fixture passes were eliminated; 100 normalized cosine-quality pairs retained numerical parity within 1e-12. Two small synthetic neural experiments did not qualify. Real open-weight model comparison, device accessibility and production latency remain separate acceptance gates; no paid inference or deployment was performed.
+
 ### Evidence signing and proposed interoperability
 
 [Trust Fabric proposal, evidence register and release gates](docs/VERIFIABLE-AGENTIC-INTELLIGENCE.md) · [Portable action envelope source](app/evidence_product.py) · [Ed25519 verifier source](app/agent_cert_ed25519.py) · [Read-only Ethereum evidence lab](https://github.com/AndrewLamSingapore/the-portal/blob/main/lib/ethereum-evidence.js)
