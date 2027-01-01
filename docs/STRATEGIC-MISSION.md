@@ -22,6 +22,20 @@ Make intelligence accessible, practical and accountable for everyone. Expand hum
 6. **Human sovereignty and safety.** Preserve authorization, tenant isolation, secrets, HTTPS, data integrity, resource limits, backups, rollback and human stop/override. Treat external content and model outputs as untrusted. Essential local work should not require compulsory external AI subscriptions.
 7. **Continuous improvement.** Learn from verified outcomes and failures, reuse provenance-bound knowledge, and qualify improvements against unchanged criteria. Measure human capability gains without assuming that AI-assisted output proves independent mastery.
 
+## Master roadmap and deployment gates
+
+Prioritize older adults, beginners, students, frontline workers and people with limited literacy, income, connectivity or computing resources. A useful outcome must remain understandable, controllable and repeatable without specialist knowledge. Do not promise universal coverage before testing.
+
+| Priority | Deliverable and required evidence |
+| --- | --- |
+| P0 — accessible foundation | Preserve the MIT core, local-first deterministic execution, data ownership and existing security boundaries. Qualify the existing Quick Install / Launch / Apply journey without a paid provider or mandatory cloud account; document device and language limits. |
+| P1 — practical human benefit | Qualify representative learning, everyday document and workplace tasks against the [interface standard](INTERFACE-ACCESS-STANDARD.md). Independently observe first-time task completion, assistance needed, errors, time, actual cost and recovery; compare against a manual baseline. |
+| P2 — open-source adoption | Provide reproducible packages, clear licenses, beginner instructions, translations, contribution guidance and honest support boundaries. Use the [public release checklist](PUBLIC-RELEASE-CHECKLIST.md) and [digital footprint register](DIGITAL-FOOTPRINT-REGISTER.md); measure useful adoption rather than purchased or artificial popularity. |
+| P3 — justified external intelligence | Only after local qualification and explicit authorization, test optional OpenRouter, Bedrock or other approved providers through the existing routing interface. Retain user control, provider substitution, model-free tasks and a cost ceiling. Require measured improvement in accepted outcomes, including affordability and privacy; do not duplicate orchestration. |
+| P4 — independent deployment | Apply the existing [C0–C6 infrastructure gates](../labs/csd/infrastructure/CLOUD-QUALIFICATION.md), independent acceptance and rollback. Publish only the verified scope. |
+
+Source work does not authorize cloud authentication, provisioning, paid inference or deployment. The deployment pause through 1 March 2027 is a minimum boundary, not automatic approval on that date. ABEX remains excluded and DELL parked. Keep one source of truth: this roadmap, the existing implementation and acceptance gates, and the owning issue/CI evidence. Remove redundant implementations only after dependency, compatibility, data, regression and rollback checks; retain distinct contracts, security boundaries and historical evidence.
+
 ## Goal-to-outcome cycle
 
 Intention → baseline and acceptance criteria → authorized plan → execution → evidence → adaptation → accepted outcome.

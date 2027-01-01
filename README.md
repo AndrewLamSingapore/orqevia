@@ -10,7 +10,7 @@ Enable ordinary individuals to access, coordinate and apply intelligence beyond 
 
 **Maximise human benefit. Minimise human cost.**
 
-[The Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision)
+A free MIT-licensed core, designed to make useful work accessible to older adults, beginners, students and workers without mandatory paid AI. Accessibility and independent operation remain qualification goals. [Mission and roadmap](docs/STRATEGIC-MISSION.md#master-roadmap-and-deployment-gates).
 
 ## Project identity
 

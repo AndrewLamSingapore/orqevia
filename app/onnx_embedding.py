@@ -11,6 +11,8 @@ import re
 import numpy as np
 
 
+from .atomic_json import file_sha256
+
 SHA256_PATTERN = re.compile(r"[a-f0-9]{64}\Z")
 
 
@@ -112,11 +114,6 @@ def normalized_digest(value: str) -> str:
     if not SHA256_PATTERN.fullmatch(digest):
         raise OnnxEncoderError("A lowercase SHA-256 digest is required")
     return digest
-
-
-def file_sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 CPU_RUNTIME_PACKAGES = ("onnxruntime", "transformers", "tokenizers", "numpy")

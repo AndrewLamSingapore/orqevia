@@ -1,4 +1,4 @@
-"""Shared deterministic JSON serialization and durable atomic file writes."""
+"""Shared deterministic file digests, JSON serialization and durable atomic file writes."""
 import hashlib
 import json
 import os
@@ -6,6 +6,12 @@ from pathlib import Path
 import tempfile
 import uuid
 from typing import Any
+
+
+def file_sha256(path: Path) -> str:
+    """Hash current file bytes without caching; propagate filesystem errors."""
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def canonical_json(value: Any) -> str:

@@ -104,12 +104,12 @@ def _decimal(value: Any, name: str) -> Decimal:
     return number
 
 
-def _money(value: Decimal) -> float:
+def _round_two_places(value: Decimal) -> float:
     return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
-def _percent(value: Decimal) -> float:
-    return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+# Units remain explicit at call sites; the rounding contract is shared.
+_money = _percent = _round_two_places
 
 
 def _compile_template(template: dict[str, Any]) -> tuple[dict[str, list[str]], dict[str, int]]:

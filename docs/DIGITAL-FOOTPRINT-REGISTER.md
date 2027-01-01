@@ -27,6 +27,7 @@ These observations are based on owner-provided screenshots, not independent API 
 | Google and Bing visibility | Owner-authorized webmaster reports; record indexed pages and impressions | Account access required |
 | AI attribution | Manually record dated public search responses and their cited sources; distinguish errors from verified facts | Not measured here |
 | Developer adoption | GitHub release downloads, genuine issues and contributions | Not measured here |
+| Useful human adoption | Consenting first-time users completing a supported task, assistance required, time, cost and reported accessibility barriers; aggregate only | Not measured here |
 | Research reach | Verified archive identifiers and independent citations | No archive identifier verified |
 | Distribution quality | Release qualification results and reported installation failures | [v0.2.0 automated qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117); independent physical-device acceptance pending |
 

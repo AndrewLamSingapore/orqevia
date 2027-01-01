@@ -8,8 +8,7 @@ Every selected budget remains inside model/job limits and existing reserved cost
 """
 from dataclasses import dataclass,replace
 from decimal import Decimal,InvalidOperation
-import math
-from .provider_runtime import ProviderFailure
+from .provider_runtime import ProviderFailure, finite_real
 
 
 @dataclass(frozen=True)
@@ -50,7 +49,7 @@ def select_budget(entry,job,model):
         output=selected['output_tokens'];context=selected['context_tokens'];duration=selected['timeout_seconds']
         if type(output) is not int or type(context) is not int or type(duration) not in (int,float):raise ValueError()
         if not 0<output<=model.output_tokens or not output<context<=model.context_tokens:raise ValueError()
-        if not math.isfinite(duration) or not 0<duration<=job['timeout_seconds']:raise ValueError()
+        if not finite_real(duration) or not 0<duration<=job['timeout_seconds']:raise ValueError()
     except (KeyError,TypeError,ValueError):raise ProviderFailure('REASONING_BUDGET_CONFIG_INVALID',pre_execution=True) from None
     return ReasoningBudget(replace(model,output_tokens=output,context_tokens=context),output,duration,True,extension)
 

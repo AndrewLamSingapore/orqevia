@@ -52,6 +52,8 @@ focus, screen readers, 320px reflow, text scaling and reduced motion. Compare
 completion, errors, unnecessary steps and responsiveness against the baseline;
 10/10 UX is an aspiration, not a score established by source or CI alone.
 
+For each supported public journey, observe consenting representative first-time users (including older adults, beginner learners and frontline workers). Use plain language, large readable controls, actionable errors and recovery without specialist help. If voice is supported, preserve an equivalent non-voice interaction; do not require a microphone. Record completion without assistance, assistance required, errors, time and reported confidence separately; test with low bandwidth and modest supported hardware. Publish limitations and distinguish automated accessibility checks from actual human acceptance. Do not collect unnecessary personal identifiers or raw prompts.
+
 Verify Home, first-click Intelligence and directly accessible God's Eye through
 the deployed external TLS path. Exercise normal enrollment once, valid trusted
 restoration, refresh and restart persistence, session expiry, revocation, member
