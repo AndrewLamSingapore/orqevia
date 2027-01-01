@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import time
@@ -34,6 +35,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .sqlite_connections import connect_rows
+from .privacy_masking import credential_field, redact_secret_text
 
 __all__ = [
     "CapabilityState",
@@ -70,6 +72,10 @@ class QueueState(str, Enum):
     EXPIRED = "EXPIRED"
     SUPERSEDED = "SUPERSEDED"
     REJECTED = "REJECTED"
+
+
+_PENDING_STATES = (QueueState.PENDING.value, QueueState.DEFERRED_OFFLINE.value,
+                   QueueState.RECONCILING.value, QueueState.FAILED.value)
 
 
 class OperationRejected(ValueError):
@@ -129,32 +135,39 @@ def _digest(payload: dict[str, Any]) -> str:
     return hashlib.sha256(body).hexdigest()
 
 
+def _credential_key(key: str) -> bool:
+    return credential_field(key) or any(marker in key.lower() for marker in SECRET_KEY_MARKERS)
+
+
 def _assert_no_secrets(value: Any) -> None:
     if isinstance(value, dict):
         for key, child in value.items():
-            lowered = str(key).lower()
-            if any(marker in lowered for marker in SECRET_KEY_MARKERS):
-                raise OperationRejected(
-                    f"refusing to queue payload field {key!r}: credentials must not be stored in the queue"
-                )
+            name = str(key)
+            if _credential_key(name) or redact_secret_text(name) != name:
+                raise OperationRejected("refusing to queue a credential-shaped field")
             _assert_no_secrets(child)
     elif isinstance(value, (list, tuple, set)):
         for child in value:
             _assert_no_secrets(child)
+    elif isinstance(value, str) and redact_secret_text(value) != value:
+        raise OperationRejected("refusing to queue recognized credential text")
 
 
 def _redact_secrets(value: Any) -> Any:
-    """Return a receipt-safe copy without retaining credential-shaped fields."""
+    """Return a receipt-safe copy; drop secret-bearing keys and redact values."""
     if isinstance(value, dict):
         return {
-            key: "<redacted>" if any(marker in str(key).lower() for marker in SECRET_KEY_MARKERS)
-            else _redact_secrets(child)
-            for key, child in value.items()
+            key: "<redacted>" if _credential_key(str(key)) else _redact_secrets(child)
+            for key, child in value.items() if redact_secret_text(str(key)) == str(key)
         }
     if isinstance(value, list):
         return [_redact_secrets(child) for child in value]
     if isinstance(value, tuple):
         return tuple(_redact_secrets(child) for child in value)
+    if isinstance(value, str):
+        return redact_secret_text(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None  # Missing/unusable measurement; never emit a non-JSON number.
     return value
 
 
@@ -279,7 +292,7 @@ class OfflineSurvival:
         local_model_ready: bool = False,
         memory_ready: bool = False,
         local_tools_ready: bool = False,
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """What the operator-facing surface should say while this state is active."""
         if self._state is CapabilityState.ONLINE:
             disposition = {name: "AVAILABLE" for name in self.classification}
@@ -303,6 +316,7 @@ class OfflineSurvival:
                     disposition[name] = "AVAILABLE"
                 else:
                     disposition[name] = "DEGRADED"
+        pending_count = self.pending_count()
         return {
             "mode": "OFFLINE — LOCAL INTELLIGENCE" if self._state is CapabilityState.OFFLINE else self._state.value,
             "internet": "AVAILABLE" if self._network_available is True else "UNAVAILABLE" if self._network_available is False else "UNKNOWN",
@@ -310,7 +324,8 @@ class OfflineSurvival:
             "local_model": "READY" if local_model_ready else "UNVERIFIED",
             "memory": "READY" if memory_ready else "UNVERIFIED",
             "local_tools": "READY" if local_tools_ready else "UNVERIFIED",
-            "portal_sync": f"{len(self.pending())} ITEMS QUEUED",
+            "portal_sync": f"{pending_count} ITEMS QUEUED",
+            "pending_count": pending_count,
             "actions": disposition,
         }
 
@@ -331,6 +346,10 @@ class OfflineSurvival:
         """Persist an operation for later reconciliation. Never executed here."""
         payload = payload or {}
         _assert_no_secrets(payload)
+        for value in (objective_id, operation_type, payload_ref, idempotency_key, authorization_ref):
+            _assert_no_secrets(value)
+        if expires_at is not None and not math.isfinite(expires_at):
+            raise OperationRejected("expiry must be finite")
         moment = time.time() if now is None else float(now)
         resolved_dependency = dependency or self.classify(operation_type)
         if resolved_dependency is DependencyClass.LOCAL_AVAILABLE:
@@ -392,11 +411,17 @@ class OfflineSurvival:
         return [self._row_to_operation(row) for row in rows]
 
     def pending(self) -> list[DeferredOperation]:
-        return [
-            operation
-            for operation in self.all()
-            if operation.state in (QueueState.PENDING, QueueState.DEFERRED_OFFLINE, QueueState.RECONCILING, QueueState.FAILED)
-        ]
+        with closing(self.connect()) as db, db:
+            rows = db.execute(
+                "SELECT * FROM deferred_operations WHERE state IN (?,?,?,?) ORDER BY created_at", _PENDING_STATES
+            ).fetchall()
+        return [self._row_to_operation(row) for row in rows]
+
+    def pending_count(self) -> int:
+        with closing(self.connect()) as db, db:
+            return db.execute(
+                "SELECT COUNT(*) FROM deferred_operations WHERE state IN (?,?,?,?)", _PENDING_STATES
+            ).fetchone()[0]
 
     def _update(self, operation_id: str, **fields: Any) -> None:
         if not fields:
@@ -573,7 +598,7 @@ class OfflineSurvival:
                 continue
             if not isinstance(response, dict) or response.get("accepted") is not True:
                 detail = response.get('detail', 'no detail') if isinstance(response, dict) else 'invalid response'
-                self._fail(operation, moment, f"remote did not accept: {detail}")
+                self._fail(operation, moment, f"remote did not accept: {_redact_secrets(detail)}")
                 results.append(ReconcileResult(operation.id, QueueState.FAILED, False, "not_accepted"))
                 continue
             receipt = _redact_secrets({key: value for key, value in response.items() if key != "accepted"})
@@ -626,6 +651,7 @@ class OfflineSurvival:
             or not isinstance(proof.get("receipt_id"), str)
             or not 1 <= len(proof["receipt_id"].strip()) <= 200
             or len(proof["receipt_id"]) > 200
+            or redact_secret_text(proof["receipt_id"]) != proof["receipt_id"]
         ):
             return ReconcileResult(operation.id, operation.state, False, "remote_confirmation_missing")
         # Store only bounded identity fields, never arbitrary remote response data.
@@ -658,6 +684,7 @@ class OfflineSurvival:
 
     def _fail(self, operation: DeferredOperation, moment: float, error: str, *, terminal: bool = False) -> None:
         attempts = operation.attempt_count + 1
+        error = redact_secret_text(error)
         if terminal:
             self._update(
                 operation.id,

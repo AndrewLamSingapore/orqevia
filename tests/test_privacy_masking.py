@@ -37,3 +37,20 @@ def test_quoted_and_truncated_secret_values_do_not_leak_suffixes():
         assert "fixture-before" not in redacted
         assert "fixture-after" not in redacted
         assert "short" not in redacted
+
+
+def test_source_scanner_and_runtime_redaction_recognize_same_provider_keys():
+    from scripts.validate_canonical import secret_pattern_labels
+    from app.privacy_masking import redact_secret_text
+    cases = (
+        ('openai_key', 'sk'+'-'+'A0b_'*10),
+        ('github_fine_grained', 'github_'+'pat_'+'aB1_'*15),
+        ('hf_access_token', 'hf'+'_'+'aB1'*10),
+        ('google_api_key', 'AI'+'za'+'X'*35),
+        ('slack_token', 'xox'+'b-'+'Z'*20),
+        ('anthropic_key', 'sk'+'-ant-'+'aB1'*10),
+        ('stripe_live_key', 'sk'+'_live_'+'A'*20),
+    )
+    for label, token in cases:
+        assert label in secret_pattern_labels(token.encode())
+        assert token not in redact_secret_text('response: '+token)

@@ -18,7 +18,7 @@ Read GEOSPATIAL-VECTOR-ASSESSMENT.md before provisioning.
   keys or embedding downloads are required at runtime. Evidence tests used the
   actual cached model. Preserve the existing FAISS index and document corpus.
   Model reference: https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
-- MapLibre GL JS 6.14.0, BSD-3-Clause. Bundled local ES modules, worker and CSS;
+- MapLibre GL JS 6.16.0, BSD-3-Clause. Bundled local ES modules, worker and CSS;
   license in `clients/pwa/vendor/MAPLIBRE-LICENSE.txt`. Rebuild with
   `pnpm --dir clients/pwa install --frozen-lockfile --ignore-scripts` then
   `pnpm --dir clients/pwa run build:map`. No demonstration tile server is used.
