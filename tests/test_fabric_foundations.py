@@ -358,3 +358,15 @@ def test_document_json_operations_share_strict_native_parser(tmp_path, monkeypat
     calls.clear()
     invoke(tmp_path, "f30", "parse-document", {"format": "csv", "text": "a,b\n1,2\n"})
     assert calls == []
+
+def test_privacy_drops_sensitive_data_in_object_keys_without_collision(tmp_path):
+    email = "fixture@example.org"
+    token = "ghp_" + "Q" * 36
+    result = invoke(tmp_path, "f28", "minimize-record", {
+        "record": {"contacts": {email: "one", token: "two", "safe": "three"},
+                   email: "four", "normal": "five"},
+        "allow_fields": ["contacts", email, "normal"],
+    })
+    assert result["record"] == {"contacts": {"safe": "three"}, "normal": "five"}
+    assert result["redaction_applied"] and result["dropped_field_count"] == 1
+    assert email not in json.dumps(result) and token not in json.dumps(result)

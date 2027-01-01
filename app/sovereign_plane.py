@@ -29,6 +29,7 @@ from .interface_telemetry import agent_activity, model_runtime_readiness
 from .local_inference_policy import china_cloud, china_entry_allowed, independent_ai, local_only
 from .objective_api import select_capabilities
 from .settings import PrimeSettings
+from .privacy_masking import redact_secret_text
 from . import observation_integrations
 
 
@@ -382,13 +383,12 @@ def _review_value(value, depth=0):
             if re.search(r"secret|password|api.?key|authorization|cookie|credential|private.?key|token", str(key), re.I)
             else _review_value(child, depth + 1)
             for key, child in list(value.items())[:30]
+            if redact_secret_text(str(key)) == str(key)
         }
     if isinstance(value, list):
         return [_review_value(child, depth + 1) for child in value[:30]]
     if isinstance(value, str):
-        from .agent_notebooks import _redact
-
-        return _redact(value[:1500])[0]
+        return redact_secret_text(value)[:1500]
     return value
 
 
@@ -396,7 +396,8 @@ def _review_complete(value, depth=0):
     if depth > 5:
         return False
     if isinstance(value, dict):
-        return len(value) <= 30 and all(len(str(k)) <= 100 and _review_complete(v, depth + 1) for k, v in value.items())
+        return len(value) <= 30 and all(len(str(k)) <= 100 and redact_secret_text(str(k)) == str(k)
+                                       and _review_complete(v, depth + 1) for k, v in value.items())
     if isinstance(value, list):
         return len(value) <= 30 and all(_review_complete(v, depth + 1) for v in value)
     return not isinstance(value, str) or len(value) <= 1500
@@ -439,7 +440,7 @@ def approval_rows(limit: int = 50, *, key: str | None = None) -> list[dict]:
                     **item,
                     "review": review
                     if reviewable
-                    else {"title": "Action too large for safe review; use its originating interface"},
+                    else {"title": "Action cannot be safely summarized; use its originating interface"},
                     "reviewable": reviewable,
                     "envelope_sha256": hashlib.sha256(raw.encode()).hexdigest(),
                 }

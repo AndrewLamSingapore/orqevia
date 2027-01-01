@@ -11,3 +11,14 @@ test('Chinese labels and results do not use English defaults',()=>{const m=model
 test('caller text is bounded and never interpreted as markup',()=>{assert.equal(model({result:'<script>bad()</script>'}).result,'<script>bad()</script>');assert.equal(model({result:'x'.repeat(50000)}).result.length,40000);});
 
 test('prototype names and malformed optional input cannot crash status rendering',()=>{for(const state of ['__proto__','toString','constructor'])assert.equal(model({state}).state,'unknown');assert.equal(model(null).state,'unknown');});
+
+test('empty accessible labels fall back and duplicate actions cannot crowd out usable controls',()=>{
+  const run=()=>{};
+  const m=model({state:'running',label:'   ',actions:[
+    {id:'',label:'No identity',run},{id:'blank',label:'  ',run},
+    ...Array.from({length:5},()=>({id:'refresh',label:'Refresh',run})),
+    {id:'cancel',label:' Cancel task ',run},{id:'help',label:'Help',run}
+  ]});
+  assert.equal(m.label,'Running');
+  assert.deepEqual(m.actions.map(a=>[a.id,a.label]),[['refresh','Refresh'],['cancel','Cancel task'],['help','Help']]);
+});

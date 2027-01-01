@@ -1,5 +1,5 @@
 /** Presentation only: no execution, storage, transport or automatic retries. */
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 const states = {
   idle: ['Ready', '就绪'], queued: ['Queued', '排队中'], running: ['Running', '进行中'],
   needs_input: ['Needs your input', '需要您补充信息'], completed: ['Completed', '已完成'],
@@ -23,8 +23,16 @@ export function feedbackModel(input = {}) {
   const labels = zh ? ['结果', '中间结果（尚未完成）', '已记录的部分输出', '上次记录的输出'] : ['Result', 'Intermediate output — not complete', 'Recorded partial output', 'Last recorded output'];
   const result = text(input.result);
   const resultLabel = state === 'completed' ? labels[0] : terminal ? labels[2] : state === 'offline' || state === 'unknown' ? labels[3] : labels[1];
-  const actions = Array.isArray(input.actions) ? input.actions.filter(a => a && typeof a.id === 'string' && typeof a.label === 'string' && typeof a.run === 'function').slice(0,4).filter((a,i,all)=>all.findIndex(b=>b.id===a.id)===i).map(a=>({id:a.id,label:text(a.label,100),run:a.run,disabled:a.disabled === true})) : [];
-  return {state, terminal, busy, label:text(input.label,200) || states[state][zh?1:0], detail:text(input.detail,2000),
+  const actions = [], seen = new Set();
+  if (Array.isArray(input.actions)) for (const a of input.actions) {
+    if (!a || typeof a.id !== 'string' || !a.id.trim() || seen.has(a.id) || typeof a.run !== 'function') continue;
+    const label = text(a.label,100).trim();
+    if (!label) continue;
+    actions.push({id:a.id,label,run:a.run,disabled:a.disabled === true});
+    seen.add(a.id);
+    if (actions.length === 4) break;
+  }
+  return {state, terminal, busy, label:text(input.label,200).trim() || states[state][zh?1:0], detail:text(input.detail,2000),
     progress, progressText:progress ? (zh ? `已完成 ${progress.completed} / ${progress.total}` : `${progress.completed} of ${progress.total} complete`) : '',
     result, resultLabel, failure:text(input.failure,2000), recovery:text(input.recovery,2000),
     // Preservation is an explicit caller observation, never inferred from failure.

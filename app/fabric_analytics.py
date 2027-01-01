@@ -472,13 +472,21 @@ def _rank(payload):
             excluded.append({"id": identifier, "violations": violations})
         else:
             alternatives.append({"id": identifier, "values": values})
+    # Feasible-set extrema are invariant across each alternative. Compute them
+    # once per criterion rather than scanning the entire set for every score.
+    bounds = {
+        criterion["id"]: (
+            min(item["values"][criterion["id"]] for item in alternatives),
+            max(item["values"][criterion["id"]] for item in alternatives),
+        )
+        for criterion in criteria
+    } if alternatives else {}
     ranking = []
     for row in alternatives:
         normalized = {}
         for criterion in criteria:
             key = criterion["id"]
-            lower = min(item["values"][key] for item in alternatives)
-            upper = max(item["values"][key] for item in alternatives)
+            lower, upper = bounds[key]
             value = 0.5 if upper == lower else (row["values"][key] - lower) / (upper - lower)
             normalized[key] = value if criterion["direction"] == "maximize" else 1 - value
         ranking.append(

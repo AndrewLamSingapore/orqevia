@@ -651,3 +651,32 @@ def test_deduplication_and_replay_do_not_cross_notebook_scopes(tmp_path):
         store.add_record(agent, idempotency_key="scope-fixture", **args)
     assert store.add_record(owner, scope="organization", idempotency_key="scope-fixture",
                             **args)["memory_id"] == keyed["memory_id"]
+
+def test_structured_credentials_are_redacted_before_persistence_and_embedding(tmp_path):
+    import json
+    import sqlite3
+
+    markers = ["fixture-password-alpha", "fixture-access-beta", "fixture-token-gamma"]
+    embedded = []
+    def capture(text):
+        embedded.append(text)
+        return embedder(text)
+
+    store = AgentNotebookStore(tmp_path / "memory.db", embedder=capture)
+    principal = NotebookPrincipal("a01", "AGENT", "a01")
+    record = store.add_record(
+        principal, agent_id="a01", section="lessons_learned", source="fixture",
+        content={"password": markers[0], "nested": [{"accessToken": markers[1]}],
+                 "note": "bearer " + markers[2], "input_tokens": 37},
+    )
+    assert record["redaction_applied"]
+    assert record["content"]["input_tokens"] == 37
+    assert record["content"]["password"] == "[REDACTED]"
+    assert all(marker not in json.dumps(record) for marker in markers)
+    updated = store.update_record(principal, record["memory_id"], source="fixture",
+        expected_version=1, change_reason="privacy regression",
+        content={"authorization": markers[0], "note": "Bearer " + markers[1]})
+    assert all(marker not in json.dumps(updated) for marker in markers)
+    with sqlite3.connect(tmp_path / "memory.db") as db:
+        dump = "\n".join(db.iterdump())
+    assert all(marker not in dump and all(marker not in text for text in embedded) for marker in markers)
