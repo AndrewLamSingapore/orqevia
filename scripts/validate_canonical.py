@@ -7,6 +7,7 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
 from app.atomic_json import canonical_json, reject_duplicate_keys
+from app.privacy_masking import SOURCE_CREDENTIAL_PATTERNS
 
 
 def validate_json(raw):
@@ -15,25 +16,9 @@ def validate_json(raw):
     canonical_json(value)  # Reject NaN, Infinity and overflowing exponents.
     return value
 
-
-_SECRET_PATTERNS = (
-    ('private_key', rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----(?:\r?\n|\\n|\\r\\n)[A-Za-z0-9+/=]{32}'),
-    # A credential prefix starts a token; the suffix of "task-UUID" does not.
-    # Underscores, hyphens, path separators and punctuation can precede a key.
-    ('openai_key', rb'(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{40,}'),
-    ('github_token', rb'gh[pousr]_[A-Za-z0-9]{30,}'),
-    ('github_fine_grained', rb'(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{60,}'),
-    ('hf_access_token', rb'(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}'),
-    ('aws_access_key_id', rb'(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])'),
-    ('google_api_key', rb'(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])'),
-    ('slack_token', rb'(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{20,}'),
-    ('anthropic_key', rb'(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{30,}'),
-    ('stripe_live_key', rb'(?<![A-Za-z0-9])(?:sk|rk)_live_[A-Za-z0-9]{20,}'),
-)
-
 def secret_pattern_labels(raw):
     """Identify credential patterns without returning or logging their contents."""
-    return tuple(label for label, pattern in _SECRET_PATTERNS if re.search(pattern, raw))
+    return tuple(label for label, pattern in SOURCE_CREDENTIAL_PATTERNS if re.search(pattern, raw))
 
 def validate():
     try:

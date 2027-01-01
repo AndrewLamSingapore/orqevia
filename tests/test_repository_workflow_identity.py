@@ -100,3 +100,14 @@ def test_oidc_rejects_retired_identity_and_numeric_identity_mismatch(field, valu
     monkeypatch.setattr(canary, '_read_json', lambda _: {'value': 'header.'+payload+'.signature'})
     with pytest.raises(ValueError, match='OIDC claims not bound'):
         canary._oidc()
+
+
+def test_external_workflow_actions_use_immutable_refs():
+    import re
+    for path in (ROOT / '.github/workflows').glob('*.yml'):
+        for action, ref in re.findall(r'^\s*(?:-\s*)?uses:\s*([^\s@]+)@([^\s#]+)', path.read_text(), re.M):
+            if path.name == 'orqevia-verifier-oidc.yml' and action == REPOSITORY+'/.github/workflows/orqevia-verifier-signer.yml':
+                # Its protected-main trust binding is separately tested above.
+                assert ref == 'main'
+            else:
+                assert re.fullmatch(r'[0-9a-f]{40}', ref), (path.name, action, ref)

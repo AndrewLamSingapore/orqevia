@@ -172,3 +172,17 @@ def test_overflowing_repair_is_revalidated_and_never_accepted():
     assert result.attempts == 2
     assert result.repair_used
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(('value','enum'), [(1,[True]), (True,[1]), ({'x':1},[{'x':True}]), ([0],[[False]])])
+def test_enum_does_not_confuse_json_boolean_and_numeric_values(value, enum):
+    expected = {bool:'boolean',int:'integer',dict:'object',list:'array'}[type(value)]
+    result = evaluate_structured_output(json.dumps(value), {'type':expected,'enum':enum})
+    assert not result.accepted
+    assert result.violations == ('$:invalid_enum',)
+
+
+def test_enum_number_equality_and_malformed_enum_fail_closed():
+    assert evaluate_structured_output('1', {'type':'number','enum':[1.0]}).accepted
+    for malformed in (None, 'yes', {'yes':1}, []):
+        assert not evaluate_structured_output('"yes"', {'type':'string','enum':malformed}).accepted

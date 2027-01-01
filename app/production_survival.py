@@ -11,6 +11,7 @@ import os
 import sqlite3
 from contextlib import closing
 import hashlib
+import math
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -22,8 +23,8 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from .offline_survival import OfflineSurvival, OperationRejected
-from .offline_survival import DependencyClass
+from .offline_survival import OfflineSurvival, OperationRejected, DependencyClass, _redact_secrets
+from .privacy_masking import redact_secret_text
 from .memory import MemoryStore
 
 
@@ -36,7 +37,7 @@ class DeferredRequest(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=200)
     authorization_ref: str = Field(min_length=1, max_length=300)
     payload: dict[str, Any] = Field(default_factory=dict)
-    expires_at: float | None = None
+    expires_at: float | None = Field(default=None, allow_inf_nan=False)
 
 
 class MemoryWrite(BaseModel):
@@ -166,7 +167,6 @@ def capability_status() -> dict[str, Any]:
     status.update({
         "queue_path": str(_db_path()),
         "queue_durable": _db_path().is_file(),
-        "pending_count": len(survival.pending()),
         "remote_execution": "ALLOWLISTED_READ_ONLY" if _allowlist() else "DISABLED_UNTIL_AUTHORITY_AWARE_EXECUTOR_CONFIGURED",
     })
     return status
@@ -176,6 +176,14 @@ def _operation(operation) -> dict[str, Any]:
     value = asdict(operation)
     value["dependency"] = operation.dependency.value
     value["state"] = operation.state.value
+    # A terminal internal retry sentinel is not a JSON number. Null means no retry.
+    if not math.isfinite(operation.next_retry_at):
+        value["next_retry_at"] = None
+    # Project legacy rows safely without rewriting their stored evidence or identity.
+    for field in ("objective_id", "operation_type", "payload_ref", "idempotency_key",
+                  "authorization_ref", "last_error", "reason"):
+        value[field] = redact_secret_text(value[field])
+    value["receipt"] = _redact_secrets(value["receipt"])
     return value
 
 
@@ -223,8 +231,7 @@ def build_router(authorize) -> APIRouter:
                 {**asdict(item), "state": item.state.value}
                 for item in results
             ],
-            "pending_count": len(survival.pending()),
-        }
+            }
 
     @router.post("/memory", status_code=201)
     def put_memory(body: MemoryWrite):
