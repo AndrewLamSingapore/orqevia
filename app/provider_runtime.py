@@ -96,6 +96,16 @@ def _decode_wire_json(raw):
     return json.loads(raw,object_pairs_hook=unique_keys,parse_constant=invalid_constant,parse_float=finite_float)
 
 
+def finite_real(value):
+    """Strict finite int/float usable at provider boundaries; never coerce bool."""
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _clean_rejected_admission(value,status):
     """An error mixed with output/usage is not proof that work was rejected.
 
@@ -117,7 +127,7 @@ def _clean_rejected_admission(value,status):
             if key in {'status','status_code'}:
                 if type(item) is not int or item!=status:return False
             elif key in {'retry_after','retry_after_seconds'}:
-                if type(item) not in (int,float) or not math.isfinite(item) or item<0:return False
+                if not finite_real(item) or item<0:return False
             elif key=='param':
                 if item is not None and not isinstance(item,str):return False
             elif not isinstance(item,str):return False
@@ -282,13 +292,7 @@ class HuggingFaceProvider(ChatCompletionProvider):
 
 def _validate_timeout(timeout):
     # bool is numeric in Python; huge integers can overflow math.isfinite.
-    if type(timeout) not in (int, float):
-        raise ProviderFailure('INVALID_TIMEOUT', pre_execution=True)
-    try:
-        valid = timeout > 0 and math.isfinite(timeout)
-    except OverflowError:
-        valid = False
-    if not valid:
+    if not finite_real(timeout) or timeout <= 0:
         raise ProviderFailure('INVALID_TIMEOUT', pre_execution=True)
 
 

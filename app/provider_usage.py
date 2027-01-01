@@ -14,7 +14,7 @@ from .agent_registry import registered_agent_ids,canonical_agent_id,RegistryErro
 
 def _group(identity):
     return {**identity, 'attempts': 0, 'tokens': None, 'estimated_cost_usd': None,
-            'missing_usage_attempts': 0, 'missing_cost_attempts': 0,
+            'missing_usage_attempts': 0, 'missing_cost_attempts': 0, 'cost_overflow': False,
             'provider_balance_usd': None, 'balance_state': 'UNKNOWN'}
 
 
@@ -50,10 +50,16 @@ def usage_projection(path, policy, *, limit=500, evidence_scope='LOCAL_RECORDED_
             if type(tokens) is not int or tokens<0:group['missing_usage_attempts']+=1
             else:group['tokens']=(group['tokens'] or 0)+tokens
             if type(cost) not in (int,float) or not math.isfinite(cost) or cost<0:group['missing_cost_attempts']+=1
-            else:group['estimated_cost_usd']=(group['estimated_cost_usd'] or 0)+cost
+            elif not group['cost_overflow']:
+                subtotal=(group['estimated_cost_usd'] or 0)+cost
+                if math.isfinite(subtotal):
+                    group['estimated_cost_usd']=subtotal
+                else:
+                    group['estimated_cost_usd']=None
+                    group['cost_overflow']=True
     for group in list(agents.values())+list(providers.values()):
         if group['missing_usage_attempts']:group['tokens']=None
-        if group['missing_cost_attempts']:group['estimated_cost_usd']=None
+        if group['missing_cost_attempts'] or group['cost_overflow']:group['estimated_cost_usd']=None
         group['usage_state']='UNKNOWN' if group['tokens'] is None else 'RECORDED_WINDOW'
         group['cost_state']='UNKNOWN' if group['estimated_cost_usd'] is None else 'LOCAL_RATE_ESTIMATE_NOT_INVOICE'
     for agent in agents.values():

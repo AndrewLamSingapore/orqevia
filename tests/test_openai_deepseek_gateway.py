@@ -317,3 +317,20 @@ def test_glm_mainland_mock_contract_and_cached_usage(tmp_path,monkeypatch):
     with pytest.raises(ProviderFailure,match='LOCAL_ONLY_POLICY'):
         asyncio.run(complete(p,MODEL,[],output_tokens=16,max_retries=0))
     assert len(calls)==1 and len(secrets)==1
+
+
+def test_usage_projection_never_serializes_overflow_as_valid_cost(tmp_path):
+    import sqlite3
+    path=tmp_path/"usage.db"
+    with sqlite3.connect(path) as db:
+        db.execute("create table reasoning_attempts(tokens integer, cost real, details text)")
+        db.executemany("insert into reasoning_attempts values (?,?,?)", [
+            (1,1e308,json.dumps({"agent_id":"a17","provider":"fixture-route"})),
+            (1,1e308,json.dumps({"agent_id":"a17","provider":"fixture-route"})),
+        ])
+    report=usage_projection(path,QueuePolicy(),evidence_scope="MOCK_CONTRACT_FIXTURES")
+    for row in [next(x for x in report["agents"] if x["agent"]=="a17"),report["providers"][0]]:
+        assert row["tokens"]==2
+        assert row["estimated_cost_usd"] is None and row["cost_overflow"]
+        assert row["missing_cost_attempts"]==0 and row["cost_state"]=="UNKNOWN"
+    json.dumps(report,allow_nan=False)

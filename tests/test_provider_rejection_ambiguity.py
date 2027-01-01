@@ -90,6 +90,7 @@ AMBIGUOUS = [
     b'{"error":{"code":"model_at_capacity","unrecognized":"already completed"}}',
     b'{"error":{"code":"model_at_capacity"},"status":200}',
     b'{"error":{"code":"model_at_capacity"},"retry_after":-1}',
+    b'{"error":{"code":"model_at_capacity"},"retry_after":' + b"9" * 400 + b"}",
 ]
 
 
@@ -99,7 +100,7 @@ AMBIGUOUS = [
     'duplicate-code', 'duplicate-decoded-code', 'malformed-message', 'malformed-code', 'nonfinite-json', 'overflow-number',
     'nonobject-json', 'invalid-json', 'oversized-error', 'content', 'delta',
     'total-tokens', 'tokens', 'nested-content', 'nested-total-tokens',
-    'unsupported-root-envelope', 'unsupported-error-envelope', 'contradictory-status', 'invalid-retry-metadata'])
+    'unsupported-root-envelope', 'unsupported-error-envelope', 'contradictory-status', 'invalid-retry-metadata', 'overflowing-retry-metadata'])
 def test_ambiguous_error_never_dispatches_alternate_or_invents_usage(monkeypatch, status, raw):
     run, calls, reads, metrics, circuits = chain(monkeypatch, status, raw)
     with pytest.raises(ProviderFailure, match='PROVIDER_HTTP_FAILURE') as caught:
