@@ -126,6 +126,9 @@ class HybridMemory:
         repair_error = None
         for item, text, digest in selected:
             try:
+                if item["memory_kind"] == "protected":
+                    from .local_inference_policy import validate_local_runtime
+                    validate_local_runtime(self.ollama_url, (self.embedding_model,))
                 vector = self._validate_vector(self._embed(text))
                 with closing(self.store.connect()) as db, db:
                     db.execute("BEGIN IMMEDIATE")

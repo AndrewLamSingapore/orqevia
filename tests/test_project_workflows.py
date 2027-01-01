@@ -661,12 +661,18 @@ def test_inconsistent_financials_never_publish_decision_memory(tmp_path, monkeyp
     assert not evidence["decision_memory_eligible"]
 
 
-def test_pending_project_runs_have_isolated_staging_and_qualified_records(tmp_path, monkeypatch):
+@pytest.mark.parametrize("explicit_memory_path", [True, False])
+def test_pending_project_runs_have_isolated_staging_and_qualified_records(tmp_path, monkeypatch, explicit_memory_path):
     monkeypatch.setenv("ORQEVIA_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
+    if explicit_memory_path:
+        monkeypatch.setenv("ORQEVIA_MEMORY_DB", str(tmp_path / "agent-memory.db"))
+    else:
+        monkeypatch.delenv("ORQEVIA_MEMORY_DB", raising=False)
     store = ProjectWorkflowStore(tmp_path / "workflow.db")
     service = ProjectWorkflowService(store=store)
-    memory = project_workflows.MemoryStore(str(tmp_path / "agent-memory.db"))
+    from pathlib import Path
+    memory = project_workflows.MemoryStore()
+    assert Path(memory.path) == tmp_path / ("agent-memory.db" if explicit_memory_path else "orqevia-memory.db")
     alias = "project.ORQ-ISOLATED.decision"
     memory.put_governed(memory_class="semantic", key=alias, value={"decision": "historical"}, authority="owner")
     prior = memory.get("semantic", alias)

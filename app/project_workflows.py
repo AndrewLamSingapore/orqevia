@@ -1860,7 +1860,7 @@ class ProjectWorkflowService:
         memory_key = f"project.{run['project_key']}.run.{run_id}.decision"
         memory_read = None
         if decision_eligible:
-            memory_store = MemoryStore(os.getenv("ORQEVIA_MEMORY_DB", "/data/orqevia-memory.db"))
+            memory_store = MemoryStore()
             memory_store.stage_project_decision(run_id, decision)
             memory_read = memory_store.get_staged_project_decision(run_id)
         memory_expected = decision if decision_eligible else None
@@ -2168,7 +2168,7 @@ post-restart retrieval match and is recorded in `{run["project_key"]}-verificati
         expected_key = f"project.{run['project_key']}.run.{run_id}.decision"
         if memory_test.get("storage_scope") != "isolated_run_staging" or memory_test.get("memory_key") != expected_key:
             raise ValueError("historical decision evidence requires controlled requalification")
-        memory_store = MemoryStore(os.getenv("ORQEVIA_MEMORY_DB", "/data/orqevia-memory.db"))
+        memory_store = MemoryStore()
         memory = memory_store.get_staged_project_decision(run_id)
         observed = memory["record"] if memory else {}
         expected = memory_test["expected_record"]
