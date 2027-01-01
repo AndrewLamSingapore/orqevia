@@ -1,4 +1,5 @@
 import time
+import pytest
 from app.job_queue import JobQueue,Provider,QueuePolicy
 
 
@@ -108,3 +109,41 @@ def test_cloud_timeout_reserves_slot_and_unknown_cost_until_executor_settles(tmp
     assert settled['actual_cost_usd'] is None
     assert q.metrics()['daily_spend_usd'] == claimed['estimated_cost_usd']
     assert q.claim('other', [PROVIDER])['id'] == second['id']
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), -1, True, "0", 10**400], ids=["nan", "inf", "neg_inf", "negative", "bool", "string", "overflow"])
+def test_invalid_cost_cannot_bypass_admission_or_settle_as_free(tmp_path, bad):
+    q = setup_queue(tmp_path)
+    with pytest.raises(ValueError, match="Invalid maximum job cost"):
+        q.submit(agent="a02", prompt="fixture", max_cost_usd=bad)
+    job = submit(q)
+    claimed = q.claim("worker", [PROVIDER])
+    result = q.finish(job["id"], actual_cost_usd=bad)
+    assert claimed["id"] == job["id"]
+    assert result["actual_cost_usd"] is None
+    assert q.metrics()["daily_spend_usd"] == claimed["estimated_cost_usd"]
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1, True], ids=["nan", "inf", "negative", "bool"])
+def test_invalid_cancelled_charge_retains_unknown_reservation(tmp_path, bad):
+    q = setup_queue(tmp_path)
+    job = submit(q)
+    claimed = q.claim("worker", [PROVIDER])
+    q.cancel(job["id"])
+    settled = q.finish(job["id"], actual_cost_usd=bad)
+    assert settled["status"] == "cancelled"
+    assert settled["actual_cost_usd"] is None
+    assert q.metrics()["daily_spend_usd"] == claimed["estimated_cost_usd"]
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "not-a-number"])
+def test_invalid_environment_budget_disables_cloud_without_disabling_local(monkeypatch, raw, tmp_path):
+    monkeypatch.setenv("ORQEVIA_MAX_JOB_COST_USD", raw)
+    monkeypatch.setenv("ORQEVIA_DAILY_COST_USD", raw)
+    policy = QueuePolicy.from_env()
+    assert policy.max_job_cost_usd == policy.daily_cost_ceiling_usd == 0
+    q = JobQueue(tmp_path / "queue.db", policy)
+    external = submit(q)
+    assert q.claim("fixture", [PROVIDER]) is None
+    assert q.get(external["id"])["status"] != "running"
+    local = q.submit(agent="a04", prompt="local fixture", model="fixture-local")
+    claimed = q.claim("local-fixture", [Provider("fixture-local", "local", "fixture-local", 1024, 0, 1)])
+    assert claimed["id"] == local["id"]

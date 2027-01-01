@@ -41,6 +41,7 @@ from .media_generation import (
     utcnow,
 )
 from .observability import record_counter, span, trace_headers
+from .provider_runtime import bounded_env_int, bounded_env_float
 from .secret_refs import SecretUnavailable, resolve_secret
 
 
@@ -154,20 +155,6 @@ class HiggsfieldMediaSettings:
         def flag(name: str, default: bool = False) -> bool:
             return os.getenv(name, "1" if default else "0").strip().lower() in {"1", "true", "yes"}
 
-        def integer(name: str, default: int, low: int, high: int) -> int:
-            try:
-                value = int(os.getenv(name, str(default)))
-            except ValueError:
-                value = default
-            return max(low, min(high, value))
-
-        def number(name: str, default: float, low: float, high: float) -> float:
-            try:
-                value = float(os.getenv(name, str(default)))
-            except ValueError:
-                value = default
-            return max(low, min(high, value))
-
         base = os.getenv("ORQEVIA_HIGGSFIELD_API_BASE_URL", API_BASE_URL).strip().rstrip("/")
         if base != API_BASE_URL:
             raise ValueError("ORQEVIA_HIGGSFIELD_API_BASE_URL must remain the documented production origin")
@@ -180,24 +167,24 @@ class HiggsfieldMediaSettings:
             cli_executable=os.getenv("ORQEVIA_HIGGSFIELD_CLI", "").strip(),
             catalog_file=os.getenv("ORQEVIA_HIGGSFIELD_CATALOG_FILE", "").strip(),
             catalog_sha256_file=os.getenv("ORQEVIA_HIGGSFIELD_CATALOG_SHA256_FILE", "").strip(),
-            catalog_max_age_seconds=integer("ORQEVIA_HIGGSFIELD_CATALOG_MAX_AGE_SECONDS", 86400, 300, 604800),
+            catalog_max_age_seconds=bounded_env_int("ORQEVIA_HIGGSFIELD_CATALOG_MAX_AGE_SECONDS", 86400, 300, 604800),
             validation_file=os.getenv("ORQEVIA_HIGGSFIELD_VALIDATION_FILE", "").strip(),
             validation_sha256_file=os.getenv("ORQEVIA_HIGGSFIELD_VALIDATION_SHA256_FILE", "").strip(),
-            validation_max_age_seconds=integer("ORQEVIA_HIGGSFIELD_VALIDATION_MAX_AGE_SECONDS", 86400, 300, 604800),
+            validation_max_age_seconds=bounded_env_int("ORQEVIA_HIGGSFIELD_VALIDATION_MAX_AGE_SECONDS", 86400, 300, 604800),
             generation_file=os.getenv("ORQEVIA_HIGGSFIELD_GENERATION_FILE", "").strip(),
             generation_sha256_file=os.getenv("ORQEVIA_HIGGSFIELD_GENERATION_SHA256_FILE", "").strip(),
-            generation_max_age_seconds=integer(
+            generation_max_age_seconds=bounded_env_int(
                 "ORQEVIA_HIGGSFIELD_GENERATION_MAX_AGE_SECONDS", 31536000, 300, 31536000
             ),
             database_path=os.getenv("ORQEVIA_MEDIA_DB", "/data/media-jobs.db").strip(),
             max_cost_usd=decimal_value(os.getenv("ORQEVIA_MEDIA_MAX_COST_USD", "0.25"), "max_cost_usd"),
-            max_jobs_per_day=integer("ORQEVIA_MEDIA_MAX_JOBS_PER_DAY", 3, 1, 100),
-            max_concurrent_jobs=integer("ORQEVIA_MEDIA_MAX_CONCURRENT_JOBS", 1, 1, 10),
-            request_timeout_seconds=integer("ORQEVIA_MEDIA_HTTP_TIMEOUT_SECONDS", 30, 5, 120),
-            poll_timeout_seconds=integer("ORQEVIA_MEDIA_POLL_TIMEOUT_SECONDS", 900, 30, 3600),
-            poll_initial_seconds=number("ORQEVIA_MEDIA_POLL_INITIAL_SECONDS", 2.0, 0.1, 10.0),
-            poll_max_seconds=number("ORQEVIA_MEDIA_POLL_MAX_SECONDS", 10.0, 0.1, 30.0),
-            max_upload_bytes=integer("ORQEVIA_MEDIA_MAX_UPLOAD_BYTES", 100 * 1024 * 1024, 1024, 1024 * 1024 * 1024),
+            max_jobs_per_day=bounded_env_int("ORQEVIA_MEDIA_MAX_JOBS_PER_DAY", 3, 1, 100),
+            max_concurrent_jobs=bounded_env_int("ORQEVIA_MEDIA_MAX_CONCURRENT_JOBS", 1, 1, 10),
+            request_timeout_seconds=bounded_env_int("ORQEVIA_MEDIA_HTTP_TIMEOUT_SECONDS", 30, 5, 120),
+            poll_timeout_seconds=bounded_env_int("ORQEVIA_MEDIA_POLL_TIMEOUT_SECONDS", 900, 30, 3600),
+            poll_initial_seconds=bounded_env_float("ORQEVIA_MEDIA_POLL_INITIAL_SECONDS", 2.0, 0.1, 10.0),
+            poll_max_seconds=bounded_env_float("ORQEVIA_MEDIA_POLL_MAX_SECONDS", 10.0, 0.1, 30.0),
+            max_upload_bytes=bounded_env_int("ORQEVIA_MEDIA_MAX_UPLOAD_BYTES", 100 * 1024 * 1024, 1024, 1024 * 1024 * 1024),
         )
 
 

@@ -45,6 +45,20 @@ Current runtime still configures 1B as fast and 12B as deep/evaluator. Source
 changes and qualification tests do not establish deployment. The Owner's durable
 background pause stays in effect until an explicit authorized resume.
 
+## Financial evidence and provider safety
+
+The retained queue monetary fields are compatibility and budget-control
+records, not billing statements. In particular, `daily_spend_usd` is the
+completed-job admission-accounting total, including reservation estimates
+when settlement is unknown. It does not establish total charges, actual invoices,
+or costs for every retry. Provider usage multiplied by catalog rates is an
+estimate, not an observed payment. Missing or invalid reported charges remain
+unknown; an undispatched cancellation may record zero. Do not remove historic
+receipts or claim savings from absent telemetry. Provider authorization,
+classification, reservation and concurrency checks remain independent of price;
+a zero or unknown price is not permission to execute. No paid inference is
+authorized during the operational pause.
+
 ## Experimental cost evidence (12 December 2026)
 
 The [research evidence archive](../research/evidence/README.md) records a
