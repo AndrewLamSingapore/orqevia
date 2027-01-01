@@ -965,6 +965,39 @@ def test_digest_workflow_receipt_matches_independent_digest_and_summary(tmp_path
     assert calls == [1]
 
 
+def test_exact_fabrics_share_canonical_operations(tmp_path, monkeypatch):
+    from app import compute_profile, deterministic_ops
+
+    monkeypatch.setattr(compute_profile, "runtime_compute_profile", lambda: None)
+    original = deterministic_ops.execute_native
+    calls = []
+
+    def observed(operation, content):
+        calls.append((operation, content))
+        return original(operation, content)
+
+    monkeypatch.setattr(deterministic_ops, "execute_native", observed)
+    text = "Canonical 中文🌱"
+    payload = {"tool": "text.sha256", "arguments": {"text": text}}
+    tool = run(tmp_path, "f09", "invoke_tool", payload)
+    workflow = run(tmp_path, "f23", "run_digest_workflow", {"text": text})
+    task = workflow["result"]["tasks"][workflow["execution_id"] + ":digest"]
+    expected = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    assert tool["result"]["result"]["sha256"] == task["result"]["sha256"] == expected
+    for data, valid in [('{"a":1}', True), ('{"a":1,"a":2}', False), ("NaN", False)]:
+        receipt = run(tmp_path, "f09", "invoke_tool", {"tool": "json.validate", "arguments": {"text": data}})
+        assert receipt["result"]["result"]["valid"] is valid
+    assert calls == [
+        ("sha256", text.encode("utf-8")),
+        ("sha256", text.encode("utf-8")),
+        ("json_validate", '{"a":1}'),
+        ("json_validate", '{"a":1,"a":2}'),
+        ("json_validate", "NaN"),
+    ]
+    assert run(tmp_path, "f09", "invoke_tool", payload, execution_id=tool["execution_id"]) == tool
+    assert len(calls) == 5
+
+
 def test_identity_receipt_reports_only_bound_principal(tmp_path):
     identity = principal(tenant="fixture-tenant", owner="fixture-owner")
     receipt = run(tmp_path, "f29", "bound_identity", {}, identity=identity)

@@ -152,16 +152,40 @@ class Store:
         return event.id
 
     def verify_events(self, db):
-        previous, sequence = "0" * 64, 0
-        for row in db.execute("SELECT * FROM pocket_events ORDER BY sequence"):
-            sequence += 1
-            value = {"sequence": sequence, "event": json.loads(row["body"]), "previous_sha256": previous}
-            if row["sequence"] != sequence or row["previous_sha256"] != previous or digest(value) != row["sha256"]:
-                return False
-            previous = row["sha256"]
+        """Validate every event and record in one consistent transaction snapshot."""
+        db.execute("SAVEPOINT pocket_verify")
         try:
-            for row in db.execute("SELECT kind,id,owner FROM pocket_records").fetchall():
-                self.get(db, row["kind"], row["id"], row["owner"])
-        except (ValueError, KeyError):
+            previous, sequence = "0" * 64, 0
+            evidence = {}
+            for row in db.execute("SELECT * FROM pocket_events ORDER BY sequence"):
+                sequence += 1
+                event = json.loads(row["body"])
+                value = {"sequence": sequence, "event": event, "previous_sha256": previous}
+                if row["sequence"] != sequence or row["previous_sha256"] != previous or digest(value) != row["sha256"]:
+                    return False
+                # Canonical event bytes are required: JSON duplicate fields must
+                # not be interpreted differently by SQLite and Python.
+                if (canonical(event) != row["body"] or event["owner"] != row["owner"]
+                        or event["pocket_id"] != row["pocket_id"]):
+                    return False
+                if event["event_type"] == "evidence.recorded":
+                    details = event["details"]
+                    key = (row["owner"], details["kind"], details["id"])
+                    if not all(isinstance(item, str) for item in key) or key in evidence:
+                        return False
+                    evidence[key] = (details["sha256"], row["pocket_id"])
+                previous = row["sha256"]
+            # The evidence event has already been checked against the entire
+            # chain above. No additional point lookup or repeated event hash.
+            for row in db.execute("SELECT kind,id,owner,pocket_id,body FROM pocket_records"):
+                key = (row["owner"], row["kind"], row["id"])
+                body = json.loads(row["body"])
+                if (body["owner"] != row["owner"] or body["id"] != row["id"]
+                        or canonical(body) != row["body"]
+                        or evidence.get(key) != (digest(body), row["pocket_id"] or "library")):
+                    return False
+            return True
+        except (ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
             return False
-        return True
+        finally:
+            db.execute("RELEASE SAVEPOINT pocket_verify")

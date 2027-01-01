@@ -15,6 +15,7 @@ class Worker:
         self.factory, self.interval = factory, interval_seconds
         self.stop_event = threading.Event()
         self.thread = None
+        self._productive_ticks = 0
 
     def once(self):
         try:
@@ -35,10 +36,26 @@ class Worker:
             )
         return result
 
+    def _wait_after(self, result):
+        # Drain a bounded ready backlog without paying the idle observation
+        # interval after every successful transition. No extra workers or
+        # bypass of source leases, due times, recovery or stop checks.
+        productive = isinstance(result, dict) and (
+            (result.get("status") in {"READY", "COMPLETED"} and bool(result.get("output_id")))
+            or (result.get("status") == "EVALUATED" and bool(result.get("evaluation")))
+        )
+        if productive:
+            self._productive_ticks += 1
+            if self._productive_ticks < 8:
+                return
+        self._productive_ticks = 0
+        self.stop_event.wait(self.interval)
+
     def _run(self):
         while not self.stop_event.is_set():
+            result = None
             try:
-                self.once()
+                result = self.once()
             except Exception as exc:
                 # Storage itself can be temporarily unavailable; retry the next observation.
                 print(
@@ -52,11 +69,12 @@ class Worker:
                     file=sys.stderr,
                     flush=True,
                 )
-            self.stop_event.wait(self.interval)
+            self._wait_after(result)
 
     def start(self):
         if self.thread is None or not self.thread.is_alive():
             self.stop_event.clear()
+            self._productive_ticks = 0
             self.thread = threading.Thread(target=self._run, name="activity-pocket-worker", daemon=True)
             self.thread.start()
         return self
@@ -92,8 +110,9 @@ def main():
         signal.signal(signum, lambda *_: worker.stop_event.set())
     try:
         while not worker.stop_event.is_set():
-            print(json.dumps(worker.once(), sort_keys=True), flush=True)
-            worker.stop_event.wait(worker.interval)
+            result = worker.once()
+            print(json.dumps(result, sort_keys=True), flush=True)
+            worker._wait_after(result)
     finally:
         worker.stop()
 

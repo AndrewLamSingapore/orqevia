@@ -1529,13 +1529,13 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         result["policy"] = public_fields(result["policy"], schema["properties"]["policy"])
         return result
     if identifier == "f09":
+        if operation in {"sha256_text", "validate_json"}:
+            from .deterministic_ops import execute_native
         if operation == "sha256_text":
-            return {"sha256": hashlib.sha256(value["text"].encode("utf-8")).hexdigest()}
+            return {"sha256": execute_native("sha256", value["text"].encode("utf-8"))}
         if operation == "validate_json":
-            from .deterministic_ops import parse_strict_json
-
             try:
-                parse_strict_json(value["text"])
+                execute_native("json_validate", value["text"])
             except ValueError:
                 return {"valid": False}
             return {"valid": True}
@@ -1649,6 +1649,7 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
             return execute(identifier, operation, value)
         return _service("/api/orqevia/intelligence/geo/events?limit=5", None, principal, knowledge=False)
     if identifier == "f23":
+        from .deterministic_ops import execute_native
         from .workflow_engine import Task, execute
 
         tasks = (
@@ -1659,7 +1660,7 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
                  max_input_bytes=128_000, max_output_bytes=512),
         )
         handlers = {
-            "digest": lambda task, inputs, prior: {"sha256": hashlib.sha256(inputs["text"].encode()).hexdigest()},
+            "digest": lambda task, inputs, prior: {"sha256": execute_native("sha256", inputs["text"].encode("utf-8"))},
             "summary": lambda task, inputs, prior: {
                 "characters": len(inputs["text"]),
                 "words": len(inputs["text"].split()),
