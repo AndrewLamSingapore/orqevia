@@ -728,7 +728,7 @@ _OPERATION_DEPENDENCIES = {
         "actual queue and compute-ledger.db records with no expiry",
     ],
     "f08": ["app/compute_queue_api.py:queue", "app/job_queue.py:JobQueue.metrics"],
-    "f09": ["app/geospatial.py", "app/fabric_adapters.py:mlp_infer", "Python hashlib.sha256", "app/deterministic_ops.py:parse_strict_json"],
+    "f09": ["app/geospatial.py", "app/fabric_adapters.py:mlp_infer", "app/deterministic_ops.py:execute_native", "app/deterministic_ops.py:parse_strict_json"],
     "f10": ["Python ast", "actual deployed app/*.py source"],
     "f11": [
         "app/local_knowledge_service.py:/browser/inspect",
@@ -747,7 +747,7 @@ _OPERATION_DEPENDENCIES = {
         "app/fabric_research.py:execute",
         "approved primary HTTPS hosts with normal CA and hostname verification",
     ],
-    "f23": ["app/workflow_engine.py", "app/action_records.py", "fixed local digest/summary handlers"],
+    "f23": ["app/workflow_engine.py", "app/action_records.py", "app/deterministic_ops.py:execute_native", "fixed local summary handler"],
     "f24": ["fixed local tool policy in app/fabric_runtime.py"],
     "f29": ["authenticated CollectivePrincipal from app/collective_api.py"],
     "f31": [

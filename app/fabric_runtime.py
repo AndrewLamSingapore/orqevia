@@ -1529,13 +1529,15 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         result["policy"] = public_fields(result["policy"], schema["properties"]["policy"])
         return result
     if identifier == "f09":
-        if operation in {"sha256_text", "validate_json"}:
-            from .deterministic_ops import execute_native
         if operation == "sha256_text":
+            from .deterministic_ops import execute_native
+
             return {"sha256": execute_native("sha256", value["text"].encode("utf-8"))}
         if operation == "validate_json":
+            from .deterministic_ops import parse_strict_json
+
             try:
-                execute_native("json_validate", value["text"])
+                parse_strict_json(value["text"])
             except ValueError:
                 return {"valid": False}
             return {"valid": True}

@@ -114,7 +114,7 @@ class DeterministicOps:
             # cannot avoid digest work. Preserve serialized resource use.
             with self._lock:
                 raw = _validate_exact_input(operation, content)
-                result = hashlib.sha256(raw).hexdigest()
+                result = _compute_validated_exact(operation, raw)
                 self.metrics['operations'] += 1
                 self.metrics['bypasses'] += 1
                 return result

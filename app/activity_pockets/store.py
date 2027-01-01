@@ -161,12 +161,16 @@ class Store:
                 sequence += 1
                 event = json.loads(row["body"])
                 value = {"sequence": sequence, "event": event, "previous_sha256": previous}
-                if row["sequence"] != sequence or row["previous_sha256"] != previous or digest(value) != row["sha256"]:
-                    return False
-                # Canonical event bytes are required: JSON duplicate fields must
-                # not be interpreted differently by SQLite and Python.
-                if (canonical(event) != row["body"] or event["owner"] != row["owner"]
-                        or event["pocket_id"] != row["pocket_id"]):
+                encoded = canonical(value)
+                # The envelope is canonical JSON with "event" as its first key.
+                # Compare the original event bytes to that same serialization,
+                # avoiding a second encoding while rejecting ambiguous JSON.
+                tail = canonical({"previous_sha256": previous, "sequence": sequence})
+                expected = '{"event":' + row["body"] + "," + tail[1:]
+                if (row["sequence"] != sequence or row["previous_sha256"] != previous
+                        or encoded != expected
+                        or hashlib.sha256(encoded.encode()).hexdigest() != row["sha256"]
+                        or event["owner"] != row["owner"] or event["pocket_id"] != row["pocket_id"]):
                     return False
                 if event["event_type"] == "evidence.recorded":
                     details = event["details"]
@@ -180,9 +184,10 @@ class Store:
             for row in db.execute("SELECT kind,id,owner,pocket_id,body FROM pocket_records"):
                 key = (row["owner"], row["kind"], row["id"])
                 body = json.loads(row["body"])
+                encoded = canonical(body)
                 if (body["owner"] != row["owner"] or body["id"] != row["id"]
-                        or canonical(body) != row["body"]
-                        or evidence.get(key) != (digest(body), row["pocket_id"] or "library")):
+                        or encoded != row["body"]
+                        or evidence.get(key) != (hashlib.sha256(encoded.encode()).hexdigest(), row["pocket_id"] or "library")):
                     return False
             return True
         except (ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):

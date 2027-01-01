@@ -990,12 +990,9 @@ def test_exact_fabrics_share_canonical_operations(tmp_path, monkeypatch):
     assert calls == [
         ("sha256", text.encode("utf-8")),
         ("sha256", text.encode("utf-8")),
-        ("json_validate", '{"a":1}'),
-        ("json_validate", '{"a":1,"a":2}'),
-        ("json_validate", "NaN"),
     ]
     assert run(tmp_path, "f09", "invoke_tool", payload, execution_id=tool["execution_id"]) == tool
-    assert len(calls) == 5
+    assert len(calls) == 2
 
 
 def test_identity_receipt_reports_only_bound_principal(tmp_path):

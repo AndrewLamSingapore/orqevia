@@ -79,7 +79,9 @@ def test_sha256_uses_single_digest(monkeypatch):
     monkeypatch.setattr(hashlib, 'sha256', counted)
     ops = DeterministicOps(source_version='fixture')
     assert ops.execute('sha256', b'abc') == original(b'abc').hexdigest()
-    assert calls == [b'abc']
+    from app.deterministic_ops import execute_native
+    assert execute_native('sha256', b'abc') == original(b'abc').hexdigest()
+    assert calls == [b'abc', b'abc']
     assert ops.metrics['bypasses'] == 1
     assert not ops._cache
 
