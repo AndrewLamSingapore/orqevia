@@ -106,6 +106,27 @@ def finite_real(value):
         return False
 
 
+def bounded_env_int(name: str, default: int, low: int, high: int) -> int:
+    """Read a bounded integer setting without widening a malformed value."""
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError:
+        value = default
+    return max(low, min(high, value))
+
+
+def bounded_env_float(name: str, default: float, low: float, high: float, *,
+                      invalid: float | None = None) -> float:
+    """Read finite bounded settings; an explicit bad budget may fail closed."""
+    try:
+        value = float(os.getenv(name, str(default)))
+    except ValueError:
+        value = float("nan")
+    if not finite_real(value):
+        value = default if invalid is None else invalid
+    return max(low, min(high, value))
+
+
 def _clean_rejected_admission(value,status):
     """An error mixed with output/usage is not proof that work was rejected.
 

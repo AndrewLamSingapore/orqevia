@@ -22,7 +22,7 @@ from typing import Callable
 
 from .agent_registry import RegistryError, canonical_agent_id
 from .observability import record_counter, record_duration, span, traced
-from .provider_runtime import finite_real
+from .provider_runtime import bounded_env_int, bounded_env_float, finite_real
 
 
 TERMINAL = {"completed", "failed", "cancelled", "budget_blocked"}
@@ -69,29 +69,21 @@ class QueuePolicy:
 
     @classmethod
     def from_env(cls) -> "QueuePolicy":
-        def integer(name: str, default: int, low: int, high: int) -> int:
-            try: value = int(os.getenv(name, str(default)))
-            except ValueError: value = default
-            return max(low, min(high, value))
-        def decimal(name: str, default: float, low: float, high: float) -> float:
-            try: value = float(os.getenv(name, str(default)))
-            except ValueError: value = default
-            return max(low, min(high, value))
         return cls(
-            global_concurrency=integer("ORQEVIA_QUEUE_CONCURRENCY", 1, 1, 29),
-            per_agent_concurrency=integer("ORQEVIA_AGENT_CONCURRENCY", 1, 1, 8),
-            background_concurrency=integer("ORQEVIA_BACKGROUND_INFERENCE_LIMIT", 0, 0, 29),
-            local_ram_mb=integer("ORQEVIA_LOCAL_RAM_MB", 32768, 1024, 1048576),
-            local_vram_mb=integer("ORQEVIA_LOCAL_VRAM_MB", 0, 0, 1048576),
-            cloud_wait_seconds=integer("ORQEVIA_CLOUD_WAIT_SECONDS", 300, 0, 86400),
-            starvation_interval_seconds=integer("ORQEVIA_STARVATION_INTERVAL_SECONDS", 300, 1, 86400),
-            starvation_boost_per_interval=integer("ORQEVIA_STARVATION_BOOST", 10, 1, 100),
-            starvation_boost_cap=integer("ORQEVIA_STARVATION_BOOST_CAP", 100, 1, 1000),
-            max_job_cost_usd=decimal("ORQEVIA_MAX_JOB_COST_USD", 2.0, 0, 10000),
-            daily_cost_ceiling_usd=decimal("ORQEVIA_DAILY_COST_USD", 10.0, 0, 100000),
-            cloud_concurrency=integer("ORQEVIA_CLOUD_REQUEST_CAPACITY", 1, 1, 4),
+            global_concurrency=bounded_env_int("ORQEVIA_QUEUE_CONCURRENCY", 1, 1, 29),
+            per_agent_concurrency=bounded_env_int("ORQEVIA_AGENT_CONCURRENCY", 1, 1, 8),
+            background_concurrency=bounded_env_int("ORQEVIA_BACKGROUND_INFERENCE_LIMIT", 0, 0, 29),
+            local_ram_mb=bounded_env_int("ORQEVIA_LOCAL_RAM_MB", 32768, 1024, 1048576),
+            local_vram_mb=bounded_env_int("ORQEVIA_LOCAL_VRAM_MB", 0, 0, 1048576),
+            cloud_wait_seconds=bounded_env_int("ORQEVIA_CLOUD_WAIT_SECONDS", 300, 0, 86400),
+            starvation_interval_seconds=bounded_env_int("ORQEVIA_STARVATION_INTERVAL_SECONDS", 300, 1, 86400),
+            starvation_boost_per_interval=bounded_env_int("ORQEVIA_STARVATION_BOOST", 10, 1, 100),
+            starvation_boost_cap=bounded_env_int("ORQEVIA_STARVATION_BOOST_CAP", 100, 1, 1000),
+            max_job_cost_usd=bounded_env_float("ORQEVIA_MAX_JOB_COST_USD", 2.0, 0, 10000, invalid=0),
+            daily_cost_ceiling_usd=bounded_env_float("ORQEVIA_DAILY_COST_USD", 10.0, 0, 100000, invalid=0),
+            cloud_concurrency=bounded_env_int("ORQEVIA_CLOUD_REQUEST_CAPACITY", 1, 1, 4),
             coordinated=os.getenv('ORQEVIA_OUTPUT_QUEUE_MODE') == 'home_eco',
-            max_waiting_jobs=integer('ORQEVIA_MAX_WAITING_JOBS', 64, 1, 4096),
+            max_waiting_jobs=bounded_env_int('ORQEVIA_MAX_WAITING_JOBS', 64, 1, 4096),
         )
 
 

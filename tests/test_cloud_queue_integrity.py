@@ -133,3 +133,17 @@ def test_invalid_cancelled_charge_retains_unknown_reservation(tmp_path, bad):
     assert settled["status"] == "cancelled"
     assert settled["actual_cost_usd"] is None
     assert q.metrics()["daily_spend_usd"] == claimed["estimated_cost_usd"]
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "not-a-number"])
+def test_invalid_environment_budget_disables_cloud_without_disabling_local(monkeypatch, raw, tmp_path):
+    monkeypatch.setenv("ORQEVIA_MAX_JOB_COST_USD", raw)
+    monkeypatch.setenv("ORQEVIA_DAILY_COST_USD", raw)
+    policy = QueuePolicy.from_env()
+    assert policy.max_job_cost_usd == policy.daily_cost_ceiling_usd == 0
+    q = JobQueue(tmp_path / "queue.db", policy)
+    external = submit(q)
+    assert q.claim("fixture", [PROVIDER]) is None
+    assert q.get(external["id"])["status"] != "running"
+    local = q.submit(agent="a04", prompt="local fixture", model="fixture-local")
+    claimed = q.claim("local-fixture", [Provider("fixture-local", "local", "fixture-local", 1024, 0, 1)])
+    assert claimed["id"] == local["id"]
