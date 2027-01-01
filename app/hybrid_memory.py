@@ -53,7 +53,8 @@ class HybridMemory:
     def _hash(text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
-    def _stored_vectors(self, candidates: list[dict[str, Any]] | None = None) -> dict[tuple[str, str], tuple[str, list[float]]]:
+    def _stored_vectors(self, candidates: list[dict[str, Any]] | None = None, *,
+                        include_vectors: bool = True) -> dict[tuple[str, str], tuple[str, list[float]]]:
         # Keep SQL reads and JSON decoding within the same durable candidate bound.
         if candidates is None:
             candidates = self.store.all_durable(limit=2000)
@@ -83,17 +84,20 @@ class HybridMemory:
                             continue
                     except (ValueError, TypeError, OverflowError, RecursionError):
                         continue
-                    stored[(row["memory_kind"], row["memory_key"])] = (row["content_hash"], vector)
+                    stored[(row["memory_kind"], row["memory_key"])] = (row["content_hash"], vector if include_vectors else [])
         return stored
 
     def index_pending(self, *, limit: int | None = None) -> dict[str, Any]:
         candidates = self.store.all_durable(limit=2000)
-        stored = self._stored_vectors(candidates)
+        # Index scheduling needs only validated content identities, never
+        # retained vectors. Search independently reads and validates fresh rows.
+        stored = self._stored_vectors(candidates, include_vectors=False)
         pending = []
         for item in candidates:
             text = self._text(item); key = (item["memory_kind"], item["memory_key"]); digest = self._hash(text)
             if key not in stored or stored[key][0] != digest:
                 pending.append((item, text, digest))
+        del stored
         # Rotate across pending identities rather than retrying the same failed
         # record indefinitely. Commit the selection before doing network I/O.
         pending.sort(key=lambda row: (row[0]["memory_kind"], row[0]["memory_key"]))

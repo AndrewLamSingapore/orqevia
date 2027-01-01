@@ -218,6 +218,15 @@ def main():
                   'civilian_predictive_decision', 'civilian_institutional_learning', 'civilian_metacognitive_audit', 'civilian_empirical_co2'])
     names.extend(['source_audit_boundaries', 'failsafe'])
     names.extend(['agent_notebooks', 'notebook_registry_migration', 'notebook_certification_transport', 'qualify_semantic_holdout'])
+    # Existing offline privacy, numeric and routing regressions are mandatory.
+    names.extend([
+        'bayesian_probability_integrity', 'bayesian_holdout', 'reasoning_budgets',
+        'provider_runtime', 'openai_deepseek_gateway', 'forecast_workflow',
+        'privacy_masking', 'security_regressions', 'routing_policy', 'target_routing',
+        'higgsfield_file_secret', 'coaching_execution_budgets', 'phase2_application_isolation',
+    ])
+    if len(names) != len(set(names)):
+        raise RuntimeError("duplicate canonical test suite registration")
     paths=[ROOT/'tests'/('test_'+name+'.py') for name in names]
     # Missing suites must fail visibly rather than silently reducing coverage.
     missing=[str(p.relative_to(ROOT)) for p in paths if not p.is_file()]
