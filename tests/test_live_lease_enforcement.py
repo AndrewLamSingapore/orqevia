@@ -1,11 +1,11 @@
 import json
 from unittest import mock
 import pytest
-from tests.test_harness_api import HarnessApiTests
+from tests.test_harness_api import HarnessApiFixture
 from app import compute_queue_api,harness_api
 
 
-class LiveLeaseTests(HarnessApiTests):
+class LiveLeaseTests(HarnessApiFixture):
     def dispatch_job(self):
         r=self.client.post('/api/harness/pilot/dispatch',headers=self.headers,
                            json={'actor_id':'a14','prompt':'lease enforcement test','max_retries':2})

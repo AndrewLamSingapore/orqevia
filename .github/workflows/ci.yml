@@ -197,6 +197,7 @@ jobs:
       - name: PWA protocol, voice fallback, idempotency and revision tests
         run: |
           node -e "if(Number(process.versions.node.split('.')[0])<20)process.exit(1); console.log(process.versions.node)"
+          node --test clients/pwa/feedback-tests.mjs
           node clients/pwa/tests.mjs
           node clients/pwa/followup-tests.mjs
           node clients/pwa/revision-tests.mjs
@@ -373,7 +374,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ -z "$BASE_SHA" ] || ! git diff --quiet "$BASE_SHA" HEAD -- app/host_metrics.py app/resource_guardian.py app/resource_process.py app/interface_telemetry.py tests/test_host_metrics.py .github/workflows/ci.yml; then
+          if [ -z "$BASE_SHA" ] || ! git diff --quiet "$BASE_SHA" HEAD -- app/host_metrics.py app/resource_guardian.py app/resource_process.py app/interface_telemetry.py tests/test_host_metrics.py scripts/read-only-deepseek.ps1 scripts/orqevia.ps1 tests/test_cli_review_boundaries.py .github/workflows/ci.yml; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -386,6 +387,9 @@ jobs:
       - name: Qualify native observation, guarded operation and read-only evidence
         if: steps.scope.outputs.required == 'true'
         run: python -m pytest --noconftest -q -s tests/test_host_metrics.py
+      - name: Qualify PowerShell CLI explicit consent, path and read-only boundaries
+        if: steps.scope.outputs.required == 'true' && runner.os == 'Windows'
+        run: python -m pytest --noconftest -v -rs tests/test_cli_review_boundaries.py
       - name: Qualify canonical Windows-only storage and rollback exclusions
         if: steps.scope.outputs.required == 'true' && runner.os == 'Windows'
         run: >-

@@ -303,3 +303,86 @@ def test_recovery_publication_never_replaces_concurrent_destination(tmp_path, mo
     assert destination.read_bytes() == b"existing recovery"
     assert list(output.iterdir()) == [destination]
     assert source.read_bytes() == before
+
+
+def test_recovery_set_requires_all_pinned_inventory_and_restores_each(tmp_path):
+    import json
+    from scripts.sqlite_backup import verify_recovery_set
+
+    root, backup = tmp_path / "source", tmp_path / "backup"
+    names = ["a.db", "nested/b.db"]
+    for name in names:
+        _make_db(root / name)
+    manifest = run_backup(root, backup, inventory=names, verify_restores=True)
+    path = tmp_path / "manifest.json"
+
+    def verify(value, inventory=names, digest=None):
+        raw = json.dumps(value).encode()
+        path.write_bytes(raw)
+        return verify_recovery_set(path, backup, inventory=inventory,
+                                   expected_sha256=digest or hashlib.sha256(raw).hexdigest())
+
+    good = verify(manifest)
+    assert good["status"] == "PASS"
+    assert len(good["restored"]) == 2
+    foreign_manifest = {**manifest, "databases": [
+        {**row, "backup": "C:\\recovery\\" + Path(row["backup"]).name}
+        for row in manifest["databases"]
+    ]}
+    assert verify(foreign_manifest)["status"] == "PASS"
+    assert verify(manifest, inventory=["C:a.db", "nested/b.db"])["status"] == "FAIL"
+    assert verify(manifest, inventory=["a.db", "nested\\b.db"])["status"] == "FAIL"
+    assert verify(manifest, inventory=["a.db"])["status"] == "FAIL"
+    assert verify(manifest, inventory=["a.db", "a.db"])["status"] == "FAIL"
+    assert verify(manifest, digest="0" * 64)["status"] == "FAIL"
+    assert verify({**manifest, "database_count": True})["status"] == "FAIL"
+    assert verify({**manifest, "databases": [manifest["databases"][0]] * 2})["status"] == "FAIL"
+    bad_rows = [dict(row) for row in manifest["databases"]]
+    bad_rows[0]["row_counts"] = {"parent": True, "child": 3}
+    assert verify({**manifest, "databases": bad_rows})["status"] == "FAIL"
+    Path(manifest["databases"][1]["backup"]).write_bytes(b"tampered")
+    bad = verify(manifest)
+    assert bad["status"] == "FAIL"
+    assert bad["restored"][-1]["status"] == "FAIL"
+    assert integrity_report(root / names[1])["integrity"] == "ok"
+
+
+def test_backup_inventory_rejects_hard_link_alias_before_copy(tmp_path):
+    import os
+
+    root = tmp_path / "source"
+    first = _make_db(root / "a.db")
+    try:
+        os.link(first, root / "b.db")
+    except (OSError, NotImplementedError):
+        pytest.skip("hard links unavailable")
+    output = tmp_path / "backup"
+    with pytest.raises(ValueError, match="Invalid or duplicate"):
+        run_backup(root, output, inventory=["a.db", "b.db"])
+    assert not output.exists()
+
+
+def test_recovery_set_rejects_hard_link_alias_even_with_pinned_manifest(tmp_path):
+    import json
+    import os
+    from scripts.sqlite_backup import verify_recovery_set
+
+    root, output = tmp_path / "source", tmp_path / "backup"
+    names = ["a.db", "b.db"]
+    for name in names:
+        _make_db(root / name)
+    manifest = run_backup(root, output, inventory=names)
+    first, second = [Path(row["backup"]) for row in manifest["databases"]]
+    second.unlink()
+    try:
+        os.link(first, second)
+    except (OSError, NotImplementedError):
+        pytest.skip("hard links unavailable")
+    manifest["databases"][1]["sha256"] = manifest["databases"][0]["sha256"]
+    raw = json.dumps(manifest).encode()
+    path = tmp_path / "manifest.json"
+    path.write_bytes(raw)
+    result = verify_recovery_set(path, output, inventory=names, expected_sha256=hashlib.sha256(raw).hexdigest())
+    assert result["status"] == "FAIL"
+    assert result["reason"] == "INVALID_RECOVERY_SET"
+    assert result["restored"] == []

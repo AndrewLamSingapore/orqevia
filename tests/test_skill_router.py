@@ -9,7 +9,7 @@ from app import compute_queue_api
 from app.agent_registry import registered_agent_ids
 from app.skill_router import SKILL_REGISTRY_PATH, SkillRegistryError, load_skill_registry, select_skill_pack
 from app.tier_router import Backend, Tier
-from tests.test_harness_api import HarnessApiTests
+from tests.test_harness_api import HarnessApiFixture
 
 
 def test_all_registered_agents_resolve_one_shared_core_without_tool_grants():
@@ -76,7 +76,7 @@ def test_registry_digest_and_guidance_refresh_after_file_change(tmp_path):
     assert second["guidance"][0] == "Report source boundaries and uncertainty."
 
 
-class SkillDispatchTests(HarnessApiTests):
+class SkillDispatchTests(HarnessApiFixture):
     def test_opt_in_skill_pack_reaches_actual_advisory_enqueue(self):
         os.environ["ORQEVIA_REGISTRY_V1_ENABLED"] = "1"
         os.environ["ORQEVIA_SKILL_PACKS_ENABLED"] = "1"

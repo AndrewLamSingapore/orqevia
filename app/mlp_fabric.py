@@ -5,7 +5,6 @@ registration are separate operations. No runtime request trains a model.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import random
@@ -18,6 +17,7 @@ from typing import Any, Callable
 
 from .agent_capability_route import select_agent_capability_route
 from .agent_registry import canonical_agent_id
+from .atomic_json import ascii_canonical_json, ascii_json_digest as _digest, reject_duplicate_keys
 
 
 CAPABILITIES = frozenset({
@@ -33,26 +33,26 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _canonical(value: Any) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-
-
-def _digest(value: Any) -> str:
-    return hashlib.sha256(_canonical(value)).hexdigest()
+    return ascii_canonical_json(value).encode("ascii")
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate model artifact field")
-        result[key] = value
-    return result
+    try:
+        return reject_duplicate_keys(pairs)
+    except ValueError:
+        raise ValueError("duplicate model artifact field") from None
 
 
 def _number(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("features and labels must be finite numbers")
-    return float(value)
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        raise ValueError("features and labels must be finite numbers") from None
+    if not math.isfinite(number):
+        raise ValueError("features and labels must be finite numbers")
+    return number
 
 
 def _utc_timestamp(value: Any) -> bool:

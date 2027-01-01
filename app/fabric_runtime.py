@@ -24,6 +24,8 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+from .atomic_json import ascii_canonical_json as _json, ascii_json_digest as _hash
+
 ROOT = Path(__file__).resolve().parents[1]
 SLOTS = threading.BoundedSemaphore(4)
 MAX_RESULT = 1_500_000
@@ -304,14 +306,6 @@ def _validate_output(value, schema):
     except _OutputMismatch:
         raise OutputContractViolation("Operation output violates its declared contract") from None
     return raw
-
-
-def _json(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=True)
-
-
-def _hash(value):
-    return hashlib.sha256(_json(value).encode()).hexdigest()
 
 
 def _input_fingerprint(identifier, operation, raw_parameters):

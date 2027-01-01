@@ -1,4 +1,4 @@
-from tests.test_agent_dispatch_api import AgentDispatchTests
+from tests.test_agent_dispatch_api import AgentDispatchFixture
 from unittest.mock import patch
 
 import pytest
@@ -31,7 +31,7 @@ def test_invalid_ready_submission_priority_fails_before_dispatch():
     assert called == []
 
 
-class ObjectiveTests(AgentDispatchTests):
+class ObjectiveTests(AgentDispatchFixture):
     def test_live_objective_submission_uses_ready_work_for_independent_dispatch(self):
         with patch.object(objective_api, 'run_ready_work', wraps=objective_api.run_ready_work) as scheduler:
             response=self.client.post('/api/agents/objectives',headers=self.headers,json={

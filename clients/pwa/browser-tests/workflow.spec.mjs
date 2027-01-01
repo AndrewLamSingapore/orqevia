@@ -47,7 +47,7 @@ for (const [taskState,heading] of [["FAILED","Mission failed"],["CANCELLED","Mis
     await page.locator("#objective").fill("Review synthetic mission outcome");
     await page.locator("#submit-button").click();
     await expect(page.locator("#active-title")).toHaveText(heading);
-    await expect(page.locator("#task-result")).toContainText("Recorded output");
+    await expect(page.locator("#task-result")).toContainText("Recorded partial output");
     await expect(page.locator("#task-result")).toContainText("Recorded partial output.");
     await expect(page.locator("#progress-track")).toBeHidden();
     await expect(page.locator("#task-state")).toContainText(taskState);

@@ -96,7 +96,8 @@ def main():
     names.append('agent_cert_plan')
     names.append('agent_execution_probe')
     names.append('agent_execution_live')
-    names.append('agent_dispatch_api')
+    names.extend(['harness_api', 'agent_dispatch_api', 'objective_api', 'interface_node',
+                  'live_lease_enforcement', 'skill_router', 'intelligence_api'])
     names.append('agent_cert_cases')
     names.append('agent_capability_observatory')
     names.append('agent_cert_numeric')
@@ -167,7 +168,7 @@ def main():
     names.append('fabric_adapters')
     names.extend(['fabric_registry', 'fabric_verification', 'repository_evaluation'])
     names.extend(['fabric_runtime', 'fabric_analytics', 'fabric_foundations', 'fabric_multimodal', 'fabric_speech'])
-    names.append('fabric_adapter_runtime_coverage')
+    names.extend(['fabric_adapter_runtime_coverage', 'fabric_operation_admission', 'fabric_queue_metrics'])
     names.append('fabric_browser')
     names.append('fabric_research')
     names.extend(['resource_guardian', 'home_eco', 'background_admission',

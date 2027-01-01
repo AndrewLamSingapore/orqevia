@@ -15,7 +15,7 @@ import sqlite3
 import tempfile
 from contextlib import closing
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 def _utc_stamp() -> str:
@@ -167,6 +167,7 @@ def run_backup(
     items = ([p.name for p in discover_databases(root)] if inventory is None else inventory)
     sources = []
     seen = set()
+    source_identities = set()
     for item in items:
         rel = Path(item)
         if rel.is_absolute() or ".." in rel.parts or rel.suffix != ".db":
@@ -174,6 +175,11 @@ def run_backup(
         source = (root / rel).resolve(strict=True)
         if root not in source.parents or not source.is_file() or source in seen:
             raise ValueError("Invalid or duplicate SQLite inventory entry")
+        identity = source.stat()
+        file_id = (identity.st_dev, identity.st_ino)
+        if file_id in source_identities:
+            raise ValueError("Invalid or duplicate SQLite inventory entry")
+        source_identities.add(file_id)
         seen.add(source)
         destination = (output / rel.parent).resolve()
         if (destination != output and output not in destination.parents) or (
@@ -204,6 +210,98 @@ def run_backup(
     return manifest
 
 
+def verify_recovery_set(manifest_path: str | Path, backup_root: str | Path, *,
+                        expected_sha256: str, inventory: list[str]) -> dict:
+    """Restore every independently expected store into a disposable workspace.
+
+    The pinned manifest proves byte identity, not trusted authorship. This
+    verifies per-store snapshots as a set, not cross-database atomicity,
+    application behavior, or whole-workspace recovery.
+    """
+    from app.deterministic_ops import parse_strict_json
+
+    result = {"status": "FAIL", "scope": "COMPLETE_INVENTORY_PER_DATABASE_RESTORE_NOT_ATOMIC",
+              "restored": []}
+    try:
+        if type(expected_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+            raise ValueError("invalid manifest hash")
+        if type(inventory) is not list or not inventory or len(inventory) > 256:
+            raise ValueError("explicit bounded inventory required")
+
+        def relative(value):
+            if type(value) is not str:
+                raise ValueError("invalid inventory path")
+            path = Path(value)
+            if (path.is_absolute() or PureWindowsPath(value).drive or "\\" in value
+                    or ".." in path.parts or path.suffix != ".db" or path.as_posix() != value):
+                raise ValueError("invalid inventory path")
+            return path
+
+        expected = {relative(item) for item in inventory}
+        if len(expected) != len(inventory):
+            raise ValueError("duplicate inventory")
+        with Path(manifest_path).open("rb") as stream:
+            raw = stream.read(2_000_001)
+        if len(raw) > 2_000_000 or hashlib.sha256(raw).hexdigest() != expected_sha256:
+            raise ValueError("manifest digest mismatch")
+        manifest = parse_strict_json(raw)
+        if (type(manifest) is not dict or manifest.get("status") != "PASS"
+                or manifest.get("scope") != "PER_DATABASE_SNAPSHOT_NOT_CROSS_DATABASE_ATOMIC"
+                or type(manifest.get("database_count")) is not int
+                or manifest["database_count"] != len(expected)
+                or type(manifest.get("databases")) is not list
+                or len(manifest["databases"]) != len(expected)):
+            raise ValueError("manifest inventory mismatch")
+        root = Path(backup_root).resolve(strict=True)
+        items = {}
+        artifacts = set()
+        artifact_identities = set()
+        for row in manifest["databases"]:
+            if type(row) is not dict or row.get("status") != "PASS":
+                raise ValueError("invalid database receipt")
+            rel = relative(row.get("relative_source"))
+            if rel not in expected or rel in items:
+                raise ValueError("missing, duplicate or unexpected store")
+            # Manifest absolute paths may belong to the original machine.
+            backup_name = row["backup"]
+            if type(backup_name) is not str or not backup_name:
+                raise ValueError("invalid backup filename")
+            name = PureWindowsPath(backup_name).name if "\\" in backup_name else Path(backup_name).name
+            if not re.fullmatch(re.escape(rel.name) + r"\.\d{8}T\d{6}Z\.bak", name):
+                raise ValueError("invalid backup filename")
+            artifact = (root / rel.parent / name).resolve(strict=True)
+            if root not in artifact.parents or artifact in artifacts or not artifact.is_file():
+                raise ValueError("backup path escapes or aliases another store")
+            identity = artifact.stat()
+            file_id = (identity.st_dev, identity.st_ino)
+            if file_id in artifact_identities:
+                raise ValueError("backup path escapes or aliases another store")
+            artifact_identities.add(file_id)
+            digest = row.get("sha256")
+            counts = row.get("row_counts")
+            if (type(digest) is not str or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                    or type(counts) is not dict or not counts
+                    or any(type(key) is not str or not key or type(count) is not int or count < 0
+                           for key, count in counts.items())):
+                raise ValueError("invalid backup digest or row counts")
+            artifacts.add(artifact)
+            items[rel] = (artifact, digest, counts)
+        with tempfile.TemporaryDirectory(prefix="orqevia-recovery-set-") as tmp:
+            for rel in sorted(items):
+                artifact, digest, counts = items[rel]
+                restored = restore_test(artifact, counts, destination=Path(tmp) / rel, expected_sha256=digest)
+                result["restored"].append({"relative_source": rel.as_posix(), "status": restored["status"]})
+                if restored["status"] != "PASS":
+                    result["reason"] = "STORE_RESTORE_FAILED"
+                    return result
+        result["status"] = "PASS"
+        return result
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, sqlite3.Error) as exc:
+        result["reason"] = "INVALID_RECOVERY_SET"
+        result["error_type"] = type(exc).__name__
+        return result
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -221,6 +319,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     restore.add_argument("backup_path")
     restore.add_argument("--destination", help="retain the restored copy at a new, exclusive path")
     restore.add_argument("--sha256", help="expected SHA-256 from a trusted backup manifest")
+
+    recovery_set = sub.add_parser("restore-set-test", help="verify every explicitly expected snapshot in a disposable workspace")
+    recovery_set.add_argument("manifest_path")
+    recovery_set.add_argument("--backup-root", required=True)
+    recovery_set.add_argument("--sha256", required=True)
+    recovery_set.add_argument("--database", action="append", required=True)
 
     return parser.parse_args(argv)
 
@@ -240,8 +344,17 @@ def main(argv: list[str] | None = None) -> int:
         report = restore_test(args.backup_path, destination=args.destination, expected_sha256=args.sha256)
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report["status"] == "PASS" else 1
+    elif args.command == "restore-set-test":
+        report = verify_recovery_set(args.manifest_path, args.backup_root,
+                                     expected_sha256=args.sha256, inventory=args.database)
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0 if report["status"] == "PASS" else 1
     return 0
 
 
 if __name__ == "__main__":
+    # Direct script execution must resolve the repository's existing strict parser.
+    if not __package__:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     raise SystemExit(main())

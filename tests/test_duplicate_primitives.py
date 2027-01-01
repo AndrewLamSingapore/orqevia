@@ -161,11 +161,19 @@ class SharedMechanicsTests(unittest.TestCase):
                     function(path)
 
     def test_ascii_digests_preserve_non_ascii_wire_bytes_and_reject_nonfinite(self):
+        from app import fabric_foundations, fabric_runtime, mlp_fabric
+
         self.assertIs(adapter_digest, forecast_digest)
+        self.assertIs(fabric_runtime._hash, adapter_digest)
+        self.assertIs(mlp_fabric._digest, adapter_digest)
+        self.assertIs(fabric_runtime._json, atomic_json.ascii_canonical_json)
         self.assertIs(adapter_digest, atomic_json.ascii_json_digest)
         for value in ({}, {"中文": "Ω", "number": -0.0}, [1, True, None, {"b": 2, "a": 1}]):
             old_bytes = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
             self.assertEqual(adapter_digest(value), hashlib.sha256(old_bytes).hexdigest())
+            self.assertEqual(mlp_fabric._canonical(value), old_bytes)
+            self.assertEqual(fabric_runtime._json(value).encode(), old_bytes)
+            self.assertEqual(fabric_foundations._canonical(value), atomic_json.canonical_json(value))
         for value in (float("nan"), float("inf"), float("-inf")):
             with self.assertRaises(ValueError):
                 adapter_digest({"bad": value})
