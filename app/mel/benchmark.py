@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
-import hashlib
 import json
 import math
 import os
@@ -21,15 +20,12 @@ import subprocess
 import sys
 import time
 
+from ..atomic_json import file_sha256 as file_digest
+
 from .service import ExperimentEvidence
 
 MINILM_SHA256 = "e81857e1b034a003c6dba3ae71271faa3c0ca29f8e0b06505ef2e0e6c35ab0f8"
 TOKENIZER_FILES = ("config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.txt")
-
-
-def file_digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def load_corpus(path: Path) -> list[str]:

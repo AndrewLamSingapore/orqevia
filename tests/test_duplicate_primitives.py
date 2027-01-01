@@ -10,7 +10,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from app import atomic_json, candidate_provenance, host_metrics, onnx_embedding, ssd_thermal
+from app import atomic_json, candidate_provenance, host_metrics, onnx_embedding, repository_evaluation, ssd_thermal
 from app.agent_conditioning import BehaviorProfileStore
 from app.agent_runtime import AgentAuthorityRuntime
 from app.contribution_ledger import ContributionLedger
@@ -144,7 +144,10 @@ class SharedMechanicsTests(unittest.TestCase):
             recovered.assert_consequential_execution_allowed()
 
     def test_file_digest_is_identical_for_empty_binary_and_multichunk_files(self):
-        functions = (candidate_provenance._sha256, onnx_embedding.file_sha256, file_digest)
+        functions = (candidate_provenance._sha256, onnx_embedding.file_sha256,
+                     repository_evaluation.digest, file_digest)
+        for function in functions:
+            self.assertIs(function, atomic_json.file_sha256)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fixture.bin"
             for raw in (b"", b"\x00\xff", bytes(range(256)) * 8193):

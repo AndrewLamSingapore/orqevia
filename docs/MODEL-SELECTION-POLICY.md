@@ -22,6 +22,16 @@ quality checks, measured resource use, context needs and availability.
 5. Other compatible local or cloud models may be qualified. No new installation,
    download, external disclosure or paid call is implied by this policy.
 
+Prefer local qualified open-weight models when deterministic execution is
+insufficient. Evaluate on representative supported hardware and real tasks,
+including accessibility, quality, latency, memory, energy and cost per accepted
+outcome. Verify each model's exact license, redistribution terms, provenance
+and weight digest; downloadable weights alone do not establish open-source
+status or commercial-use rights. Preserve the free MIT core and model-free
+operation; a hosted or proprietary model is optional and requires explicit
+authorization and demonstrated benefit. No automatic fallback to a paid
+provider or transfer of sensitive content.
+
 Preserve model identity, digest, prompt/configuration and quality evidence in
 receipts. Keep comparison and acceptance runs consistent; qualify a changed
 model without rewriting historical results. Independent verification must remain
