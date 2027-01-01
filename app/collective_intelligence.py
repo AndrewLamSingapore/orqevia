@@ -1766,8 +1766,9 @@ class CollectiveStore:
         if assembly["missing_requirements"] or assembly["unresolved_contradictions"]:
             raise CollectiveConflict("puzzle still has missing or disputed pieces")
         evidence = self._independent_evidence(db, p, data["evidence_ids"], puzzle, verification_only=True)
+        assembly_sha256 = digest(assembly)
         if not any(
-            ev["data"]["content"]["execution_sha256"] == digest(assembly)
+            ev["data"]["content"]["execution_sha256"] == assembly_sha256
             and ev["data"]["content"]["plan_id"] == puzzle["id"]
             and all(value is True for value in ev["data"]["content"]["checks"].values())
             for ev in evidence
@@ -1782,7 +1783,7 @@ class CollectiveStore:
             {
                 **puzzle["data"],
                 **assembly,
-                "assembly_sha256": digest(assembly),
+                "assembly_sha256": assembly_sha256,
                 "completion_evidence_ids": data["evidence_ids"],
                 "evidence_digests": [ev["data"]["sha256"] for ev in evidence],
                 "resolved_epoch": self._clock(),

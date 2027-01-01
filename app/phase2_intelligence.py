@@ -255,9 +255,9 @@ class Phase2Kernel:
         event_id, details_json = str(uuid.uuid4()), canonical(details)
         protected = {"event_id": event_id, "objective_id": objective_id, "event_type": event_type,
                      "details_json": details_json, "created_at": now, "previous_digest": previous_digest}
-        db.execute("insert into phase2_events values(?,?,?,?,?,?,?)", (event_id, objective_id,
-                   event_type, details_json, now, previous_digest, digest(protected)))
         head=digest(protected)
+        db.execute("insert into phase2_events values(?,?,?,?,?,?,?)", (event_id, objective_id,
+                   event_type, details_json, now, previous_digest, head))
         prior_anchor=db.execute("select event_count from phase2_event_anchors where objective_id=?",(objective_id,)).fetchone()
         count=(prior_anchor[0] if prior_anchor else 0)+1
         anchor=digest({"objective_id":objective_id,"event_count":count,"head_digest":head})

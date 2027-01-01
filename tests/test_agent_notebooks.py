@@ -680,3 +680,26 @@ def test_structured_credentials_are_redacted_before_persistence_and_embedding(tm
     with sqlite3.connect(tmp_path / "memory.db") as db:
         dump = "\n".join(db.iterdump())
     assert all(marker not in dump and all(marker not in text for text in embedded) for marker in markers)
+
+
+def test_record_evidence_refs_encoded_once_per_insert(tmp_path, monkeypatch):
+    from app import agent_notebooks
+
+    store = AgentNotebookStore(tmp_path / "evidence-encoding.db", embedder=embedder)
+    owner = NotebookPrincipal("owner", "OWNER")
+    refs = ["evidence-a", "evidence-b"]
+    original = agent_notebooks.canonical_json
+    calls = []
+
+    def observed(value):
+        if value == refs:
+            calls.append(value.copy())
+        return original(value)
+
+    monkeypatch.setattr(agent_notebooks, "canonical_json", observed)
+    args = dict(agent_id="a01", section="lessons_learned", content={"text": "fixture"},
+                source="fixture", evidence_refs=refs, embed=False)
+    record = store.add_record(owner, **args)
+    assert calls == [refs]
+    assert store.add_record(owner, **args)["memory_id"] == record["memory_id"]
+    assert calls == [refs, refs]

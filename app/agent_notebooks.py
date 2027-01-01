@@ -663,6 +663,7 @@ class AgentNotebookStore:
             raise ValueError("notebook record exceeds 50 KiB")
         digest = hashlib.sha256(content_text.encode("utf-8")).hexdigest()
         evidence = sorted({str(item)[:500] for item in evidence_refs if str(item).strip()})[:100]
+        evidence_json = canonical_json(evidence)
         normalized_ref = source_ref.strip()[:1000] if source_ref else None
         if idempotency_key:
             existing = db.execute(
@@ -677,7 +678,7 @@ class AgentNotebookStore:
                         or existing["content_hash"] != digest
                         or existing["source"] != source.strip()[:500]
                         or existing["source_ref"] != normalized_ref
-                        or existing["evidence_refs_json"] != canonical_json(evidence)
+                        or existing["evidence_refs_json"] != evidence_json
                         or existing["deleted_at"] or existing["superseded_by"]
                         or (existing["expires_at"] and existing["expires_at"] <= utcnow())
                         or not self._can_read(db, existing, principal)[0]):
@@ -692,7 +693,7 @@ class AgentNotebookStore:
               AND (expires_at IS NULL OR expires_at>?)
             ORDER BY updated_at DESC LIMIT 1""",
             (agent_id, scope, project_id, section, record_type, digest, source.strip()[:500],
-             normalized_ref, canonical_json(evidence), verification_status, retention_class,
+             normalized_ref, evidence_json, verification_status, retention_class,
              logical_key, utcnow()),
         ).fetchone()
         if duplicate:
@@ -744,7 +745,7 @@ class AgentNotebookStore:
                 digest,
                 source.strip()[:500],
                 source_ref.strip()[:1000] if source_ref else None,
-                canonical_json(evidence),
+                evidence_json,
                 now,
                 now,
                 1,
