@@ -26,11 +26,23 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _usage_units(value: Any) -> int | None:
+def measured_units(value: Any) -> int | None:
     """A measured count is an exact nonnegative SQLite integer or unknown."""
     if type(value) is int and 0 <= value <= 2**63 - 1:
         return value
     return None
+
+
+def measured_seconds(duration_ns: Any) -> float | None:
+    """Convert exact provider nanoseconds to seconds without inventing measurements."""
+    duration = measured_units(duration_ns)
+    return duration / 1_000_000_000 if duration is not None else None
+
+
+def tokens_per_second(tokens: Any, duration_ns: Any) -> float | None:
+    """One rate contract for blocking, streamed and recorded inference."""
+    count, seconds = measured_units(tokens), measured_seconds(duration_ns)
+    return round(count / seconds, 3) if count is not None and seconds else None
 
 
 class ComputeLedger:
@@ -58,7 +70,7 @@ class ComputeLedger:
         event = {
             "event_id": str(uuid.uuid4()), "task_id": task_id, "stage": stage,
             "provider": provider, "model": model, "latency_ms": max(0, int(latency_ms)),
-            "input_units": _usage_units(input_units), "output_units": _usage_units(output_units),
+            "input_units": measured_units(input_units), "output_units": measured_units(output_units),
             "estimated_cost_usd": (float(estimated_cost_usd)
                                        if self._valid_measurement(estimated_cost_usd) else None),
             "success": 1 if success else 0,
@@ -138,7 +150,7 @@ class ComputeLedger:
             # not coerce malformed values, crash reports, or present unknown
             # counts as measured zero. Keep the legacy totals as known subtotals.
             for key in ("input_units", "output_units"):
-                units = _usage_units(event[key])
+                units = measured_units(event[key])
                 if units is None:
                     group[f"unknown_{key}_event_count"] += 1
                 else:
