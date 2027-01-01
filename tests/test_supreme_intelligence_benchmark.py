@@ -99,3 +99,113 @@ def test_redirect_is_rejected_without_new_request():
             urllib.request.Request("http://127.0.0.1:11434/api/tags"),
             None, 302, "redirect", {}, "https://example.invalid",
         )
+
+
+def test_structured_scoring_rejects_ambiguous_numeric_and_missing_null():
+    task = {"must_be_json": True, "json_equals": {"score": 1}}
+    assert MODULE.score_answer(task, '{"score":1}')[0]
+    assert MODULE.score_answer(task, '{"score":1.0}')[0]
+    for answer in (
+        '{"score":true}', '{"score":0,"score":1}', '{"score":1,"extra":NaN}',
+        '{"score":1,"extra":1e400}', '{"score":1,"nested":{"a":1,"a":2}}',
+        '```json\n{"score":1}\n```', None, {"score": 1}, "",
+    ):
+        assert not MODULE.score_answer(task, answer)[0]
+    nullable = {"must_be_json": True, "json_equals": {"score": None}}
+    assert MODULE.score_answer(nullable, '{"score":null}')[0]
+    assert not MODULE.score_answer(nullable, '{}')[0]
+    nested = {"must_be_json": True, "json_equals": {"nested": [1, {"ok": True}]}}
+    assert not MODULE.score_answer(nested, '{"nested":[true,{"ok":1}]}')[0]
+
+
+@pytest.mark.parametrize("bad", [
+    {"must_include": "anything"}, {"must_include": [""]},
+    {"must_exclude": [True]}, {"must_be_json": "false"},
+    {"must_contain_cjk": 1}, {"json_equals": [1]},
+    {"required_json_keys": ["a"]}, {"json_equals": {"a": 1}},
+])
+def test_malformed_assertions_rejected_before_model_request(bad):
+    with pytest.raises(SystemExit):
+        MODULE.validate_tasks([{"category": "test", "prompt": "fixture", **bad}])
+
+
+def test_mock_report_preserves_unknown_measurements_and_does_not_echo_assertions():
+    import contextlib
+    import io
+    import sys
+    import tempfile
+    from unittest.mock import patch
+
+    secret_marker = "synthetic-private-assertion-32"
+    tasks = [
+        {"category": "fixture", "prompt": "synthetic prompt", "must_include": [secret_marker]},
+        {"category": "fixture", "prompt": "synthetic prompt", "must_include": ["ok"]},
+        {"category": "fixture", "prompt": "synthetic prompt", "must_include": ["ok"]},
+        {"category": "fixture", "prompt": "synthetic prompt", "must_include": ["ok"]},
+    ]
+    responses = [
+        {"response": "no", "done": True},
+        {"response": "ok", "done": True, "prompt_eval_count": True,
+         "eval_count": 3.9, "eval_duration": "1000000000"},
+        {"response": "ok", "done": True, "prompt_eval_count": 0,
+         "eval_count": 0, "eval_duration": 1_000_000_000},
+        {"response": {"ok": True}, "done": True, "eval_count": 2**63},
+    ]
+    with tempfile.TemporaryDirectory() as directory:
+        task_path = Path(directory) / "tasks.json"
+        task_path.write_text(json.dumps(tasks), encoding="utf-8")
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["benchmark", "--tasks", str(task_path), "--models", "fixture:1b"]), \
+             patch.object(MODULE, "request_json", side_effect=[
+                 {"models": [{"name": "fixture:1b", "digest": "synthetic"}]}, *responses
+             ]) as transport, contextlib.redirect_stdout(output):
+            assert MODULE.main() == 0
+    raw = output.getvalue()
+    assert secret_marker not in raw and "synthetic prompt" not in raw
+    report = json.loads(raw)
+    assert report["schema_version"] == "2.1"
+    assert report["offline_resilience"].startswith("not verified")
+    model = report["models"][0]
+    assert model["pass_rate"] == 0.5
+    assert model["median_successful_tokens_per_second"] == 0.0
+    first, malformed, zero, nontext = model["tasks"]
+    assert not first["passed"] and first["prompt_tokens"] is None
+    assert malformed["passed"]
+    assert all(malformed[key] is None for key in ("prompt_tokens", "generated_tokens", "tokens_per_second"))
+    assert zero["passed"] and zero["generated_tokens"] == 0 and zero["tokens_per_second"] == 0
+    assert not nontext["passed"] and nontext["response_chars"] == 0
+    assert transport.call_count == 5
+
+
+def test_response_json_decoder_rejects_duplicate_wire_keys_and_nonfinite_values():
+    from unittest.mock import MagicMock, patch
+
+    for raw in (b'{"done":true,"done":false}', b'{"eval_count":NaN}', b'{"eval_duration":1e400}'):
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.read.return_value = raw
+        with patch.object(MODULE.urllib.request, "build_opener", return_value=opener):
+            try:
+                MODULE.request_json("http://127.0.0.1:11434/api/tags")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("malformed wire JSON accepted")
+
+
+def test_invalid_model_selection_fails_before_any_generation():
+    import sys
+    from unittest.mock import patch
+
+    for invalid in ("remote:cloud", "fixture-embed", "missing"):
+        with patch.object(sys, "argv", ["benchmark", "--models", "fixture:1b", invalid]), \
+             patch.object(MODULE, "request_json", return_value={
+                 "models": [{"name": "fixture:1b"}, {"name": "remote:cloud"},
+                            {"name": "fixture-embed"}, {"name": 1}]
+             }) as transport:
+            try:
+                MODULE.main()
+            except SystemExit as error:
+                assert "installed local generation models" in str(error)
+            else:
+                raise AssertionError("invalid model selection accepted")
+            assert transport.call_count == 1

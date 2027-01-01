@@ -34,7 +34,7 @@ docker cp "%SCRIPT%" "!CONTAINER!:/tmp/benchmark_local_models.py" >nul
 if errorlevel 1 goto :failed
 
 echo Running benchmark against the Docker-internal Ollama service...
-docker exec "!CONTAINER!" python /tmp/benchmark_local_models.py --base-url http://ollama:11434 --allow-docker-internal --output /tmp/local-model-benchmark.json
+docker exec -e PYTHONPATH=/app "!CONTAINER!" python /tmp/benchmark_local_models.py --base-url http://ollama:11434 --allow-docker-internal --output /tmp/local-model-benchmark.json
 if errorlevel 1 goto :failed
 
 docker cp "!CONTAINER!:/tmp/local-model-benchmark.json" "%REPORT%" >nul
@@ -43,7 +43,7 @@ if errorlevel 1 goto :failed
 echo.
 echo ORQEVIA local model benchmark completed successfully.
 echo Report: %REPORT%
-echo No prompts were sent outside the private Docker network.
+echo Requested only the Docker-internal endpoint. Inference egress was not independently measured.
 echo.
 pause
 exit /b 0

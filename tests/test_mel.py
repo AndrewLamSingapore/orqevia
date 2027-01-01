@@ -272,3 +272,35 @@ def test_experiment_contract_does_not_accept_unexpected_payload():
     item["prompt"] = "unrecognized payload"
     with pytest.raises(ValueError):
         ExperimentEvidence.parse(item)
+
+
+def test_embedding_agreement_is_finite_and_cosine_scale_invariant():
+    np = pytest.importorskip("numpy")
+    from app.mel.benchmark import quality_summary
+
+    base = np.zeros((4, 384))
+    base[0, 0], base[1, 0], base[1, 1] = 1, 0.8, 0.6
+    base[2] = base[0]
+    base[3] = base[1]
+    # Same directions, deliberately different positive magnitudes.
+    candidate = base * np.array([[1e-200], [1e200], [1e100], [1e-100]])
+    result = quality_summary(base, candidate, 2)
+    assert result["mean_cosine"] == pytest.approx(1)
+    assert result["min_cosine"] == pytest.approx(1)
+    assert result["top1_agreement"] == 1
+    assert result["max_absolute_error"] < float("inf")
+    assert not result["critical_task_quality_validated"]
+
+
+def test_embedding_agreement_rejects_unrepresentable_difference_and_non_numeric_input():
+    np = pytest.importorskip("numpy")
+    from app.mel.benchmark import quality_summary
+
+    base = np.zeros((2, 384))
+    base[:, 0] = 1e308
+    with pytest.raises(ValueError, match="unrepresentable"):
+        quality_summary(base, -base, 1)
+    with pytest.raises(ValueError, match="numeric"):
+        quality_summary(base, base.astype(str), 1)
+    with pytest.raises(ValueError, match="document count"):
+        quality_summary(base, base, True)
