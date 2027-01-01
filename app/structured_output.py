@@ -83,6 +83,19 @@ def _schema_type_matches(value: Any, expected: str) -> bool:
     raise StructuredOutputError(f"unsupported schema type: {expected}")
 
 
+def _json_equal(left: Any, right: Any) -> bool:
+    """JSON value equality keeps booleans distinct from numbers, even when nested."""
+    if type(left) is bool or type(right) is bool:
+        return type(left) is type(right) and left == right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(_json_equal(value, right[key]) for key, value in left.items())
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(_json_equal(a, b) for a, b in zip(left, right))
+    if type(left) in (int, float) and type(right) in (int, float):
+        return left == right
+    return type(left) is type(right) and left == right
+
+
 def validate_schema(value: Any, schema: dict[str, Any], *, path: str = "$") -> list[str]:
     if not isinstance(schema, dict):
         raise StructuredOutputError("schema must be an object")
@@ -95,8 +108,12 @@ def validate_schema(value: Any, schema: dict[str, Any], *, path: str = "$") -> l
     if not _schema_type_matches(value, expected):
         return [f"{path}:expected_{expected}"]
     violations: list[str] = []
-    if "enum" in schema and value not in schema["enum"]:
-        violations.append(f"{path}:invalid_enum")
+    if "enum" in schema:
+        choices = schema["enum"]
+        if not isinstance(choices, list) or not choices:
+            raise StructuredOutputError("enum must contain a nonempty array of JSON values")
+        if not any(_json_equal(value, candidate) for candidate in choices):
+            violations.append(f"{path}:invalid_enum")
     if expected == "object":
         properties = schema.get("properties", {})
         required = schema.get("required", [])

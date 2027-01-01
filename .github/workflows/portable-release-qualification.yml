@@ -37,10 +37,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Verify portable inputs match canonical Git blob bytes
@@ -50,7 +50,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_portable_execution.py -v
       - run: python -m scripts.build_portable_execution --output release/orqevia-execution.pyz --quickstart-output release/orqevia-quickstart.zip > build-receipt.json
       - run: python -I -S release/orqevia-execution.pyz --quantity 800 --units 70 > example-evidence.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: portable-candidate-${{ matrix.os }}
           path: |

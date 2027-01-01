@@ -27,6 +27,27 @@ _CREDENTIAL_FIELD = re.compile(
     r"(?i)(?:passwords?|passwd|secrets?|token|(?:access|refresh|session|auth|bearer)[_-]?tokens|api[_-]?keys?|authorization|private[_-]?keys?|cookies?|credentials?)(?:[_-]?hash)?$"
 )
 
+# Shared recognized source/runtime credential signatures. Bytes preserve the
+# existing source scanner contract; text patterns share the same exact regexes.
+SOURCE_CREDENTIAL_PATTERNS = (
+    ('private_key', rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----(?:\r?\n|\\n|\\r\\n)[A-Za-z0-9+/=]{32}'),
+    # A credential prefix starts a token; the suffix of "task-UUID" does not.
+    # Underscores, hyphens, path separators and punctuation can precede a key.
+    ('openai_key', rb'(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{40,}'),
+    ('github_token', rb'gh[pousr]_[A-Za-z0-9]{30,}'),
+    ('github_fine_grained', rb'(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{60,}'),
+    ('hf_access_token', rb'(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}'),
+    ('aws_access_key_id', rb'(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])'),
+    ('google_api_key', rb'(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])'),
+    ('slack_token', rb'(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{20,}'),
+    ('anthropic_key', rb'(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{30,}'),
+    ('stripe_live_key', rb'(?<![A-Za-z0-9])(?:sk|rk)_live_[A-Za-z0-9]{20,}'),
+)
+_RUNTIME_CREDENTIAL_PATTERNS = tuple(
+    re.compile(pattern.decode("ascii")) for label, pattern in SOURCE_CREDENTIAL_PATTERNS
+    if label != "private_key"  # Full private-key blocks are handled above.
+)
+
 def credential_field(name: str) -> bool:
     return bool(_CREDENTIAL_FIELD.search(name))
 
@@ -35,8 +56,9 @@ def redact_secret_text(text: str) -> str:
     text = _PRIVATE_KEY.sub("[REDACTED PRIVATE KEY]", text)
     text = _BEARER.sub(r"\1[REDACTED]", text)
     text = _ASSIGNED.sub(r"\1[REDACTED]", text)
-    for pattern in PATTERNS.values():
+    for pattern in _RUNTIME_CREDENTIAL_PATTERNS:
         text = pattern.sub("[REDACTED]", text)
+    text = PATTERNS["assigned_secret"].sub("[REDACTED]", text)
     return text
 
 

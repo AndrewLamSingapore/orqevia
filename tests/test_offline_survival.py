@@ -522,3 +522,107 @@ def test_deferred_update_binds_reconciliation_values(tmp_path):
     assert stored.authorization_ref == operation.authorization_ref
     assert stored.payload_digest == operation.payload_digest
     assert stored.idempotency_key == operation.idempotency_key
+
+
+def test_recognized_secret_values_and_keys_never_reach_receipts(tmp_path):
+    survival = build(tmp_path)
+    operation = queue_one(survival)
+    secret = 'SYNTHETIC_OFFLINE_CREDENTIAL_12345'
+    key = 'Bearer ' + secret
+    result = survival.reconcile(executors={'portal.publish': lambda op: {
+        'accepted': True, 'message': 'Bearer ' + secret,
+        'nested': {key: 'value', 'password': secret, 'privateKey': secret},
+    }}, authority_valid=lambda op: True)[0]
+    assert result.state is QueueState.RECONCILED
+    assert secret not in repr(result.receipt)
+    assert secret not in repr(survival.get(operation.id).receipt)
+    assert result.receipt['nested']['password'] == '<redacted>'
+    with survival.connect() as db:
+        assert secret not in '\n'.join(db.iterdump())
+
+
+@pytest.mark.parametrize('refused', [False, True])
+def test_offline_error_does_not_persist_recognized_secret(tmp_path, refused):
+    survival = build(tmp_path)
+    operation = queue_one(survival)
+    secret = 'SYNTHETIC_OFFLINE_ERROR_12345'
+    def executor(op):
+        if refused:
+            return {'accepted': False, 'detail': 'password=' + secret}
+        raise RuntimeError('Bearer ' + secret)
+    survival.reconcile(executors={'portal.publish': executor}, authority_valid=lambda op: True)
+    stored = survival.get(operation.id)
+    assert stored.state is QueueState.FAILED
+    assert secret not in stored.last_error
+    assert '[REDACTED]' in stored.last_error
+
+
+def test_secret_queue_refs_and_payload_rejected_without_echo(tmp_path):
+    survival = build(tmp_path)
+    secret = 'SYNTHETIC_OFFLINE_REQUEST_12345'
+    base = dict(objective_id='obj',operation_type='portal.publish',payload_ref='artifact://one',
+                idempotency_key='request-safe',authorization_ref='owner:lam')
+    for changed in ({'payload_ref': 'Bearer '+secret}, {'payload': {'notes':'token='+secret}},
+                    {'payload': {'Bearer '+secret: 1}}, {'authorization_ref':'password='+secret}):
+        with pytest.raises(OperationRejected) as exc:
+            survival.enqueue(**(base | changed))
+        assert secret not in str(exc.value)
+    assert survival.all() == []
+
+
+def test_terminal_queue_projection_is_finite_json(tmp_path):
+    import json
+    from app.production_survival import _operation
+    survival = build(tmp_path)
+    operation = queue_one(survival)
+    survival.reconcile(executors={}, authority_valid=lambda op: True)
+    value = _operation(survival.get(operation.id))
+    assert value['state'] == 'FAILED' and value['next_retry_at'] is None
+    json.dumps(value, allow_nan=False)
+
+
+def test_pending_query_does_not_materialize_completed_history(tmp_path, monkeypatch):
+    survival = build(tmp_path)
+    finished = queue_one(survival, key='finished')
+    survival.reconcile(executors={'portal.publish': lambda op: {'accepted': True}}, authority_valid=lambda op: True)
+    pending = queue_one(survival, key='pending')
+    assert survival.get(finished.id).state is QueueState.RECONCILED
+    monkeypatch.setattr(survival, 'all', lambda: pytest.fail('must not load completed history'))
+    assert survival.pending_count() == 1
+    assert [op.id for op in survival.pending()] == [pending.id]
+    assert survival.offline_actions()['portal_sync'] == '1 ITEMS QUEUED'
+
+
+def test_queue_api_handles_terminal_and_legacy_secret_receipts(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import production_survival
+    survival = build(tmp_path)
+    operation = queue_one(survival)
+    survival.reconcile(executors={}, authority_valid=lambda op: True)
+    # Simulate pre-fix persisted error and receipt bytes without rewriting history.
+    secret = 'SYNTHETIC_LEGACY_OFFLINE_12345'
+    survival._update(operation.id, last_error='Bearer '+secret,
+                     receipt_json='{"message":"password='+secret+'","metric":NaN}')
+    monkeypatch.setattr(production_survival, 'runtime', lambda: survival)
+    app = FastAPI()
+    app.include_router(production_survival.build_router(lambda: None))
+    response = TestClient(app).get('/control/api/survival/queue')
+    assert response.status_code == 200
+    assert secret not in response.text
+    row = response.json()['operations'][0]
+    assert row['next_retry_at'] is None and row['receipt']['metric'] is None
+    assert secret in survival.get(operation.id).last_error  # historical bytes retained
+
+
+def test_structured_remote_error_and_nonfinite_receipt_safe(tmp_path):
+    survival = build(tmp_path)
+    operation = queue_one(survival)
+    secret = 'SYNTHETIC_REMOTE_DETAIL_12345'
+    survival.reconcile(executors={'portal.publish': lambda op: {'accepted':False,'detail':{'privateKey':secret}}},
+                       authority_valid=lambda op: True)
+    assert secret not in survival.get(operation.id).last_error
+    operation = queue_one(survival, key='second')
+    result = survival.reconcile(executors={'portal.publish': lambda op: {'accepted':True,'latency':float('inf')}},
+                                authority_valid=lambda op: True)[0]
+    assert result.receipt['latency'] is None and survival.get(operation.id).receipt['latency'] is None
