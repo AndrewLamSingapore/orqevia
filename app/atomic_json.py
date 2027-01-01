@@ -1,4 +1,4 @@
-"""Shared deterministic JSON serialization and durable atomic file writes."""
+"""Shared deterministic file digests, JSON serialization and durable atomic file writes."""
 import hashlib
 import json
 import os
@@ -8,16 +8,25 @@ import uuid
 from typing import Any
 
 
+def file_sha256(path: Path) -> str:
+    """Hash current file bytes without caching; propagate filesystem errors."""
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def canonical_json(value: Any) -> str:
     """Stable UTF-8-ready JSON text; reject non-finite values."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+def ascii_canonical_json(value: Any) -> str:
+    """Stable ASCII-escaped JSON text for existing wire and signed formats."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+
+
 def ascii_json_digest(value: Any) -> str:
     """SHA-256 for the existing sorted, compact, ASCII-escaped JSON wire format."""
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
-    ).hexdigest()
+    return hashlib.sha256(ascii_canonical_json(value).encode("ascii")).hexdigest()
 
 
 def reject_duplicate_keys(pairs):

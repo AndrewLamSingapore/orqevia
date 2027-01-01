@@ -15,6 +15,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from .sqlite_connections import connect_rows, owned_connection
 from typing import Any
 
 from .agent_registry import RegistryError, canonical_agent_id
@@ -86,14 +87,10 @@ class ModelRegistryStore:
         self._init()
 
     def connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=20)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA busy_timeout=15000")
-        return db
+        return connect_rows(self.path, timeout=20, foreign_keys=True, busy_timeout_ms=15000)
 
     def _init(self) -> None:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             db.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS model_versions(
@@ -183,7 +180,7 @@ class ModelRegistryStore:
     def register(self, version: ModelVersion, *, actor: str) -> dict[str, Any]:
         now = utcnow()
         payload = version.as_dict()
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             existing = db.execute(
                 "SELECT * FROM model_versions WHERE model_id=? AND version=?",
                 (version.model_id, version.version),
@@ -244,7 +241,7 @@ class ModelRegistryStore:
         return self.get(version.model_id, version.version)
 
     def get(self, model_id: str, version: str) -> dict[str, Any]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             row = db.execute(
                 "SELECT * FROM model_versions WHERE model_id=? AND version=?",
                 (model_id, version),
@@ -268,7 +265,7 @@ class ModelRegistryStore:
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY model_id,created_at DESC"
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             return [self._decode(row) for row in db.execute(sql, args).fetchall()]
 
     def evaluate(self, model_id: str, version: str, evaluation: dict[str, Any], *, actor: str) -> dict[str, Any]:
@@ -286,7 +283,7 @@ class ModelRegistryStore:
             raise ValueError("evaluation checks are required")
         json.dumps(evaluation, allow_nan=False)
         next_state = "evaluated" if status == "PASS" else "registered"
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             db.execute(
                 "UPDATE model_versions SET state=?,evaluation_json=?,updated_at=? WHERE model_id=? AND version=?",
                 (next_state, json.dumps(evaluation, sort_keys=True), utcnow(), model_id, version),
@@ -321,7 +318,7 @@ class ModelRegistryStore:
             raise ValueError("compatibility must be proven before approval")
         if not isinstance(compatibility.get("evidence_ref"), str) or not compatibility["evidence_ref"].strip():
             raise ValueError("compatibility evidence_ref is required")
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             db.execute(
                 "UPDATE model_versions SET state='approved',compatibility_json=?,updated_at=? WHERE model_id=? AND version=?",
                 (json.dumps(compatibility, sort_keys=True), utcnow(), model_id, version),
@@ -344,7 +341,7 @@ class ModelRegistryStore:
         record = self.get(model_id, version)
         if record["state"] != "approved":
             raise ValueError("model must be approved before activation")
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             active = db.execute(
                 "SELECT version FROM model_versions WHERE model_id=? AND state='active'",
                 (model_id,),
@@ -392,7 +389,7 @@ class ModelRegistryStore:
         record = self.get(model_id, version)
         if record["state"] != "active":
             raise ValueError("only an active model can be assigned")
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             db.execute(
                 """INSERT INTO model_assignments(agent_id,model_id,version,assigned_by,assigned_at)
                 VALUES(?,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET
@@ -417,7 +414,7 @@ class ModelRegistryStore:
         target = self.get(model_id, target_version)
         if target["state"] not in {"approved", "deprecated", "active"}:
             raise ValueError("rollback target must be approved, deprecated or active")
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             current = db.execute(
                 "SELECT version FROM model_versions WHERE model_id=? AND state='active'",
                 (model_id,),
@@ -454,7 +451,7 @@ class ModelRegistryStore:
 
     def history(self, model_id: str, version: str) -> dict[str, Any]:
         self.get(model_id, version)
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             rows = db.execute(
                 "SELECT * FROM model_events WHERE model_id=? AND version=? ORDER BY created_at",
                 (model_id, version),
@@ -467,7 +464,7 @@ class ModelRegistryStore:
         return {"model_id": model_id, "version": version, "events": events}
 
     def health(self) -> dict[str, Any]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             states = {
                 row["state"]: row["n"]
                 for row in db.execute("SELECT state,COUNT(*) AS n FROM model_versions GROUP BY state").fetchall()

@@ -22,6 +22,13 @@ _SECRET_PATTERNS = (
     # Underscores, hyphens, path separators and punctuation can precede a key.
     ('openai_key', rb'(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{40,}'),
     ('github_token', rb'gh[pousr]_[A-Za-z0-9]{30,}'),
+    ('github_fine_grained', rb'(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{60,}'),
+    ('hf_access_token', rb'(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}'),
+    ('aws_access_key_id', rb'(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])'),
+    ('google_api_key', rb'(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])'),
+    ('slack_token', rb'(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{20,}'),
+    ('anthropic_key', rb'(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{30,}'),
+    ('stripe_live_key', rb'(?<![A-Za-z0-9])(?:sk|rk)_live_[A-Za-z0-9]{20,}'),
 )
 
 def secret_pattern_labels(raw):

@@ -3,11 +3,11 @@ import json
 import os
 from pathlib import Path
 
-from tests.test_agent_dispatch_api import AgentDispatchTests
+from tests.test_agent_dispatch_api import AgentDispatchFixture
 from app.artifact_factory import ArtifactFactory
 
 
-class InterfaceTests(AgentDispatchTests):
+class InterfaceTests(AgentDispatchFixture):
     def setUp(self):
         super().setUp()
         os.environ['ORQEVIA_INTERFACE_CLIENTS_JSON']=json.dumps({client:{'token_sha256':hashlib.sha256(token.encode()).hexdigest(),

@@ -5,6 +5,7 @@ import json
 import math
 import os
 import sqlite3
+from statistics import mean
 from contextlib import closing
 import uuid
 from datetime import datetime, timezone
@@ -58,7 +59,9 @@ class ComputeLedger:
             "event_id": str(uuid.uuid4()), "task_id": task_id, "stage": stage,
             "provider": provider, "model": model, "latency_ms": max(0, int(latency_ms)),
             "input_units": _usage_units(input_units), "output_units": _usage_units(output_units),
-            "estimated_cost_usd": estimated_cost_usd, "success": 1 if success else 0,
+            "estimated_cost_usd": (float(estimated_cost_usd)
+                                       if self._valid_measurement(estimated_cost_usd) else None),
+            "success": 1 if success else 0,
             "confidence": confidence, "verification": verification,
             "metadata_json": json.dumps(metadata or {}, sort_keys=True), "created_at": _now(),
         }
@@ -75,6 +78,8 @@ class ComputeLedger:
         for row in rows:
             item = dict(row)
             item["success"] = bool(item["success"])
+            if not self._valid_measurement(item["estimated_cost_usd"]):
+                item["estimated_cost_usd"] = None
             item["metadata"] = json.loads(item.pop("metadata_json"))
             out.append(item)
         return out
@@ -151,12 +156,21 @@ class ComputeLedger:
             group["success_rate"] = round(group["successful_calls"] / calls, 4)
             group["average_latency_ms"] = round(group.pop("latency_ms") / calls, 2)
             group["p95_latency_ms"] = _percentile(latency_samples, 0.95)
-            group["average_output_tokens_per_second"] = round(sum(samples) / len(samples), 3) if samples else None
+            group["average_output_tokens_per_second"] = round(mean(samples), 3) if samples else None
             output.append(group)
         output.sort(key=lambda item: (item["provider"], item["model"]))
+        cost_overflow = False
+        try:
+            cost_subtotal = round(math.fsum(known_costs), 8) if known_costs else None
+        except OverflowError:
+            # Finite observations can still overflow their aggregate. Do not
+            # emit Infinity or pretend the unavailable subtotal is zero.
+            cost_subtotal = None
+            cost_overflow = True
         return {"window": len(events), "groups": output,
                 "execution_counts": counts, "distinct_task_count": len(tasks),
-                "known_estimated_cost_usd": round(sum(known_costs), 8) if known_costs else None,
+                "known_estimated_cost_usd": cost_subtotal,
+                "known_estimated_cost_overflow": cost_overflow,
                 "unknown_cost_event_count": unknown_cost_count,
                 "accounting_scope": "bounded_ledger_events_not_total_system_compute",
                 "usage_accounting_scope": "known_unit_subtotals_with_separate_unknown_event_counts"}

@@ -9,6 +9,7 @@ from pathlib import Path
 import uuid
 
 from .tier_router import SECRET
+from .structured_output import parse_json
 
 
 class ArtifactFactory:
@@ -24,7 +25,7 @@ class ArtifactFactory:
             raise ValueError('Unsupported, empty, or oversized artifact')
         if SECRET.search(content):
             raise ValueError('Possible credential material is not an ordinary artifact')
-        if kind=='json':json.loads(content)
+        if kind=='json':parse_json(content, allow_fence_normalization=False)
         elif kind=='csv':
             rows=list(csv.reader(io.StringIO(content)))
             if not rows or len({len(row) for row in rows})!=1:raise ValueError('Inconsistent CSV structure')
@@ -60,12 +61,15 @@ class ArtifactFactory:
             raise ValueError('Artifact metadata does not match')
         if type(metadata.get('bytes')) is not int or not 0<metadata['bytes']<=2_000_000:
             raise ValueError('Artifact size metadata invalid')
-        filename='artifact'+self.EXTENSIONS[metadata['type']]
-        if metadata['location']!=filename:raise ValueError('Artifact location mismatch')
+        kind=metadata.get('type')
+        if not isinstance(kind,str) or kind not in self.EXTENSIONS:
+            raise ValueError('Artifact type metadata invalid')
+        filename='artifact'+self.EXTENSIONS[kind]
+        if metadata.get('location')!=filename:raise ValueError('Artifact location mismatch')
         path=folder/filename
         if path.is_symlink() or path.resolve().parent!=folder.resolve():raise ValueError('Artifact path escapes store')
         with path.open('rb') as stream:
             raw=stream.read(2_000_001)
-        if len(raw)!=metadata['bytes'] or hashlib.sha256(raw).hexdigest()!=metadata['sha256']:
+        if len(raw)!=metadata['bytes'] or hashlib.sha256(raw).hexdigest()!=metadata.get('sha256'):
             raise ValueError('Artifact integrity mismatch')
         return metadata,raw

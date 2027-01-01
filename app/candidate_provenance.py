@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from .atomic_json import file_sha256 as _sha256
+
 from .structured_output import parse_json
 
 SHA=re.compile(r'^[0-9a-f]{40}$')
@@ -17,11 +19,6 @@ BRANCH=re.compile(r'^[A-Za-z0-9._/-]+$')
 
 def _git(repo: Path,*args: str) -> str:
     return subprocess.run(['git','-C',str(repo),*args],check=True,capture_output=True,text=True).stdout.strip()
-
-
-def _sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def verify_candidate_package(*, package: Any, repo: Path, artifact: Path,

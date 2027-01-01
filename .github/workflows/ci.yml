@@ -321,7 +321,7 @@ jobs:
 
   browser-assurance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 55
     defaults:
       run:
         working-directory: clients/pwa
@@ -339,7 +339,7 @@ jobs:
       - name: Install locked browser test dependencies
         run: pnpm install --frozen-lockfile
       - name: Install browser system dependencies
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: pnpm exec playwright install-deps chromium firefox webkit
       - name: Download locked Chromium Firefox and WebKit
         timeout-minutes: 10
@@ -374,7 +374,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ -z "$BASE_SHA" ] || ! git diff --quiet "$BASE_SHA" HEAD -- app/host_metrics.py app/resource_guardian.py app/resource_process.py app/interface_telemetry.py tests/test_host_metrics.py .github/workflows/ci.yml; then
+          if [ -z "$BASE_SHA" ] || ! git diff --quiet "$BASE_SHA" HEAD -- app/host_metrics.py app/resource_guardian.py app/resource_process.py app/interface_telemetry.py tests/test_host_metrics.py scripts/read-only-deepseek.ps1 scripts/orqevia.ps1 tests/test_cli_review_boundaries.py .github/workflows/ci.yml; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -387,6 +387,9 @@ jobs:
       - name: Qualify native observation, guarded operation and read-only evidence
         if: steps.scope.outputs.required == 'true'
         run: python -m pytest --noconftest -q -s tests/test_host_metrics.py
+      - name: Qualify PowerShell CLI explicit consent, path and read-only boundaries
+        if: steps.scope.outputs.required == 'true' && runner.os == 'Windows'
+        run: python -m pytest --noconftest -v -rs tests/test_cli_review_boundaries.py
       - name: Qualify canonical Windows-only storage and rollback exclusions
         if: steps.scope.outputs.required == 'true' && runner.os == 'Windows'
         run: >-

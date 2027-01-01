@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import threading
 
 from .mlp_fabric import MLPCapabilityFabric, validate_artifact
@@ -241,7 +242,7 @@ def hf_observation(entry):
     # Queue.provider/model describe the selected primary, which can fail over.
     # The independent task/agent-bound ledger records the actual executed route.
     ledger_path = Path(os.getenv("ORQEVIA_DATA_DIR", "/data")) / "compute-ledger.db"
-    with sqlite3.connect(ledger_path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(ledger_path.resolve().as_uri() + "?mode=ro", uri=True)) as db, db:
         attempt = db.execute(
             "SELECT id,cost,details FROM reasoning_attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1", (job["id"],)
         ).fetchone()

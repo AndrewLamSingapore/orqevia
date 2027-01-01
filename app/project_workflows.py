@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .atomic_json import atomic_write_bytes, canonical_json
-from .sqlite_connections import connect_rows, immediate_transaction
+from .sqlite_connections import connect_rows, immediate_transaction, owned_connection
 from .agent_registry import agent_record, load_agent_registry
 from .client_auth import authenticate_owner
 from .memory import MemoryStore
@@ -104,12 +104,12 @@ def _decimal(value: Any, name: str) -> Decimal:
     return number
 
 
-def _money(value: Decimal) -> float:
+def _round_two_places(value: Decimal) -> float:
     return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
-def _percent(value: Decimal) -> float:
-    return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+# Units remain explicit at call sites; the rounding contract is shared.
+_money = _percent = _round_two_places
 
 
 def _compile_template(template: dict[str, Any]) -> tuple[dict[str, list[str]], dict[str, int]]:
@@ -667,7 +667,7 @@ class ProjectWorkflowStore:
             return dict(db.execute("SELECT * FROM project_runs WHERE run_id=?", (run_id,)).fetchone())
 
     def run(self, run_id: str) -> dict[str, Any]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             row = db.execute("SELECT * FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
         if not row:
             raise KeyError(run_id)
@@ -675,7 +675,7 @@ class ProjectWorkflowStore:
 
     def run_header(self, run_id: str) -> dict[str, Any]:
         # Status/cancellation reads must not repeatedly materialize source text.
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             row = db.execute("SELECT run_id,project_key,template_id,template_sha256,graph_sha256,title,owner_actor,"
                              "state,error,cancel_requested,created_at,updated_at,started_at,completed_at,current_phase,financials_json "
                              "FROM project_runs WHERE run_id=?", (run_id,)).fetchone()
@@ -684,14 +684,14 @@ class ProjectWorkflowStore:
         return dict(row)
 
     def task_progress(self, run_id: str) -> list[dict[str, Any]]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             return [dict(row) for row in db.execute(
                 """SELECT task_id,agent_id,phase,responsibility,status,attempt,queue_job_id,error,
                     retry_at,updated_at,started_at,completed_at,result_sha256,reused_from_run_id,reused_from_task_id
                   FROM project_tasks WHERE run_id=? ORDER BY phase,task_id""", (run_id,))]
 
     def tasks(self, run_id: str) -> list[dict[str, Any]]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             return [
                 dict(row)
                 for row in db.execute(
@@ -715,11 +715,11 @@ class ProjectWorkflowStore:
             query += """ AND t.run_id=? AND (r.state IN ('COMPLETED','PARTIAL')
                          OR (r.run_id=? AND r.state='FINALIZING'))"""
             bindings += (source_run_id,run["run_id"])
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             return db.execute(query,bindings).fetchall()
 
     def task(self, run_id: str, task_id: str) -> dict[str, Any]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             row = db.execute(
                 "SELECT * FROM project_tasks WHERE run_id=? AND task_id=?", (run_id, task_id)
             ).fetchone()
@@ -730,7 +730,7 @@ class ProjectWorkflowStore:
     def predecessor_statuses(self, run_id: str, phase: int) -> list[dict[str, Any]]:
         if phase <= 1:
             return []
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             return [dict(row) for row in db.execute(
                 "SELECT task_id,status FROM project_tasks WHERE run_id=? AND phase<? ORDER BY phase,task_id",
                 (run_id, phase),
@@ -738,7 +738,7 @@ class ProjectWorkflowStore:
 
     def assert_plan(self, run: Mapping[str, Any]) -> None:
         if not run["graph_sha256"]:
-            with self.connect() as db:
+            with owned_connection(self.connect) as db:
                 frozen = db.execute(
                     "SELECT 1 FROM project_tasks WHERE run_id=? "
                     "AND (instruction IS NOT NULL OR dependencies_json IS NOT NULL) LIMIT 1",
@@ -747,7 +747,7 @@ class ProjectWorkflowStore:
             if run["template_id"] != TEMPLATE_ID or frozen:
                 raise ValueError("missing frozen workflow graph")
             return
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             rows = db.execute(
                 "SELECT " + ",".join(_PLAN_FIELDS) + " FROM project_tasks WHERE run_id=?",
                 (run["run_id"],),
@@ -767,7 +767,7 @@ class ProjectWorkflowStore:
         if not dependencies:
             return []
         fields = "task_id,status,result,result_sha256" if results else "task_id,status"
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             rows = [dict(row) for row in db.execute(
                 f"SELECT {fields} FROM project_tasks WHERE run_id=? "
                 "AND task_id IN (SELECT value FROM json_each(?)) ORDER BY phase,task_id",
@@ -778,7 +778,7 @@ class ProjectWorkflowStore:
         return rows
 
     def handoffs(self, run_id: str) -> list[dict[str, Any]]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             return [
                 dict(row)
                 for row in db.execute(
@@ -787,7 +787,7 @@ class ProjectWorkflowStore:
             ]
 
     def events(self, run_id: str) -> list[dict[str, Any]]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             rows = db.execute("SELECT * FROM project_events WHERE run_id=? ORDER BY timestamp", (run_id,)).fetchall()
         result = []
         for row in rows:
@@ -813,7 +813,7 @@ class ProjectWorkflowStore:
             )
 
     def artifacts(self, run_id: str) -> list[dict[str, Any]]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             return [
                 dict(row)
                 for row in db.execute(
@@ -822,7 +822,7 @@ class ProjectWorkflowStore:
             ]
 
     def artifact(self, run_id: str, name: str) -> dict[str, Any] | None:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             row = db.execute("SELECT * FROM project_artifacts WHERE run_id=? AND name=?",
                              (run_id, name)).fetchone()
         return dict(row) if row else None
@@ -1020,7 +1020,7 @@ class ProjectWorkflowService:
 
     def recover_pending(self) -> list[str]:
         self.reconcile_notes()
-        with self.store.connect() as db:
+        with owned_connection(self.store.connect) as db:
             ids = [
                 row["run_id"]
                 for row in db.execute(
@@ -1220,7 +1220,7 @@ class ProjectWorkflowService:
             return
         queue = _live_queue()
         identity = (run_id, task["task_id"], attempt)
-        with self.store.connect() as db:
+        with owned_connection(self.store.connect) as db:
             intent = db.execute(
                 "SELECT * FROM project_dispatch_intents WHERE run_id=? AND task_id=? AND attempt=?", identity
             ).fetchone()
@@ -1415,7 +1415,7 @@ class ProjectWorkflowService:
             batch_error = None
             if batch_context is not None:
                 run = self.store.run_header(run_id)
-                with self.store.connect() as db:
+                with owned_connection(self.store.connect) as db:
                     intent = db.execute("SELECT * FROM project_dispatch_intents WHERE run_id=? AND task_id=? AND attempt=?",
                                         (run_id,task["task_id"],task["attempt"])).fetchone()
                 try:
@@ -2281,7 +2281,7 @@ Run-specific qualified semantic memory: **{"PUBLISHED" if qualified else "WITHHE
         artifacts = self.store.artifacts(run_id)
         compact = is_batch and (list_view or run["state"] not in {"COMPLETED","PARTIAL","FAILED","CANCELLED"})
         if compact:
-            with self.store.connect() as db:
+            with owned_connection(self.store.connect) as db:
                 handoff_count = db.execute("SELECT count(*) FROM project_handoffs WHERE run_id=? AND allowed=1",(run_id,)).fetchone()[0]
             handoffs = []
         else:
@@ -2409,7 +2409,7 @@ def create(body: RegisteredWorkflowRequest, authorization: str | None = Header(N
 def list_runs(limit: int = 20, authorization: str | None = Header(None), workflow_owner: WorkflowOwnerHeader = None):
     authenticate_owner(authorization)
     service = _get_service()
-    with service.store.connect() as db:
+    with owned_connection(service.store.connect) as db:
         rows = db.execute(
             """SELECT run_id FROM project_runs WHERE template_id!=? OR owner_actor=?
             ORDER BY created_at DESC LIMIT ?""",
