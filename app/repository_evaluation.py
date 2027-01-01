@@ -25,6 +25,8 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 
+from .atomic_json import file_sha256 as digest
+
 VERSION = "1.0.0"
 MAX_LOG_BYTES = 8 * 1024 * 1024
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")
@@ -66,11 +68,6 @@ def _json(path: Path, value: dict) -> None:
     with path.open("x", encoding="utf-8", newline="\n") as stream:
         json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False)
         stream.write("\n")
-
-
-def digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def git(root: Path, *args: str) -> str:

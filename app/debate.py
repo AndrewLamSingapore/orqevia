@@ -19,7 +19,7 @@ from statistics import mean
 from typing import Any
 
 from .agent_registry import RegistryError, canonical_agent_id
-from .sqlite_connections import connect_rows
+from .sqlite_connections import connect_rows, owned_connection
 
 
 def utcnow() -> str:
@@ -161,7 +161,7 @@ class DebateStore:
         return connect_rows(self.path, timeout=20, busy_timeout_ms=15000)
 
     def _init(self) -> None:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             db.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS debates(
@@ -178,7 +178,7 @@ class DebateStore:
             db.commit()
 
     def record(self, resolution: dict[str, Any]) -> dict[str, Any]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             db.execute(
                 "INSERT INTO debates VALUES(?,?,?,?,?,?)",
                 (
@@ -194,14 +194,14 @@ class DebateStore:
         return resolution
 
     def get(self, debate_id: str) -> dict[str, Any]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             row = db.execute("SELECT payload_json FROM debates WHERE debate_id=?", (debate_id,)).fetchone()
         if not row:
             raise KeyError(debate_id)
         return json.loads(row["payload_json"])
 
     def list(self, limit: int = 100) -> list[dict[str, Any]]:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             rows = db.execute(
                 "SELECT payload_json FROM debates ORDER BY created_at DESC LIMIT ?",
                 (max(1, min(limit, 500)),),

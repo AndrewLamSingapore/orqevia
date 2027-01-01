@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -38,6 +39,13 @@ def _reject_constant(value: str) -> None:
     raise StructuredOutputError(f"non-standard JSON constant: {value}")
 
 
+def _finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise StructuredOutputError("non-finite JSON number")
+    return value
+
+
 def _object_no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -56,8 +64,9 @@ def parse_json(raw: str, *, allow_fence_normalization: bool = True) -> tuple[Any
             candidate = fenced.group("body")
             normalized = True
     try:
-        return json.loads(candidate, object_pairs_hook=_object_no_duplicates, parse_constant=_reject_constant), normalized
-    except (json.JSONDecodeError, StructuredOutputError) as error:
+        return json.loads(candidate, object_pairs_hook=_object_no_duplicates,
+                          parse_constant=_reject_constant, parse_float=_finite_float), normalized
+    except (ValueError, RecursionError) as error:
         raise StructuredOutputError(str(error)) from error
 
 
@@ -67,7 +76,9 @@ def _schema_type_matches(value: Any, expected: str) -> bool:
     if expected == "string": return isinstance(value, str)
     if expected == "boolean": return isinstance(value, bool)
     if expected == "integer": return isinstance(value, int) and not isinstance(value, bool)
-    if expected == "number": return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "number":
+        return ((isinstance(value, int) and not isinstance(value, bool))
+                or (isinstance(value, float) and math.isfinite(value)))
     if expected == "null": return value is None
     raise StructuredOutputError(f"unsupported schema type: {expected}")
 

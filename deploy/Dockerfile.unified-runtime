@@ -33,3 +33,5 @@ ENV ORQEVIA_RUNTIME_REVISION=${ORQEVIA_RUNTIME_REVISION} \
     ORQEVIA_SOURCE_REVISION=${ORQEVIA_RUNTIME_REVISION}
 LABEL org.opencontainers.image.revision=${ORQEVIA_RUNTIME_REVISION}
 CMD ["python", "-X", "faulthandler", "-m", "uvicorn", "app.production_entry:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+
+COPY clients/pwa/feedback /app/app/pwa_static/feedback

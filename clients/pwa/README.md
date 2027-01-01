@@ -80,7 +80,7 @@ behavior where the Playwright engines support it, and a complete mocked
 objective submission. Traces, videos, screenshots and JSON/HTML reports are
 written under `browser-results/`, which is intentionally excluded from Git.
 
-The current installation identity uses the published monochrome vector in `icons/orqevia-mark.svg`, byte-identical to [the portfolio mark](../../docs/identity-candidate.svg). The Command Center uses the same scalable vector at all densities. Versioned V3 PNGs provide the install, maskable, Apple touch and favicon sizes. The maskable version scales the geometry to 76% of the source view box; all derivatives use an opaque white background. The shell cache and release identifier advance together; existing draft/session preservation behavior is unchanged.
+The current installation identity uses the [canonical monochrome vector](icons/orqevia-mark.svg). The Command Center uses the same scalable vector at all densities. Versioned V3 PNGs provide the install, maskable, Apple touch and favicon sizes. The maskable version scales the geometry to 76% of the source view box; all derivatives use an opaque white background. The shell cache and release identifier advance together; existing draft/session preservation behavior is unchanged.
 
 The retired V1 and V2 artwork and former hero master remain available through the [pinned historical source](https://github.com/AndrewLamSingapore/orqevia/tree/805c51ebf30199ff2a75afab45b8d105b38d2c89/clients/pwa/icons). The [branding tests](../../tests/test_pwa_branding.py) and independent candidate verifier pin exact bytes and reject obsolete files. Source qualification does not establish physical-device or private runtime deployment acceptance.
 

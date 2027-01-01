@@ -373,8 +373,25 @@ jobs:
           wait_ready 3
           check_service
           test "$(kubectl -n "$ns" get deployment gateway -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image"
-          pod="$(kubectl -n "$ns" get pods -l app=gateway -o jsonpath='{.items[0].metadata.name}')"
-          kubectl -n "$ns" exec "$pod" -- python -c '
+          # Endpoint readiness does not imply that the failed rollout Pod has
+          # disappeared from a list yet. Ignore terminating/wrong-image Pods;
+          # require all three recovered replicas and check each independently.
+          recovered="$(kubectl -n "$ns" get pods -l app=gateway -o json |
+            python3 -c '
+          import json, sys
+          ready = []
+          for pod in json.load(sys.stdin)["items"]:
+              meta, spec, status = pod["metadata"], pod["spec"], pod.get("status", {})
+              if (not meta.get("deletionTimestamp") and
+                  any(c.get("name") == "gateway" and c.get("image") == sys.argv[1] for c in spec["containers"]) and
+                  any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions", []))):
+                  ready.append(meta["name"])
+          if len(ready) != 3 or len(set(ready)) != 3:
+              raise SystemExit("Expected three distinct recovered ready replicas")
+          print("\n".join(sorted(ready)))
+          ' "$image")"
+          while IFS= read -r pod; do
+            kubectl -n "$ns" exec "$pod" -- python -c '
           import os
           from scripts.public_execution_lab import execute
           assert os.getuid()==10001
@@ -382,5 +399,6 @@ jobs:
           assert r["result"]["batches"]==12 and r["receipt_check"]["verdict"]=="VALID"
           print("Non-root SDK calculation: PASS")
           '
+          done <<< "$recovered"
           kubectl -n "$ns" get deployment,service,pods,endpointslices
           echo "Kubernetes orchestration: PASS; revision $sha; fail-closed service only, no shared database or provider dispatch"

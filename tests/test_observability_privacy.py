@@ -1,6 +1,8 @@
 """Regression tests for sanitized HTTP and internal-span failure telemetry."""
 
 import unittest
+from threading import Thread
+from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 from fastapi import FastAPI, Response
@@ -13,8 +15,26 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import StatusCode
 
 from app import observability
+from scripts.verify_observability import LoopbackReceiver
 
 SENTINEL = "synthetic-private-error-marker-never-export"
+
+
+class LoopbackReceiverTests(unittest.TestCase):
+    def test_capture_is_isolated_per_server(self):
+        with LoopbackReceiver() as first, LoopbackReceiver() as second:
+            thread = Thread(target=first.serve_forever, daemon=True)
+            thread.start()
+            try:
+                request = Request(f"http://127.0.0.1:{first.server_port}/v1/traces",
+                                  data=b"synthetic-fixture", method="POST")
+                with urlopen(request, timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                self.assertEqual(first.requests, [("/v1/traces", b"synthetic-fixture")])
+                self.assertEqual(second.requests, [])
+            finally:
+                first.shutdown()
+                thread.join(timeout=3)
 
 
 class TelemetryPrivacyTests(unittest.TestCase):

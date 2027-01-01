@@ -106,10 +106,14 @@ def validate_retrieval(question,top_k,document_ids):
 
 def preserve_upload(documents,target,raw,digest):
     """Preserve one immutable parser input per content hash and extension."""
+    if (not isinstance(digest,str) or sha(raw)!=digest
+            or target.stem!=digest or target.suffix not in {'.pdf','.docx','.txt','.md'}):
+        raise ValueError('Upload content identity mismatch')
     uploads=target.parent
-    if not target.is_relative_to(documents) or any(
-        p.is_symlink() for p in (target,*target.parents) if p.is_relative_to(documents)
-    ):
+    if ('..' in target.parts or '..' in documents.parts
+            or not target.is_relative_to(documents)
+            or not target.resolve().is_relative_to(documents.resolve())
+            or any(p.is_symlink() for p in (target,*target.parents) if p.is_relative_to(documents))):
         raise ValueError('Upload storage path is not a regular private path')
     if target.exists():
         if not target.is_file() or target.stat().st_size!=len(raw) or sha(target.read_bytes())!=digest:

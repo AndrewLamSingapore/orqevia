@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+from .atomic_json import reject_duplicate_keys as _unique_object
+
 
 _EXPECTED = {
     "type_guard": "type(n) is int",
@@ -17,22 +19,13 @@ _EXPECTED = {
 }
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON field")
-        result[key] = value
-    return result
-
-
 def review_a17_boundary_json(response: str) -> tuple[bool, tuple[str, ...]]:
     """Compare a declared design with the fixed fixture; no code is executed."""
     if not isinstance(response, str) or len(response) > 4096:
         return False, ("response_not_bounded_text",)
     try:
         answer = json.loads(response, object_pairs_hook=_unique_object)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return False, ("not_strict_json",)
     if not isinstance(answer, dict) or set(answer) != set(_EXPECTED):
         return False, ("field_contract_mismatch",)
@@ -51,7 +44,7 @@ def review_a17_cross_review_json(a17_response: str, reviewer_response: str) -> t
         return False, ("review_not_bounded_text",)
     try:
         review = json.loads(reviewer_response, object_pairs_hook=_unique_object)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return False, ("review_not_strict_json",)
     if (not isinstance(review, dict) or set(review) != {"verdict", "failed_fields", "tests_executed"}
             or not isinstance(review["failed_fields"], list)

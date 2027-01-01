@@ -29,7 +29,7 @@ from app.job_queue import JobQueue, QueuePolicy
 from app.spine import SpineStore, StableSpine
 
 
-class HarnessApiTests(unittest.TestCase):
+class HarnessApiFixture(unittest.TestCase):
     def setUp(self):
         # A previous lifespan test may have left the shared reaper running.
         # Stop it before swapping its global queue to this disposable store.
@@ -60,6 +60,8 @@ class HarnessApiTests(unittest.TestCase):
         compute_queue_api.stop_compute_queue()
         self.case.cleanup()
 
+
+class HarnessApiTests(HarnessApiFixture):
     def test_pilot_dispatch_traverses_spine_harness_and_local_queue(self):
         response = self.client.post(
             "/api/harness/pilot/dispatch",

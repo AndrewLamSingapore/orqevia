@@ -311,3 +311,20 @@ def test_missing_vectors_still_verify_current_lexical_content(memory, monkeypatc
     assert len(result) == 1
     assert result[0]["retrieval_mode"] == "lexical_fallback"
     assert len(calls) == 2 and calls[0] == calls[1]
+
+
+def test_index_scan_releases_validated_vectors_without_changing_search(memory):
+    write(memory, "valid", "emerald")
+    write(memory, "invalid", "cobalt")
+    memory.index_pending()
+    with closing(memory.store.connect()) as db, db:
+        db.execute("update memory_embeddings set vector_json='[NaN,1]' where memory_key='invalid'")
+    candidates = memory.store.all_durable(limit=2000)
+    full = memory._stored_vectors(candidates)
+    metadata_only = memory._stored_vectors(candidates, include_vectors=False)
+    assert set(full) == set(metadata_only) == {("semantic", "valid")}
+    assert metadata_only[("semantic", "valid")] == (full[("semantic", "valid")][0], [])
+    assert full[("semantic", "valid")][1] == [1.0, 0.0]
+    assert memory.index_pending()["indexed"] == 1
+    assert memory.index_pending()["pending"] == 0
+    assert memory.search("unrelated")[0]["retrieval_mode"] == "persistent_hybrid"

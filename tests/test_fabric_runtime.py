@@ -1037,7 +1037,9 @@ def test_service_boundary_rejects_failed_wire_responses_without_retry(
 
 
 def test_journal_reuses_validated_canonical_output_and_independently_reads_back(tmp_path, monkeypatch):
-    original = runtime._json
+    from app import atomic_json
+
+    original = atomic_json.ascii_canonical_json
     serializations = []
 
     def observed(value):
@@ -1046,7 +1048,10 @@ def test_journal_reuses_validated_canonical_output_and_independently_reads_back(
             serializations.append(raw)
         return raw
 
+    # Direct serialization uses the imported reference; shared digest uses
+    # the canonical module reference. Observe both without replacing hashing.
     monkeypatch.setattr(runtime, "_json", observed)
+    monkeypatch.setattr(atomic_json, "ascii_canonical_json", observed)
     receipt = run(tmp_path)
     # One canonical serialization at validation and one at independent readback.
     assert len(serializations) == 2

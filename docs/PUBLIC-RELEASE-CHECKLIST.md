@@ -8,8 +8,9 @@ Scope: the public execution laboratory only, not the private runtime. No release
 4. Inspect archive member allowlist and verify that credentials, private records, model weights and production settings are absent. Review applicable licenses and attribution.
 5. Execute the archive from a clean directory with isolated Python and site packages disabled. Confirm expected batch allocation and tamper rejection. Record actual results and limitations.
 6. Independently test on supported target systems before making platform compatibility claims.
-7. Publish a versioned GitHub release with archive, SHA-256 checksum, source revision, test evidence, license and instructions. Do not label it the full ORQEVIA installer.
-8. For research archival, verify author/contributor attribution and deposit the exact qualified version, working paper and reproduction instructions in an authorized archive. Record a DOI only after issuance.
+7. Before public promotion, test first-time installation and the supported task on a clean supported device without a paid AI account or cloud subscription. Provide plain-language instructions and accessible alternatives; record independent user acceptance, assistance, cost, recovery and device limitations against the [interface standard](INTERFACE-ACCESS-STANDARD.md). If evidence is absent, do not claim broad accessibility.
+8. Publish a versioned GitHub release with archive, SHA-256 checksum, source revision, test evidence, license and instructions. Do not label it the full ORQEVIA installer.
+9. For research archival, verify author/contributor attribution and deposit the exact qualified version, working paper and reproduction instructions in an authorized archive. Record a DOI only after issuance.
 
 Stop publication on any failed gate. Preserve previous releases and evidence; do not replace artifacts silently.
 

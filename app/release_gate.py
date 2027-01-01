@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .sqlite_connections import connect_rows
+from .sqlite_connections import connect_rows, owned_connection
 
 PUBLIC_BLOCKING_METRICS = frozenset({
     "source_coverage",
@@ -82,7 +82,7 @@ class ReleaseGateLedger:
         return connect_rows(self.db_path, timeout=20, check_same_thread=False, busy_timeout_ms=15000)
 
     def _init(self) -> None:
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
             CREATE TABLE IF NOT EXISTS release_gate_events(
@@ -126,7 +126,7 @@ class ReleaseGateLedger:
         if not trace:
             raise ValueError("trace_id is required")
         public = self.sanitize_evaluation(evaluation)
-        with self.lock, self.connect() as db:
+        with self.lock, owned_connection(self.connect) as db:
             db.execute(
                 """INSERT INTO release_gate_events
                 (trace_id,recorded_at,decision,score,blocking_metrics,evidence_gap_count,
@@ -157,7 +157,7 @@ class ReleaseGateLedger:
         if not traces:
             return {}
         placeholders = ",".join("?" for _ in traces)
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             rows = db.execute(
                 f"SELECT * FROM release_gate_events WHERE trace_id IN ({placeholders})",
                 traces,
@@ -183,7 +183,7 @@ class ReleaseGateLedger:
 
     def withheld_today(self) -> int:
         start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             row = db.execute(
                 "SELECT COUNT(*) FROM release_gate_events WHERE recorded_at>=? AND decision='withheld'",
                 (start,),

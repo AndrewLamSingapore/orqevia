@@ -88,7 +88,61 @@ def test_retention_rejects_unproven_or_modified_methods(tmp_path, monkeypatch):
     assert academy_api.retained_methods(session["agent"]) == []
     with controller.connect() as db:
         db.execute("UPDATE coaching_events SET outcome='PASS'")
-    assert len(academy_api.retained_methods(session["agent"])) == 1
+    assert academy_api.retained_methods(session["agent"]) == []
     with controller.connect() as db:
         db.execute("UPDATE academy_retained_methods SET method='untrusted model text'")
     assert academy_api.retained_methods(session["agent"]) == []
+
+
+def test_current_qualified_methods_are_relevant_and_historical_records_survive(tmp_path, monkeypatch):
+    import json
+    from app.probability_curriculum import exercise, LESSONS
+    from app.agent_conditioning import append_retained_learning
+    from app import agent_dispatch_api
+    from app.agent_dispatch_api import AgentRequest
+    from app.agent_conditioning import install_direct_dispatch_conditioning
+    client, queue, controller = fixture(tmp_path, monkeypatch)
+    controller.ensure_cohort("probability-foundations")
+    with controller.connect() as db:
+        db.execute("UPDATE coaching_sessions SET state='DONE' WHERE agent!='a06'")
+    for phase in ("baseline", "practice", "acceptance"):
+        assert controller.tick() == "SUBMITTED"
+        with controller.connect() as db:
+            row = db.execute("SELECT * FROM coaching_sessions WHERE agent='a06'").fetchone()
+        result = json.dumps({"calculation": "Controlled fixture, no model claim.",
+                             "results": exercise("a06", row["seed"], phase)[1]})
+        with queue.connect() as db:
+            db.execute("UPDATE compute_jobs SET status='completed',result=?,started_at='2026-01-01T00:00:00Z',completed_at='2026-01-01T00:01:00Z' WHERE status='queued'", (result,))
+        assert controller.tick() == "PASS"
+    methods = client.get("/api/academy/agents/a06").json()["retained_methods"]
+    assert len(methods) == len(LESSONS)
+    assert all(x["grants_execution_authority"] is False for x in methods)
+    assert append_retained_learning("base", "a06", "Check inventory variance") == "base"
+    prompt = append_retained_learning("base", "a06", "Calculate conditional probability")
+    assert "conditional:" in prompt and "bayes:" not in prompt
+    assert "assessment "+methods[0]["assessment_event_id"] in prompt
+    from app.agent_dispatch_api import Tier
+    install_direct_dispatch_conditioning()
+    with patch("app.agent_conditioning.condition_prompt", side_effect=lambda prompt, _: prompt):
+        base = AgentRequest(capability="responsibility.a06", objective="Calculate conditional probability")
+        assert "conditional:" in agent_dispatch_api.packed_inference_prompt(base, Tier.MINI, "a06", "fixture")
+        for override in ({"response_format": "strict_json"}, {"data_classification": "SENSITIVE"},
+                         {"classification": "R1"}, {"max_cost_usd": 1},
+                         {"deterministic_operation": "sha256"},
+                         {"objective": "Summarize inventory", "context": "conditional probability"}):
+            request = base.model_copy(update=override)
+            assert "Retained Academy methods" not in agent_dispatch_api.packed_inference_prompt(request, Tier.MINI, "a06", "fixture")
+    monkeypatch.setenv("ORQEVIA_RUNTIME_REVISION", "b"*40)
+    assert academy_api.retained_methods("a06") == []
+    monkeypatch.setenv("ORQEVIA_RUNTIME_REVISION", "a"*40)
+    with controller.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM academy_retained_methods").fetchone()[0] == len(LESSONS)
+        db.execute("UPDATE coaching_programs SET program_id='role'")
+    assert academy_api.retained_methods("a06") == []
+    with controller.connect() as db:
+        db.execute("UPDATE coaching_programs SET program_id='probability-foundations'")
+        db.execute("UPDATE academy_retained_methods SET method='untrusted model text' WHERE topic_id='conditional'")
+    assert len(academy_api.retained_methods("a06")) == len(LESSONS)-1
+    with controller.connect() as db:
+        db.execute("UPDATE coaching_events SET details_json='{}' WHERE phase='acceptance' AND outcome='PASS'")
+    assert academy_api.retained_methods("a06") == []

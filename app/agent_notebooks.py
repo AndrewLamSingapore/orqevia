@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterable, Mapping
 from urllib.request import urlopen
 
 from .atomic_json import canonical_json
-from .sqlite_connections import connect_rows, immediate_transaction
+from .sqlite_connections import connect_rows, immediate_transaction, owned_connection
 from .agent_registry import RegistryError, canonical_agent_id, load_agent_registry, registered_agent_ids, orchestrator_id
 from .memory import validate_embedding_vector
 
@@ -556,7 +556,7 @@ class AgentNotebookStore:
 
     def index_pending(self, *, limit: int = 64, _expected_target: tuple | None = None) -> dict[str, int]:
         """Build derived embeddings; fixed repair may bind one exact private snapshot."""
-        with self._lock, self.connect() as db:
+        with self._lock, owned_connection(self.connect) as db:
             predicate = PENDING_INDEX_PREDICATE
             args = []
             if _expected_target is not None:
@@ -593,7 +593,7 @@ class AgentNotebookStore:
                 failed += 1 - committed
             except Exception:
                 failed += 1
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             pending = db.execute(
                 f"SELECT COUNT(*) FROM agent_memory_records WHERE {PENDING_INDEX_PREDICATE}"
             ).fetchone()[0]
@@ -1553,7 +1553,7 @@ class AgentNotebookStore:
     def project_list(self, principal: NotebookPrincipal) -> dict[str, Any]:
         if principal.role != "OWNER":
             raise NotebookPermissionDenied("owner authority required")
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             rows = db.execute(
                 """SELECT p.project_id,p.name,p.created_by,p.created_at,p.archived_at,
                 COUNT(m.agent_id) AS member_count
@@ -1570,7 +1570,7 @@ class AgentNotebookStore:
     ) -> dict[str, Any]:
         if principal.role != "OWNER":
             raise NotebookPermissionDenied("owner authority required")
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             project = db.execute(
                 "SELECT project_id,name,created_by,created_at,archived_at FROM notebook_projects WHERE project_id=?",
                 (project_id,),

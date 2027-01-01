@@ -5,6 +5,7 @@ import json
 import math
 import os
 import sqlite3
+from statistics import mean
 from contextlib import closing
 import uuid
 from datetime import datetime, timezone
@@ -23,6 +24,13 @@ def _percentile(values: list[float], percentile: float) -> float | None:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _usage_units(value: Any) -> int | None:
+    """A measured count is an exact nonnegative SQLite integer or unknown."""
+    if type(value) is int and 0 <= value <= 2**63 - 1:
+        return value
+    return None
 
 
 class ComputeLedger:
@@ -50,8 +58,10 @@ class ComputeLedger:
         event = {
             "event_id": str(uuid.uuid4()), "task_id": task_id, "stage": stage,
             "provider": provider, "model": model, "latency_ms": max(0, int(latency_ms)),
-            "input_units": input_units, "output_units": output_units,
-            "estimated_cost_usd": estimated_cost_usd, "success": 1 if success else 0,
+            "input_units": _usage_units(input_units), "output_units": _usage_units(output_units),
+            "estimated_cost_usd": (float(estimated_cost_usd)
+                                       if self._valid_measurement(estimated_cost_usd) else None),
+            "success": 1 if success else 0,
             "confidence": confidence, "verification": verification,
             "metadata_json": json.dumps(metadata or {}, sort_keys=True), "created_at": _now(),
         }
@@ -68,6 +78,8 @@ class ComputeLedger:
         for row in rows:
             item = dict(row)
             item["success"] = bool(item["success"])
+            if not self._valid_measurement(item["estimated_cost_usd"]):
+                item["estimated_cost_usd"] = None
             item["metadata"] = json.loads(item.pop("metadata_json"))
             out.append(item)
         return out
@@ -112,7 +124,8 @@ class ComputeLedger:
             group = groups.setdefault(key, {
                 "provider": event["provider"], "model": event["model"], "execution_class": execution_class, "calls": 0,
                 "successful_calls": 0, "latency_ms": 0, "input_units": 0,
-                "output_units": 0, "output_tokens_per_second_samples": [],
+                "output_units": 0, "unknown_input_units_event_count": 0,
+                "unknown_output_units_event_count": 0, "output_tokens_per_second_samples": [],
                 "latency_samples": [], "stages": set(), "last_seen_at": "",
             })
             group["calls"] += 1
@@ -121,8 +134,15 @@ class ComputeLedger:
             group["latency_samples"].append(float(event["latency_ms"] or 0))
             group["stages"].add(event["stage"])
             group["last_seen_at"] = max(group["last_seen_at"], event["created_at"])
-            group["input_units"] += int(event["input_units"] or 0)
-            group["output_units"] += int(event["output_units"] or 0)
+            # Historical SQLite rows predate the exact counter contract. Do
+            # not coerce malformed values, crash reports, or present unknown
+            # counts as measured zero. Keep the legacy totals as known subtotals.
+            for key in ("input_units", "output_units"):
+                units = _usage_units(event[key])
+                if units is None:
+                    group[f"unknown_{key}_event_count"] += 1
+                else:
+                    group[key] += units
             rate = event.get("metadata", {}).get("output_tokens_per_second")
             if execution_class == "model" and event["success"] and cls._valid_measurement(rate):
                 group["output_tokens_per_second_samples"].append(float(rate))
@@ -136,14 +156,24 @@ class ComputeLedger:
             group["success_rate"] = round(group["successful_calls"] / calls, 4)
             group["average_latency_ms"] = round(group.pop("latency_ms") / calls, 2)
             group["p95_latency_ms"] = _percentile(latency_samples, 0.95)
-            group["average_output_tokens_per_second"] = round(sum(samples) / len(samples), 3) if samples else None
+            group["average_output_tokens_per_second"] = round(mean(samples), 3) if samples else None
             output.append(group)
         output.sort(key=lambda item: (item["provider"], item["model"]))
+        cost_overflow = False
+        try:
+            cost_subtotal = round(math.fsum(known_costs), 8) if known_costs else None
+        except OverflowError:
+            # Finite observations can still overflow their aggregate. Do not
+            # emit Infinity or pretend the unavailable subtotal is zero.
+            cost_subtotal = None
+            cost_overflow = True
         return {"window": len(events), "groups": output,
                 "execution_counts": counts, "distinct_task_count": len(tasks),
-                "known_estimated_cost_usd": round(sum(known_costs), 8) if known_costs else None,
+                "known_estimated_cost_usd": cost_subtotal,
+                "known_estimated_cost_overflow": cost_overflow,
                 "unknown_cost_event_count": unknown_cost_count,
-                "accounting_scope": "bounded_ledger_events_not_total_system_compute"}
+                "accounting_scope": "bounded_ledger_events_not_total_system_compute",
+                "usage_accounting_scope": "known_unit_subtotals_with_separate_unknown_event_counts"}
 
     def scorecard(self, limit: int = 500) -> dict[str, Any]:
         """Rank measured model routes without granting execution authority."""

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from .client_auth import authenticate_owner
+from .atomic_json import reject_duplicate_keys
 from .action_records import ActionRecord, DirectExecutor, action_ledger
 import hashlib
 import uuid
@@ -336,12 +337,6 @@ def joined_role_review(body, authorization, *, actor, task_id, runtime):
     from .objective_api import get_read_only, runtime_snapshot
     from .compute_queue_api import queue
     from datetime import datetime, timezone
-    def unique(pairs):
-        value = {}
-        for key, item in pairs:
-            if key in value: raise ValueError()
-            value[key] = item
-        return value
     def canonical(value):
         return json.dumps(value, sort_keys=True, separators=(',', ':'),
                           ensure_ascii=False, allow_nan=False).encode('utf-8')
@@ -351,7 +346,7 @@ def joined_role_review(body, authorization, *, actor, task_id, runtime):
                 or body.data_classification != 'LOCAL_ONLY' or body.max_cost_usd != 0
                 or body.priority != 'low'):
             raise ValueError()
-        envelope = json.loads(body.context, object_pairs_hook=unique,
+        envelope = json.loads(body.context, object_pairs_hook=reject_duplicate_keys,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
         if type(envelope) is not dict or set(envelope) != {
                 'execution', 'expected_execution_sha256', 'expected_source_revision',

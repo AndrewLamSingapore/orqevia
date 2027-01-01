@@ -67,7 +67,8 @@ async def forward(request, path, *, mutation=False):
     except (httpx.HTTPError,ValueError,TimeoutError):
         raise HTTPException(503,'Intelligence service unavailable') from None
 
-@router.api_route('/api/orqevia/{path:path}',methods=['GET','POST'])
+@router.get("/api/orqevia/{path:path}")
+@router.post("/api/orqevia/{path:path}")
 async def intelligence_api(request: Request,path: str):
     if path not in API_PATHS:raise HTTPException(404,'Unavailable route')
     if request.method not in API_PATHS[path]:raise HTTPException(405,'Unavailable method')

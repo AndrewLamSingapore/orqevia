@@ -35,7 +35,7 @@ class Database:
                         raise ValueError('Invalid owner scope')
                     conn.execute("SELECT set_config('orqevia.owner_id',%s,true)", (owner,))
                 yield conn
-        except (ImportError, OSError) as exc:
+        except (ImportError, OSError):
             raise DatabaseUnavailable('PostgreSQL dependency unavailable') from None
         except Exception as exc:
             if type(exc).__module__.startswith('psycopg'):

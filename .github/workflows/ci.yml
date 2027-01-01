@@ -145,6 +145,17 @@ jobs:
         run: python -B -m scripts.benchmark_tiny_calibration
       - name: Prospective multi-seed atomic calibration and tuned lookup controls
         run: python -B -m scripts.benchmark_atomic_calibration_v2
+      - name: Paired probabilistic simulation resource evidence
+        run: |
+          set -o pipefail
+          python -B -m scripts.benchmark_pif_resources | tee "$RUNNER_TEMP/pif-resource-evidence.json"
+      - name: Upload probabilistic simulation resource evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pif-resource-evidence
+          path: ${{ runner.temp }}/pif-resource-evidence.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Portfolio release qualification and planning reference contracts
         run: python -B -m unittest discover -s tests -p 'test_portfolio_release_*.py' -v
       - name: Explicit scaffolding regression and independent generated application qualification
@@ -177,6 +188,7 @@ jobs:
         run: |
           python -m pip install --no-deps --only-binary=:all: faiss-cpu==1.15.1
           python -c "import faiss, numpy"
+          python -B -m pytest -v -rs tests/test_pif_exact_reference.py tests/test_pif_wilson_stability.py tests/test_pif_statistical_reference.py tests/test_pif_numpy_validation.py
           python -B -m pytest -q tests/test_local_knowledge.py tests/test_onnx_embedding.py
       - name: Verify resolved cloud Compose model without launching services
         run: |
@@ -185,6 +197,7 @@ jobs:
       - name: PWA protocol, voice fallback, idempotency and revision tests
         run: |
           node -e "if(Number(process.versions.node.split('.')[0])<20)process.exit(1); console.log(process.versions.node)"
+          node --test clients/pwa/feedback-tests.mjs
           node clients/pwa/tests.mjs
           node clients/pwa/followup-tests.mjs
           node clients/pwa/revision-tests.mjs
@@ -274,7 +287,7 @@ jobs:
           print(f"PASS: {len(expected)} exact Windows lock pairs resolved and no known advisory matches")
           PY
       - name: Create clean locked Python environment
-        run: uv sync --frozen --python 3.12 --all-groups
+        run: uv sync --locked --python 3.12 --all-groups
       - name: Verify locked tool versions
         run: |
           uv --version
@@ -288,7 +301,7 @@ jobs:
         run: uv run python scripts/run_canonical_ci.py
       - name: Run observability and media-provider tests
         run: >-
-          uv run pytest -q
+          uv run pytest -q -rs
           tests/test_observability.py
           tests/test_observability_privacy.py
           tests/test_media_generation.py
@@ -308,7 +321,7 @@ jobs:
 
   browser-assurance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 55
     defaults:
       run:
         working-directory: clients/pwa
@@ -326,7 +339,7 @@ jobs:
       - name: Install locked browser test dependencies
         run: pnpm install --frozen-lockfile
       - name: Install browser system dependencies
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: pnpm exec playwright install-deps chromium firefox webkit
       - name: Download locked Chromium Firefox and WebKit
         timeout-minutes: 10
@@ -361,7 +374,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ -z "$BASE_SHA" ] || ! git diff --quiet "$BASE_SHA" HEAD -- app/host_metrics.py app/resource_guardian.py app/resource_process.py app/interface_telemetry.py tests/test_host_metrics.py .github/workflows/ci.yml; then
+          if [ -z "$BASE_SHA" ] || ! git diff --quiet "$BASE_SHA" HEAD -- app/host_metrics.py app/resource_guardian.py app/resource_process.py app/interface_telemetry.py tests/test_host_metrics.py scripts/read-only-deepseek.ps1 scripts/orqevia.ps1 tests/test_cli_review_boundaries.py .github/workflows/ci.yml; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -374,3 +387,12 @@ jobs:
       - name: Qualify native observation, guarded operation and read-only evidence
         if: steps.scope.outputs.required == 'true'
         run: python -m pytest --noconftest -q -s tests/test_host_metrics.py
+      - name: Qualify PowerShell CLI explicit consent, path and read-only boundaries
+        if: steps.scope.outputs.required == 'true' && runner.os == 'Windows'
+        run: python -m pytest --noconftest -v -rs tests/test_cli_review_boundaries.py
+      - name: Qualify canonical Windows-only storage and rollback exclusions
+        if: steps.scope.outputs.required == 'true' && runner.os == 'Windows'
+        run: >-
+          python -m pytest --noconftest -v -rs
+          tests/test_docker_storage.py::test_windows_share_none_handle_prevents_live_reopen_and_copies_fixture
+          tests/test_rollback_delta.py::test_windows_junction_outside_fenced_tree_is_rejected

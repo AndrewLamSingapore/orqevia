@@ -86,3 +86,12 @@ def test_configured_extension_selection_and_absent_policy():
     entry={'task_budgets':{'coding':{'selected_extension':'reviewed','extensions':{'reviewed':{'output_tokens':16,'context_tokens':512,'timeout_seconds':1}}}}}
     assert select_budget(entry,job,MODEL).extension=='reviewed'
     assert not select_budget({},job,MODEL).configured
+
+
+@pytest.mark.parametrize("duration", [10**400, float("inf"), float("nan"), True, -1])
+def test_nonrepresentable_duration_fails_before_provider_dispatch(duration):
+    job={"task_class":"coding","timeout_seconds":2}
+    entry={"task_budgets":{"coding":{"output_tokens":8,"context_tokens":256,"timeout_seconds":duration}}}
+    with pytest.raises(ProviderFailure,match="CONFIG_INVALID") as error:
+        select_budget(entry,job,MODEL)
+    assert error.value.pre_execution is True

@@ -10,7 +10,7 @@ Enable ordinary individuals to access, coordinate and apply intelligence beyond 
 
 **Maximise human benefit. Minimise human cost.**
 
-[The Greater Vision](docs/STRATEGIC-MISSION.md#the-greater-vision)
+A free MIT-licensed core, designed to make useful work accessible to older adults, beginners, students and workers without mandatory paid AI. Accessibility and independent operation remain qualification goals. [Mission and roadmap](docs/STRATEGIC-MISSION.md#master-roadmap-and-deployment-gates).
 
 ## Project identity
 
@@ -26,7 +26,7 @@ ORQEVIA is a Python framework and authenticated workspace designed to turn human
 
 Plan a task, review a decision or create a local sample application. See the result, the evidence behind it and what remains unverified.
 
-[Public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Local execution lab](#independent-local-execution-laboratory) · [Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
+[Public walkthrough](https://authority-engine-app.vercel.app/orqevia) · [Local execution lab](#independent-local-execution-laboratory) · [Quick Install / Launch / Apply](docs/PUBLIC-INSTALLATION.md) · [Architecture](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
 
 The walkthrough is illustrative; the local synthetic lab runs without API keys. Private execution requires authorization. Independent cloud acceptance and commercial operation are not established.
 
@@ -34,7 +34,7 @@ The walkthrough is illustrative; the local synthetic lab runs without API keys. 
 
 ## Research and citation
 
-[Interactive browser laboratory](https://huggingface.co/spaces/Andrew3657/ORQEVIA-Lab) · [Portable Python prerelease](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.1.0). The browser demonstration is a separate JavaScript implementation, owner-tested on 27 December 2026; it is not the qualified Python runtime. Independent public acceptance remains pending.
+[Interactive browser laboratory](https://huggingface.co/spaces/Andrew3657/ORQEVIA-Lab) · [Portable Python prerelease v0.2.0](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.2.0) · [Quickstart ZIP](https://github.com/AndrewLamSingapore/orqevia/releases/download/portable-v0.2.0/orqevia-quickstart.zip). Python 3.12+ is required; the bounded local batch-planning lab is not the private runtime. [Windows, macOS and Linux qualification](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117). The browser demonstration is a separate JavaScript implementation, owner-tested on 27 December 2026; it is not the qualified Python runtime. Independent public acceptance remains pending.
 
 [Technical working paper](docs/ORQEVIA-TECHNICAL-WHITE-PAPER.md) · [Public release acceptance](docs/PUBLIC-RELEASE-CHECKLIST.md) · [Digital footprint register](docs/DIGITAL-FOOTPRINT-REGISTER.md).
 
@@ -83,11 +83,11 @@ Existing source components are inspectable; cross-repository interoperability, c
 
 ### Independent AI candidate · 自主人工智能
 
-Follow the [independent AI profile and China cloud candidate](docs/INDEPENDENT-AI-PROFILE.md) for the current source configuration, adapter inventory, offline precedence and qualification gates. No live configuration or production qualification is implied.
+The [independent AI profile and China cloud candidate](docs/INDEPENDENT-AI-PROFILE.md) documents adapters, offline precedence, source configuration and qualification gates.
 
 ### Local-only inference migration profile
 
-The [same profile](docs/INDEPENDENT-AI-PROFILE.md) contains isolation, model review and verification instructions. This is an isolated migration candidate, not removal of legacy code from all installations.
+The same profile documents isolation, model review and verification. The candidate does not remove legacy code from existing installations.
 
 ## Independent local execution laboratory
 
@@ -99,9 +99,9 @@ python -m scripts.public_execution_lab --serve
 python -m unittest discover -s tests -p test_public_execution_lab.py -v
 ```
 
-The first command has an expected result of 12 batches and 40 unused units. The lab checks receipt integrity and rejects a modified receipt. External reviewers can reproduce this baseline without an AI account; it does not establish external AI interoperability.
+Expected CLI result: 12 batches and 40 unused units. Reviewers can reproduce the receipt-integrity baseline without an AI account.
 
-Open `http://127.0.0.1:8765/` for the optional local browser interface. It runs a bounded synthetic batch calculation, invokes the actual portable evidence SDK in a new temporary SQLite ledger, checks the receipt and chain, and rejects an altered receipt. The calculation is local and the receipt is unsigned, with PARTIAL verification. No private workspace, host tasks, production records or trusted signer are accessed. The loopback server is not a public deployment and must not be exposed to the network. The demonstration proves only the scoped local calculation and integrity checks, not independent operation of all ORQEVIA capabilities.
+Open `http://127.0.0.1:8765/` for the optional local browser interface. It runs a bounded synthetic batch calculation, invokes the actual portable evidence SDK in a new temporary SQLite ledger, checks the receipt and chain, and rejects an altered receipt. The calculation is local and the receipt is unsigned, with PARTIAL verification. No private workspace, host tasks, production records or trusted signer are accessed. The loopback server is not a public deployment and must not be exposed to the network. The demonstration does not qualify external AI interoperability or the full runtime.
 
 ## Public verification pathway
 

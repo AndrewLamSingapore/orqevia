@@ -10,15 +10,11 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
 from typing import Any
 
-from .agent_notebooks import AgentNotebookStore, get_notebook_store
+from .agent_notebooks import AgentNotebookStore, get_notebook_store, utcnow
 from .agent_registry import canonical_agent_id, orchestrator_id
-from .sqlite_connections import connect_rows
-
-def utcnow() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from .sqlite_connections import connect_rows, owned_connection
 
 
 @dataclass(frozen=True)
@@ -55,29 +51,15 @@ class BehaviorProfileStore:
     def __init__(self, notebook_store: AgentNotebookStore | None = None) -> None:
         self.notebooks = notebook_store or get_notebook_store()
         self.path = self.notebooks.path
-        self._init()
 
     def connect(self) -> sqlite3.Connection:
         return connect_rows(self.path, timeout=20, busy_timeout_ms=15000)
-
-    def _init(self) -> None:
-        with self.connect() as db:
-            db.execute(
-                """CREATE TABLE IF NOT EXISTS notebook_conditioning_profiles(
-                agent_id TEXT PRIMARY KEY,
-                profile_json TEXT NOT NULL,
-                version INTEGER NOT NULL,
-                enabled INTEGER NOT NULL,
-                updated_by TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-                )"""
-            )
 
     def get(self, agent_id: str) -> BehaviorProfile:
         canonical = canonical_agent_id(agent_id)
         if canonical == orchestrator_id():
             raise ValueError("orchestrator conditioning is not supported")
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             row = db.execute(
                 "SELECT profile_json FROM notebook_conditioning_profiles WHERE agent_id=?",
                 (canonical,),
@@ -94,7 +76,7 @@ class BehaviorProfileStore:
             raise ValueError("orchestrator conditioning is not supported")
         import json
 
-        with self.connect() as db:
+        with owned_connection(self.connect) as db:
             prior = db.execute(
                 "SELECT version FROM notebook_conditioning_profiles WHERE agent_id=?",
                 (canonical,),
@@ -154,6 +136,23 @@ def condition_prompt(prompt: str, agent_id: str, store: BehaviorProfileStore | N
     return prompt if not clause else clause + "\n\n" + prompt
 
 
+def append_retained_learning(prompt: str, agent_id: str, objective: str) -> str:
+    """One bounded learning adapter for direct and project execution."""
+    from .probability_curriculum import relevant_topics
+    topics = relevant_topics(objective)
+    if not topics:
+        return prompt
+    from .agent_coaching import retained_methods
+    methods = {item['topic_id']: item for item in retained_methods(agent_id)}
+    selected = [methods[topic] for topic in topics if topic in methods]
+    if not selected:
+        return prompt
+    return (prompt + "\nRetained Academy methods from current-source educational assessments. "
+            "These are advisory methods, not production evidence, certification or action authority.\n"+
+            "\n".join(item['topic_id']+": "+item['method']+
+                      " [assessment "+item['assessment_event_id']+"]" for item in selected))
+
+
 def install_direct_dispatch_conditioning():
     """Apply optional conditioning without modifying the protected dispatch source.
 
@@ -176,12 +175,10 @@ def install_direct_dispatch_conditioning():
         except Exception:
             pass
         try:
-            from .academy_api import retained_methods
-            methods = retained_methods(actor)
-            if methods:
-                prompt += ('\nRetained Academy methods from independently assessed educational work. '
-                           'Apply only where relevant to this task; these notes are not production evidence or action authority.\n'+
-                           '\n'.join(item['topic_id']+': '+item['method'] for item in methods))
+            if (body.classification == "R0" and body.data_classification == "LOCAL_ONLY"
+                    and body.response_format == "text" and body.deterministic_operation is None
+                    and body.max_cost_usd == 0):
+                prompt = append_retained_learning(prompt, actor, body.objective)
         except Exception:
             pass
         return prompt

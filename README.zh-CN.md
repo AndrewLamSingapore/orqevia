@@ -10,7 +10,7 @@
 
 **最大化人类福祉，最小化人类所承担的代价。**
 
-[宏大愿景](docs/STRATEGIC-MISSION.md#the-greater-vision)
+核心采用免费的 MIT 许可证，目标是让老年人、初学者、学生和劳动者无需强制购买 AI 服务即可完成实用任务。无障碍与独立运行仍需验证。[使命与路线图](docs/STRATEGIC-MISSION.md#master-roadmap-and-deployment-gates)。
 
 ## 项目身份
 
@@ -26,7 +26,9 @@ ORQEVIA 是一个 Python 框架和经认证的工作空间，旨在将人的目�
 
 规划任务、审视决策或创建本地示例应用。查看成果、执行证据和仍待验证的事项。
 
-[公开演示](https://authority-engine-app.vercel.app/orqevia) · [本地执行实验室](README.md#independent-local-execution-laboratory) · [系统架构](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
+[公开演示](https://authority-engine-app.vercel.app/orqevia) · [本地执行实验室](README.md#independent-local-execution-laboratory) · [快速安装、启动与应用](docs/PUBLIC-INSTALLATION.md) · [系统架构](docs/TOTAL-INTEGRATION-ARCHITECTURE.md)
+
+[便携式预发布版 v0.2.0](https://github.com/AndrewLamSingapore/orqevia/releases/tag/portable-v0.2.0) · [下载快速启动 ZIP](https://github.com/AndrewLamSingapore/orqevia/releases/download/portable-v0.2.0/orqevia-quickstart.zip) · [Windows、macOS 与 Linux 自动化验证](https://github.com/AndrewLamSingapore/orqevia/actions/runs/52415476117)。须使用 Python 3.12 或更新版本；仅支持有界的本地合成批次规划实验，不是私有运行时。回执未签名，验证状态为 PARTIAL。独立设备及生产验收仍待完成。
 
 公开演示仅为说明性体验；本地合成实验无需 API 密钥即可运行。私有执行需获授权。独立云端验收和商业运营尚未确立。
 
