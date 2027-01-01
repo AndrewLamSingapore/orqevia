@@ -20,8 +20,15 @@ def connect_rows(path, *, timeout=5.0, check_same_thread=True, busy_timeout_ms=N
 
 
 @contextmanager
+def owned_connection(connect):
+    """Commit or roll back the scope, then close its privately owned connection."""
+    with closing(connect()) as db, db:
+        yield db
+
+
+@contextmanager
 def immediate_transaction(connect):
     """Own one connection and commit or roll back one immediate transaction."""
-    with closing(connect()) as db, db:
+    with owned_connection(connect) as db:
         db.execute("BEGIN IMMEDIATE")
         yield db

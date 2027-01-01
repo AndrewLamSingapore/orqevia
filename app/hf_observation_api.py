@@ -27,7 +27,7 @@ _SHA = re.compile(r'[0-9a-f]{64}\Z')
 _ATTEMPT_FIELDS = frozenset(('attempt_id', 'queue_job_id', 'agent_id',
     'requested_provider', 'requested_model', 'selected_provider', 'selected_model',
     'tier', 'success', 'failure_code', 'fallback_route', 'error_classifications',
-    'retries', 'total_tokens', 'cached_tokens', 'elapsed_seconds',
+    'retries', 'total_tokens', 'cached_tokens', 'cost_usd', 'elapsed_seconds',
     'job_started_at', 'job_completed_at', 'evidence_sha256'))
 
 
@@ -86,7 +86,7 @@ def _read_lens(task_id, authorization):
 
 def _lens(value, task_id, pairs, hf_ids, now):
     from .agent_registry import agent_record
-    from .objective_api import _INFERENCE_CODES, _INFERENCE_ATTRIBUTION, _LEGACY_BILLING, validate_legacy_billing
+    from .objective_api import _INFERENCE_CODES
     base = {'objective_id': task_id, 'verification': 'UNVERIFIED', 'time_freshness': 'UNKNOWN',
             'source': 'ORQEVIA_OBJECTIVE_STORE', 'independent_signature': 'UNVERIFIED'}
     if (not isinstance(value, dict) or value.get('verification') != 'UNVERIFIED' or
@@ -125,19 +125,8 @@ def _lens(value, task_id, pairs, hf_ids, now):
         raise ValueError()
     attempts, seen = [], set()
     for attempt in projection['attempts']:
-        if not isinstance(attempt, dict) or not _ATTEMPT_FIELDS <= set(attempt):
+        if not isinstance(attempt, dict) or set(attempt) != _ATTEMPT_FIELDS:
             raise ValueError()
-        extra = set(attempt) - _ATTEMPT_FIELDS
-        legacy = _LEGACY_BILLING | {'cost_usd'}
-        if extra - (_INFERENCE_ATTRIBUTION | legacy):
-            raise ValueError()
-        if extra & _INFERENCE_ATTRIBUTION and not _INFERENCE_ATTRIBUTION <= extra:
-            raise ValueError()
-        validate_legacy_billing(attempt)
-        if extra & _LEGACY_BILLING and not _INFERENCE_ATTRIBUTION <= extra:
-            raise ValueError()
-        # Historical bytes are checked against their own digest; monetary
-        # fields are omitted from every new observation, not recalculated.
         aid = attempt['attempt_id']
         if not isinstance(aid, str) or not re.fullmatch('[0-9a-f]{32}', aid) or aid in seen:
             raise ValueError()
@@ -173,7 +162,7 @@ def _lens(value, task_id, pairs, hf_ids, now):
                 len(set(codes)) != len(codes) or attempt['retries'] is None or attempt['elapsed_seconds'] is None):
             raise ValueError()
         for key, upper, integer in (('retries', 10, True), ('total_tokens', 10**9, True),
-                                   ('cached_tokens', 10**9, True),
+                                   ('cached_tokens', 10**9, True), ('cost_usd', 100, False),
                                    ('elapsed_seconds', 86400, False)):
             _number(attempt[key], upper, integer=integer)
         if (attempt['cached_tokens'] is not None and attempt['total_tokens'] is not None and
@@ -186,26 +175,8 @@ def _lens(value, task_id, pairs, hf_ids, now):
                                           ensure_ascii=True, allow_nan=False).encode()).hexdigest()
         if digest != attempt['evidence_sha256']:
             raise ValueError()
-        if extra & _INFERENCE_ATTRIBUTION:
-            from .provider_runtime import _trace_value, ProviderFailure
-            try:
-                for field in ('provider_request_id', 'provider_response_id', 'reported_model'):
-                    _trace_value(attempt[field], model=field == 'reported_model')
-            except ProviderFailure:
-                raise ValueError() from None
-            inp, out = attempt['input_tokens'], attempt['output_tokens']
-            _number(inp, 10**9, integer=True)
-            _number(out, 10**9, integer=True)
-            if attempt['total_tokens'] != (None if inp is None or out is None else inp + out):
-                raise ValueError()
-            if attempt['cached_tokens'] is not None and (inp is None or attempt['cached_tokens'] > inp):
-                raise ValueError()
         if requested[0] in hf_ids or selected[0] in hf_ids:
-            projection_attempt = {key: item for key, item in unsigned.items() if key not in legacy}
-            projection_attempt['evidence_sha256'] = hashlib.sha256(json.dumps(
-                projection_attempt, sort_keys=True, separators=(',', ':'),
-                ensure_ascii=True, allow_nan=False).encode()).hexdigest()
-            attempts.append(projection_attempt)
+            attempts.append(dict(attempt))
     return {**base, 'status': projection['status'], 'integrity': 'VALID',
             'currentness': value['currentness'], 'currentness_basis': 'OBJECTIVE_SNAPSHOT_EQUALITY_NOT_TIME_FRESHNESS',
             'record_id': value['record_id'], 'revision': revision, 'captured_at': proof.get('captured_at'),
@@ -229,7 +200,7 @@ def inspect_hf(authorization, task_id=None):
         'inspection_scope': 'READ_ONLY_DOMAIN_PROJECTION_NOT_PROVIDER_PROBE_OR_CERTIFICATION',
         'provider_health': 'UNMEASURED', 'network_probe_performed': False,
         'verification': 'UNVERIFIED', 'providers': [],
-        'provenance': {'registration': 'MODEL_CATALOG', 'readiness': 'EXTERNAL_PROVIDER_RETIREMENT_POLICY',
+        'provenance': {'registration': 'MODEL_CATALOG', 'readiness': 'LOCAL_CREDENTIAL_PREFLIGHT',
                        'circuit': 'PROCESS_LOCAL_PROVIDER_ADMISSION',
                        'objective_evidence': 'ORQEVIA_OBJECTIVE_STORE_AND_EVIDENCE_LENS'},
         'freshness': {'inspection': 'CURRENT_READ', 'upstream_provider': 'UNKNOWN',
@@ -257,7 +228,14 @@ def inspect_hf(authorization, task_id=None):
                     else 'UNKNOWN',
                 'provider_health': 'UNMEASURED', 'network_probe_performed': False}
             try:
-                observation['readiness'] = 'POLICY_BLOCKED' if entry['enabled'] else 'DISABLED'
+                readiness = cloud_execution.adapter_for(entry).health() if entry['enabled'] else {
+                    'readiness': 'DISABLED', 'provider_health': 'UNMEASURED', 'network_probe_performed': False}
+                if (not isinstance(readiness, dict) or set(readiness) !=
+                        {'readiness', 'provider_health', 'network_probe_performed'} or
+                        readiness['readiness'] not in {'READY', 'CREDENTIAL_UNAVAILABLE', 'DISABLED'} or
+                        readiness['provider_health'] != 'UNMEASURED' or readiness['network_probe_performed'] is not False):
+                    raise ValueError()
+                observation['readiness'] = readiness['readiness']
                 observation['circuit'] = _circuit(cloud_execution.PROVIDER_CIRCUITS.snapshot(pid), pid)
             except Exception:
                 observation.update(readiness='UNKNOWN', circuit={'status': 'UNAVAILABLE'},

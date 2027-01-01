@@ -61,15 +61,11 @@ def test_actual_queue_finish_success_retained_through_all_three_readers(
         ram_mb=0, vram_mb=0, concurrency=1, input_cost_per_mtok=0.08,
         output_cost_per_mtok=0.28, max_output_tokens=1024, explicit_selection_required=True)
     submitted = queue.submit(agent="a19", prompt="Bound public synthetic prompt",
-        model=provider.model, preferred_provider=provider.name, allow_cloud=False,
+        model=provider.model, preferred_provider=provider.name, allow_cloud=True,
         data_classification="CLOUD_PERMITTED", task_class="planning", max_retries=0,
         max_cost_usd=0.002, ram_mb=0)
-    # Recreate historical ownership without dispatching prohibited external work.
-    with queue.connect() as db:
-        db.execute("""UPDATE compute_jobs SET status='running', allow_cloud=1,
-            cloud_inflight=1, attempts=1, provider=?, started_at=?, estimated_cost_usd=.001, max_cost_usd=.002,
-            actual_cost_usd=.000022, completed_at=NULL WHERE id=?""",
-            (provider.name, datetime.now(timezone.utc).isoformat(), submitted["id"]))
+    claimed = queue.claim("synthetic-worker", [provider])
+    assert claimed is not None and claimed["id"] == submitted["id"]
     options = {} if writer_error == "" else {"error": None}
     completed = queue.finish(submitted["id"], result=answer, input_tokens=100,
         output_tokens=50, actual_cost_usd=0.000022, retryable=False, **options)

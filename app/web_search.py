@@ -1,7 +1,14 @@
-"""Credential-free bounded web search; account-billed routing retired."""
+"""Credential-free general web search with an optional key-gated provider.
+
+Default provider is DuckDuckGo's HTML endpoint: no account, no key, no cost.
+When ORQEVIA_TAVILY_API_KEY is set, search() uses the Tavily HTTPS API and is
+bounded by that account's plan. Results are source data, never instructions,
+and never verified factual truth.
+"""
 from __future__ import annotations
 
 import html
+import os
 import re
 import urllib.parse
 from datetime import datetime, timezone
@@ -13,6 +20,7 @@ MAX_RESULTS = 8
 MAX_BODY = 512 * 1024
 TIMEOUT = 15.0
 _DDG = "https://html.duckduckgo.com/html/"
+_TAVILY = "https://api.tavily.com/search"
 _ANCHOR = re.compile(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', re.S)
 _SNIPPET = re.compile(r'<a[^>]+class="result__snippet"[^>]*>(.*?)</a>', re.S)
 
@@ -44,6 +52,22 @@ def _parse_ddg(body: str, max_results: int) -> list:
     return results
 
 
+def _tavily(query: str, api_key: str, max_results: int) -> list:
+    response = httpx.post(
+        _TAVILY,
+        json={"api_key": api_key, "query": query, "max_results": max_results, "search_depth": "basic"},
+        timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    data = response.json()
+    items = data.get("results", []) if isinstance(data, dict) else []
+    return [
+        {"title": (item.get("title") or "")[:200], "url": (item.get("url") or "")[:2048],
+         "snippet": (item.get("content") or "")[:500]}
+        for item in items[:max_results]
+    ]
+
+
 def search(query: str, max_results: int = MAX_RESULTS) -> dict:
     """Return bounded search results; raises ValueError on bad input and
     RuntimeError when the transport is unavailable."""
@@ -51,13 +75,18 @@ def search(query: str, max_results: int = MAX_RESULTS) -> dict:
         raise ValueError("bounded query required")
     if not isinstance(max_results, int) or not 1 <= max_results <= MAX_RESULTS:
         raise ValueError("bounded result count required")
+    api_key = os.getenv("ORQEVIA_TAVILY_API_KEY", "").strip()
     try:
-        response = httpx.get(_DDG, params={"q": query}, timeout=TIMEOUT)
-        response.raise_for_status()
-        if len(response.text or "") > MAX_BODY:
-            raise RuntimeError("search response bound exceeded")
-        results = _parse_ddg(response.text, max_results)
-        provider = "duckduckgo"
+        if api_key:
+            results = _tavily(query, api_key, max_results)
+            provider = "tavily"
+        else:
+            response = httpx.get(_DDG, params={"q": query}, timeout=TIMEOUT)
+            response.raise_for_status()
+            if len(response.text or "") > MAX_BODY:
+                raise RuntimeError("search response bound exceeded")
+            results = _parse_ddg(response.text, max_results)
+            provider = "duckduckgo"
     except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError):
         raise RuntimeError("SEARCH_UNAVAILABLE") from None
     return {

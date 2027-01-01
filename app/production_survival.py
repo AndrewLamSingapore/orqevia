@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import closing
 import hashlib
 import time
 from dataclasses import asdict
@@ -142,7 +143,7 @@ def capability_status() -> dict[str, Any]:
     memory_ready = False
     if memory_path.is_file():
         try:
-            with sqlite3.connect(f"file:{memory_path}?mode=ro", uri=True, timeout=2) as db:
+            with closing(sqlite3.connect(f"file:{memory_path}?mode=ro", uri=True, timeout=2)) as db, db:
                 db.execute("PRAGMA schema_version").fetchone()
             memory_ready = True
         except sqlite3.Error:

@@ -152,6 +152,8 @@ class MediaJob:
             "outputs": list(self.outputs),
             "error_code": self.error_code,
             "correlation_id": self.correlation_id,
+            "estimated_usd": str(self.estimated_usd) if self.estimated_usd is not None else None,
+            "cost_basis": "PROVIDER_ESTIMATE_NOT_INVOICE",
             "updated_at": self.updated_at,
         }
 
@@ -403,12 +405,13 @@ class MediaJobStore:
         with closing(self._connect()) as connection, connection:
             cursor = connection.execute(
                 """
-                UPDATE media_jobs SET status=?,correlation_id=?,error_code=?,
+                UPDATE media_jobs SET status=?,estimated_usd=?,correlation_id=?,error_code=?,
                     outputs_json=?,status_url=?,cancel_url=?,updated_at=? WHERE request_id=?
                     AND (status NOT IN ('completed','failed','nsfw','canceled') OR status=?)
                 """,
                 (
                     job.status,
+                    str(job.estimated_usd) if job.estimated_usd is not None else None,
                     job.correlation_id,
                     job.error_code,
                     json.dumps(job.outputs, separators=(",", ":")),
@@ -429,13 +432,14 @@ class MediaJobStore:
         with closing(self._connect()) as connection, connection:
             cursor = connection.execute(
                 """
-                UPDATE media_jobs SET request_id=?,status=?,correlation_id=?,
+                UPDATE media_jobs SET request_id=?,status=?,estimated_usd=?,correlation_id=?,
                     error_code=?,outputs_json=?,status_url=?,cancel_url=?,updated_at=?,submission_provenance_json=?
                 WHERE idempotency_key=? AND request_id IS NULL
                 """,
                 (
                     job.request_id,
                     job.status,
+                    str(job.estimated_usd) if job.estimated_usd is not None else None,
                     job.correlation_id,
                     job.error_code,
                     json.dumps(job.outputs, separators=(",", ":")),

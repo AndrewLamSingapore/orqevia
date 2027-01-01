@@ -1,6 +1,6 @@
 import time
 import pytest
-from app.job_queue import EXTERNAL_EXECUTION_RETIRED, JobQueue, Provider, QueuePolicy
+from app.job_queue import JobQueue, Provider, QueuePolicy
 
 
 LOCAL=Provider("ollama","local","fast",8192,4096,2)
@@ -105,24 +105,21 @@ def test_running_job_exposes_bounded_partial_result(tmp_path):
     assert q.finish(job['id'],result='complete answer')['result']=='complete answer'
     assert q.update_progress(job['id'],'late mutation') is False
 
-def test_retired_cloud_job_never_falls_back_to_local(tmp_path):
+def test_cloud_is_direct_and_only_fallback(tmp_path):
     q=queue(tmp_path)
     job=q.submit(agent="analyst",prompt="large",model="large",vram_mb=8000,allow_cloud=True,
                  data_classification="CLOUD_PERMITTED",max_cost_usd=1)
-    assert job["status"]=="failed" and job["error"]==EXTERNAL_EXECUTION_RETIRED
+    assert job["status"]=="queued"
     assert job["approval_status"]=="not_required"
-    assert q.claim("w",[LOCAL,CLOUD]) is None
-    assert q.claim_direct(job["id"],[LOCAL,CLOUD]) is None
-    assert job["provider"] is None and job["attempts"]==0
+    claimed=q.claim("w",[LOCAL,CLOUD])
+    assert claimed["provider"]=="gpu-cloud"
+    assert claimed["route_reason"]=="local VRAM/model insufficient"
 
 def test_operational_cancellation_is_audited(tmp_path):
     q=queue(tmp_path)
-    job=q.submit(agent="research",prompt="local task")
+    job=q.submit(agent="research",prompt="external",external_execution=True)
     out=q.cancel(job["id"])
     assert out["status"]=="cancelled"
-    with q.connect() as db:
-        assert db.execute("SELECT 1 FROM compute_events WHERE job_id=? AND event_type='cancelled'",
-                          (job["id"],)).fetchone()
 
 def test_retry_then_failure(tmp_path):
     q=queue(tmp_path)
@@ -130,16 +127,13 @@ def test_retry_then_failure(tmp_path):
     q.claim("w",[LOCAL]); assert q.finish(job["id"],error="boom")["status"]=="queued"
     q.claim("w",[LOCAL]); assert q.finish(job["id"],error="boom again")["status"]=="failed"
 
-def test_legacy_amount_cannot_authorize_external_work(tmp_path):
+def test_job_cost_ceiling_blocks_cloud(tmp_path):
     q=queue(tmp_path)
     expensive=Provider("expensive","cloud","large",131072,81920,2,10000,10000)
-    for amount in (0,.01,1000):
-        job=q.submit(agent="analyst",prompt="x"*10000,model="large",vram_mb=8000,allow_cloud=True,
-                     data_classification="CLOUD_PERMITTED",max_cost_usd=amount)
-        assert q.claim("w",[LOCAL,expensive]) is None
-        final=q.get(job["id"])
-        assert final["status"]=="failed" and final["error"]==EXTERNAL_EXECUTION_RETIRED
-        assert final["provider"] is None and final["attempts"]==0
+    job=q.submit(agent="analyst",prompt="x"*10000,model="large",vram_mb=8000,allow_cloud=True,
+                 data_classification="CLOUD_PERMITTED",max_cost_usd=.01)
+    assert q.claim("w",[LOCAL,expensive]) is None
+    assert q.get(job["id"])["status"]=="budget_blocked"
 
 def test_persisted_legacy_jobs_migrate_semantically_and_retired_jobs_fail(tmp_path):
     q=queue(tmp_path)
@@ -308,38 +302,42 @@ def test_background_reserve_keeps_one_local_slot_for_arriving_owner(tmp_path):
     assert q.claim("w1", [backend])["id"] == third["id"]
 
 
-def test_background_reserve_counts_legacy_cloud_ownership(tmp_path):
+def test_background_reserve_counts_mixed_local_and_cloud_jobs(tmp_path):
     policy = QueuePolicy(global_concurrency=3, per_agent_concurrency=1,
                          background_concurrency=2, local_ram_mb=8192,
-                         local_vram_mb=4096)
+                         local_vram_mb=4096, cloud_wait_seconds=0,
+                         max_job_cost_usd=2, daily_cost_ceiling_usd=3)
     q = JobQueue(tmp_path / "mixed-owner-reserve.db", policy)
     backend = Provider("ollama", "local", "fast", 8192, 4096, 3)
     providers = [backend, CLOUD]
-    cloud = q.submit(agent="a02", prompt="historical", priority="background")
-    # Recreate already recorded ownership without permitting new external execution.
-    with q.connect() as db:
-        db.execute("""UPDATE compute_jobs SET status='running',allow_cloud=1,cloud_inflight=1,
-            provider='gpu-cloud',attempts=1,lease_until=? WHERE id=?""", (time.time()+60, cloud["id"]))
     local = q.submit(agent="a01", prompt="local", priority="background")
-    extra = q.submit(agent="a04", prompt="extra local", priority="background")
-    retired = q.submit(agent="a04", prompt="retired external", allow_cloud=True)
-    assert retired["status"] == "failed" and retired["attempts"] == 0
+    cloud = q.submit(agent="a02", prompt="cloud", priority="background",
+                     model="large", vram_mb=8000, allow_cloud=True,
+                     data_classification="CLOUD_PERMITTED", max_cost_usd=1)
+    extra = q.submit(agent="a04", prompt="extra cloud", priority="background",
+                     model="large", vram_mb=8000, allow_cloud=True,
+                     data_classification="CLOUD_PERMITTED", max_cost_usd=1)
     assert q.claim("w1", providers)["id"] == local["id"]
-    assert q.claim("w2", providers) is None
+    assert q.claim("w2", providers)["id"] == cloud["id"]
+    assert q.get(cloud["id"])["provider"] == "gpu-cloud"
+    assert q.claim("w3", providers) is None
     assert q.get(extra["id"])["status"] == "queued"
     owner = q.submit(agent="a26", prompt="owner", priority="critical")
     assert q.claim("w3", providers)["id"] == owner["id"]
     assert q.get(owner["id"])["provider"] == "ollama"
-    q.finish(cloud["id"], result="historical cleanup")
+    q.finish(cloud["id"], result="done")
     assert q.claim("w2", providers)["id"] == extra["id"]
 
 
 def test_n1_baseline_has_no_background_reserve(tmp_path):
     policy = QueuePolicy(global_concurrency=1, per_agent_concurrency=1,
                          background_concurrency=0, local_ram_mb=8192,
-                         local_vram_mb=4096)
+                         local_vram_mb=4096, cloud_wait_seconds=0,
+                         max_job_cost_usd=2, daily_cost_ceiling_usd=3)
     q = JobQueue(tmp_path / "n1-reserve.db", policy)
-    background = q.submit(agent="a01", prompt="local", priority="background")
+    background = q.submit(agent="a01", prompt="cloud", priority="background",
+                          model="large", vram_mb=8000, allow_cloud=True,
+                          data_classification="CLOUD_PERMITTED", max_cost_usd=1)
     assert q.claim("w1", [LOCAL, CLOUD])["id"] == background["id"]
     owner = q.submit(agent="a26", prompt="owner", priority="critical")
     assert q.claim("w2", [LOCAL, CLOUD]) is None

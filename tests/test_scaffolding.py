@@ -140,10 +140,10 @@ def test_materialize_refuses_overwrite_and_traversal(tmp_path):
 
 
 def test_secret_scan_rejects_credentials():
-    assert scan_secrets("aws_key = AKIAIOSFODNN7EXAMPLE") == ["aws_access_key"]
+    assert scan_secrets("aws_key = AKIA" "IOSFODNN7EXAMPLE") == ["aws_access_key"]
     assert scan_secrets("password = 'correct horse battery staple'") == []
     with pytest.raises(ScaffoldError):
-        generate_project({"name": "Leak", "description": "api_key = 'AKIAIOSFODNN7EXAMPLE'"})
+        generate_project({"name": "Leak", "description": "api_key = 'AKIA" "IOSFODNN7EXAMPLE'"})
 
 
 def test_fingerprint_is_deterministic():

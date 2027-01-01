@@ -71,6 +71,18 @@ def providers() -> list[Provider]:
         if model and not any(p.model==model for p in result):
             result.append(Provider(f"ollama-{role}","local",model,local_ram,local_vram,
                                    _int("OLLAMA_NUM_PARALLEL",2) or 1))
+    from .local_inference_policy import local_only, china_cloud, china_entry_allowed
+    if local_only():
+        return result
+    from .compute_catalog import load_catalog,model_spec
+    for entry in load_catalog():
+        if not entry.get('enabled') or entry['location']!='cloud':continue
+        if china_cloud() and not china_entry_allowed(entry):continue
+        spec=model_spec(entry)
+        # Unpriced external calls cannot enter automatic budgeted execution.
+        if spec.input_usd_million is None or spec.output_usd_million is None:continue
+        result.append(Provider(entry['id'],'cloud',entry['model'],0,0,int(entry.get('concurrency',1)),float(spec.input_usd_million),float(spec.output_usd_million),spec.output_tokens,
+                               explicit_selection_required=china_cloud() or entry.get('provider_kind')=='huggingface'))
     return result
 
 
@@ -105,7 +117,11 @@ def _execute(job: dict, provider: Provider) -> dict:
     from .direct_stream import infer
     from .action_records import ActionRecord,DirectExecutor,action_ledger
     if provider.kind!='local':
-        raise PermissionError('EXTERNAL_PROVIDER_EXECUTION_RETIRED')
+        from .local_inference_policy import local_only
+        if local_only():
+            raise PermissionError('External inference retired in local-only profile')
+        from .cloud_execution import execute_cloud
+        return execute_cloud(job,provider,DATA,lambda:queue.get(job['id'])['status']=='cancelled')
     if job.get('local_inflight') and not queue.enter_local_dispatch_protocol(
             job['id'],provider.name,expected_attempt=job['attempts']):
         raise PermissionError('Local dispatch protocol entry denied')
@@ -148,7 +164,7 @@ def _execute(job: dict, provider: Provider) -> dict:
         metrics.record(attempt_id=uuid.uuid4().hex,task_id=job['id'],task_class=job.get('task_class','auto'),
             tier=tier,seconds=time.monotonic()-started,
             input_tokens=answer.get('input_tokens') if answer else None,
-            output_tokens=answer.get('output_tokens') if answer else None,
+            output_tokens=answer.get('output_tokens') if answer else None,cost=0,
             agent_id=job['agent'],provider=provider.name,model=provider.model,retries=0,
             requested_tier=tier,requested_provider=provider.name,requested_model=provider.model,
             fallback_route=[],error_classifications=[failure] if failure else [],
@@ -393,7 +409,7 @@ class SubmitJob(BaseModel):
     vram_mb: int=Field(default=0,ge=0,le=1048576)
     timeout_seconds: int=Field(default=300,ge=1,le=86400)
     max_retries: int=Field(default=2,ge=0,le=10)
-    max_cost_usd: float=Field(default=0,ge=0,deprecated=True,description="Legacy request identity only; external execution is retired.")
+    max_cost_usd: float=Field(default=0,ge=0)
     allow_cloud: bool=False
     external_execution: bool=False
     data_classification: str='LOCAL_ONLY'
@@ -481,7 +497,7 @@ class SubmitHFQA(BaseModel):
     context: str = Field(min_length=1, max_length=2048)
     question: str = Field(min_length=1, max_length=256)
     data_classification: str
-    max_cost_usd: str | None = Field(default=None, deprecated=True)
+    max_cost_usd: str
     route: Literal['DIRECT_HF', 'HF_ROUTER'] = 'DIRECT_HF'
     timeout_seconds: float = Field(default=30, gt=0, le=30, strict=True)
     primary_timeout_seconds: float = Field(default=15, gt=0, le=30, strict=True)
@@ -490,7 +506,18 @@ class SubmitHFQA(BaseModel):
 @router.post('/hf/qa')
 def submit_hf_qa(body: SubmitHFQA, authorization: str | None = Header(None)):
     authorize(authorization)
-    raise HTTPException(410, 'External provider execution retired')
+    from .local_inference_policy import local_only, china_cloud
+    if local_only() or china_cloud():
+        raise HTTPException(410, 'Hugging Face inference disabled in independent profiles')
+    from .hf_qa_server import execute_governed_qa, execute_governed_router_qa
+    from .provider_runtime import ProviderFailure
+    try:
+        request = body.model_dump()
+        execute = execute_governed_router_qa if request.pop('route') == 'HF_ROUTER' else execute_governed_qa
+        return execute(authorization=authorization, queue=queue, data=DATA,
+                       available_providers=providers(), **request)
+    except ProviderFailure as exc:
+        raise HTTPException(503 if exc.pre_execution else 502, exc.code) from None
 
 
 @router.post("/jobs",status_code=202)
@@ -498,10 +525,29 @@ def submit_job(body: SubmitJob,authorization: str|None=Header(None)):
     authorize(authorization)
     if body.idempotency_key and body.idempotency_key.startswith('objective-inference:'):
         raise HTTPException(422, 'Objective inference submission keys are reserved for the internal dispatcher')
-    if body.allow_cloud or body.external_execution:
-        raise HTTPException(422, 'External provider execution retired')
-    if body.preferred_provider and body.preferred_provider not in {p.name for p in providers()}:
-        raise HTTPException(422, 'Selected provider is unavailable')
+    from .local_inference_policy import local_only, china_cloud
+    if local_only() and (body.allow_cloud or body.external_execution):
+        raise HTTPException(422, 'Local-only inference excludes external execution')
+    if china_cloud() and (body.external_execution or (body.allow_cloud and (not body.preferred_provider or body.data_classification!='CLOUD_PERMITTED' or not body.max_cost_usd>0))):
+        raise HTTPException(422, 'China cloud requires explicit provider, disclosure and positive cost authorization')
+    if open_access.enabled():
+        try:
+            row = queue.submit(**body.model_dump())
+            if OUTPUT_QUEUE_MODE == "direct": dispatch(row["id"])
+            return row
+        except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+    if body.external_execution:raise HTTPException(503,'External native job execution is not configured')
+    if body.allow_cloud:
+        from .tier_router import classify_for_cloud
+        if not classify_for_cloud(body.data_classification,body.prompt):raise HTTPException(422,'Data locality excludes cloud')
+        if not any(p.kind=='cloud' for p in providers()):raise HTTPException(503,'No configured cloud provider')
+    if body.preferred_provider:
+        from .compute_catalog import load_catalog
+        candidate=next((x for x in load_catalog() if x['id']==body.preferred_provider),None)
+        if candidate and candidate.get('provider_kind')=='huggingface' and (
+            not body.allow_cloud or body.data_classification!='CLOUD_PERMITTED' or body.max_cost_usd<=0
+        ):
+            raise HTTPException(422,'Hugging Face requires explicit cloud, disclosure, and cost opt-in')
     try:
         row = queue.submit(**body.model_dump())
         if OUTPUT_QUEUE_MODE == "direct": dispatch(row["id"])

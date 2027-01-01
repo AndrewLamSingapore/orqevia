@@ -22,6 +22,16 @@ quality checks, measured resource use, context needs and availability.
 5. Other compatible local or cloud models may be qualified. No new installation,
    download, external disclosure or paid call is implied by this policy.
 
+Prefer local qualified open-weight models when deterministic execution is
+insufficient. Evaluate on representative supported hardware and real tasks,
+including accessibility, quality, latency, memory, energy and cost per accepted
+outcome. Verify each model's exact license, redistribution terms, provenance
+and weight digest; downloadable weights alone do not establish open-source
+status or commercial-use rights. Preserve the free MIT core and model-free
+operation; a hosted or proprietary model is optional and requires explicit
+authorization and demonstrated benefit. No automatic fallback to a paid
+provider or transfer of sensitive content.
+
 Preserve model identity, digest, prompt/configuration and quality evidence in
 receipts. Keep comparison and acceptance runs consistent; qualify a changed
 model without rewriting historical results. Independent verification must remain
@@ -34,6 +44,20 @@ controls, data residency and spending safeguards.
 Current runtime still configures 1B as fast and 12B as deep/evaluator. Source
 changes and qualification tests do not establish deployment. The Owner's durable
 background pause stays in effect until an explicit authorized resume.
+
+## Financial evidence and provider safety
+
+The retained queue monetary fields are compatibility and budget-control
+records, not billing statements. In particular, `daily_spend_usd` is the
+completed-job admission-accounting total, including reservation estimates
+when settlement is unknown. It does not establish total charges, actual invoices,
+or costs for every retry. Provider usage multiplied by catalog rates is an
+estimate, not an observed payment. Missing or invalid reported charges remain
+unknown; an undispatched cancellation may record zero. Do not remove historic
+receipts or claim savings from absent telemetry. Provider authorization,
+classification, reservation and concurrency checks remain independent of price;
+a zero or unknown price is not permission to execute. No paid inference is
+authorized during the operational pause.
 
 ## Experimental cost evidence (12 December 2026)
 

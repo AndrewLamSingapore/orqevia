@@ -123,8 +123,11 @@ def _policy_reader(root: Path, stack: ExitStack):
                     raise _Unavailable()
                 # These are the existing PWA policy checks, without database().
                 classification = os.getenv("ORQEVIA_PWA_DATA_CLASSIFICATION", "LOCAL_ONLY")
+                ceiling = float(os.getenv("ORQEVIA_PWA_MAX_COST_USD", "0"))
                 if (
                     classification not in {"LOCAL_ONLY", "CLOUD_PERMITTED"}
+                    or not math.isfinite(ceiling)
+                    or not 0 <= ceiling <= 1
                 ):
                     raise _Unavailable()
                 value = {

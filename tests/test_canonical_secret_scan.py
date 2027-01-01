@@ -81,3 +81,20 @@ def test_findings_return_labels_without_secret_material():
     labels = secret_pattern_labels(b'credential=' + token)
     assert labels == ('openai_key',)
     assert all(token.decode() not in label for label in labels)
+
+
+@pytest.mark.parametrize("label,token", [
+    ("github_fine_grained", b"github_" + b"pat_" + b"A0_" * 20),
+    ("hf_access_token", b"hf" + b"_" + b"aB1" * 10),
+    ("aws_access_key_id", b"AK" + b"IA" + b"A0" * 8),
+    ("aws_access_key_id", b"AS" + b"IA" + b"A0" * 8),
+    ("google_api_key", b"AI" + b"za" + b"Z" * 35),
+    ("slack_token", b"xox" + b"b-" + b"A1" * 10),
+    ("anthropic_key", b"sk-" + b"ant-" + b"A0" * 15),
+    ("stripe_live_key", b"sk_" + b"live_" + b"A0" * 10),
+])
+def test_additional_credential_families_report_labels_only(label, token):
+    for _, prefix, suffix in CONTEXTS:
+        labels = secret_pattern_labels(prefix + token + suffix)
+        assert label in labels
+        assert all(token.decode() not in item for item in labels)

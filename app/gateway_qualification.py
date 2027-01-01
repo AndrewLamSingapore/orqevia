@@ -1,6 +1,9 @@
 """Private independent gateway qualification, never an owner-runtime entrypoint."""
 
 import asyncio
+from decimal import Decimal
+import hashlib
+import json
 import os
 from typing import Annotated, Literal
 from uuid import UUID
@@ -11,11 +14,17 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import open_access
+from app.compute_catalog import load_catalog, model_spec
+from app.gateway_budget import reserve_budget
 from app.gateway_receipts import read_calculation, record_calculation
 from app.integration_auth import IntegrationPrincipal, require_integration_token
 from app.integration_quota import enforce_quota
 from app.integration_records import TenantStore, record_store
+from app.local_inference_policy import china_cloud, china_job_allowed, local_only
 from app.observability import PRIVACY_FASTAPI_TELEMETRY
+from app.provider_runtime import ProviderFailure
+from app.reasoning_budgets import select_budget, verify_reserved_cost
+from app.tier_router import classify_for_cloud
 from scripts.public_execution_lab import execute
 
 
@@ -26,6 +35,8 @@ app = FastAPI(
     openapi_url=None,
     telemetry=PRIVACY_FASTAPI_TELEMETRY,
 )
+_PROMPT = "Reply exactly: ORQEVIA synthetic qualification."
+_MAX_COST = Decimal("0.01")
 _MAX_BODY_BYTES = 8192
 _BODY_TIMEOUT_SECONDS = 5
 
@@ -96,14 +107,75 @@ class ProviderReservation(ProviderPlan):
     request_id: Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
 
 
+def build_provider_plan(body: ProviderPlan):
+    # Planning only. No provider credential resolution or dispatch.
+    if local_only() or not china_cloud():
+        raise HTTPException(403, "cloud qualification policy denied")
+    try:
+        selected = [entry for entry in load_catalog() if entry["id"] == body.provider_id]
+        if len(selected) != 1:
+            raise HTTPException(403, "provider qualification denied")
+        entry = selected[0]
+        job = {
+            "prompt": _PROMPT,
+            "allow_cloud": True,
+            "data_classification": body.data_classification,
+            "preferred_provider": body.provider_id,
+            "estimated_cost_usd": _MAX_COST,
+            "max_cost_usd": _MAX_COST,
+            "task_class": "classification",
+            "timeout_seconds": 15,
+        }
+        if not classify_for_cloud(job["data_classification"], _PROMPT) or not china_job_allowed(entry, job):
+            raise HTTPException(403, "provider qualification denied")
+        budget = select_budget(entry, job, model_spec(entry))
+        if not 1 <= budget.output_tokens <= 128:
+            raise HTTPException(403, "provider qualification budget denied")
+        verify_reserved_cost(budget, job, [{"role": "user", "content": _PROMPT}], mandatory=True)
+    except ProviderFailure:
+        raise HTTPException(403, "provider qualification budget denied") from None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
+        raise HTTPException(503, "provider configuration unavailable") from None
+    plan = {
+        "state": "PLAN_ONLY",
+        "provider_id": body.provider_id,
+        "model": budget.model.name,
+        "output_tokens": budget.output_tokens,
+        "cost_ceiling_usd": str(_MAX_COST),
+        "budget_reserved": False,
+        "provider_called": False,
+        "execution_authorized": False,
+    }
+    # Bind the reservation to this exact catalog configuration and fixed plan.
+    try:
+        binding = hashlib.sha256(
+            json.dumps({"entry": entry, "plan": plan}, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+    except (ValueError, TypeError, RecursionError):
+        raise HTTPException(503, "provider configuration unavailable") from None
+    return plan, binding
+
+
 @app.post("/v1/qualification/provider-plan")
 def provider_plan(body: ProviderPlan, _store: TenantStore = Depends(require_gateway_client)):
-    raise HTTPException(410, "external provider execution retired")
+    return build_provider_plan(body)[0]
 
 
 @app.post("/v1/qualification/provider-reserve")
-def provider_reserve(body: ProviderReservation, _store: TenantStore = Depends(require_gateway_client)):
-    raise HTTPException(410, "external provider execution retired")
+def provider_reserve(body: ProviderReservation, store: TenantStore = Depends(require_gateway_client)):
+    request_id = UUID(body.request_id)
+    if request_id.int == 0:
+        raise HTTPException(422, "invalid reservation identifier")
+    plan, binding = build_provider_plan(body)
+    state = reserve_budget(store, request_id, binding)
+    return {
+        **plan,
+        "state": "QUALIFICATION_" + state,
+        "request_id": str(request_id),
+        "budget_reserved": True,
+        "reserved_micro_usd": 10000,
+        "billable": False,
+    }
 
 
 class RecordedCalculation(Calculation):

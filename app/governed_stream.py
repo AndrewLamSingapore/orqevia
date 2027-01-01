@@ -51,7 +51,7 @@ async def infer(job, provider, *, settings, harness, validate, capacity, options
                         if final is None:
                             raise RuntimeError('Incomplete model response')
                         return {'result':''.join(parts),'input_tokens':int(final.get('prompt_eval_count',0)),
-                                'output_tokens':int(final.get('eval_count',0)),
+                                'output_tokens':int(final.get('eval_count',0)),'actual_cost_usd':0,
                                 'model_load_ns':int(final.get('load_duration',0)),
                                 'inference_ns':int(final.get('eval_duration',0))}
         except asyncio.CancelledError as exc:

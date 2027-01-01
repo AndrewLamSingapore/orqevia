@@ -385,6 +385,7 @@ def verify_fresh_backend():
                     not scope_is_current(policy, scope)
                     or not scope_is_current(policy, "objective.submit")
                     or policy.get("data_classification") != "LOCAL_ONLY"
+                    or policy.get("max_cost_usd") != 0
                 ):
                     return {"status": 403}
             except HTTPException as exc:
@@ -676,7 +677,7 @@ async def qualify_native_guarded_mission(sdk_python):
                             "expires_at": time.time() + 180,
                             "capabilities": ["mcp.mission.sha256", "objective.submit",
                                              "task.read", "artifact.read"],
-                            "data_classification": "LOCAL_ONLY"}
+                            "data_classification": "LOCAL_ONLY", "max_cost_usd": 0}
                 for principal, token in credentials.items()}
     os.environ["ORQEVIA_INTERFACE_CLIENTS_JSON"] = json.dumps(policies)
     headers = {principal: {"X-Client-ID": principal, "Authorization": "Bearer " + token}
@@ -831,6 +832,7 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
             "expires_at": time.time() + 300,
             "capabilities": [scope, "objective.submit", "task.read", "artifact.read"],
             "data_classification": "LOCAL_ONLY",
+            "max_cost_usd": 0,
         }
         for name, value in (("mission", token), ("other", other))
     }
@@ -871,29 +873,20 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
                     ("sensitive classification", {"data_classification": "SENSITIVE"}, 403),
                     ("restricted classification", {"data_classification": "RESTRICTED"}, 403),
                     ("invalid classification", {"data_classification": "PUBLIC"}, 503),
+                    ("nonzero cost", {"max_cost_usd": 1}, 403),
+                    ("invalid boolean cost", {"max_cost_usd": False}, 503),
                     ("owner role", {"role": "OWNER"}, 403)):
                 policies["mission"] = dict(baseline, **change)
                 publish()
                 observed = client.post(route, headers=headers, json=candidate).status_code
                 require(observed == expected,
                         f"Restricted mission policy {label}: expected {expected}, got {observed}")
-            for missing in ("expires_at", "data_classification"):
+            for missing in ("expires_at", "data_classification", "max_cost_usd"):
                 policies["mission"] = dict(baseline)
                 policies["mission"].pop(missing)
                 publish()
                 require(client.post(route, headers=headers, json=candidate).status_code == 403,
                         f"Missing explicit mission policy field accepted: {missing}")
-            # Retired amounts, including formerly malformed types, carry no
-            # authority. They cannot restore a missing scope or cloud access.
-            legacy_values = (False, True, 1, -1, "invalid", None, {"legacy": 1})
-            for legacy in legacy_values:
-                for change in ({"capabilities": [scope]}, {"data_classification": "CLOUD_PERMITTED"}):
-                    policies["mission"] = dict(baseline, max_cost_usd=legacy, **change)
-                    publish()
-                    require("max_cost_usd" not in contract.node.client_policy("mission"),
-                            "Retired monetary field leaked into authorization")
-                    require(client.post(route, headers=headers, json=candidate).status_code == 403,
-                            "Retired monetary field influenced restricted admission")
             policies["mission"] = baseline
             publish()
             for value in (dict(candidate, objective="arbitrary"), dict(candidate, client_id="other"),
@@ -933,6 +926,7 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
                     not scope_is_current(policy, scope)
                     or not scope_is_current(policy, "objective.submit")
                     or policy.get("data_classification") != "LOCAL_ONLY"
+                    or policy.get("max_cost_usd") != 0
                 ):
                     return {"status": 403}
             except HTTPException as exc:
@@ -1004,20 +998,6 @@ async def probe(sdk_python, maxwell_checkout=None, variable=False):
             repeated["task_id"] == task_id and repeated["idempotent_replay"],
             "Restarted MCP client did not recover original task",
         )
-        if not maxwell:
-            try:
-                for legacy in legacy_values:
-                    policies["mission"] = dict(baseline, max_cost_usd=legacy)
-                    publish()
-                    response = client.post(route, headers=headers,
-                                           json={"content": content, "idempotency_key": key})
-                    require(response.status_code == 202, "Legacy amount blocked authorized local mission")
-                    value = response.json()
-                    require(value["task_id"] == task_id and value["idempotent_replay"],
-                            "Legacy amount altered the original mission identity")
-            finally:
-                policies["mission"] = baseline
-                publish()
         require(set(changed) == {"status"} and set(invalid) == {"status"}, "Error disclosed data")
         status = client.get(f"/interface/v1/tasks/{task_id}", headers=headers)
         require(

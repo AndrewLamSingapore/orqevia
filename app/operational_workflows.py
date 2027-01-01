@@ -119,8 +119,9 @@ def execute_workflow(body: WorkflowRequest | forecast_workflow.ForecastWorkflowR
     except (TypeError,ValueError):raise HTTPException(422,'Bounded JSON rows and valid expected_total required') from None
     run_id=parent_task_id or uuid.uuid4().hex
     started=time.perf_counter()
-    metrics={'model_calls':0,'input_tokens':0,'output_tokens':0,
-             'human_interventions':0,'readback_retries':0,'artifact_creations':0}
+    metrics={'model_calls':0,'input_tokens':0,'output_tokens':0,'cost_usd':0,
+             'human_interventions':0,'readback_retries':0,'artifact_creations':0,
+             'cost_scope':'EXTERNAL_MODEL_CALLS_ONLY','total_execution_cost_usd':None}
     tasks=workflow_tasks(body.objective)
     actors=dict(zip(('data','metrics','data-quality','verification'), (task.agent for task in tasks), strict=True))
     def normalize(task,inputs,deps):

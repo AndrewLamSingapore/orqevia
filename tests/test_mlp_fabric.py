@@ -123,10 +123,11 @@ class MLPCapabilityTests(unittest.TestCase):
         self.assertGreater(output["output"][0], 0.5)
         self.assertLess(output["output"][1], 0.5)
         for invalid in ([{"x": 1}], [{"x": 1, "y": None}], [{"x": float("nan"), "y": 2}],
-                        [{"x": 1, "y": 2, "z": 3}]):
+                        [{"x": 1, "y": 2, "z": 3}], [{"x": 10**309, "y": 2}],
+                        [{"x": -(10**309), "y": 2}]):
             with self.assertRaises(ValueError):
                 fabric.infer(model_id, invalid, trace_id="invalid")
-        self.assertEqual(fabric.health(model_id)["input_validation_failures"], 4)
+        self.assertEqual(fabric.health(model_id)["input_validation_failures"], 6)
         self.assertEqual(fabric.health(model_id)["last_failure"]["kind"], "ValueError")
 
     def test_nonfinite_intermediates_rejected_before_saturating_activations(self):

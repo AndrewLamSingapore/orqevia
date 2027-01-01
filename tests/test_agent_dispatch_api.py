@@ -2,7 +2,7 @@ import os
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
-from tests.test_harness_api import HarnessApiTests
+from tests.test_harness_api import HarnessApiFixture
 from app.agent_registry import registered_agent_ids
 from app import compute_queue_api
 from app.agent_dispatch_api import AgentRequest, inference_prompt, local_model_backends, _baseline_probe_slot
@@ -11,7 +11,17 @@ from app.tier_router import Tier
 from app.settings import PrimeSettings
 
 
-class AgentDispatchTests(HarnessApiTests):
+class AgentDispatchFixture(HarnessApiFixture):
+    def setUp(self):
+        super().setUp()
+        os.environ['ORQEVIA_REGISTRY_V1_ENABLED']='1'
+
+    def tearDown(self):
+        os.environ.pop('ORQEVIA_REGISTRY_V1_ENABLED',None)
+        super().tearDown()
+
+
+class AgentDispatchTests(AgentDispatchFixture):
     def test_strict_json_source_grounding_is_generic_and_preserves_request(self):
         request=AgentRequest(capability='responsibility.a19',
             objective='Return the supplied timestamp and operation identifier.',
@@ -148,7 +158,7 @@ class AgentDispatchTests(HarnessApiTests):
             terminal = response.json()
             self.assertEqual(terminal['id'], queued['id'])
             self.assertEqual(terminal['attempts'], 1)
-            self.assertIsNone(terminal['actual_cost_usd'])
+            self.assertEqual(terminal['actual_cost_usd'], 0)
             self.assertEqual(terminal['result'], raw)
             self.assertEqual(terminal['provider'], provider.name)
             self.assertTrue(terminal['completed_at'])
@@ -261,14 +271,6 @@ class AgentDispatchTests(HarnessApiTests):
         for name, content in candidate.files.items():
             self.assertEqual((root / name).read_bytes(), content.encode('utf-8'))
         self.assertEqual(compute_queue_api.queue.get(job['id'])['status'], 'completed')
-
-    def setUp(self):
-        super().setUp()
-        os.environ['ORQEVIA_REGISTRY_V1_ENABLED']='1'
-
-    def tearDown(self):
-        os.environ.pop('ORQEVIA_REGISTRY_V1_ENABLED',None)
-        super().tearDown()
 
     def test_baseline_probe_is_authenticated_bounded_and_non_certifying(self):
         payload={'agent_id':'a19','capability_id':'responsibility.a19','timeout_seconds':5}

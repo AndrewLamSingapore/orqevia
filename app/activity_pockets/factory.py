@@ -213,6 +213,7 @@ class Factory:
             or row["bytes"] >= budget.max_bytes
             or row["records"] >= budget.max_records
             or row["seconds"] >= budget.max_wall_seconds
+            or row["cost"] > budget.max_cost_usd
         )
 
     def _admit_skill(self, db, skill):
@@ -462,6 +463,7 @@ class Factory:
                         "skill_sha256": digest(skill.artifact),
                         "bytes": outcome["bytes"],
                         "seconds": seconds,
+                        "cost_usd": 0,
                     },
                     provenance=self.store.provenance("factory", run_id),
                 )

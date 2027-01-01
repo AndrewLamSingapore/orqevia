@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from contextvars import ContextVar
+from decimal import Decimal, InvalidOperation
 import os
 from urllib.parse import urlsplit
 
@@ -26,12 +28,17 @@ def local_only() -> bool:
             or (independent_ai() and not china_cloud()))
 
 
+_CHINA_ADMISSION = ContextVar("china_cloud_admission", default=None)
+
+
 def china_entry_allowed(entry: dict) -> bool:
-    """Check historical provider identity metadata only; this grants no admission."""
-    from .compute_catalog import PINNED_TEXT_ADAPTERS
-    kind=entry.get("provider_kind")
-    adapter=PINNED_TEXT_ADAPTERS.get(kind) if kind in (
-        "deepseek_chat","qwen_china_chat","kimi_china_chat","glm_china_chat") else None
+    """Admit only explicitly qualified, pinned mainland text routes."""
+    from .openai_deepseek_providers import DeepSeekChatProvider
+    from .qwen_china_provider import QwenChinaChatProvider
+    from .kimi_china_provider import KimiChinaChatProvider
+    from .glm_china_provider import GLMChinaChatProvider
+    adapters={"deepseek_chat":DeepSeekChatProvider,"qwen_china_chat":QwenChinaChatProvider,"kimi_china_chat":KimiChinaChatProvider,"glm_china_chat":GLMChinaChatProvider}
+    adapter=adapters.get(entry.get("provider_kind"))
     return (adapter is not None
             and entry.get("enabled") is True
             and entry.get("qualification_status") == "QUALIFIED"
@@ -44,7 +51,16 @@ def china_entry_allowed(entry: dict) -> bool:
 
 
 def china_job_allowed(entry: dict, job: dict) -> bool:
-    return False  # No independently established free external text route.
+    try:
+        reserved = Decimal(str(job.get("estimated_cost_usd", 0)))
+        ceiling = Decimal(str(job.get("max_cost_usd", 0)))
+        return (china_entry_allowed(entry) and job.get("allow_cloud") in (True, 1)
+                and job.get("data_classification") == "CLOUD_PERMITTED"
+                and job.get("preferred_provider") == entry.get("id")
+                and reserved.is_finite() and ceiling.is_finite()
+                and 0 < reserved <= ceiling)
+    except (InvalidOperation, TypeError, ValueError):
+        return False
 
 
 @contextmanager
@@ -53,12 +69,19 @@ def china_admission(entry: dict, job: dict):
     from .provider_runtime import ProviderFailure
     if china_cloud() and not china_job_allowed(entry, job):
         raise ProviderFailure("CHINA_CLOUD_ADMISSION_DENIED", pre_execution=True)
-    yield
+    token = _CHINA_ADMISSION.set((entry.get("endpoint"), entry.get("secret_ref"), entry.get("model")) if china_cloud() else None)
+    try:
+        yield
+    finally:
+        _CHINA_ADMISSION.reset(token)
 
 
 def cloud_stream_allowed(endpoint, secret_ref, model) -> bool:
-    """External execution retired; no independently established free route."""
-    return False
+    if local_only():
+        return False
+    if not china_cloud():
+        return True
+    return _CHINA_ADMISSION.get() == (endpoint, secret_ref, getattr(model, "name", None))
 
 
 def validate_approved_models(models: tuple[str, ...]) -> None:

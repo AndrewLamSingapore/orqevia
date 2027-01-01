@@ -10,7 +10,7 @@
 
 **最大化人类福祉，最小化人类所承担的代价。**
 
-[宏大愿景](docs/STRATEGIC-MISSION.md#the-greater-vision)
+核心采用免费的 MIT 许可证，目标是让老年人、初学者、学生和劳动者无需强制购买 AI 服务即可完成实用任务。无障碍与独立运行仍需验证。[使命与路线图](docs/STRATEGIC-MISSION.md#master-roadmap-and-deployment-gates)。
 
 ## 项目身份
 

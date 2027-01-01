@@ -184,6 +184,7 @@ def submit_sha256_mission(message: dict, request: Request):
     if (not scope_is_current(policy, 'mcp.mission.sha256')
             or not scope_is_current(policy, 'objective.submit')
             or policy.get('data_classification') != 'LOCAL_ONLY'
+            or policy.get('max_cost_usd') != 0
             or policy.get('role') == 'OWNER'):
         raise HTTPException(403, 'Restricted mission policy required')
     if not isinstance(message, dict) or set(message) != {'content', 'idempotency_key'}:
@@ -224,7 +225,7 @@ def continue_task(task_id: str,body: dict,request: Request):
     except ValidationError:raise HTTPException(422,'Invalid continuation payload')
     policy=node.client_policy(client)
     objective=node.objective_api.ObjectiveRequest(objective=turn.objective,context=turn.context,
-        data_classification=policy.get('data_classification','LOCAL_ONLY'),
+        data_classification=policy.get('data_classification','LOCAL_ONLY'),max_cost_usd=policy.get('max_cost_usd',0),
         priority=node.dispatch_priority(policy),deterministic_operation=turn.deterministic_operation)
     return node.objective_api.continue_objective(task_id,objective,turn.expected_revision,turn.idempotency_key,node.owner_transport())
 

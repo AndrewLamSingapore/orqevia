@@ -309,7 +309,7 @@ _FABRICS = [
         "Observability Fabric",
         "observability",
         "IMPLEMENTED",
-        "Traces, logs, metrics, and latency.",
+        "Traces, logs, metrics, latency and cost capture.",
         version="1.0.0",
         operations=["emit trace", "read metrics"],
         dependencies=["orqevia-epoch-20261016-otel-collector-1"],
@@ -722,7 +722,11 @@ _OPERATION_DEPENDENCIES = {
     "f04": ["app/geospatial.py:haversine_km"],
     "f05": ["app/fabric_adapters.py:event_observation", "app/event_fabric.py", "actual governed compute queue stores"],
     "f06": ["app/fabric_adapters.py:mlp_infer", "app/mlp_fabric.py", "config/mlp/quadratic-reference-v1.json"],
-    "f07": ["app/fabric_runtime.py:read_execution", "owner/tenant scoped historical execution journal"],
+    "f07": [
+        "app/fabric_adapters.py:hf_observation",
+        "app/compute_catalog.py",
+        "actual queue and compute-ledger.db records with no expiry",
+    ],
     "f08": ["app/compute_queue_api.py:queue", "app/job_queue.py:JobQueue.metrics"],
     "f09": ["app/geospatial.py", "app/fabric_adapters.py:mlp_infer", "Python hashlib.sha256", "app/deterministic_ops.py:parse_strict_json"],
     "f10": ["Python ast", "actual deployed app/*.py source"],
@@ -944,12 +948,9 @@ def _runtime_contract(item, runtime):
     if identifier == "f06":
         item["notes"] += " grants_agent_authority=false; automatic_training=false."
     if identifier == "f07":
-        item["state"] = "DISABLED"
-        item["verification"] = {"status": "UNVERIFIED", "reason": "EXTERNAL_PROVIDER_EXECUTION_RETIRED"}
-        item["purpose"] = "Retired external provider; historical receipt contract only."
-        item["roadmap_purpose"] = item["purpose"]
-        item["health_check"] = "Retired; no current runtime probe. Historical receipts are preserved."
-        item["notes"] = "External provider execution retired. " + " ".join(item["limitations"])
+        item["notes"] += (
+            " The latest governed inference observation remains valid until replaced; a read-only observation initiates no new inference."
+        )
     item["runtime_contract"] = {
         "version": runtime["version"],
         "endpoint": "/api/collective/v1/fabrics/" + identifier + "/execute",
@@ -961,12 +962,12 @@ def _runtime_contract(item, runtime):
         "execution_receipt_schema": deepcopy(execution_receipt_schema(identifier, runtime)),
         "operations": operations,
         "limitations": deepcopy(item["limitations"]),
-        "availability": "RETIRED_HISTORICAL_CONTRACT_ONLY" if identifier == "f07" else "ADAPTER_INSTALLED_RUNTIME_PROBE_REQUIRED",
+        "availability": "ADAPTER_INSTALLED_RUNTIME_PROBE_REQUIRED",
         "auth": item["auth"],
         "execution_id": "Optional in the POST request; required in persisted receipts. A supplied UUID is idempotent and bound to owner, tenant, operation, arguments and contract version. Version drift returns 409; historical GET preserves the original receipt.",
         "timeout_policy": item["timeout_policy"],
         "resource_limits": limits,
-        "cost_policy": "External provider execution is retired; this adapter makes no paid provider calls.",
+        "cost_policy": "No new paid provider calls from this execution adapter. Existing governed APIs separately enforce their explicit budgets.",
         "completion_semantics": "COMPLETED records successful execution only. It is not a capability verification or domain correctness verdict; a workflow result can independently report failures.",
         "error_statuses": [401, 403, 404, 405, 408, 409, 413, 422, 426, 429, 500, 503],
         "error_response_schema": _error_response_schema(),

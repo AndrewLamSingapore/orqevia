@@ -906,8 +906,8 @@ def test_metrics_receipt_is_scoped_and_does_not_claim_unmeasured_cost(tmp_path):
     counts = {row["status"]: row["count"] for row in result["execution_counts"]}
     assert counts == {"COMPLETED": 1, "RUNNING": 1}
     assert result["source"] == "PERSISTED_EXECUTION_JOURNAL"
-    assert "total_operating_cost_usd" not in result
-    assert "cost_scope" not in result
+    assert result["total_operating_cost_usd"] is None
+    assert result["cost_scope"] == "NOT_MEASURED"
 
 
 def test_release_identity_receipt_matches_actual_local_source(tmp_path, monkeypatch):
@@ -1037,7 +1037,9 @@ def test_service_boundary_rejects_failed_wire_responses_without_retry(
 
 
 def test_journal_reuses_validated_canonical_output_and_independently_reads_back(tmp_path, monkeypatch):
-    original = runtime._json
+    from app import atomic_json
+
+    original = atomic_json.ascii_canonical_json
     serializations = []
 
     def observed(value):
@@ -1046,7 +1048,10 @@ def test_journal_reuses_validated_canonical_output_and_independently_reads_back(
             serializations.append(raw)
         return raw
 
+    # Direct serialization uses the imported reference; shared digest uses
+    # the canonical module reference. Observe both without replacing hashing.
     monkeypatch.setattr(runtime, "_json", observed)
+    monkeypatch.setattr(atomic_json, "ascii_canonical_json", observed)
     receipt = run(tmp_path)
     # One canonical serialization at validation and one at independent readback.
     assert len(serializations) == 2
@@ -1198,19 +1203,3 @@ def test_running_replay_retains_fresh_readback(tmp_path, monkeypatch):
     assert result["status"] == "RUNNING"
     assert result["result"] is None
     assert calls == [1]
-
-
-def test_retired_fabric_never_probes_provider_and_journals_failure(tmp_path, monkeypatch):
-    from app import compute_catalog
-
-    def forbidden():
-        pytest.fail("retired provider catalog must not be read")
-
-    monkeypatch.setattr(compute_catalog, "load_catalog", forbidden)
-    execution_id = str(uuid.uuid4())
-    with pytest.raises(runtime.FabricUnavailable, match="External provider execution retired"):
-        run(tmp_path, "f07", "observe_governed_execution", {}, execution_id=execution_id)
-    receipt = runtime.read_execution(tmp_path, execution_id, principal())
-    assert receipt["status"] == "FAILED" and receipt["result"] is None
-    assert receipt["error_code"] == "FabricUnavailable"
-    assert run(tmp_path, "f07", "observe_governed_execution", {}, execution_id=execution_id) == receipt

@@ -23,9 +23,9 @@ FEATURE = {
 
 
 def test_end_to_end_api_path(monkeypatch, tmp_path):
-    ia.OBSERVATIONS = ObservationStore(tmp_path / "obs.db")
-    ia.DOCUMENTS = DocumentStore()
-    ia.DETECTION = DetectionEngine(tmp_path / "alerts.json")
+    monkeypatch.setattr(ia, "OBSERVATIONS", ObservationStore(tmp_path / "obs.db"))
+    monkeypatch.setattr(ia, "DOCUMENTS", DocumentStore())
+    monkeypatch.setattr(ia, "DETECTION", DetectionEngine(tmp_path / "alerts.json"))
     monkeypatch.setattr(geo_ingest, "_http_fetch", lambda url, timeout: {"features": [FEATURE]})
     api = FastAPI()
     api.include_router(ia.router)

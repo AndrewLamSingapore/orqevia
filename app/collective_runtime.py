@@ -155,6 +155,7 @@ def publish_job(job_id: str, principal: CollectivePrincipal | None = None) -> di
             "prompt_sha256": prompt_sha,
             "provider": job.get("provider"),
             "model": request_receipt.get("model") or job.get("model") or "NOT_RECORDED",
+            "actual_cost_usd": job.get("actual_cost_usd"),
             "input_tokens": job.get("input_tokens"),
             "output_tokens": job.get("output_tokens"),
             "completed_at": job.get("completed_at"),
@@ -729,12 +730,16 @@ def _probe_fabrics(store: CollectiveStore) -> dict:
                 f"fabric:{identifier}:{period}",
             )
             observations.append({"id": identifier, "state": state, "integration_verified": state == "OBSERVED"})
-    from .fabric_adapters import event_observation, mlp_observation
+    from .fabric_adapters import event_observation, hf_observation, mlp_observation
+    from .compute_catalog import load_catalog
 
     adapters = [
         ("portfolio-event-fabric", "app/event_fabric.py", event_observation),
         ("mlp-fabric", "app/mlp_fabric.py", mlp_observation),
     ]
+    for entry in load_catalog():
+        if entry.get("provider_kind") == "huggingface":
+            adapters.append((str(entry["id"]), "app/cloud_execution.py", lambda entry=entry: hf_observation(entry)))
     for identifier, source, observe in adapters:
         source_sha = digest(
             {
@@ -746,7 +751,7 @@ def _probe_fabrics(store: CollectiveStore) -> dict:
             body = observe()
             state = "OBSERVED"
         except (ValueError, RuntimeError, OSError, sqlite3.Error, KeyError, TypeError):
-            body = {"state": "UNAVAILABLE", "health_scope": "CONTRACT_NOT_VERIFIED"}
+            body = {"state": "UNAVAILABLE", "health_scope": "CONTRACT_NOT_VERIFIED", "probe_spends_money": False}
             state = "UNAVAILABLE"
         # Including the observation digest makes recovery within a minute safe,
         # without returning a cached success when the actual contract fails.

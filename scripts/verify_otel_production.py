@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -14,21 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
-class Receiver(BaseHTTPRequestHandler):
-    requests: list[tuple[str, bytes]] = []
-
-    def do_POST(self):
-        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.requests.append((self.path, raw))
-        self.send_response(200)
-        self.end_headers()
-
-    def log_message(self, *args):
-        return
+from scripts.verify_observability import LoopbackReceiver
 
 
 def main() -> int:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
+    server = LoopbackReceiver()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     sentinel = "PRIVATE-QUERY-MUST-NOT-EXPORT"
@@ -42,7 +31,7 @@ def main() -> int:
                 "ORQEVIA_OTEL_ENDPOINT": f"http://127.0.0.1:{server.server_port}",
                 "ORQEVIA_OTEL_SAMPLE_RATIO": "1",
                 "ORQEVIA_OTEL_SERVICE_NAME": "orqevia-production-verification",
-                "ORQEVIA_OTEL_ENVIRONMENT": "abex-local",
+                "ORQEVIA_OTEL_ENVIRONMENT": "ci-loopback",
             }
         )
         try:
@@ -62,10 +51,10 @@ def main() -> int:
                 assert media.status_code == 200
             assert observability._TRACE_PROVIDER.force_flush(3000)
             assert observability._METER_PROVIDER.force_flush(3000)
-            paths = [path for path, _ in Receiver.requests]
+            paths = [path for path, _ in server.requests]
             if "/v1/traces" not in paths or "/v1/metrics" not in paths:
                 raise RuntimeError(f"expected trace and metric exports; observed {paths}")
-            combined = b"".join(raw for _, raw in Receiver.requests)
+            combined = b"".join(raw for _, raw in server.requests)
             if sentinel.encode() in combined:
                 raise RuntimeError("query data appeared in exported telemetry")
             print(

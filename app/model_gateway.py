@@ -60,7 +60,19 @@ class ModelGateway:
 
     @property
     def frontier_available(self) -> bool:
-        return False  # No independently verified zero-charge external route.
+        from .local_inference_policy import local_only, china_cloud
+        from urllib.parse import urlsplit
+
+        if local_only() or china_cloud() or not (self.frontier_url and self.frontier_key and self.frontier_model):
+            return False
+        try:
+            endpoint = urlsplit(self.frontier_url)
+            return (endpoint.scheme == "https" and bool(endpoint.hostname)
+                    and endpoint.username is None and endpoint.password is None
+                    and not endpoint.query and not endpoint.fragment
+                    and "\r" not in self.frontier_key and "\n" not in self.frontier_key)
+        except ValueError:
+            return False
 
     def manifest(self) -> dict[str, Any]:
         readiness = self.settings.ollama_readiness()

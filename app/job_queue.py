@@ -15,20 +15,17 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
 from .agent_registry import RegistryError, canonical_agent_id
 from .observability import record_counter, record_duration, span, traced
+from .provider_runtime import finite_real
 
 
-# budget_blocked is kept only to interpret already recorded terminal history.
 TERMINAL = {"completed", "failed", "cancelled", "budget_blocked"}
-EXTERNAL_EXECUTION_RETIRED = "EXTERNAL_PROVIDER_EXECUTION_RETIRED"
-_UNOWNED_EXTERNAL = """status IN ('queued','held','awaiting_approval')
-    AND (allow_cloud<>0 OR external_execution<>0)
-    AND local_inflight=0 AND cloud_inflight=0"""
 # Batch manifests are bounded inputs to the existing queue, not a second backlog.
 MAX_BATCH_MEMBERS = 100
 MAX_BATCH_BYTES = 2_000_000
@@ -62,9 +59,8 @@ class QueuePolicy:
     starvation_interval_seconds: int = 300
     starvation_boost_per_interval: int = 10
     starvation_boost_cap: int = 100
-    # Legacy constructor fields; no budget is read or enforced.
-    max_job_cost_usd: float = 0.0
-    daily_cost_ceiling_usd: float = 0.0
+    max_job_cost_usd: float = 2.0
+    daily_cost_ceiling_usd: float = 10.0
     # A separate upper bound also covers inline governed cloud requests. It
     # never increases the measured global/local worker limit.
     cloud_concurrency: int = 1
@@ -77,6 +73,10 @@ class QueuePolicy:
             try: value = int(os.getenv(name, str(default)))
             except ValueError: value = default
             return max(low, min(high, value))
+        def decimal(name: str, default: float, low: float, high: float) -> float:
+            try: value = float(os.getenv(name, str(default)))
+            except ValueError: value = default
+            return max(low, min(high, value))
         return cls(
             global_concurrency=integer("ORQEVIA_QUEUE_CONCURRENCY", 1, 1, 29),
             per_agent_concurrency=integer("ORQEVIA_AGENT_CONCURRENCY", 1, 1, 8),
@@ -87,6 +87,8 @@ class QueuePolicy:
             starvation_interval_seconds=integer("ORQEVIA_STARVATION_INTERVAL_SECONDS", 300, 1, 86400),
             starvation_boost_per_interval=integer("ORQEVIA_STARVATION_BOOST", 10, 1, 100),
             starvation_boost_cap=integer("ORQEVIA_STARVATION_BOOST_CAP", 100, 1, 1000),
+            max_job_cost_usd=decimal("ORQEVIA_MAX_JOB_COST_USD", 2.0, 0, 10000),
+            daily_cost_ceiling_usd=decimal("ORQEVIA_DAILY_COST_USD", 10.0, 0, 100000),
             cloud_concurrency=integer("ORQEVIA_CLOUD_REQUEST_CAPACITY", 1, 1, 4),
             coordinated=os.getenv('ORQEVIA_OUTPUT_QUEUE_MODE') == 'home_eco',
             max_waiting_jobs=integer('ORQEVIA_MAX_WAITING_JOBS', 64, 1, 4096),
@@ -110,7 +112,7 @@ class Provider:
 
 
 class JobQueue:
-    """SQLite queue with atomic leases and resource admission control."""
+    """SQLite queue with atomic leases and resource/cost admission control."""
 
     def __init__(self, db_path: str | Path, policy: QueuePolicy | None = None, *, guardian=None):
         self.db_path = str(db_path)
@@ -214,7 +216,7 @@ class JobQueue:
                 # Legacy rows have no reliable dispatch-kind evidence. NULL
                 # identities or a cloud provider named like a local one cannot
                 # prove cleanup; conservatively retain all cloud-eligible work.
-                c.execute("UPDATE compute_jobs SET cloud_inflight=1 WHERE status='running' AND (allow_cloud<>0 OR external_execution<>0)")
+                c.execute("UPDATE compute_jobs SET cloud_inflight=1 WHERE status='running' AND allow_cloud=1")
             for name, definition in [('lifecycle_state', 'TEXT'), ('timings_json', 'TEXT'),
                                      ('local_inflight', 'INTEGER NOT NULL DEFAULT 0'),
                                      ('not_before', 'REAL NOT NULL DEFAULT 0')]:
@@ -225,30 +227,6 @@ class JobQueue:
             c.execute("""CREATE INDEX IF NOT EXISTS idx_compute_occupancy
                 ON compute_jobs(local_inflight,cloud_inflight,status)
                 WHERE status='running' OR cloud_inflight=1 OR local_inflight=1""")
-            # Sparse migration index: settled history and ordinary local jobs
-            # are excluded from recurrent reconciliation.
-            c.execute("CREATE INDEX IF NOT EXISTS idx_compute_retired_pending "
-                      "ON compute_jobs(id) WHERE " + _UNOWNED_EXTERNAL)
-            self._retire_pending_external(c)
-
-    def _retire_unowned_external(self, c: sqlite3.Connection, job_id: str) -> bool:
-        """Fence retired work without altering historical execution evidence."""
-        ts = utcnow()
-        changed = c.execute("""UPDATE compute_jobs SET status='failed',error=?,
-            lifecycle_state='FAILED',lease_until=NULL,updated_at=?,completed_at=?
-            WHERE id=? AND """ + _UNOWNED_EXTERNAL,
-            (EXTERNAL_EXECUTION_RETIRED, ts, ts, job_id))
-        if changed.rowcount:
-            self._event(c, job_id, 'external_execution_retired',
-                        {'reason': EXTERNAL_EXECUTION_RETIRED, 'new_dispatch': False})
-        return bool(changed.rowcount)
-
-    def _retire_pending_external(self, c: sqlite3.Connection) -> int:
-        retired = 0
-        while rows := c.execute("SELECT id FROM compute_jobs INDEXED BY idx_compute_retired_pending WHERE "
-                                + _UNOWNED_EXTERNAL + " LIMIT 500").fetchall():
-            retired += sum(self._retire_unowned_external(c, row['id']) for row in rows)
-        return retired
 
     def _event(self, c: sqlite3.Connection, job_id: str | None, event: str, details: dict) -> None:
         c.execute("INSERT INTO compute_events VALUES(?,?,?,?,?)",
@@ -454,6 +432,8 @@ class JobQueue:
             or external_execution is not False
         ):
             raise ValueError("Invalid internal single-flight binding")
+        if not finite_real(max_cost_usd) or max_cost_usd < 0:
+            raise ValueError("Invalid maximum job cost")
         # Bind the complete submitted request before local normalization. Reusing
         # a key with a changed request must never disclose or dispatch a new job.
         if idempotency_key is not None:
@@ -487,6 +467,7 @@ class JobQueue:
         p = PRIORITIES.get(priority, 50) if isinstance(priority, str) else max(0, min(100, int(priority)))
         role = model_role.lower()
         if role not in {"auto", "fast", "deep", "embedding", "evaluator"}: raise ValueError("invalid model_role")
+        job_cap = min(max(0.0, float(max_cost_usd)), self.policy.max_job_cost_usd)
         status = "held" if reservation_seconds else "queued"
         approval = "not_required"  # retained database column; never a prerequisite
         if before_admission is not None:
@@ -574,24 +555,20 @@ class JobQueue:
                             raise ValueError("SINGLE_FLIGHT_REQUEST_CONFLICT")
                 if prior:
                     if prior['request_sha256']!=request_hash:raise ValueError('idempotency_key conflicts with an existing request')
-                    if allow_cloud or external_execution:
-                        self._retire_unowned_external(c, prior['job_id'])
                     return dict(c.execute('SELECT * FROM compute_jobs WHERE id=?',(prior['job_id'],)).fetchone())
                 cancelled=c.execute('SELECT request_sha256 FROM compute_cancelled_submissions WHERE agent=? AND key_sha256=?',(canonical_agent,key_hash)).fetchone()
                 if cancelled:
                     if cancelled['request_sha256']!=request_hash:
                         raise ValueError('idempotency_key conflicts with a cancelled request')
                     raise ValueError('SUBMISSION_CANCELLED')
-            if (self.policy.coordinated and not (allow_cloud or external_execution)
-                    and c.execute("SELECT count(*) FROM compute_jobs WHERE status='queued'").fetchone()[0] >= self.policy.max_waiting_jobs):
+            if self.policy.coordinated and c.execute("SELECT count(*) FROM compute_jobs WHERE status='queued'").fetchone()[0] >= self.policy.max_waiting_jobs:
                 raise ValueError('INFERENCE_QUEUE_FULL')
             c.execute("""INSERT INTO compute_jobs
               (id,agent,prompt,priority,model_role,model,ram_mb,vram_mb,timeout_seconds,max_retries,
-               max_cost_usd,allow_cloud,external_execution,status,approval_status,created_at,updated_at,
-               estimated_cost_usd,actual_cost_usd)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)""",
+               max_cost_usd,allow_cloud,external_execution,status,approval_status,created_at,updated_at)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
               (jid,canonical_agent,prompt,p,role,model.strip(),max(0,int(ram_mb)),max(0,int(vram_mb)),
-               max(1,min(86400,int(timeout_seconds))),max(0,min(10,int(max_retries))),0,
+               max(1,min(86400,int(timeout_seconds))),max(0,min(10,int(max_retries))),job_cap,
                int(allow_cloud),int(external_execution),status,approval,ts,ts))
             self._event(c,jid,"submitted",{"status":status,"priority":p,"approval":approval,"agent":canonical_agent})
             if reservation_seconds:
@@ -628,8 +605,6 @@ class JobQueue:
                 if changed.rowcount != 1:
                     raise ValueError("SINGLE_FLIGHT_SOURCE_BINDING_CONFLICT")
                 self._event(c, jid, "single_flight_source_bound", {"flight_id": _single_flight_id})
-            if allow_cloud or external_execution:
-                self._retire_unowned_external(c, jid)
             if _connection is not None:
                 return {'id': jid}
         self.wake.set()
@@ -826,7 +801,7 @@ class JobQueue:
         row=c.execute('SELECT status,provider FROM compute_jobs WHERE id=?',(job_id,)).fetchone()
         if not row:raise KeyError(job_id)
         if row['status'] not in TERMINAL:
-            c.execute("UPDATE compute_jobs SET status='cancelled',updated_at=?,completed_at=? WHERE id=?",(utcnow(),utcnow(),job_id))
+            c.execute("UPDATE compute_jobs SET status='cancelled',actual_cost_usd=CASE WHEN status='held' THEN 0 ELSE actual_cost_usd END,updated_at=?,completed_at=? WHERE id=?",(utcnow(),utcnow(),job_id))
             if self.policy.coordinated:
                 c.execute("UPDATE compute_jobs SET lifecycle_state='CANCELLED' WHERE id=?", (job_id,))
             self._event(c,job_id,'cancelled',{'reason':'client cancellation'})
@@ -853,12 +828,9 @@ class JobQueue:
         decision = decision.lower()
         if decision not in {"approved", "rejected"}: raise ValueError("decision must be approved or rejected")
         with self.lock, self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
             row=c.execute("SELECT status FROM compute_jobs WHERE id=?",(job_id,)).fetchone()
             if not row: raise KeyError(job_id)
             if row["status"] != "awaiting_approval": raise ValueError("job is not awaiting approval")
-            if self._retire_unowned_external(c, job_id):
-                return dict(c.execute("SELECT * FROM compute_jobs WHERE id=?", (job_id,)).fetchone())
             status="queued" if decision == "approved" else "cancelled"
             ts=utcnow()
             c.execute("UPDATE compute_jobs SET status=?,approval_status=?,approval_reason=?,updated_at=?,completed_at=? WHERE id=?",
@@ -975,11 +947,84 @@ class JobQueue:
                 (source_revision, time.time(), state),
             )
 
+    def _daily_spend(self, c: sqlite3.Connection) -> float:
+        """Conservative admission accounting, not provider-confirmed billing."""
+        row=c.execute("SELECT COALESCE(SUM(COALESCE(actual_cost_usd,estimated_cost_usd)),0) FROM compute_jobs WHERE julianday(completed_at)>=julianday('now','-1 day')").fetchone()
+        return float(row[0] or 0)
+
+    @staticmethod
+    def estimate_cost(row: sqlite3.Row, provider: Provider) -> float:
+        estimated_input=max(1,len(row["prompt"].encode())+16)
+        estimated_output=provider.max_output_tokens
+        try:
+            exact=(Decimal(provider.maximum_charge_usd) if provider.maximum_charge_usd is not None else
+                   (Decimal(estimated_input)*Decimal(str(provider.input_cost_per_mtok))
+                   +Decimal(estimated_output)*Decimal(str(provider.output_cost_per_mtok)))/Decimal(1_000_000))
+            if not exact.is_finite() or exact < 0:
+                return math.inf
+            reserved=float(exact)
+            if not math.isfinite(reserved):
+                return math.inf
+            # SQLite stores REAL. Persist an upper bound so the protected
+            # provider admission never sees less than the queue reserved.
+            if Decimal(str(reserved)) < exact:
+                reserved=math.nextafter(reserved, math.inf)
+            if Decimal(str(reserved)) < exact:
+                return math.inf
+            return reserved
+        except (InvalidOperation, ValueError, TypeError, OverflowError):
+            return math.inf
+
     def reserve_cloud_chain(self, *, agent: str, requests: list[dict],
                             timeout_seconds: float, binding: dict,
                             task_class: str = 'classification') -> list[dict]:
-        """Existing caller boundary; no new external paid holds are authorized."""
-        raise ValueError('EXTERNAL_PROVIDER_EXECUTION_RETIRED')
+        """Atomically hold at most two trusted requests before any disclosure.
+
+        Held jobs are invisible to ordinary workers. Their caps count against
+        daily admission; only a targeted claim can dispatch one. A never-claimed
+        hold expires unspent, whereas running/ambiguous work retains its cap.
+        """
+        actor = canonical_agent_id(agent)
+        if actor != agent or actor == 'prime' or not 1 <= len(requests) <= 2:
+            raise ValueError('invalid cloud reservation identity')
+        if task_class not in {'classification', 'question_answering'}:
+            raise ValueError('invalid cloud reservation task scope')
+        if type(timeout_seconds) not in (int, float) or not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 30:
+            raise ValueError('invalid cloud reservation timeout')
+        if self.policy.max_job_cost_usd <= 0 or self.policy.daily_cost_ceiling_usd <= 0:
+            raise ValueError('zero cloud cost ceiling disables cloud reservation')
+        prepared = []
+        from .tier_router import classify_for_cloud
+        for request in requests:
+            provider, prompt = request['provider'], request['prompt']
+            cap = Decimal(str(request['max_cost_usd']))
+            if (provider.kind != 'cloud' or not classify_for_cloud('CLOUD_PERMITTED', prompt)
+                    or not cap.is_finite() or not 0 < cap <= Decimal(str(self.policy.max_job_cost_usd))):
+                raise ValueError('invalid cloud reservation scope or cap')
+            estimate = self.estimate_cost({'prompt': prompt}, provider)
+            if Decimal(str(estimate)) > cap:
+                raise ValueError('cloud reservation cap is insufficient')
+            prepared.append((str(uuid.uuid4()), provider, prompt, float(cap), estimate))
+        with self.lock, self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            if c.execute("SELECT 1 FROM compute_events WHERE event_type='cloud_reserved' AND json_extract(details_json,'$.parent_task_id')=? LIMIT 1",
+                         (binding.get('parent_task_id'),)).fetchone():
+                raise ValueError('cloud request already reserved')
+            reserved = c.execute("SELECT COALESCE(SUM(estimated_cost_usd),0) FROM compute_jobs WHERE status IN ('running','held')").fetchone()[0]
+            if self._daily_spend(c) + reserved + sum(item[4] for item in prepared) > self.policy.daily_cost_ceiling_usd:
+                raise ValueError('daily cloud cost ceiling reached')
+            ts = utcnow()
+            for jid, provider, prompt, cap, estimate in prepared:
+                c.execute("""INSERT INTO compute_jobs
+                    (id,agent,prompt,priority,model_role,model,ram_mb,vram_mb,timeout_seconds,max_retries,
+                     max_cost_usd,allow_cloud,external_execution,status,approval_status,provider,
+                     estimated_cost_usd,actual_cost_usd,lease_until,created_at,updated_at,
+                     preferred_provider,data_classification,task_class)
+                    VALUES(?,?,?,50,'deep',?,0,0,?,0,?,1,0,'held','not_required',?, ?,NULL,?,?,?,?,'CLOUD_PERMITTED',?)""",
+                    (jid, actor, prompt, provider.model, timeout_seconds, cap, provider.name,
+                     estimate, time.time() + timeout_seconds + 30, ts, ts, provider.name, task_class))
+                self._event(c, jid, 'cloud_reserved', binding)
+        return [self.get(item[0]) for item in prepared]
 
     @staticmethod
     def _active_jobs(c: sqlite3.Connection):
@@ -987,11 +1032,8 @@ class JobQueue:
             WHERE status='running' OR cloud_inflight=1 OR local_inflight=1""").fetchall()
 
     def _route(self, c: sqlite3.Connection, row: sqlite3.Row, providers: list[Provider], *,
-               direct_local=False, active: list[sqlite3.Row] | None = None) -> tuple[Provider | None,str]:
-        if row['allow_cloud'] or row['external_execution']:
-            return None, EXTERNAL_EXECUTION_RETIRED
-        providers = [p for p in providers if p.kind == "local"]
-        local_names={p.name for p in providers}
+               direct_local=False, active: list[sqlite3.Row] | None = None) -> tuple[Provider | None,str,float]:
+        local_names={p.name for p in providers if p.kind=="local"}
         if row['preferred_provider']:
             providers=[p for p in providers if p.name==row['preferred_provider']]
         if direct_local:
@@ -999,21 +1041,21 @@ class JobQueue:
             # one-resident-model / one-inference configuration owns physical
             # scheduling. Legacy journal admission must not starve an Owner
             # request while a coaching session immediately submits its next job.
-            # Keep per-request model and memory requirements.
+            # Keep per-request model/memory requirements and cloud cost rules.
             for p in providers:
                 if p.kind!='local' or p.concurrency<1:continue
                 if row['ram_mb']>min(p.ram_mb,self.policy.local_ram_mb):continue
                 if row['vram_mb']>min(p.vram_mb,self.policy.local_vram_mb):continue
                 if row['model'] and row['model']!=p.model:continue
                 if not row['model'] and row['model_role']!='auto' and not p.name.endswith('-'+row['model_role']):continue
-                return p,'direct local request; model service owns inference scheduling'
+                return p,'direct local request; model service owns inference scheduling',0
         if active is None:
             active = self._active_jobs(c)
-        if len(active)>=self.policy.global_concurrency:return None,"global concurrency limit"
+        if len(active)>=self.policy.global_concurrency:return None,"global concurrency limit",0
         def identity(value: str) -> str:
             try: return canonical_agent_id(value)
             except RegistryError: return value
-        if sum(1 for x in active if identity(x["agent"])==row["agent"])>=self.policy.per_agent_concurrency:return None,"per-agent concurrency limit"
+        if sum(1 for x in active if identity(x["agent"])==row["agent"])>=self.policy.per_agent_concurrency:return None,"per-agent concurrency limit",0
         used_ram=sum(int(x["ram_mb"]) for x in active if x["provider"] in local_names)
         used_vram=sum(int(x["vram_mb"]) for x in active if x["provider"] in local_names)
         # Reserve a worker for Owner-critical work, regardless of whether the
@@ -1023,7 +1065,7 @@ class JobQueue:
             row["priority"]<PRIORITIES["critical"] and
             sum(1 for x in active if x["priority"]<PRIORITIES["critical"])
             >=self.policy.background_concurrency)
-        if background_at_limit:return None,"owner inference reserve"
+        if background_at_limit:return None,"owner inference reserve",0
         local=[]
         for p in providers:
             if p.kind!="local":continue
@@ -1033,8 +1075,32 @@ class JobQueue:
             if row["model"] and row["model"]!=p.model:continue
             if not row["model"] and row["model_role"]!="auto" and not p.name.endswith("-"+row["model_role"]):continue
             local.append(p)
-        if local:return local[0],"local capacity available"
-        return None,"local capacity unavailable; external provider execution retired"
+        if local:return local[0],"local capacity available",0
+        if not row["allow_cloud"]:
+            return None,"local capacity unavailable; cloud not permitted",0
+        # A zero global budget disables cloud dispatch, even when a provider
+        # advertises zero or has an unpopulated price estimate. Local work remains eligible.
+        if self.policy.max_job_cost_usd <= 0 or self.policy.daily_cost_ceiling_usd <= 0:
+            return None,"zero cloud cost ceiling disables cloud dispatch",0
+        from .tier_router import classify_for_cloud
+        if not classify_for_cloud(row['data_classification'],row['prompt']):return None,'data locality excludes cloud',0
+        waited=max(0,time.time()-datetime.fromisoformat(row["created_at"]).timestamp())
+        hard_need=row["vram_mb"]>self.policy.local_vram_mb or bool(row["model"] and not any(p.model==row["model"] for p in providers if p.kind=="local"))
+        if not hard_need and waited<self.policy.cloud_wait_seconds:return None,"waiting for local capacity before cloud fallback",0
+        for p in providers:
+            if p.kind!="cloud":continue
+            if sum(1 for x in active if x['cloud_inflight'] or x['provider'] not in local_names) >= self.policy.cloud_concurrency:
+                return None,"cloud request capacity limit",0
+            if p.explicit_selection_required and row['preferred_provider'] != p.name:continue
+            if sum(1 for x in active if x["provider"]==p.name)>=p.concurrency:continue
+            if row["model"] and row["model"]!=p.model:continue
+            if not row["model"] and row["model_role"] not in {"auto","deep"}:continue
+            estimate=self.estimate_cost(row,p)
+            if estimate>row["max_cost_usd"]:return None,"estimated job cost exceeds job ceiling",estimate
+            reserved=c.execute("SELECT COALESCE(SUM(estimated_cost_usd),0) FROM compute_jobs WHERE status IN ('running','held') AND id!=?", (row['id'],)).fetchone()[0]
+            if self._daily_spend(c)+reserved+estimate>self.policy.daily_cost_ceiling_usd:return None,"daily cloud cost ceiling reached",estimate
+            return p,("local VRAM/model insufficient" if hard_need else "local wait threshold exceeded"),estimate
+        return None,"no eligible provider",0
 
     def _effective_priority(self, row: sqlite3.Row, now_epoch: float) -> float:
         """Age noncritical work without displacing the Owner-critical lane."""
@@ -1056,7 +1122,6 @@ class JobQueue:
     def claim(self, worker_id: str, providers: list[Provider], *, held_job_id: str | None = None) -> dict | None:
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            self._retire_pending_external(c)
             claim_time = time.time()
             if self.policy.coordinated:
                 from .home_eco import resource_observation
@@ -1092,7 +1157,7 @@ class JobQueue:
                     self.cancel_in_connection(c, row['id'])
                     self._event(c, row['id'], 'single_flight_expired_before_claim', {})
                     continue
-                if row['status'] == 'held' and (row['lease_until'] <= claim_time or row['allow_cloud']):
+                if row['status'] == 'held' and row['lease_until'] <= claim_time:
                     continue
                 # Revalidate persisted identities under the current registry before
                 # admission. Never reinterpret a retired legacy ID as a new role.
@@ -1115,8 +1180,12 @@ class JobQueue:
                 # migration or budget denial cannot occupy/release a slot.
                 if active is None:
                     active = self._active_jobs(c)
-                provider,reason=self._route(c,row,providers,active=active)
+                provider,reason,estimate=self._route(c,row,providers,active=active)
                 if not provider:
+                    if "cost ceiling" in reason or "job ceiling" in reason:
+                        c.execute("UPDATE compute_jobs SET status='budget_blocked',route_reason=?,estimated_cost_usd=?,updated_at=?,completed_at=? WHERE id=?",
+                                  (reason,estimate,utcnow(),utcnow(),row["id"]))
+                        self._event(c,row["id"],"budget_blocked",{"reason":reason,"estimate":estimate})
                     continue
                 ts=utcnow();lease=time.time()+row["timeout_seconds"]+30
                 if self.guardian is not None:
@@ -1126,10 +1195,10 @@ class JobQueue:
                     active = None
                     if not decision.admitted:
                         continue
-                changed=c.execute("""UPDATE compute_jobs SET status='running',provider=?,route_reason=?,
-                             input_tokens=NULL,output_tokens=NULL,
+                changed=c.execute("""UPDATE compute_jobs SET status='running',provider=?,route_reason=?,estimated_cost_usd=?,
+                             actual_cost_usd=NULL,input_tokens=NULL,output_tokens=NULL,
                              lease_until=?,cloud_inflight=?,attempts=attempts+1,started_at=COALESCE(started_at,?),updated_at=? WHERE id=? AND status IN ('queued','held')""",
-                          (provider.name,reason,lease,0,ts,ts,row["id"]))
+                          (provider.name,reason,estimate,lease,int(provider.kind=='cloud'),ts,ts,row["id"]))
                 if changed.rowcount:
                     if self.guardian is not None and provider.kind == 'local':
                         c.execute("UPDATE compute_jobs SET local_inflight=1 WHERE id=?", (row['id'],))
@@ -1167,9 +1236,6 @@ class JobQueue:
             row = c.execute("SELECT * FROM compute_jobs WHERE id=? AND status='queued' AND local_inflight=0 AND cloud_inflight=0", (job_id,)).fetchone()
             if row is None:
                 return None
-            if row['allow_cloud'] or row['external_execution']:
-                self._retire_unowned_external(c, job_id)
-                return None
             if self.guardian is None and c.execute(
                 'SELECT 1 FROM compute_batch_jobs WHERE job_id=?', (job_id,)
             ).fetchone():
@@ -1193,8 +1259,12 @@ class JobQueue:
             from .background_admission import agent_admission_held
             if agent_admission_held(c, canonical):
                 return None
-            provider, reason = self._route(c, row, providers, direct_local=True)
+            provider, reason, estimate = self._route(c, row, providers, direct_local=True)
             if not provider:
+                if "cost ceiling" in reason or "job ceiling" in reason:
+                    c.execute("UPDATE compute_jobs SET status='budget_blocked',route_reason=?,estimated_cost_usd=?,updated_at=?,completed_at=? WHERE id=?",
+                              (reason, estimate, utcnow(), utcnow(), row["id"]))
+                    self._event(c, row["id"], "budget_blocked", {"reason": reason, "estimate": estimate})
                 return None
             ts = utcnow()
             if self.guardian is not None:
@@ -1202,11 +1272,11 @@ class JobQueue:
                 if not decision.admitted:
                     return None
             lease = time.time() + row["timeout_seconds"] + 30
-            changed = c.execute("""UPDATE compute_jobs SET status='running',provider=?,route_reason=?,
-                             input_tokens=NULL,output_tokens=NULL,
+            changed = c.execute("""UPDATE compute_jobs SET status='running',provider=?,route_reason=?,estimated_cost_usd=?,
+                             actual_cost_usd=NULL,input_tokens=NULL,output_tokens=NULL,
                              lease_until=?,cloud_inflight=?,attempts=attempts+1,started_at=COALESCE(started_at,?),updated_at=?
                              WHERE id=? AND status='queued'""",
-                          (provider.name, reason, lease, 0, ts, ts, row["id"]))
+                          (provider.name, reason, estimate, lease, int(provider.kind == 'cloud'), ts, ts, row["id"]))
             if changed.rowcount:
                 if self.guardian is not None and provider.kind == 'local':
                     c.execute("UPDATE compute_jobs SET local_inflight=1 WHERE id=?", (row['id'],))
@@ -1220,6 +1290,10 @@ class JobQueue:
                model_load_ns: int = 0, inference_ns: int = 0,
                 inference_receipt: dict | None = None, timing_metrics: dict | None = None,
                 expected_attempt: int | None = None) -> dict:
+        # Invalid reported charges are unknown, never free. Retain the existing
+        # reservation fallback and do not persist nonfinite numbers in receipts.
+        if actual_cost_usd is not None and (not finite_real(actual_cost_usd) or actual_cost_usd < 0):
+            actual_cost_usd = None
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             row=c.execute("SELECT * FROM compute_jobs WHERE id=?",(job_id,)).fetchone()
@@ -1237,9 +1311,10 @@ class JobQueue:
                 # coroutine and cancellation cleanup have settled. Cancellation
                 # itself cannot free a still-running request slot. Unknown remote
                 # billing remains reserved; this records client-request cleanup.
-                c.execute("UPDATE compute_jobs SET cloud_inflight=0,local_inflight=0,lease_until=NULL,input_tokens=?,output_tokens=?,updated_at=? WHERE id=?",
-                          (input_tokens, output_tokens, utcnow(), job_id))
-                self._event(c, job_id, 'terminal_cloud_execution_settled', {})
+                cost = row['actual_cost_usd'] if actual_cost_usd is None else max(0.0, float(actual_cost_usd))
+                c.execute("UPDATE compute_jobs SET cloud_inflight=0,local_inflight=0,lease_until=NULL,actual_cost_usd=?,input_tokens=?,output_tokens=?,updated_at=? WHERE id=?",
+                          (cost, input_tokens, output_tokens, utcnow(), job_id))
+                self._event(c, job_id, 'terminal_cloud_execution_settled', {'cost_usd': cost})
                 return dict(c.execute('SELECT * FROM compute_jobs WHERE id=?', (job_id,)).fetchone())
             if row["status"]!="running": raise ValueError("job is not running")
             # Qualification-only single-flight sources cannot dispatch.
@@ -1263,22 +1338,24 @@ class JobQueue:
             if inference_receipt is not None:
                 c.execute('UPDATE compute_jobs SET inference_receipt=? WHERE id=?',
                           (json.dumps(inference_receipt,sort_keys=True,separators=(',',':'),allow_nan=False),job_id))
-            ts=utcnow()
-            if (error and retryable and not (row['allow_cloud'] or row['external_execution'] or row['cloud_inflight'])
-                    and row["attempts"] <= row["max_retries"]): status="queued"
+            cost=None if actual_cost_usd is None else max(0.0,float(actual_cost_usd)); ts=utcnow()
+            budget_cost=row['estimated_cost_usd'] if cost is None else cost
+            over=budget_cost>row["max_cost_usd"] or self._daily_spend(c)+budget_cost>self.policy.daily_cost_ceiling_usd
+            if over: status="budget_blocked"; error=error or "actual cost ceiling reached"
+            elif error and retryable and row["attempts"]<=row["max_retries"]: status="queued"
             elif error: status="failed"
             else: status="completed"
             # Streamed progress is already durable. A terminal exception with
             # no replacement answer must not erase that accepted partial output.
             if not single_flight_source and error and not result and row['result']:
                 result = row['result']
-            c.execute("""UPDATE compute_jobs SET status=?,result=?,error=?,input_tokens=?,output_tokens=?,
+            c.execute("""UPDATE compute_jobs SET status=?,result=?,error=?,actual_cost_usd=?,input_tokens=?,output_tokens=?,
                          provider=CASE WHEN ?='queued' THEN NULL ELSE provider END,cloud_inflight=0,local_inflight=0,lease_until=NULL,updated_at=?,completed_at=? WHERE id=?""",
-                      (status,result,error,None if input_tokens is None else int(input_tokens),None if output_tokens is None else int(output_tokens),status,ts,ts if status in TERMINAL else None,job_id))
-            self._event(c,job_id,status,{"error":error,"attempt":row["attempts"],
+                      (status,result,error,cost,None if input_tokens is None else int(input_tokens),None if output_tokens is None else int(output_tokens),status,ts,ts if status in TERMINAL else None,job_id))
+            self._event(c,job_id,status,{"error":error,"cost_usd":cost,"attempt":row["attempts"],
                                        "model_load_ns":model_load_ns,"inference_ns":inference_ns})
             if self.guardian is not None:
-                self.guardian.record_outcome(c, dict(row), None)
+                self.guardian.record_outcome(c, dict(row), cost)
             if self.policy.coordinated:
                 phase = 'QUEUED' if status == 'queued' else status.upper()
                 if status == 'queued':
@@ -1301,20 +1378,17 @@ class JobQueue:
     def recover_expired(self) -> int:
         with self.lock, self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
-            retired = self._retire_pending_external(c)
             # A lease is a scheduling deadline, not evidence that a local
             # executor or its backend has stopped. Keep recorded ownership.
             held=c.execute("SELECT id FROM compute_jobs WHERE status='held' AND lease_until<?", (time.time(),)).fetchall()
             for row in held:
-                c.execute("UPDATE compute_jobs SET status='cancelled',lease_until=NULL,error='undispatched reservation expired',updated_at=?,completed_at=? WHERE id=?",
+                c.execute("UPDATE compute_jobs SET status='cancelled',actual_cost_usd=0,lease_until=NULL,error='undispatched reservation expired',updated_at=?,completed_at=? WHERE id=?",
                           (utcnow(), utcnow(), row['id']))
                 self._event(c, row['id'], 'reservation_expired', {'dispatched': False})
             rows=c.execute("SELECT * FROM compute_jobs WHERE status='running' AND lease_until<?",(time.time(),)).fetchall()
             for row in rows:
                 request_state = self._local_request_state(c, row)
-                status = ("queued" if not (row['allow_cloud'] or row['external_execution'] or row['cloud_inflight'])
-                          and row["attempts"] <= row["max_retries"] and request_state in {'UNTRACKED','PRE_DISPATCH'}
-                          else "failed")
+                status="queued" if not row['allow_cloud'] and row["attempts"]<=row["max_retries"] and request_state in {'UNTRACKED','PRE_DISPATCH'} else "failed"
                 # Worker expiry cannot prove HTTP cleanup. Cloud identity and
                 # occupancy survive until its trusted executor actually settles;
                 # cost remains unknown/reserved and no replay is authorized.
@@ -1374,9 +1448,9 @@ class JobQueue:
                     'attempt':row['attempts'],'scope':'COMPLETED_REQUEST_ONLY',
                     'backend_wide_quiescence':False,'result_success_inferred':False,'replay_authorized':False})
                 reconciled += int(row['id'] not in expired_ids)
-        if rows or held or reconciled or retired:
+        if rows or held or reconciled:
             self.wake.set()
-        return len(rows) + len(held) + reconciled + retired
+        return len(rows) + len(held) + reconciled
 
     def requeue_orphaned_local(self, job_ids: list[str], *, reason: str = "worker process restarted") -> int:
         """Requeue named local jobs whose worker process was restarted.
@@ -1394,14 +1468,14 @@ class JobQueue:
             rows = c.execute(
                 f"""SELECT id FROM compute_jobs
                 WHERE id IN ({placeholders}) AND status='running'
-                  AND allow_cloud=0 AND external_execution=0 AND cloud_inflight=0 AND local_inflight=0""",
+                  AND allow_cloud=0 AND cloud_inflight=0 AND local_inflight=0""",
                 tuple(ids),
             ).fetchall()
             for row in rows:
                 c.execute(
                     """UPDATE compute_jobs SET status='queued',provider=NULL,lease_until=NULL,
                     error=?,updated_at=?,completed_at=NULL WHERE id=? AND status='running'
-                    AND allow_cloud=0 AND external_execution=0 AND cloud_inflight=0 AND local_inflight=0""",
+                    AND allow_cloud=0 AND cloud_inflight=0 AND local_inflight=0""",
                     (reason[:200], utcnow(), row["id"]),
                 )
                 self._event(c, row["id"], "orphaned_worker_requeued", {"reason": reason[:200]})
@@ -1411,6 +1485,7 @@ class JobQueue:
     def metrics(self) -> dict:
         with self.connect() as c:
             statuses={r[0]:r[1] for r in c.execute("SELECT status,COUNT(*) FROM compute_jobs GROUP BY status")}
+            spend=self._daily_spend(c)
             running=[dict(r) for r in c.execute("SELECT id,agent,provider,ram_mb,vram_mb,started_at FROM compute_jobs WHERE status='running'")]
             inflight=[dict(r) for r in c.execute("SELECT id,agent,provider,status,lease_until FROM compute_jobs WHERE cloud_inflight=1")]
             stages=[dict(r) for r in c.execute("SELECT id,agent,lifecycle_state,local_inflight,timings_json FROM compute_jobs WHERE status IN ('queued','running') OR local_inflight=1")]
@@ -1419,7 +1494,7 @@ class JobQueue:
                 WHERE local_inflight=1 AND lifecycle_state='SETTLEMENT_REQUIRED'""").fetchone()[0]
             resource_guardian = self.guardian.status(c) if self.guardian is not None else {'configured': False}
             resource_estimates = self.guardian.estimates(c) if self.guardian is not None else []
-        return {"statuses":statuses,"running":running,"cloud_inflight":inflight,"policy":{key: value for key, value in asdict(self.policy).items() if key not in {"max_job_cost_usd", "daily_cost_ceiling_usd"}},
+        return {"statuses":statuses,"running":running,"cloud_inflight":inflight,"daily_spend_usd":spend,"policy":asdict(self.policy),
                 'inference_lifecycle': stages, 'actual_local_slot_owners': sum(r['local_inflight'] for r in stages),
                 'oldest_queued_at': oldest, 'local_settlement_required': settlement_required,
                 'resource_guardian': resource_guardian, 'resource_estimates': resource_estimates}
@@ -1467,7 +1542,7 @@ class WorkerPool:
     def __init__(self, queue: JobQueue, providers: list[Provider], execute: Callable[[dict,Provider],dict],
                  on_complete: Callable[[str], None] | None = None,
                  on_reap: Callable[[], None] | None = None):
-        self.queue,self.providers,self.execute=queue,[p for p in providers if p.kind == "local"],execute
+        self.queue,self.providers,self.execute=queue,providers,execute
         self.on_complete=on_complete
         self.on_reap=on_reap
         try:
@@ -1536,18 +1611,8 @@ class WorkerPool:
             if not job:
                 self.queue.wake.wait(5 if self.queue.policy.coordinated else .5)
                 continue
+            provider=next(p for p in self.providers if p.name==job["provider"])
             attempt = job['attempts']
-            provider = next((p for p in self.providers
-                             if p.kind == "local" and p.name == job["provider"]), None)
-            if provider is None:
-                # Configuration can change after claim; no executor has run.
-                try:
-                    self.queue.finish(job['id'], error='LOCAL_PROVIDER_UNAVAILABLE',
-                                      retryable=False, expected_attempt=attempt)
-                except ValueError:
-                    pass
-                self.queue.settle_local(job['id'], expected_attempt=attempt)
-                continue
             if self.deep_spacing>0 and job.get("model_role","") in {"deep","evaluator"}:
                 self.stop_event.wait(self.deep_spacing)
             started=time.perf_counter()
@@ -1566,7 +1631,7 @@ class WorkerPool:
                             result=future.result(timeout=deadline+30)
                         except FutureTimeout as exc:
                             self.queue.record_execution_failure(job['id'], exc, provider.kind, expected_attempt=attempt)
-                            self.queue.abort(job["id"], 'LOCAL_EXECUTION_TIMEOUT', expected_attempt=attempt)
+                            self.queue.abort(job["id"], 'EXTERNAL_EXECUTION_TIMEOUT' if provider.kind == 'cloud' else 'LOCAL_EXECUTION_TIMEOUT', expected_attempt=attempt)
                             outcome='TIMEOUT'
                             current.set_attribute('status','TIMEOUT')
                             continue
@@ -1584,12 +1649,31 @@ class WorkerPool:
                 except (Exception, CancelledError) as exc:
                     current.set_attribute('status','ERROR')
                     self.queue.record_execution_failure(job['id'], exc, provider.kind, expected_attempt=attempt)
-                    try:
-                        timeout = isinstance(exc, TimeoutError)
-                        self.queue.finish(job["id"],expected_attempt=attempt,error='LOCAL_EXECUTION_TIMEOUT' if timeout else 'LOCAL_EXECUTION_FAILED',retryable=not isinstance(exc,(PermissionError, TimeoutError, CancelledError)))
-                    except ValueError:
-                        pass
+                    if provider.kind=='cloud':
+                        # Unknown billing remains reserved; no blind replay of an
+                        # ambiguous external request, and no raw upstream error body.
+                        from .provider_runtime import ProviderFailure
+                        code=exc.code if isinstance(exc,ProviderFailure) else 'EXTERNAL_EXECUTION_FAILED'
+                        try:
+                            self.queue.finish(job['id'],error=code,retryable=False,expected_attempt=attempt,
+                                actual_cost_usd=None,input_tokens=None,output_tokens=None)
+                        except ValueError:
+                            pass
+                    else:
+                        try:
+                            timeout = isinstance(exc, TimeoutError)
+                            self.queue.finish(job["id"],expected_attempt=attempt,error='LOCAL_EXECUTION_TIMEOUT' if timeout else 'LOCAL_EXECUTION_FAILED',retryable=not isinstance(exc,(PermissionError, TimeoutError, CancelledError)))
+                        except ValueError:
+                            pass
                 finally:
+                    # ThreadPoolExecutor shutdown has completed before this
+                    # finally block. A timed-out cloud call is not replayable;
+                    # its actual charge is unknown, not zero.
+                    if outcome == 'TIMEOUT' and provider.kind == 'cloud':
+                        try:
+                            self.queue.finish(job['id'], expected_attempt=attempt, actual_cost_usd=None, input_tokens=None, output_tokens=None)
+                        except Exception:
+                            record_counter('orqevia.queue.settlement_failures', 1, {'component': 'compute-queue', 'mode': 'worker'})
                     self.queue.settle_local(job['id'], expected_attempt=attempt)
                     attributes={'component':'compute-queue','provider':provider.name,
                                 'job_type':job.get('task_class','auto'),'status':outcome}

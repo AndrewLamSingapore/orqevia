@@ -254,9 +254,9 @@ def test_missing_policy_config_stays_local_only_and_bounded(setup,monkeypatch):
         response,_=enroll(pwa,client);identity=response.json()['clientId']
         assert pwa.client_policy(identity)['data_classification']=='LOCAL_ONLY'
         monkeypatch.setenv('ORQEVIA_PWA_DATA_CLASSIFICATION','CLOUD_PERMITTED');monkeypatch.setenv('ORQEVIA_PWA_MAX_COST_USD','.05')
-        assert 'max_cost_usd' not in pwa.client_policy(identity)
+        assert pwa.client_policy(identity)['max_cost_usd']==.05
         monkeypatch.setenv('ORQEVIA_PWA_MAX_COST_USD','1000')
-        assert 'max_cost_usd' not in pwa.client_policy(identity)
+        with pytest.raises(Exception):pwa.client_policy(identity)
 
 def test_enrollment_attempt_bound_and_unauthenticated_upload(setup,monkeypatch):
     root,pwa,app,node=setup

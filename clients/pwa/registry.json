@@ -8,7 +8,7 @@
       {"id": "f04", "name": "Geospatial Intelligence", "status": "IMPLEMENTED"},
       {"id": "f05", "name": "Portfolio Event Fabric", "status": "IMPLEMENTED"},
       {"id": "f06", "name": "MLP Fabric", "status": "IMPLEMENTED"},
-      {"id": "f07", "name": "HF Gemma Nano", "status": "DISABLED"},
+      {"id": "f07", "name": "HF Gemma Nano", "status": "IMPLEMENTED"},
       {"id": "f08", "name": "Agent Orchestration", "status": "IMPLEMENTED"},
       {"id": "f09", "name": "Tool & MCP", "status": "IMPLEMENTED"},
       {"id": "f10", "name": "Code Intelligence", "status": "IMPLEMENTED"},

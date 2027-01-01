@@ -58,11 +58,13 @@ def client_policy(client):
     if not row or row[1] or row[0]<=time.time():return {}
     # Browser identity grants only the existing bounded server-owned client policy.
     classification=os.getenv('ORQEVIA_PWA_DATA_CLASSIFICATION','LOCAL_ONLY')
-    if classification not in {'LOCAL_ONLY','CLOUD_PERMITTED'}:raise HTTPException(503,'PWA policy unavailable')
+    try:ceiling=float(os.getenv('ORQEVIA_PWA_MAX_COST_USD','0'))
+    except ValueError:raise HTTPException(503,'PWA policy unavailable') from None
+    if classification not in {'LOCAL_ONLY','CLOUD_PERMITTED'} or not math.isfinite(ceiling) or not 0<=ceiling<=1:raise HTTPException(503,'PWA policy unavailable')
     if row[3] not in {'OWNER','MEMBER'}:raise HTTPException(503,'PWA role unavailable')
     capabilities=OWNER_SCOPES if row[3]=='OWNER' else SCOPES
     return {'token_sha256':digest(internal_token(client)),'expires_at':row[0],'capabilities':capabilities,'role':row[3],
-            'data_classification':classification,
+            'data_classification':classification,'max_cost_usd':ceiling,
             **({'owner_account_id':row[2]} if row[2] else {})}
 
 def session_state(request):

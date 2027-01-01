@@ -103,6 +103,16 @@ def test_template_has_exactly_one_task_per_registered_agent():
     assert len({item["agent_id"] for item in template["tasks"]}) == 21
 
 
+@pytest.mark.parametrize("value,expected", [
+    ("0.005", 0.01), ("-0.005", -0.01), ("1.234", 1.23),
+    ("1.235", 1.24), ("-1.235", -1.24), ("0", 0.0),
+])
+def test_consistent_half_up_rounding_for_money_and_percentage(value, expected):
+    assert project_workflows._money is project_workflows._percent
+    assert project_workflows._money(Decimal(value)) == expected
+    assert project_workflows._percent(Decimal(value)) == expected
+
+
 def test_financial_calculation_is_reproducible():
     result = calculate_financials(INPUTS, ScenarioParameters())
     assert Decimal(str(result["baseline"]["total_expenses"])) == Decimal("45000")

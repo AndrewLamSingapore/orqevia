@@ -7,6 +7,7 @@ import time
 import re
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 
 from fastapi import APIRouter,Header,HTTPException,Response
 from pydantic import BaseModel,Field
@@ -27,7 +28,7 @@ def _observed_count(path: Path, query: str, parameters=()):
     if not path.is_file():
         return {'status':'UNAVAILABLE','count':None}
     try:
-        with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as db, db:
             return {'status':'OBSERVED','count':db.execute(query,parameters).fetchone()[0]}
     except (OSError,sqlite3.Error,TypeError,ValueError):
         return {'status':'UNAVAILABLE','count':None}
@@ -43,7 +44,7 @@ def evidence_aggregates():
     try:
         path=root/'pwa-sessions.db'
         if path.is_file():
-            with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
+            with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as db, db:
                 stored,non_revoked,active=db.execute(
                     'SELECT COUNT(*),SUM(CASE WHEN revoked=0 THEN 1 ELSE 0 END),'
                     'SUM(CASE WHEN revoked=0 AND expires>? THEN 1 ELSE 0 END) FROM sessions',
@@ -58,7 +59,7 @@ def evidence_aggregates():
     try:
         path=root/'compute-queue.db'
         if path.is_file():
-            with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
+            with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as db, db:
                 rows=db.execute('SELECT status,COUNT(*) FROM compute_jobs GROUP BY status').fetchall()
             job_states={'status':'OBSERVED','counts':{str(state):count for state,count in rows}}
     except (OSError,sqlite3.Error,TypeError,ValueError):
@@ -116,7 +117,7 @@ def evidence_aggregates():
 
 
 def client_policy(client_id):
-    """Only server configuration sets disclosure and client authority."""
+    """Only server configuration sets disclosure and per-dispatch spend limits."""
     if open_access.enabled():
         policy = open_access.owner_policy()
         if isinstance(client_id, str) and client_id.startswith('pwa:'):
@@ -154,10 +155,10 @@ def client_policy(client_id):
         policy=clients.get(client_id or '',{})
         if not isinstance(policy,dict):raise ValueError()
         classification=policy.get('data_classification','LOCAL_ONLY')
+        ceiling=policy.get('max_cost_usd',0)
         from .tier_router import CLASSIFICATIONS
         if not isinstance(classification,str) or classification not in CLASSIFICATIONS:raise ValueError()
-        # Discard the retired monetary setting; it grants no authority.
-        policy.pop('max_cost_usd', None)
+        if isinstance(ceiling,bool) or not isinstance(ceiling,(int,float)) or not math.isfinite(ceiling) or not 0<=ceiling<=100:raise ValueError()
         return policy
     except (TypeError,ValueError,OverflowError):
         raise HTTPException(503,'Client policy unavailable') from None
@@ -194,8 +195,16 @@ def owner_transport():
 def health(x_client_id: str | None=Header(None),authorization: str | None=Header(None)):
     client_identity(x_client_id,authorization,'health.read')
     policy=client_policy(x_client_id)
-    cloud_permitted=False
-    cloud_ready=False
+    cloud_permitted=(policy.get('data_classification','LOCAL_ONLY')=='CLOUD_PERMITTED'
+                     and policy.get('max_cost_usd',0)>0
+                     and ('expires_at' not in policy or 'objective.submit' in policy.get('capabilities',[])))
+    from .cloud_execution import configured_provider_health
+    try:
+        available={provider.name for provider in compute_queue_api.providers() if provider.kind=='cloud'}
+        cloud_ready=any(row['provider_id'] in available and row['readiness']=='READY'
+                        for row in configured_provider_health())
+    except Exception:
+        cloud_ready=False
     ledger=action_ledger()
     return {'state':'READY','canonical_agent_count':len(registered_agent_ids(include_orchestrator=False)),
             'execution_model':'DIRECT_OBSERVED','cloud_enabled':cloud_permitted and cloud_ready,
@@ -255,11 +264,11 @@ def submit(body: Objective,x_client_id: str | None=Header(None),authorization: s
         db.execute('INSERT INTO requests VALUES(?,?,?,?)',(client,body.idempotency_key,digest,task_id))
         db.commit()
         # The shared dispatcher and cloud executor still apply secret filtering,
-        # tier selection and queue resource limits. No client overrides.
+        # tier selection, queue limits and cost reservation. No client overrides.
         result=objective_api.submit_reserved(objective_api.ObjectiveRequest(objective=body.objective,context=body.context,
             deterministic_operation=body.deterministic_operation,
             data_classification=policy.get('data_classification','LOCAL_ONLY'),
-            max_cost_usd=0,
+            max_cost_usd=policy.get('max_cost_usd',0),
             priority=dispatch_priority(policy)),owner_transport(),task_id=task_id)
         if result['id']!=task_id:raise RuntimeError('Reserved objective identity mismatch')
         return {'task_id':task_id,'state':'ROUTED','idempotent_replay':False}

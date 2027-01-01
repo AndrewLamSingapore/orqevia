@@ -6,10 +6,14 @@ Cloud observation never initiates an inference or spends money.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import sqlite3
+from contextlib import closing
 import threading
 
 from .mlp_fabric import MLPCapabilityFabric, validate_artifact
@@ -221,8 +225,75 @@ def event_observation():
 
 
 def hf_observation(entry):
-    """Retired governed-cost observation; historical evidence stays in storage.
+    """Observe the most recent terminal cloud execution; never submit one."""
+    from .compute_queue_api import queue
 
-    Do not replace the original financial verification with a weaker PASS.
-    """
-    raise ValueError("EXTERNAL_PROVIDER_EXECUTION_RETIRED")
+    if entry.get("enabled") is not True:
+        raise ValueError("provider is not enabled")
+    with queue.connect() as db:
+        row = db.execute(
+            "SELECT * FROM compute_jobs WHERE provider=? AND status IN ('completed','failed','cancelled','denied') ORDER BY created_at DESC LIMIT 1",
+            (entry["id"],),
+        ).fetchone()
+    if row is None:
+        raise ValueError("no actual provider execution is available")
+    job = dict(row)
+    cost, cap = job.get("actual_cost_usd"), job.get("max_cost_usd")
+    # Queue.provider/model describe the selected primary, which can fail over.
+    # The independent task/agent-bound ledger records the actual executed route.
+    ledger_path = Path(os.getenv("ORQEVIA_DATA_DIR", "/data")) / "compute-ledger.db"
+    with closing(sqlite3.connect(ledger_path.resolve().as_uri() + "?mode=ro", uri=True)) as db, db:
+        attempt = db.execute(
+            "SELECT id,cost,details FROM reasoning_attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1", (job["id"],)
+        ).fetchone()
+    if attempt is None:
+        raise ValueError("task-bound cloud execution receipt is missing")
+    details = json.loads(attempt[2])
+    if not isinstance(details, dict):
+        raise ValueError("cloud execution ledger details are not an object")
+    actual_model = details.get("model")
+    if (
+        job["status"] != "completed"
+        or not job.get("result")
+        or job.get("allow_cloud") != 1
+        or job.get("data_classification") != "CLOUD_PERMITTED"
+        or actual_model != entry.get("model")
+        or isinstance(cost, bool)
+        or not isinstance(cost, (int, float))
+        or not math.isfinite(cost)
+        or not isinstance(cap, (int, float))
+        or not math.isfinite(cap)
+        or not 0 <= cost <= cap
+        or cap <= 0
+    ):
+        raise ValueError("latest provider execution does not satisfy its governed contract")
+    if (
+        details.get("success") is not True
+        or details.get("provider") != entry["id"]
+        or details.get("requested_provider") != entry["id"]
+        or details.get("agent_id") != job["agent"]
+        or details.get("input_tokens") != job.get("input_tokens")
+        or details.get("output_tokens") != job.get("output_tokens")
+        or attempt[1] is None
+        or abs(attempt[1] - cost) > 1e-12
+    ):
+        raise ValueError("actual cloud route attribution or usage disagrees with the queue")
+    completed = datetime.fromisoformat(job["completed_at"])
+    if completed.utcoffset() is None or completed > datetime.now(timezone.utc):
+        raise ValueError("provider execution observation timestamp is invalid")
+    return {
+        "job_id": job["id"],
+        "provider": entry["id"],
+        "model": actual_model,
+        "result_sha256": hashlib.sha256(job["result"].encode()).hexdigest(),
+        "completed_at": job["completed_at"],
+        "actual_cost_usd": cost,
+        "max_cost_usd": cap,
+        "input_tokens": job.get("input_tokens"),
+        "output_tokens": job.get("output_tokens"),
+        "execution_ledger_id": attempt[0],
+        "execution_ledger_sha256": _sha(details),
+        "billing_status": details.get("billing_status", "NOT_RECONCILED"),
+        "health_scope": "LAST_GOVERNED_INFERENCE_VALID_UNTIL_REPLACED_NOT_CONTINUOUS_PROVIDER_SLA",
+        "probe_spends_money": False,
+    }

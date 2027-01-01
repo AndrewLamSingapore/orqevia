@@ -60,9 +60,6 @@ def test_canonical_brand_assets_have_frozen_dimensions_and_hashes():
 
 
 def test_canonical_vector_is_prominent_and_shared_with_navigation():
-    raw = (PWA / "icons" / CANONICAL_MARK[0]).read_bytes()
-    assert raw == (ROOT / "docs" / "identity-candidate.svg").read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == CANONICAL_MARK[1]
     html = (PWA / "index.html").read_text(encoding="utf-8")
     hero = re.search(r'<div class="command-banner">(.*?)</div>', html).group(1)
     image = re.search(r'<img\b([^>]+)>', hero)

@@ -19,6 +19,7 @@ import sqlite3
 from typing import Any
 
 from .agent_notebooks import SENSITIVE_PATTERNS
+from .atomic_json import canonical_json
 from .exposure_intelligence import PATTERNS
 from .response_schema import closed_object_schema as _object
 
@@ -311,7 +312,7 @@ CONTRACTS = {
 
 def _canonical(value: Any) -> str:
     try:
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return canonical_json(value)
     except (TypeError, ValueError, OverflowError, RecursionError):
         raise ValueError("FOUNDATION_JSON_INVALID") from None
 

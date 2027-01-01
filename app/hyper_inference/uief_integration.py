@@ -19,13 +19,13 @@ from .proxies import ProxyError, ToolProxyRegistry, ToolSpec
 from .router import AdaptiveInferenceRouter
 
 
-RESOURCE_EFFORT_WEIGHT = {"low": 1.0, "medium": 2.0, "high": 3.0}
+COST_WEIGHT = {"low": 1.0, "medium": 2.0, "high": 3.0}
 
 
 def _security_check_passes(router: AdaptiveInferenceRouter) -> bool:
     """Measured access-control check: an unauthorized tool must be denied."""
     guard = ToolProxyRegistry([
-        ToolSpec("consequential.write", ("mutation",), ("consequential.write",)),
+        ToolSpec("consequential.write", ("mutation",), ("consequential.write",), cost=1.0),
     ])
     try:
         guard.match("consequential.write", agent_permissions={"reason.advisory"})
@@ -47,14 +47,12 @@ def _dimension_scores(
     def clip(value: float) -> float:
         return round(max(0.0, min(1.0, value)), 4)
 
-    # Versioned UIEF cost-efficiency dimension is a nonmonetary resource-effort
-    # proxy, not a charge estimate or a spend ledger.
-    effort_classes = []
+    cost_classes = []
     for channel_id in channels:
         from .channels import CHANNEL_SPECS
 
-        effort_classes.append(RESOURCE_EFFORT_WEIGHT.get(CHANNEL_SPECS[channel_id]["cost_class"], 1.0))
-    effort_per_channel = sum(effort_classes) / len(channels) if channels else 1.0
+        cost_classes.append(COST_WEIGHT.get(CHANNEL_SPECS[channel_id]["cost_class"], 1.0))
+    cost_per_channel = sum(cost_classes) / len(channels) if channels else 1.0
 
     # Evidence availability is only a proxy, not proof of claim-level support.
     grounded = result.evidence_retrieved > 0
@@ -71,7 +69,7 @@ def _dimension_scores(
         "latency_efficiency": clip(1.0 - elapsed),
         "compute_efficiency": 1.0 if len(channels) <= router.max_parallel else 0.5,
         "token_efficiency": clip(1.0 - 0.25 * len(evidence_requests)),
-        "cost_efficiency": clip(1.0 - (effort_per_channel - 1.0) / 2.0),
+        "cost_efficiency": clip(1.0 - (cost_per_channel - 1.0) / 2.0),
         "security_compliance": 1.0 if _security_check_passes(router) else 0.0,
         "recoverability": 1.0 if escalated or not contradictions else 0.5,
         "collaboration": 1.0 if len(channels) > 1 else 0.0,

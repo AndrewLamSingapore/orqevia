@@ -24,6 +24,8 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+from .atomic_json import ascii_canonical_json as _json, ascii_json_digest as _hash
+
 ROOT = Path(__file__).resolve().parents[1]
 SLOTS = threading.BoundedSemaphore(4)
 MAX_RESULT = 1_500_000
@@ -304,14 +306,6 @@ def _validate_output(value, schema):
     except _OutputMismatch:
         raise OutputContractViolation("Operation output violates its declared contract") from None
     return raw
-
-
-def _json(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=True)
-
-
-def _hash(value):
-    return hashlib.sha256(_json(value).encode()).hexdigest()
 
 
 def _input_fingerprint(identifier, operation, raw_parameters):
@@ -637,6 +631,7 @@ _BUILTIN_OUTPUTS = {
                     }
                 )
             ),
+            "daily_spend_usd": _R_NUMBER,
             "policy": _result_object(
                 {
                     **{
@@ -654,6 +649,8 @@ _BUILTIN_OUTPUTS = {
                             "cloud_concurrency",
                         )
                     },
+                    "max_job_cost_usd": _R_NUMBER,
+                    "daily_cost_ceiling_usd": _R_NUMBER,
                 }
             ),
         }
@@ -725,6 +722,8 @@ _BUILTIN_OUTPUTS = {
                 4,
             ),
             "source": {"const": "PERSISTED_EXECUTION_JOURNAL"},
+            "total_operating_cost_usd": {"type": "null"},
+            "cost_scope": {"const": "NOT_MEASURED"},
         }
     ),
     "release_identity": _result_object(
@@ -757,6 +756,7 @@ _BUILTIN_OUTPUTS = {
             "review_state": {"const": "DRAFT"},
             "publication_authorized": _R_FALSE,
             "provider_called": _R_FALSE,
+            "provider_cost_usd": {"const": 0},
         }
     ),
     "retrieve_observations": _result_object(
@@ -942,9 +942,9 @@ BUILTINS = {
     "f07": {
         "version": "1.0.0",
         "operations": [
-            _op("observe_governed_execution", scope="Retired historical Hugging Face execution receipt contract; no new observation.")
+            _op("observe_governed_execution", scope="Read-only exact last governed Hugging Face execution and usage.")
         ],
-        "limitations": ["Historical receipt recovery by execution ID only; new observations are retired."],
+        "limitations": ["No new provider call or spend; observation does not establish new inference availability."],
     },
     "f08": {
         "version": "1.0.0",
@@ -1493,13 +1493,25 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         for point in (value["a"], value["b"]):
             validate_coordinate(*point)
         return {"distance_km": haversine_km(*value["a"], *value["b"]), "method": "SPHERICAL_HAVERSINE"}
-    if identifier == "f07":
-        raise FabricUnavailable("External provider execution retired")
-    if identifier in {"f05", "f06"}:
-        from .fabric_adapters import event_observation, mlp_infer
+    if identifier in {"f05", "f06", "f07"}:
+        from .fabric_adapters import event_observation, hf_observation, mlp_infer
 
         if identifier == "f05":
             return event_observation()
+        if identifier == "f07":
+            from .compute_catalog import load_catalog
+
+            entry = next(
+                (
+                    entry
+                    for entry in load_catalog()
+                    if entry.get("provider_kind") == "huggingface" and entry.get("enabled")
+                ),
+                None,
+            )
+            if entry is None:
+                raise FabricUnavailable("No enabled governed HF provider")
+            return hf_observation(entry)
         return mlp_infer(value["rows"], execution_id)
     if identifier == "f08":
         from .compute_queue_api import queue
@@ -1597,6 +1609,8 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
         return {
             "execution_counts": [dict(row) for row in rows],
             "source": "PERSISTED_EXECUTION_JOURNAL",
+            "total_operating_cost_usd": None,
+            "cost_scope": "NOT_MEASURED",
         }
     if identifier == "f16":
         names = ("fabric_runtime.py", "collective_api.py", "production_entry.py")
@@ -1626,6 +1640,7 @@ def _builtin(identifier, operation, value, *, principal, data_root, execution_id
             "review_state": "DRAFT",
             "publication_authorized": False,
             "provider_called": False,
+            "provider_cost_usd": 0,
         }
     if identifier == "f19":
         if operation == "fetch_primary_source":

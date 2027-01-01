@@ -20,7 +20,7 @@ import sqlite3
 import subprocess
 from dataclasses import dataclass
 from decimal import Decimal
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 from urllib.parse import urlsplit
@@ -40,7 +40,7 @@ from .media_generation import (
     decimal_value,
     utcnow,
 )
-from .observability import span, trace_headers
+from .observability import record_counter, span, trace_headers
 from .secret_refs import SecretUnavailable, resolve_secret
 
 
@@ -140,7 +140,14 @@ class HiggsfieldMediaSettings:
     generation_sha256_file: str = ""
     generation_max_age_seconds: int = 31536000
     database_path: str = "/data/media-jobs.db"
+    max_cost_usd: Decimal = Decimal("0.25")
+    max_jobs_per_day: int = 3
+    max_concurrent_jobs: int = 1
     request_timeout_seconds: int = 30
+    poll_timeout_seconds: int = 900
+    poll_initial_seconds: float = 2.0
+    poll_max_seconds: float = 10.0
+    max_upload_bytes: int = 100 * 1024 * 1024
 
     @classmethod
     def from_env(cls) -> "HiggsfieldMediaSettings":
@@ -150,6 +157,13 @@ class HiggsfieldMediaSettings:
         def integer(name: str, default: int, low: int, high: int) -> int:
             try:
                 value = int(os.getenv(name, str(default)))
+            except ValueError:
+                value = default
+            return max(low, min(high, value))
+
+        def number(name: str, default: float, low: float, high: float) -> float:
+            try:
+                value = float(os.getenv(name, str(default)))
             except ValueError:
                 value = default
             return max(low, min(high, value))
@@ -176,7 +190,14 @@ class HiggsfieldMediaSettings:
                 "ORQEVIA_HIGGSFIELD_GENERATION_MAX_AGE_SECONDS", 31536000, 300, 31536000
             ),
             database_path=os.getenv("ORQEVIA_MEDIA_DB", "/data/media-jobs.db").strip(),
+            max_cost_usd=decimal_value(os.getenv("ORQEVIA_MEDIA_MAX_COST_USD", "0.25"), "max_cost_usd"),
+            max_jobs_per_day=integer("ORQEVIA_MEDIA_MAX_JOBS_PER_DAY", 3, 1, 100),
+            max_concurrent_jobs=integer("ORQEVIA_MEDIA_MAX_CONCURRENT_JOBS", 1, 1, 10),
             request_timeout_seconds=integer("ORQEVIA_MEDIA_HTTP_TIMEOUT_SECONDS", 30, 5, 120),
+            poll_timeout_seconds=integer("ORQEVIA_MEDIA_POLL_TIMEOUT_SECONDS", 900, 30, 3600),
+            poll_initial_seconds=number("ORQEVIA_MEDIA_POLL_INITIAL_SECONDS", 2.0, 0.1, 10.0),
+            poll_max_seconds=number("ORQEVIA_MEDIA_POLL_MAX_SECONDS", 10.0, 0.1, 30.0),
+            max_upload_bytes=integer("ORQEVIA_MEDIA_MAX_UPLOAD_BYTES", 100 * 1024 * 1024, 1024, 1024 * 1024 * 1024),
         )
 
 
@@ -276,10 +297,101 @@ class HiggsfieldApiProvider:
         return body
 
     async def estimate(self, request: MediaJobRequest) -> MediaEstimate:
-        raise MediaProviderError("EXTERNAL_PROVIDER_EXECUTION_RETIRED", pre_execution=True)
+        if request.data_classification != "CLOUD_PERMITTED":
+            raise MediaProviderError("DATA_LOCALITY", pre_execution=True)
+        headers = self._headers()
+        last: MediaProviderError | None = None
+        body = None
+        for attempt in range(2):
+            try:
+                with span(
+                    "media.provider",
+                    {"component": "media", "provider": self.provider_id, "operation": "estimate"},
+                ):
+                    async with self._client() as client:
+                        response = await client.post(
+                            f"/estimate/{request.model_path}", headers=headers, json=request.payload
+                        )
+                        body = await self._json_response(response)
+                break
+            except MediaProviderError as error:
+                last = error
+                if not error.retryable or attempt == 1:
+                    raise
+            except httpx.TimeoutException:
+                last = MediaProviderError("PROVIDER_TIMEOUT", retryable=True)
+            except httpx.TransportError:
+                last = MediaProviderError("PROVIDER_TRANSPORT_FAILURE", retryable=True)
+            await self.sleep(1.5**attempt)
+        if body is None:
+            raise last or MediaProviderError("PROVIDER_FAILURE")
+        credits = decimal_value(body.get("credits"), "credits") if body.get("credits") is not None else None
+        if body.get("usd") is None:
+            raise MediaProviderError("COST_ESTIMATE_UNAVAILABLE")
+        usd = decimal_value(body.get("usd"), "estimate_usd")
+        estimate = MediaEstimate(usd=usd, credits=credits)
+        return estimate
 
     async def submit(self, request: MediaJobRequest, estimate: MediaEstimate) -> MediaJob:
-        raise MediaProviderError("EXTERNAL_PROVIDER_EXECUTION_RETIRED", pre_execution=True)
+        if request.data_classification != "CLOUD_PERMITTED":
+            raise MediaProviderError("DATA_LOCALITY", pre_execution=True)
+        if request.charge_authorized is not True:
+            raise MediaProviderError("CHARGE_NOT_AUTHORIZED", pre_execution=True)
+        if (self.settings.max_cost_usd <= 0 or estimate.usd > self.settings.max_cost_usd
+                or estimate.usd > request.max_cost_usd):
+            raise MediaProviderError("COST_LIMIT_EXCEEDED", pre_execution=True)
+        headers = self._headers(idempotency_key=request.idempotency_key)
+        provenance = {
+            "provider_contract_sha256": higgsfield_generation_contract_sha256(),
+            "credential_fingerprint_sha256": hashlib.sha256(
+                VALIDATION_FINGERPRINT_CONTEXT + headers["Authorization"][4:].encode("ascii")
+            ).hexdigest(),
+        }
+        last: MediaProviderError | None = None
+        for attempt in range(2):
+            try:
+                with span(
+                    "media.provider",
+                    {"component": "media", "provider": self.provider_id, "operation": "submit"},
+                ):
+                    async with self._client() as client:
+                        response = await client.post(f"/{request.model_path}", headers=headers, json=request.payload)
+                        body = await self._json_response(response)
+                request_id = str(body.get("request_id") or "")
+                if not _UUID.fullmatch(request_id):
+                    raise MediaProviderError(
+                        "MALFORMED_PROVIDER_RESPONSE",
+                        correlation_id=_bounded_correlation(response.headers.get("x-correlation-id")),
+                    )
+                status = body.get("status", "queued")
+                if status not in {"queued", "in_progress"}:
+                    raise MediaProviderError("MALFORMED_PROVIDER_RESPONSE")
+                status_url = _https_url(body.get("status_url"), host="api.higgsfield.ai")
+                cancel_url = _https_url(body.get("cancel_url"), host="api.higgsfield.ai")
+                return MediaJob(
+                    request_id=request_id,
+                    status=status,
+                    provider=self.provider_id,
+                    operation=request.operation,
+                    model_path=request.model_path,
+                    task_id=request.task_id,
+                    correlation_id=_bounded_correlation(response.headers.get("x-correlation-id")),
+                    estimated_usd=estimate.usd,
+                    updated_at=utcnow(),
+                    status_url=status_url,
+                    cancel_url=cancel_url,
+                    submission_provenance=provenance,
+                )
+            except MediaProviderError as error:
+                last = error
+                if not error.retryable or attempt == 1:
+                    raise
+            except httpx.TimeoutException:
+                last = MediaProviderError("PROVIDER_TIMEOUT", retryable=True)
+            except httpx.TransportError:
+                last = MediaProviderError("PROVIDER_TRANSPORT_FAILURE", retryable=True)
+            await self.sleep(1.5**attempt)
+        raise last or MediaProviderError("PROVIDER_FAILURE")
 
     async def status(self, request_id: str, *, status_url: str | None = None) -> MediaJob:
         if not _UUID.fullmatch(request_id):
@@ -372,7 +484,45 @@ class HiggsfieldApiProvider:
         )
 
     async def upload_file(self, path: str | Path, content_type: str) -> str:
-        raise MediaProviderError("EXTERNAL_PROVIDER_EXECUTION_RETIRED", pre_execution=True)
+        source = Path(path)
+        if not source.is_file():
+            raise MediaProviderError("UPLOAD_FILE_NOT_FOUND", pre_execution=True)
+        if not _CONTENT_TYPE.fullmatch(content_type):
+            raise MediaProviderError("UPLOAD_CONTENT_TYPE_DENIED", pre_execution=True)
+        if source.stat().st_size < 1 or source.stat().st_size > self.settings.max_upload_bytes:
+            raise MediaProviderError("UPLOAD_SIZE_DENIED", pre_execution=True)
+        try:
+            async with self._client() as client:
+                response = await client.post(
+                    "/files/generate-upload-url",
+                    headers=self._headers(),
+                    json={"content_type": content_type},
+                )
+                body = await self._json_response(response)
+                upload_url = _https_url(body.get("upload_url"))
+                public_url = _https_url(body.get("public_url"))
+                upload_headers = body.get("upload_headers")
+                if not isinstance(upload_headers, dict):
+                    raise MediaProviderError("MALFORMED_PROVIDER_RESPONSE")
+                headers: dict[str, str] = {}
+                for key, value in upload_headers.items():
+                    if (
+                        not isinstance(key, str)
+                        or not isinstance(value, str)
+                        or key.lower() in {"authorization", "cookie", "host"}
+                        or "\r" in value
+                        or "\n" in value
+                    ):
+                        raise MediaProviderError("MALFORMED_PROVIDER_RESPONSE")
+                    headers[key] = value
+                upload = await client.put(upload_url, headers=headers, content=source.read_bytes())
+                if not 200 <= upload.status_code < 300:
+                    raise MediaProviderError("UPLOAD_FAILED", http_status=upload.status_code)
+                return public_url
+        except httpx.TimeoutException:
+            raise MediaProviderError("PROVIDER_TIMEOUT") from None
+        except httpx.TransportError:
+            raise MediaProviderError("PROVIDER_TRANSPORT_FAILURE", retryable=True) from None
 
 
 class HiggsfieldCliDiscovery:
@@ -1019,15 +1169,24 @@ class HiggsfieldMediaService:
             validation_health,
             current_fingerprint,
         )
+        if not self.settings.enabled:
+            overall = "DISABLED"
+        elif api_health.get("readiness") != "READY":
+            overall = "AUTH_REQUIRED"
+        elif not rest_valid:
+            overall = "AUTH_REQUIRED"
+        elif catalog_health.get("status") != "VALID_FRESH":
+            overall = "DEGRADED"
+        elif generation_valid:
+            overall = "READY"
+        else:
+            overall = "DEGRADED"
         generation_public = dict(generation_health)
         generation_public.pop("credential_fingerprint_sha256", None)
         return {
             "provider": self.provider_id(),
-            "enabled": False,
-            "status": "DISABLED",
-            "execution_retired": True,
-            "historical_recovery_enabled": self.settings.enabled,
-            "evidence_scope": "HISTORICAL_ONLY",
+            "enabled": self.settings.enabled,
+            "status": overall,
             "provider_configured": api_health.get("readiness") == "READY",
             "rest_credentials": "VALID"
             if rest_valid
@@ -1036,12 +1195,16 @@ class HiggsfieldMediaService:
             else "AUTH_REQUIRED",
             "rest_credentials_valid": rest_valid,
             "credential_matches_validation": credential_matches,
-            "rest_execution_ready": False,
+            "rest_execution_ready": rest_valid and generation_valid,
             "cli_discovery_available": isinstance(self.discovery, HiggsfieldCliDiscovery),
             "catalog_snapshot_valid": catalog_health.get("status") in {"VALID_FRESH", "STALE"},
             "catalog_snapshot_fresh": catalog_health.get("status") == "VALID_FRESH",
-            "quota_entitlement_verified": False,
-            "quota_entitlement_scope": "NOT_VERIFIED",
+            "quota_entitlement_verified": generation_valid
+            and generation_health.get("entitlement_scope") == "SELECTED_MODEL_EXECUTION",
+            "quota_entitlement_scope": "SELECTED_MODEL_EXECUTION"
+            if generation_valid
+            and generation_health.get("entitlement_scope") == "SELECTED_MODEL_EXECUTION"
+            else "NOT_VERIFIED",
             "api": api_health,
             "catalog": catalog_health,
             "validation": validation_public,
@@ -1108,10 +1271,134 @@ class HiggsfieldMediaService:
         return self.discovery.snapshot()
 
     async def estimate(self, request: MediaJobRequest, *, owner_id: str) -> MediaEstimate:
-        raise MediaProviderError("EXTERNAL_PROVIDER_EXECUTION_RETIRED", pre_execution=True)
+        if not self.settings.enabled:
+            raise MediaProviderError("PROVIDER_DISABLED", pre_execution=True)
+        if request.data_classification != "CLOUD_PERMITTED":
+            raise MediaProviderError("DATA_LOCALITY", pre_execution=True)
+        try:
+            estimate = await self.provider.estimate(request)
+            if estimate.usd > self.settings.max_cost_usd or estimate.usd > request.max_cost_usd:
+                raise MediaProviderError("COST_LIMIT_EXCEEDED", pre_execution=True)
+            self._audit(
+                "media.estimate",
+                None,
+                request.task_id,
+                phase="completed",
+                owner_id=owner_id,
+                model_path=request.model_path,
+                estimated_usd=str(estimate.usd),
+            )
+            return estimate
+        except MediaProviderError as error:
+            self._audit(
+                "media.estimate",
+                None,
+                request.task_id,
+                phase="failed",
+                owner_id=owner_id,
+                model_path=request.model_path,
+                error=error.code,
+            )
+            raise
+
+    def _public_or_existing(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            "idempotency_key": row["idempotency_key"],
+            "submission_provenance": json.loads(row.get("submission_provenance_json") or "null"),
+            "request_id": row["request_id"],
+            "status": row["status"],
+            "provider": row["provider_id"],
+            "operation": row["operation"],
+            "model_path": row["model_path"],
+            "task_id": row["task_id"],
+            "estimated_usd": row["estimated_usd"],
+            "cost_basis": "PROVIDER_ESTIMATE_NOT_INVOICE",
+            "error_code": row["error_code"],
+            "correlation_id": row["correlation_id"],
+            "terminal": row["status"] in TERMINAL_STATUSES,
+            "updated_at": row["updated_at"],
+        }
 
     async def submit(self, request: MediaJobRequest, *, owner_id: str) -> dict[str, Any]:
-        raise MediaProviderError("EXTERNAL_PROVIDER_EXECUTION_RETIRED", pre_execution=True)
+        if not self.settings.enabled:
+            raise MediaProviderError("PROVIDER_DISABLED", pre_execution=True)
+        if request.data_classification != "CLOUD_PERMITTED":
+            raise MediaProviderError("DATA_LOCALITY", pre_execution=True)
+        if request.charge_authorized is not True:
+            raise MediaProviderError("CHARGE_NOT_AUTHORIZED", pre_execution=True)
+        existing = self.store.get_by_idempotency(request.idempotency_key, owner_id=owner_id)
+        if existing:
+            row = self.store.begin(request, owner_id=owner_id, provider_id=self.provider_id(),
+                                   reject_pending_replay=True)
+            return self._public_or_existing(row)
+        # Zero media budget disables new provider submissions before estimation.
+        # Existing job retrieval, status and cancellation remain available.
+        if self.settings.max_cost_usd <= 0:
+            raise MediaProviderError("COST_LIMIT_EXCEEDED", pre_execution=True)
+        if (
+            self.store.active_count(owner_id=owner_id, provider_id=self.provider_id())
+            >= self.settings.max_concurrent_jobs
+        ):
+            raise MediaProviderError("MAX_CONCURRENT_JOBS", pre_execution=True)
+        since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        if (
+            self.store.count_since(owner_id=owner_id, provider_id=self.provider_id(), since=since)
+            >= self.settings.max_jobs_per_day
+        ):
+            raise MediaProviderError("DAILY_JOB_LIMIT", pre_execution=True)
+        estimate = await self.provider.estimate(request)
+        if estimate.usd > self.settings.max_cost_usd or estimate.usd > request.max_cost_usd:
+            raise MediaProviderError("COST_LIMIT_EXCEEDED", pre_execution=True)
+        row = self.store.begin(
+            request, owner_id=owner_id, provider_id=self.provider_id(),
+            reject_pending_replay=True, max_concurrent_jobs=self.settings.max_concurrent_jobs,
+            max_jobs_per_day=self.settings.max_jobs_per_day, since=since,
+        )
+        if row.get("request_id"):
+            return self._public_or_existing(row)
+        try:
+            job = await self.provider.submit(request, estimate)
+            self.store.set_submitted(request.idempotency_key, job)
+            self._audit(
+                "media.submit",
+                job.request_id,
+                request.task_id,
+                phase="completed",
+                owner_id=owner_id,
+                model_path=request.model_path,
+                estimated_usd=str(estimate.usd),
+            )
+            record_counter(
+                "orqevia.media.jobs",
+                1,
+                {"provider": self.provider_id(), "operation": request.operation, "status": job.status},
+            )
+            return {
+                **job.as_public_dict(),
+                "idempotency_key": request.idempotency_key,
+                "submission_provenance": job.submission_provenance,
+            }
+        except MediaProviderError as error:
+            record_counter(
+                "orqevia.media.jobs",
+                1,
+                {
+                    "provider": self.provider_id(),
+                    "operation": request.operation,
+                    "status": "ERROR",
+                    "error_code": error.code,
+                },
+            )
+            self._audit(
+                "media.submit",
+                None,
+                request.task_id,
+                phase="failed",
+                owner_id=owner_id,
+                model_path=request.model_path,
+                error=error.code,
+            )
+            raise
 
     async def status(self, request_id: str, *, owner_id: str) -> dict[str, Any]:
         if not self.settings.enabled:
@@ -1130,6 +1417,7 @@ class HiggsfieldMediaService:
             outputs=job.outputs,
             error_code=job.error_code,
             correlation_id=job.correlation_id or row.get("correlation_id"),
+            estimated_usd=decimal_value(row["estimated_usd"], "estimated_usd") if row.get("estimated_usd") else None,
             updated_at=job.updated_at,
             status_url=job.status_url or row.get("status_url"),
             cancel_url=row.get("cancel_url"),
@@ -1152,6 +1440,7 @@ class HiggsfieldMediaService:
             model_path=row["model_path"],
             task_id=row["task_id"],
             correlation_id=job.correlation_id or row.get("correlation_id"),
+            estimated_usd=decimal_value(row["estimated_usd"], "estimated_usd") if row.get("estimated_usd") else None,
             updated_at=job.updated_at,
             status_url=job.status_url or row.get("status_url"),
             cancel_url=row.get("cancel_url"),

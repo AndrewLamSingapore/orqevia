@@ -1,10 +1,11 @@
-"""Durable, local technical compute telemetry for ORQEVIA reasoning calls."""
+"""Durable, local compute accounting for ORQEVIA reasoning calls."""
 from __future__ import annotations
 
 import json
 import math
 import os
 import sqlite3
+from statistics import mean
 from contextlib import closing
 import uuid
 from datetime import datetime, timezone
@@ -58,23 +59,27 @@ class ComputeLedger:
             "event_id": str(uuid.uuid4()), "task_id": task_id, "stage": stage,
             "provider": provider, "model": model, "latency_ms": max(0, int(latency_ms)),
             "input_units": _usage_units(input_units), "output_units": _usage_units(output_units),
+            "estimated_cost_usd": (float(estimated_cost_usd)
+                                       if self._valid_measurement(estimated_cost_usd) else None),
             "success": 1 if success else 0,
             "confidence": confidence, "verification": verification,
             "metadata_json": json.dumps(metadata or {}, sort_keys=True), "created_at": _now(),
         }
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("""insert into compute_events(event_id,task_id,stage,provider,model,latency_ms,input_units,output_units,success,confidence,verification,metadata_json,created_at)
-                        values(:event_id,:task_id,:stage,:provider,:model,:latency_ms,:input_units,:output_units,:success,:confidence,:verification,:metadata_json,:created_at)""", event)
+            db.execute("""insert into compute_events(event_id,task_id,stage,provider,model,latency_ms,input_units,output_units,estimated_cost_usd,success,confidence,verification,metadata_json,created_at)
+                        values(:event_id,:task_id,:stage,:provider,:model,:latency_ms,:input_units,:output_units,:estimated_cost_usd,:success,:confidence,:verification,:metadata_json,:created_at)""", event)
         return {**event, "success": bool(event["success"]), "metadata": metadata or {}}
 
     def recent(self, limit: int = 100) -> list[dict[str, Any]]:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.row_factory = sqlite3.Row
-            rows = db.execute("select event_id,task_id,stage,provider,model,latency_ms,input_units,output_units,success,confidence,verification,metadata_json,created_at from compute_events order by created_at desc limit ?", (max(1, min(limit, 500)),)).fetchall()
+            rows = db.execute("select * from compute_events order by created_at desc limit ?", (max(1, min(limit, 500)),)).fetchall()
         out = []
         for row in rows:
             item = dict(row)
             item["success"] = bool(item["success"])
+            if not self._valid_measurement(item["estimated_cost_usd"]):
+                item["estimated_cost_usd"] = None
             item["metadata"] = json.loads(item.pop("metadata_json"))
             out.append(item)
         return out
@@ -104,10 +109,17 @@ class ComputeLedger:
         groups: dict[tuple[str, str, str], dict[str, Any]] = {}
         counts = {"deterministic": 0, "model": 0, "unclassified": 0}
         tasks = set()
+        known_costs = []
+        unknown_cost_count = 0
         for event in events:
             execution_class = cls._execution_class(event)
             counts[execution_class] += 1
             tasks.add(event["task_id"])
+            cost = event["estimated_cost_usd"]
+            if cls._valid_measurement(cost):
+                known_costs.append(float(cost))
+            else:
+                unknown_cost_count += 1
             key = (event["provider"], event["model"], execution_class)
             group = groups.setdefault(key, {
                 "provider": event["provider"], "model": event["model"], "execution_class": execution_class, "calls": 0,
@@ -144,11 +156,22 @@ class ComputeLedger:
             group["success_rate"] = round(group["successful_calls"] / calls, 4)
             group["average_latency_ms"] = round(group.pop("latency_ms") / calls, 2)
             group["p95_latency_ms"] = _percentile(latency_samples, 0.95)
-            group["average_output_tokens_per_second"] = round(sum(samples) / len(samples), 3) if samples else None
+            group["average_output_tokens_per_second"] = round(mean(samples), 3) if samples else None
             output.append(group)
         output.sort(key=lambda item: (item["provider"], item["model"]))
+        cost_overflow = False
+        try:
+            cost_subtotal = round(math.fsum(known_costs), 8) if known_costs else None
+        except OverflowError:
+            # Finite observations can still overflow their aggregate. Do not
+            # emit Infinity or pretend the unavailable subtotal is zero.
+            cost_subtotal = None
+            cost_overflow = True
         return {"window": len(events), "groups": output,
                 "execution_counts": counts, "distinct_task_count": len(tasks),
+                "known_estimated_cost_usd": cost_subtotal,
+                "known_estimated_cost_overflow": cost_overflow,
+                "unknown_cost_event_count": unknown_cost_count,
                 "accounting_scope": "bounded_ledger_events_not_total_system_compute",
                 "usage_accounting_scope": "known_unit_subtotals_with_separate_unknown_event_counts"}
 

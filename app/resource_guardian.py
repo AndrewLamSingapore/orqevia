@@ -955,12 +955,13 @@ class ResourceGuardian:
         if not math.isfinite(elapsed) or elapsed < 0:
             return  # Clock discontinuity is not a measured zero-second execution.
         db.execute(
-            "INSERT OR IGNORE INTO compute_resource_outcomes(job_attempt,task_class,model,duration_seconds,recorded_at) VALUES(?,?,?,?,?)",
+            "INSERT OR IGNORE INTO compute_resource_outcomes VALUES(?,?,?,?,?,?)",
             (
                 str(job["id"]) + ":" + str(job["attempts"]),
                 job.get("task_class", "auto"),
                 job.get("model"),
                 elapsed,
+                actual_cost,
                 self.clock(),
             ),
         )

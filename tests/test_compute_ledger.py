@@ -30,9 +30,8 @@ def test_deterministic_and_unknown_events_do_not_enter_model_ranking(tmp_path):
     result = ledger.report(5)
     assert result["summary"]["execution_counts"] == {"deterministic": 2, "model": 2, "unclassified": 1}
     assert result["summary"]["distinct_task_count"] == 3
-    assert "unknown_cost_event_count" not in result["summary"]
-    assert "known_estimated_cost_usd" not in result["summary"]
-    assert all("estimated_cost_usd" not in event for event in result["events"])
+    assert result["summary"]["unknown_cost_event_count"] == 4
+    assert result["summary"]["known_estimated_cost_usd"] == 0.01
     assert {group["provider"] for group in result["scorecard"]["ranking"]} == {"ollama", "frontier"}
     assert next(group for group in result["summary"]["groups"] if group["provider"] == "frontier")["average_output_tokens_per_second"] is None
 
@@ -50,9 +49,7 @@ def test_report_reads_single_consistent_bounded_snapshot(tmp_path, monkeypatch):
     report = ledger.report(2)
     assert reads == [2]
     assert len(report["events"]) == report["summary"]["window"] == report["scorecard"]["window"] == 2
-    assert "known_estimated_cost_usd" not in report["summary"]
-    assert sum(group["unknown_input_units_event_count"] for group in report["summary"]["groups"]) == 2
-    assert sum(group["unknown_output_units_event_count"] for group in report["summary"]["groups"]) == 2
+    assert report["summary"]["known_estimated_cost_usd"] is None
 
 
 def test_invalid_throughput_not_used_for_model_ranking(tmp_path):
@@ -95,3 +92,34 @@ def test_corrupt_historical_usage_counts_do_not_break_accounting(tmp_path):
     assert group["unknown_output_units_event_count"] == 1
     assert report["summary"]["usage_accounting_scope"] == "known_unit_subtotals_with_separate_unknown_event_counts"
     assert report["scorecard"]["ranking"][0]["unknown_input_units_event_count"] == 1
+
+
+def test_invalid_cost_has_same_unknown_value_before_and_after_persistence(tmp_path):
+    ledger = ComputeLedger(str(tmp_path / "compute.db"))
+    args = dict(task_id="a", stage="answer", provider="ollama", model="local",
+                latency_ms=1, success=True)
+    for bad in (True, -1, "0.25", 10**400, float("nan"), float("inf"), None):
+        row = ledger.record(**args, estimated_cost_usd=bad)
+        assert row["estimated_cost_usd"] is None
+    ledger.record(**args, estimated_cost_usd=0)
+    report = ledger.report()
+    assert report["summary"]["known_estimated_cost_usd"] == 0
+    assert report["summary"]["unknown_cost_event_count"] == 7
+    assert not report["summary"]["known_estimated_cost_overflow"]
+    assert sum(row["estimated_cost_usd"] is None for row in report["events"]) == 7
+
+
+def test_finite_measurements_do_not_emit_nonfinite_aggregates(tmp_path):
+    import json
+    ledger = ComputeLedger(str(tmp_path / "compute.db"))
+    args = dict(task_id="a", stage="answer", provider="ollama", model="local",
+                latency_ms=1, success=True, estimated_cost_usd=1e308,
+                metadata={"output_tokens_per_second": 1e308})
+    ledger.record(**args)
+    ledger.record(**args)
+    report = ledger.report()
+    assert report["summary"]["known_estimated_cost_usd"] is None
+    assert report["summary"]["known_estimated_cost_overflow"]
+    assert report["summary"]["unknown_cost_event_count"] == 0
+    assert report["summary"]["groups"][0]["average_output_tokens_per_second"] == 1e308
+    json.dumps(report, allow_nan=False)

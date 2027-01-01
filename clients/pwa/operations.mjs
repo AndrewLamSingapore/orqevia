@@ -36,7 +36,7 @@ function drawMetrics(value){
  addMetric(root,'Awaiting approval',m.gaps?.awaiting_approval??'UNKNOWN');
  addMetric(root,'Unresolved contradictions',m.knowledge?.unresolved_contradictions??'UNKNOWN');
  addMetric(root,'Registry integrity',m.registry_health||'UNAVAILABLE',m.resources?.sqlite_bytes!==undefined?`${(m.resources.sqlite_bytes/1048576).toFixed(2)} MB SQLite · ${m.resources.query_elapsed_ms} ms observation`:undefined);
- $('operations-freshness').textContent=`Observed ${value.observed_at||m.observed_at||'time unavailable'}. Latest knowledge update: ${m.knowledge?.newest_updated_at||'no claims recorded'}.`;
+ $('operations-freshness').textContent=`Observed ${value.observed_at||m.observed_at||'time unavailable'}. Mandatory AWS dependency: ${m.resources?.mandatory_aws_cost_usd===0?'US$0':'unavailable'}. Latest knowledge update: ${m.knowledge?.newest_updated_at||'no claims recorded'}.`;
 }
 function title(record){return record.data?.title||record.data?.name||record.data?.canonical_id||record.data?.question||record.id;}
 function summary(record){return record.data?.statement||record.data?.description||record.data?.objective||record.data?.reason||record.data?.purpose||'';}

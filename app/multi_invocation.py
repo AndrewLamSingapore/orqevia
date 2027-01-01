@@ -53,6 +53,7 @@ class InvocationOutput:
     model: str
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cost_usd: float | None = None
     evidence_ref: str | None = None
 
 
@@ -102,12 +103,14 @@ class MultiInvocationRuntime:
                 result = self.invoke(role, prompt[:budget.max_prompt_chars], trace_id, remaining)
                 if not isinstance(result, InvocationOutput) or not result.text.strip():
                     raise ValueError("empty or invalid invocation response")
+                if result.cost_usd is not None and result.cost_usd < 0:
+                    raise ValueError("invalid cost")
                 record = {"invocation_id": invocation_id, "agent_id": None,
                           "capability": "reasoning.multi_invocation", "role": role, "started_at": started_at,
                           "ended_at": _utc(), "latency_ms": int((time.monotonic()-started)*1000),
                           "provider": result.provider, "model": result.model,
                           "input_tokens": result.input_tokens, "output_tokens": result.output_tokens,
-                          "evidence_ref": result.evidence_ref,
+                          "cost_usd": result.cost_usd, "evidence_ref": result.evidence_ref,
                           "success": True, "error": None}
                 return record, result
             except Exception as exc:
@@ -115,7 +118,7 @@ class MultiInvocationRuntime:
                         "capability": "reasoning.multi_invocation", "role": role, "started_at": started_at,
                         "ended_at": _utc(), "latency_ms": int((time.monotonic()-started)*1000),
                         "provider": None, "model": None, "input_tokens": None,
-                        "output_tokens": None, "evidence_ref": None,
+                        "output_tokens": None, "cost_usd": None, "evidence_ref": None,
                         "success": False, "error": type(exc).__name__}, None
 
         def wave(roles: list[str], context: str) -> int:
@@ -210,5 +213,5 @@ def local_gateway_invoker(gateway: object) -> Invoke:
                                timeout=min(120.0, remaining))
         return InvocationOutput(text=result.text, provider=result.provider, model=result.model,
                                 input_tokens=result.usage.get("prompt_eval_count"),
-                                output_tokens=result.usage.get("eval_count"))
+                                output_tokens=result.usage.get("eval_count"), cost_usd=0.0)
     return invoke

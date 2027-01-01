@@ -3,6 +3,7 @@ import copy
 from datetime import datetime, timezone
 import hashlib
 import json
+from types import SimpleNamespace
 import uuid
 
 from fastapi import HTTPException
@@ -83,10 +84,10 @@ def test_readiness_is_not_health_and_no_secret_endpoint_or_store(setup):
     permit = circuits.acquire('hf-fixture')
     circuits.fail(permit, 'CAPACITY', pre_execution=True)
     report = observation.inspect_hf(AUTH)
-    assert calls == [] and not root.exists()
+    assert calls == ['hf-fixture'] and not root.exists()
     assert report['schema_version'] == 'jarvis.hf-observation.v1'
     provider = report['providers'][0]
-    assert provider['readiness'] == 'POLICY_BLOCKED' and provider['circuit']['circuit_state'] == 'OPEN'
+    assert provider['readiness'] == 'READY' and provider['circuit']['circuit_state'] == 'OPEN'
     assert report['provider_health'] == provider['provider_health'] == 'UNMEASURED'
     assert report['network_probe_performed'] is False
     assert report['verification'] == 'UNVERIFIED'
@@ -123,9 +124,9 @@ def test_invalid_catalog_does_not_export_arbitrary_strings(setup, field, value):
 
 
 def test_untrusted_readiness_or_circuit_payload_is_not_health(setup, monkeypatch):
-    monkeypatch.setattr(observation.cloud_execution, 'adapter_for',
-        lambda entry: pytest.fail('must not read adapter readiness'))
-    monkeypatch.setattr(setup[1], 'snapshot', lambda _: {'raw':'PRIVATE_RAW_SENTINEL'})
+    monkeypatch.setattr(observation.cloud_execution, 'adapter_for', lambda entry: SimpleNamespace(
+        health=lambda: {'readiness': 'READY', 'provider_health': 'PASS',
+                        'network_probe_performed': False, 'token': 'PRIVATE_RAW_SENTINEL'}))
     report = observation.inspect_hf(AUTH)
     assert report['providers'][0]['readiness'] == 'UNKNOWN'
     assert report['provider_health'] == 'UNMEASURED'
@@ -137,10 +138,7 @@ def test_objective_binding_digest_currentness_and_unknown_flags(setup, monkeypat
     monkeypatch.setattr(observation, '_read_lens', lambda tid, auth: copy.deepcopy(value))
     report = observation.inspect_hf(AUTH, task_id)
     observed = report['objective_evidence']
-    expected = {key: value for key, value in attempt.items() if key != 'cost_usd'}
-    _digest(expected)
-    assert observed['status'] == 'OBSERVED' and observed['hf_attempts'] == [expected]
-    assert 'cost_usd' in attempt and attempt['evidence_sha256'] != expected['evidence_sha256']
+    assert observed['status'] == 'OBSERVED' and observed['hf_attempts'] == [attempt]
     assert observed['objective_id'] == task_id and observed['capture_age_seconds'] == 1
     assert observed['verification'] == observed['independent_signature'] == 'UNVERIFIED'
     assert observed['production_acceptance'] == observed['runtime_binding'] == 'UNVERIFIED'
@@ -196,21 +194,3 @@ def test_bad_task_identity_returns_sanitized_not_found(setup):
         observation.inspect_hf(AUTH, '../PRIVATE_RAW_SENTINEL')
     assert error.value.status_code == 404
     assert 'PRIVATE_RAW_SENTINEL' not in error.value.detail
-
-
-def test_current_and_legacy_technical_attribution_are_preserved(setup, monkeypatch):
-    task_id, value, attempt = _lens_fixture()
-    attempt.pop('cost_usd')
-    attempt.update(provider_request_id='req_fixture', provider_response_id='resp_fixture',
-        reported_model='fixture/model:provider', input_tokens=5, output_tokens=3)
-    _digest(attempt)
-    monkeypatch.setattr(observation, '_read_lens', lambda tid, auth: copy.deepcopy(value))
-    assert observation.inspect_hf(AUTH, task_id)['objective_evidence']['hf_attempts'] == [attempt]
-    attempt.update(cost_usd=.001, billing_status='unreconciled', cost_basis='provider_usage_x_catalog_rates')
-    _digest(attempt)
-    result = observation.inspect_hf(AUTH, task_id)['objective_evidence']['hf_attempts'][0]
-    assert result['provider_request_id'] == 'req_fixture'
-    assert not {'cost_usd','billing_status','cost_basis'} & result.keys()
-    attempt['provider_request_id'] = 'sk-private'
-    _digest(attempt)
-    assert observation.inspect_hf(AUTH, task_id)['objective_evidence']['status'] == 'INVALID'

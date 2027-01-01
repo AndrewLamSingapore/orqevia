@@ -7,16 +7,18 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+from contextlib import closing
 import uuid
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import Field
 
 from .agent_dispatch_api import AgentRequest, dispatch_request
-from .agent_registry import RegistryError, agent_record, responsibility_owner
+from .agent_registry import RegistryError, agent_record, canonical_agent_id, responsibility_owner
 from .capability_selection import select_capability
 from . import compute_queue_api
 from .client_auth import authenticate_owner
+from .atomic_json import reject_duplicate_keys
 from .ready_work import WorkItem, run_ready_work
 
 router=APIRouter(prefix='/api/agents/objectives',tags=['governed-objectives'])
@@ -43,22 +45,12 @@ QA_RESPONSE_SIZE_EXCEEDED RATE_LIMIT REASONING_BUDGET_CONFIG_INVALID
 REASONING_BUDGET_COST_EXCEEDED REASONING_BUDGET_EXTENSION_DENIED
 REASONING_BUDGET_PRICE_UNAVAILABLE STREAM_SIZE_EXCEEDED TASK_TIMEOUT
 LOCAL_INFERENCE_FAILED STRICT_JSON_CONTRACT_FAILED UNSUPPORTED_COMPLETION
-INVALID_PROVIDER_TRACE PROVIDER_TRACE_CHANGED EXTERNAL_PROVIDER_EXECUTION_RETIRED'''.split())
+INVALID_PROVIDER_TRACE PROVIDER_TRACE_CHANGED'''.split())
 _INFERENCE_DETAILS = frozenset(('agent_id', 'provider', 'model', 'cached_tokens',
     'retries', 'success', 'failure_kind', 'requested_tier', 'requested_provider',
     'requested_model', 'fallback_route', 'error_classifications'))
 _INFERENCE_ATTRIBUTION = frozenset(('input_tokens','output_tokens',
-    'provider_request_id','provider_response_id','reported_model'))
-# Accept exact historical metadata for provenance validation, never emit it.
-_LEGACY_BILLING = frozenset(('cost_basis', 'billing_status'))
-
-
-def validate_legacy_billing(detail):
-    if set(detail) & _LEGACY_BILLING:
-        if (not _LEGACY_BILLING <= set(detail)
-                or detail['cost_basis'] not in ('unknown', 'provider_usage_x_catalog_rates')
-                or detail['billing_status'] != 'unreconciled'):
-            raise ValueError('INVALID_LEGACY_ATTRIBUTION')
+    'provider_request_id','provider_response_id','reported_model','cost_basis','billing_status'))
 
 
 def inference_attempt_projection(jobs):
@@ -94,13 +86,6 @@ def inference_attempt_projection(jobs):
             not math.isfinite(value) or not 0<=value<=maximum):raise ValueError()
         return value
 
-    def unique_json(pairs):
-        value={}
-        for key,item in pairs:
-            if key in value:raise ValueError()
-            value[key]=item
-        return value
-
     try:
         if len(jobs)>6:raise ValueError()
         bound={}
@@ -121,8 +106,8 @@ def inference_attempt_projection(jobs):
         pairs={(entry['id'],entry['model']) for entry in load_catalog()}
         pairs.update((entry.name,entry.model) for entry in local_model_backends())
         placeholders=','.join('?' for _ in bound)
-        with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2) as db:
-            rows=db.execute('SELECT id,task_id,tier,seconds,tokens,length(details),'
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as db, db:
+            rows=db.execute('SELECT id,task_id,tier,seconds,tokens,cost,length(details),'
                 'substr(details,1,32769) FROM reasoning_attempts WHERE task_id IN ('+
                 placeholders+') ORDER BY task_id,id LIMIT 65',tuple(bound)).fetchall()
     except (OSError,sqlite3.Error,ValueError,TypeError,KeyError):
@@ -130,16 +115,14 @@ def inference_attempt_projection(jobs):
     try:
         if len(rows)>64:raise ValueError()
         seen=set();covered=set();attempts=[]
-        for aid,jid,tier,seconds,tokens,detail_size,raw in rows:
+        for aid,jid,tier,seconds,tokens,cost,detail_size,raw in rows:
             if not isinstance(aid,str) or not re.fullmatch('[0-9a-f]{32}',aid) or aid in seen:raise ValueError()
             seen.add(aid)
             if jid not in bound or tier not in {'NANO','MINI','FLAGSHIP'}:raise ValueError()
             if type(detail_size) is not int or not 2<=detail_size<=32768:raise ValueError()
-            detail=json.loads(raw,object_pairs_hook=unique_json,
+            detail=json.loads(raw,object_pairs_hook=reject_duplicate_keys,
                 parse_constant=lambda _:(_ for _ in ()).throw(ValueError()))
-            if not isinstance(detail,dict) or set(detail)-(_INFERENCE_DETAILS|_INFERENCE_ATTRIBUTION|_LEGACY_BILLING):raise ValueError()
-            validate_legacy_billing(detail)
-            if set(detail) & _LEGACY_BILLING and not _INFERENCE_ATTRIBUTION <= set(detail):raise ValueError()
+            if not isinstance(detail,dict) or set(detail)-(_INFERENCE_DETAILS|_INFERENCE_ATTRIBUTION):raise ValueError()
             job=bound[jid]
             requested=(detail['requested_provider'],detail['requested_model'])
             selected=(detail['provider'],detail['model'])
@@ -174,7 +157,7 @@ def inference_attempt_projection(jobs):
                 'selected_provider':selected[0],'selected_model':selected[1],
                 'tier':tier,'success':detail['success'],'failure_code':failure,
                 'fallback_route':routes,'error_classifications':codes,'retries':retry_count,
-                'total_tokens':total,'cached_tokens':cached,
+                'total_tokens':total,'cached_tokens':cached,'cost_usd':number(cost,100),
                 'elapsed_seconds':number(seconds,86400),
                 'job_started_at':timestamp(job.get('started_at')),
                 'job_completed_at':timestamp(job.get('completed_at'))}
@@ -188,7 +171,11 @@ def inference_attempt_projection(jobs):
                 inp=integer(detail['input_tokens'],10**9);out=integer(detail['output_tokens'],10**9)
                 expected_total=None if inp is None or out is None else inp+out
                 if expected_total!=total or cached is not None and (inp is None or cached>inp):raise ValueError()
-                receipt.update(**trace,input_tokens=inp,output_tokens=out)
+                basis=detail['cost_basis']
+                if basis not in {'unknown','provider_usage_x_catalog_rates'} or detail['billing_status']!='unreconciled':raise ValueError()
+                if (basis=='unknown')!=(cost is None):raise ValueError()
+                if basis!='unknown' and expected_total is None:raise ValueError()
+                receipt.update(**trace,input_tokens=inp,output_tokens=out,cost_basis=basis,billing_status='unreconciled')
             receipt['evidence_sha256']=hashlib.sha256(json.dumps(receipt,sort_keys=True,
                 separators=(',',':'),ensure_ascii=True,allow_nan=False).encode()).hexdigest()
             attempts.append(receipt);covered.add(jid)

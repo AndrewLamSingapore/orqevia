@@ -42,7 +42,7 @@ def main():
     names.append('next_integration')
     names.append('cognitive_exact_execution')
     names.append('memory_durability_verifier')
-    names.extend(['canonical_secret_scan', 'status_authority'])
+    names.extend(['canonical_secret_scan', 'canonical_json_files', 'status_authority'])
     names.append('structured_output')
     names.append('contribution_ledger')
     names.append('structured_output_verifier')
@@ -76,7 +76,6 @@ def main():
     names.append('portfolio_reconciliation')
     names.extend(['portfolio_connection_lifecycle', 'sql_python_fabric_qualification', 'portfolio_graph_integrity'])
     names.extend(['compute_ledger', 'portfolio_replay_admission', 'sync_portable_mirror'])
-    names.append('cost_accounting_retirement')
     names.append('evidence_lens_qualification_receipt')
     names.append('lens_claim_authority_current')
     names.append('evidence_lens_live_slice')
@@ -97,7 +96,8 @@ def main():
     names.append('agent_cert_plan')
     names.append('agent_execution_probe')
     names.append('agent_execution_live')
-    names.append('agent_dispatch_api')
+    names.extend(['harness_api', 'agent_dispatch_api', 'objective_api', 'interface_node',
+                  'live_lease_enforcement', 'skill_router', 'intelligence_api'])
     names.append('agent_cert_cases')
     names.append('agent_capability_observatory')
     names.append('agent_cert_numeric')
@@ -168,7 +168,7 @@ def main():
     names.append('fabric_adapters')
     names.extend(['fabric_registry', 'fabric_verification', 'repository_evaluation'])
     names.extend(['fabric_runtime', 'fabric_analytics', 'fabric_foundations', 'fabric_multimodal', 'fabric_speech'])
-    names.append('fabric_adapter_runtime_coverage')
+    names.extend(['fabric_adapter_runtime_coverage', 'fabric_operation_admission', 'fabric_queue_metrics'])
     names.append('fabric_browser')
     names.append('fabric_research')
     names.extend(['resource_guardian', 'home_eco', 'background_admission',
@@ -217,7 +217,17 @@ def main():
     names.extend(['academy_heldout_integrity', 'library_acceptance_integrity', 'retrieval_qualification'])
     names.extend(['civilian_observation_fixture', 'civilian_predictive_benchmark',
                   'civilian_predictive_decision', 'civilian_institutional_learning', 'civilian_metacognitive_audit', 'civilian_empirical_co2'])
+    names.extend(['source_audit_boundaries', 'failsafe'])
     names.extend(['agent_notebooks', 'notebook_registry_migration', 'notebook_certification_transport', 'qualify_semantic_holdout'])
+    # Existing offline privacy, numeric and routing regressions are mandatory.
+    names.extend([
+        'bayesian_probability_integrity', 'bayesian_holdout', 'reasoning_budgets',
+        'provider_runtime', 'openai_deepseek_gateway', 'forecast_workflow',
+        'privacy_masking', 'security_regressions', 'routing_policy', 'target_routing',
+        'higgsfield_file_secret', 'coaching_execution_budgets', 'phase2_application_isolation',
+    ])
+    if len(names) != len(set(names)):
+        raise RuntimeError("duplicate canonical test suite registration")
     paths=[ROOT/'tests'/('test_'+name+'.py') for name in names]
     # Missing suites must fail visibly rather than silently reducing coverage.
     missing=[str(p.relative_to(ROOT)) for p in paths if not p.is_file()]

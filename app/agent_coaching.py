@@ -421,7 +421,7 @@ class CoachingController:
                 bound = (job.get('agent')==row['agent'] and job.get('prompt')==prompt and
                          job.get('model')==self.model and
                          job.get('allow_cloud')==0 and job.get('external_execution')==0 and
-                         job.get('data_classification')=='LOCAL_ONLY' and not job.get('cloud_inflight') and job.get('actual_cost_usd') in (None,0) and
+                         job.get('data_classification')=='LOCAL_ONLY' and job.get('actual_cost_usd',0)==0 and
                          response_contract_matches(job, request))
                 if not bound:
                     return self.self_repair(db,row,'EXECUTION_BINDING_MISMATCH',{'job_id':row.get('job_id')})
@@ -511,7 +511,7 @@ class CoachingController:
             if row['program_id']=='role' and row['phase']=='acceptance' and row['baseline_request_sha256']!=request_hash:
                 return self.self_repair(db,row,'ACCEPTANCE_REQUEST_CHANGED')
             job = self.queue.submit(agent=row['agent'],prompt=prompt,priority='background',model_role='deep',model=self.model,
-                                    ram_mb=1024,vram_mb=0,timeout_seconds=coaching_execution_seconds(row['program_id']),max_retries=0,
+                                    ram_mb=1024,vram_mb=0,timeout_seconds=coaching_execution_seconds(row['program_id']),max_retries=0,max_cost_usd=0,
                                     allow_cloud=False,external_execution=False,classification='R0',
                                     data_classification='LOCAL_ONLY',task_class='classification',response_format='strict_json',
                                     response_schema=request.get('response_schema'),idempotency_key=key,
@@ -519,7 +519,7 @@ class CoachingController:
                                     request_digest=request_hash)
             db.execute("UPDATE coaching_sessions SET state='WAITING',job_id=?,job_key=?,request_sha256=?,prompt_sha256=?,baseline_request_sha256=COALESCE(baseline_request_sha256,?),updated_epoch=? WHERE id=?",
                        (job['id'],key,request_hash,prompt_hash,request_hash if row['phase']=='baseline' else None,self.clock(),row['id']))
-            self.event(db,{**row,'job_id':job['id']},'SUBMITTED',{'request_sha256':request_hash,'effective_prompt_sha256':prompt_hash})
+            self.event(db,{**row,'job_id':job['id']},'SUBMITTED',{'request_sha256':request_hash,'effective_prompt_sha256':prompt_hash,'max_cost_usd':0})
             return 'SUBMITTED'
 
 def main():

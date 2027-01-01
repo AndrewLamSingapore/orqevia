@@ -134,12 +134,12 @@ or distributed inference qualification from this test.
 
 | Gate | Required observation |
 | --- | --- |
-| C0 scope | Actual approved isolated cloud identity, region, service availability, cost cap and cleanup |
-| C1 persistence | New boot ID, auto-start, identical synthetic receipt and non-root replay; externally collected evidence |
-| C2 independent service | Existing gateway entrypoint with isolated stores and scoped TLS access; verify no ABEX/DELL or model dependencies; test authenticated synthetic execution |
-| C3 understand and monitor | Existing OpenTelemetry and provider metrics; redacted heartbeat, service failures, backup age, disk saturation and billing alerts; verify alert delivery from outside the host |
+| C0 scope | After the pause through 1 March 2027 and explicit owner authorization: actual approved isolated cloud identity, region, service availability, enforceable cost limits, data policy, cleanup and rollback. No authentication or provisioning before approval. |
+| C1 persistence | New boot ID, auto-start, identical synthetic receipt and non-root replay; externally collected evidence; measure resource use on the minimum supported host |
+| C2 independent service | Existing gateway entrypoint with isolated stores and scoped TLS access; verify no ABEX/DELL or model dependencies; test authenticated synthetic execution and the model-free supported task |
+| C3 understand and monitor | Existing OpenTelemetry and provider metrics; redacted heartbeat, service failures, backup age, disk saturation and billing alerts; verify alert delivery from outside the host; measure cost per accepted outcome without logging raw prompts or sensitive data |
 | C4 protect and recover | Scoped identity, restricted network, bounded systemd recovery of known service failures; restore from independent backup, verify evidence and roll back; no arbitrary shell, IAM edits, destructive or cross-cloud actions |
-| C5 independence | Demonstrate authenticated cloud workload while both local computers are offline, with persistent receipts and measured recovery; local-only workloads remain unavailable unless independently qualified |
-| C6 expansion | Independently qualify authorized cloud inference and portability only if justified; no automatic provider fallback, shared credentials or silent cross-border data transfer |
+| C5 independence | Demonstrate authenticated cloud workload while both local computers are offline, with persistent receipts and measured recovery; local-only workloads remain unavailable unless independently qualified. For any public user-facing task, verify representative first-time human completion under the [interface standard](../../../docs/INTERFACE-ACCESS-STANDARD.md) before broad accessibility claims. |
+| C6 expansion | Independently qualify optional OpenRouter multi-model routing and AWS Bedrock governed inference only where approved evaluations establish benefit over local execution; AgentCore only if the existing coordinator lacks a demonstrated capability that cannot be met more simply. Use existing provider interfaces, scoped server-side credentials, explicit route and data policies, hard usage limits, receipt-based cost/quality and fail-closed fallback. No required provider, silent fallback, shared credentials or cross-border transfer. |
 
 For every gate record source revision, provider/region (sanitized), observation date, independent verification link, test outcome and limitations. Keep current coursework outcomes in [the consolidated acceptance register](CONSOLIDATED-ACCEPTANCE.md). AI-assisted code and CI do not establish personal academic competency or production readiness. SilverCare SG remains independent.

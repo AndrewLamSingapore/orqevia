@@ -61,22 +61,25 @@ def test_default_local_only_and_no_caller_overrides(interface, monkeypatch):
     assert body.data_classification == 'LOCAL_ONLY' and body.max_cost_usd == 0
     assert body.minimum_tier == 'NANO' and body.classification == 'R0' and body.capability == 'auto'
     health=client.get('/interface/v1/health').json()
-    assert health['cloud_configuration_ready'] is False and health['cloud_enabled'] is False
+    assert health['cloud_configuration_ready'] is True and health['cloud_enabled'] is False
     assert health['cloud_provider_health'] == 'UNMEASURED' and health['cloud_network_probe_performed'] is False
 
 
-def test_legacy_server_permission_cannot_dispatch_external_work(interface):
+def test_server_permission_routes_into_shared_queue_without_network(interface):
     client, configure, compute, _ = interface
     configure(data_classification='CLOUD_PERMITTED', max_cost_usd=1)
     health=client.get('/interface/v1/health').json()
-    assert not health['cloud_enabled'] and not health['cloud_client_permitted']
+    assert health['cloud_enabled'] is True
     assert 'fixture-only-key' not in json.dumps(health)
     result=client.post('/interface/v1/objectives', json={'objective': 'Write a concise note', 'idempotency_key': 'cloud'})
     assert result.status_code == 202, result.text
     task=client.get('/interface/v1/tasks/'+result.json()['task_id']).json()
-    assert task['state'] == 'COMPLETED_WITH_FAILURES'
-    assert all(step['state'] == 'blocked' for step in task['steps'])
-    assert compute.queue.list() == []
+    job=task['steps'][0]['dispatch']['job']
+    assert job['preferred_provider'] == 'fixture-cloud'
+    assert job['allow_cloud'] and job['data_classification'] == 'CLOUD_PERMITTED' and job['max_cost_usd'] == 1
+    claimed=compute.queue.claim('fixture-worker', compute.providers())
+    assert claimed['id'] == job['id'] and claimed['estimated_cost_usd'] > 0
+    assert claimed['harness_envelope'] is None
     # No worker pool is started and the claimed job is deliberately not executed.
 
 
@@ -94,6 +97,8 @@ def test_secrets_still_excluded_by_core_dispatcher(interface):
 
 @pytest.mark.parametrize('values', [
     {'data_classification': 'public'}, {'data_classification': None}, {'data_classification': []},
+    {'max_cost_usd': -1}, {'max_cost_usd': 101}, {'max_cost_usd': float('nan')},
+    {'max_cost_usd': float('inf')}, {'max_cost_usd': True}, {'max_cost_usd': '1'},
 ])
 def test_malformed_policy_fails_closed(interface, values):
     client, configure, compute, _ = interface
@@ -103,13 +108,14 @@ def test_malformed_policy_fails_closed(interface, values):
     assert compute.queue.list() == []
 
 
-def test_health_never_grants_external_authority_and_still_requires_scope(interface, monkeypatch):
+def test_health_requires_credentials_budget_and_scope(interface, monkeypatch):
     client, configure, _, _ = interface
     configure(data_classification='CLOUD_PERMITTED', max_cost_usd=1)
     monkeypatch.delenv('FIXTURE_INTERFACE_CLOUD_KEY')
-    for legacy in (0, -1, 1000, True, 'malformed'):
-        configure(max_cost_usd=legacy)
-        health=client.get('/interface/v1/health').json()
-        assert not health['cloud_client_permitted'] and not health['cloud_configuration_ready'] and not health['cloud_enabled']
-    configure(capabilities=['health.read'])
-    assert client.post('/interface/v1/objectives', json={'objective':'Write a note','idempotency_key':'scope'}).status_code == 403
+    health=client.get('/interface/v1/health').json()
+    assert health['cloud_client_permitted'] and not health['cloud_configuration_ready'] and not health['cloud_enabled']
+    monkeypatch.setenv('FIXTURE_INTERFACE_CLOUD_KEY', 'fixture-key')
+    configure(max_cost_usd=0)
+    assert not client.get('/interface/v1/health').json()['cloud_enabled']
+    configure(max_cost_usd=1, capabilities=['health.read'])
+    assert not client.get('/interface/v1/health').json()['cloud_enabled']
