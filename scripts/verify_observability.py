@@ -21,17 +21,23 @@ from app.observability import PRIVACY_FASTAPI_TELEMETRY, ObservabilitySettings, 
 
 
 class Receiver(BaseHTTPRequestHandler):
-    body = bytearray()
-    requests: list[tuple[str, bytes]] = []
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.requests.append((self.path, raw))
+        self.server.requests.append((self.path, raw))
         self.send_response(200)
         self.end_headers()
 
     def log_message(self, *args):
         return
+
+
+class LoopbackReceiver(ThreadingHTTPServer):
+    """Synthetic-only collector; each server owns its captured payloads."""
+
+    def __init__(self):
+        self.requests: list[tuple[str, bytes]] = []
+        super().__init__(("127.0.0.1", 0), Receiver)
 
 
 def build_app(instrumented: bool, endpoint: str):
@@ -54,14 +60,14 @@ def build_app(instrumented: bool, endpoint: str):
                 endpoint=endpoint,
                 sample_ratio=1.0,
                 service_name="orqevia-verification",
-                environment="abex-local",
+                environment="ci-loopback",
             ),
         )
     return app, state
 
 
 def main() -> int:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
+    server = LoopbackReceiver()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     endpoint = f"http://127.0.0.1:{server.server_port}"
@@ -88,12 +94,12 @@ def main() -> int:
         assert observability._TRACE_PROVIDER.force_flush(3000)
         assert observability._METER_PROVIDER.force_flush(3000)
 
-        payloads = dict(Receiver.requests)
+        payloads = dict(server.requests)
         if "/v1/traces" not in payloads:
             raise RuntimeError("no OTLP trace export observed")
         if "/v1/metrics" not in payloads:
             raise RuntimeError("no OTLP metric export observed")
-        combined = b"".join(raw for _, raw in Receiver.requests)
+        combined = b"".join(raw for _, raw in server.requests)
         if sentinel.encode() in combined:
             raise RuntimeError("private request body appeared in telemetry")
         result = {
