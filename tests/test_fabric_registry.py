@@ -614,3 +614,30 @@ def test_static_pwa_catalog_does_not_claim_live_verification():
     ]
     assert all(item["status"] == "IMPLEMENTED" for item in public["registry"]["fabrics"])
     assert "no live verification is asserted" in public["note"]
+
+
+def test_public_catalog_projections_are_isolated_without_rebuilding_receipts(monkeypatch):
+    from app import fabric_runtime
+
+    original = fabric_runtime.execution_receipt_schema
+    calls = []
+
+    def track(*args):
+        calls.append(args[0])
+        return original(*args)
+
+    monkeypatch.setattr(fabric_runtime, "execution_receipt_schema", track)
+    first = load_fabric_registry()
+    assert calls == [f"f{number:02d}" for number in range(1, 37)]
+    second = load_fabric_registry()
+    assert first["fabrics"] == second["fabrics"]
+    entry = first["fabrics"][0]
+    runtime = entry["runtime_contract"]
+    runtime["execution_receipt_schema"]["oneOf"].clear()
+    assert entry["output_schema"]["properties"]["data"]["oneOf"]
+    runtime["request_schema"]["oneOf"].clear()
+    assert entry["input_schema"]["oneOf"]
+    runtime["response_schema"]["properties"].clear()
+    assert entry["output_schema"]["properties"]
+    runtime["operations"][0]["input_schema"].clear()
+    assert load_fabric_registry()["fabrics"] == second["fabrics"]

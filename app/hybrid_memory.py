@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import math
 import os
 import sqlite3
 import urllib.request
@@ -14,7 +15,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any
 
-from .memory import MemoryStore, embedding_cosine, validate_embedding_vector
+from .memory import MemoryStore, embedding_cosine, embedding_cosine_to_unit_query, validate_embedding_vector
 from .settings import SETTINGS, PrimeSettings
 
 
@@ -170,11 +171,16 @@ class HybridMemory:
             candidates = self.store.all_durable(limit=2000)
             stored = self._stored_vectors(candidates)
             usable = False
+            # Reuse only hashes of these detached current-candidate objects.
+            # Lexical and pre-repair snapshots still require their own checks.
+            probe_hashes = {}
             for item in candidates:
                 key = (item["memory_kind"], item["memory_key"])
-                if key in stored and stored[key][0] == self._hash(self._text(item)):
-                    usable = True
-                    break
+                if key in stored:
+                    probe_hashes[key] = self._hash(self._text(item))
+                    if stored[key][0] == probe_hashes[key]:
+                        usable = True
+                        break
             qv = []
             query_error = None
             if usable:
@@ -182,6 +188,10 @@ class HybridMemory:
                     qv = self._validate_vector(self._embed(query))
                 except Exception as exc:
                     query_error = type(exc).__name__
+            # Query vector validation above rejects nonfinite/zero vectors.
+            # All candidates share this same query; normalize it once.
+            query_norm = math.hypot(*qv)
+            unit_query = tuple(x / query_norm for x in qv) if qv else ()
             lexical_by_key = {(x["memory_kind"], x["memory_key"]): x for x in lexical}
             reranked = []
             unavailable = 0
@@ -194,7 +204,8 @@ class HybridMemory:
                 # Without either a compatible-size vector or lexical evidence,
                 # the content digest cannot contribute to retrieval.
                 current_hash = (
-                    self._hash(self._text(item)) if comparable_vector or lexical_item is not None else None
+                    (probe_hashes[key] if key in probe_hashes else self._hash(self._text(item)))
+                    if comparable_vector or lexical_item is not None else None
                 )
                 # Only the exact current SQL content can supply semantic evidence.
                 # Unindexed, changed, corrupt or dimension-mismatched records
@@ -204,7 +215,7 @@ class HybridMemory:
                     unavailable += 1
                 else:
                     compatible_count += 1
-                semantic = self._cosine(qv, vector) if compatible else 0.0
+                semantic = embedding_cosine_to_unit_query(unit_query, vector) if compatible else 0.0
                 lexical_score = (
                     float(lexical_item.get("retrieval_score") or 0.0)
                     if lexical_item is not None and self._hash(self._text(lexical_item)) == current_hash

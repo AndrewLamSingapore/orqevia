@@ -817,9 +817,9 @@ def _error_response_schema():
 
 def _runtime_contract(item, runtime):
     """Publish the supported HTTP contract without promoting source into evidence."""
-    from .fabric_runtime import execution_receipt_schema, execution_request_schema, execution_response_schema
+    from .fabric_runtime import execution_request_schema, execution_response_schema
 
-    runtime = deepcopy(runtime)
+    # executable_contracts() already supplied an isolated contract snapshot.
     prior = {
         key: deepcopy(item[key])
         for key in (
@@ -857,8 +857,8 @@ def _runtime_contract(item, runtime):
     item["roadmap_purpose"] = prior["purpose"]
     item["limitations"] = deepcopy(runtime.get("limitations", []))
     item["contract_status"] = "DEFINED_FOR_LISTED_OPERATIONS"
-    item["input_schema"] = deepcopy(execution_request_schema(runtime))
-    item["output_schema"] = deepcopy(execution_response_schema(identifier, runtime))
+    item["input_schema"] = execution_request_schema(runtime)
+    item["output_schema"] = execution_response_schema(identifier, runtime)
     adapter = "app/fabric_runtime.py"
     if identifier in {"f21", "f22", "f25", "f26", "f27", "f34", "f35"}:
         adapter = "app/fabric_analytics.py"
@@ -959,7 +959,9 @@ def _runtime_contract(item, runtime):
         "response_status": 200,
         "request_schema": deepcopy(item["input_schema"]),
         "response_schema": deepcopy(item["output_schema"]),
-        "execution_receipt_schema": deepcopy(execution_receipt_schema(identifier, runtime)),
+        # This is the same published receipt, not independent verification.
+        # Keep the public trees separately mutable without rebuilding it.
+        "execution_receipt_schema": deepcopy(item["output_schema"]["properties"]["data"]),
         "operations": operations,
         "limitations": deepcopy(item["limitations"]),
         "availability": "ADAPTER_INSTALLED_RUNTIME_PROBE_REQUIRED",

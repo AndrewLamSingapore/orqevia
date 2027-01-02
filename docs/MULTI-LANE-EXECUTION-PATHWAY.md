@@ -86,6 +86,11 @@ are the first implementation. Coordinator coaching is **PENDING**, not deployed.
   authorization scope and cancellation state. No invisible direct-call bypass.
 - Central durable admission provides priority, per-agent fairness, aging,
   bounded waiting, staggered background work and explicit ownership.
+- An installed Resource Guardian in the shared compute database is authoritative
+  even if a producer starts without its profile environment setting. New queue
+  claims and local wire dispatch must fail closed in that case; unclassified
+  off-queue inference also respects a persisted Owner pause. Standalone legacy
+  operation without an installed guardian is not proof of universal admission.
 - Background pause survives successor creation, cleanup and restart. Only
   explicitly authorized isolated tests may execute without resuming production.
 - Waiting does not consume an active execution budget. Use progress-aware
