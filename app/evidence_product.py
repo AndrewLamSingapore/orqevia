@@ -284,7 +284,7 @@ class EvidenceLedger:
             existing = db.execute("select action_id,event_type,payload_json from evidence_events where idempotency_key=?",
                                   (idempotency_key or f"create:{action_id}",)).fetchone()
             if existing:
-                previous = db.execute("select envelope_json from evidence_actions where action_id=? and namespace=?",
+                previous = db.execute("select 1 from evidence_actions where action_id=? and namespace=?",
                                       (existing["action_id"], namespace)).fetchone()
                 if previous is None:
                     raise KeyError("UNKNOWN_ACTION")
@@ -292,7 +292,8 @@ class EvidenceLedger:
                     requested_action_id is not None and requested_action_id != existing["action_id"]
                 ):
                     raise ValueError("INVALID_REFERENCE:idempotency_collision")
-                if self._verify_chain_in_snapshot(db, existing["action_id"], namespace=namespace)["verdict"] != "VALID":
+                verified, integrity = self._verify_chain_in_snapshot(db, existing["action_id"], namespace=namespace)
+                if integrity["verdict"] != "VALID":
                     raise ValueError("LEDGER_INTEGRITY:creation_replay_denied")
                 stored_digest = json.loads(existing["payload_json"]).get("creation_request_digest")
                 if stored_digest is None:
@@ -301,7 +302,7 @@ class EvidenceLedger:
                     raise ValueError("LEDGER_INTEGRITY:legacy_creation_replay_unverified")
                 if stored_digest != request_digest:
                     raise ValueError("INVALID_REFERENCE:idempotency_collision")
-                return json.loads(previous["envelope_json"])
+                return verified
             if db.execute("select 1 from evidence_actions where action_id=?", (action_id,)).fetchone():
                 raise ValueError("LEDGER_INTEGRITY:missing_creation_event")
             encoded = canonical_bytes(envelope)
@@ -335,7 +336,8 @@ class EvidenceLedger:
         request_digest = content_digest(canonical_bytes(request))["value"] if request is not None else None
         with self._lock, self._connect() as db:
             db.execute("begin immediate")
-            if self._verify_chain_in_snapshot(db, action_id, namespace=namespace)["verdict"] != "VALID":
+            envelope, integrity = self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
+            if integrity["verdict"] != "VALID":
                 raise ValueError("LEDGER_INTEGRITY:mutation_denied")
             duplicate = db.execute("select action_id,event_type,payload_json from evidence_events where idempotency_key=?", (idempotency_key,)).fetchone()
             if duplicate:
@@ -346,12 +348,9 @@ class EvidenceLedger:
                     raise ValueError("LEDGER_INTEGRITY:legacy_mutation_replay_unverified")
                 if stored_digest != request_digest:
                     raise ValueError("INVALID_REFERENCE:idempotency_collision")
-                row = db.execute("select envelope_json from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
-                if row is None: raise KeyError("UNKNOWN_ACTION")
-                return json.loads(row["envelope_json"])
-            row = db.execute("select * from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
+                return envelope
+            row = db.execute("select revision from evidence_actions where action_id=? and namespace=?", (action_id, namespace)).fetchone()
             if row is None: raise KeyError("UNKNOWN_ACTION")
-            envelope = json.loads(row["envelope_json"])
             apply(envelope)
             if not _envelope_identity_matches(envelope, action_id, namespace):
                 raise ValueError("LEDGER_INTEGRITY:envelope_identity")
@@ -375,24 +374,18 @@ class EvidenceLedger:
         """Return the verified envelope and chain receipt from one read snapshot."""
         with self._connect() as db:
             db.execute("begin")
-            integrity = self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
-            if integrity["verdict"] != "VALID":
-                return None, integrity
-            row = db.execute(
-                "select envelope_json from evidence_actions where action_id=? and namespace=?",
-                (action_id, namespace),
-            ).fetchone()
-            return _read_bound_envelope(row["envelope_json"], action_id, namespace), integrity
+            return self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
 
     def verify_chain(self, action_id: str, *, namespace: str) -> dict[str, Any]:
         # Read the event chain and head from one SQLite snapshot. Separate
         # connections could observe opposite sides of a concurrent append.
         with self._connect() as db:
             db.execute("begin")
-            return self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
+            _, integrity = self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
+            return integrity
 
-    def _verify_chain_in_snapshot(self, db: sqlite3.Connection, action_id: str, *, namespace: str) -> dict[str, Any]:
-        """Validate the chain inside the caller-owned read or write transaction."""
+    def _verify_chain_in_snapshot(self, db: sqlite3.Connection, action_id: str, *, namespace: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """Return the verified envelope and receipt from the caller's transaction."""
         action_row=db.execute("select envelope_json,envelope_digest,revision from evidence_actions where action_id=? and namespace=?",(action_id,namespace)).fetchone()
         if action_row is None: raise KeyError("UNKNOWN_ACTION")
         events=[dict(row) for row in db.execute("select * from evidence_events where action_id=? order by sequence",(action_id,))]
@@ -416,6 +409,7 @@ class EvidenceLedger:
             except (ValueError, TypeError, UnicodeError, RecursionError):
                 errors.append("LEDGER_INTEGRITY:invalid_event_payload")
             previous = event["event_digest"]
+        envelope = None
         try:
             raw = action_row["envelope_json"]
             envelope = json.loads(raw)
@@ -432,7 +426,8 @@ class EvidenceLedger:
         if events:
             if final_payload is None or final_payload.get("envelope_digest")!=action_row["envelope_digest"] or final_payload.get("revision")!=action_row["revision"]:
                 errors.append("LEDGER_INTEGRITY:envelope_head_binding")
-        return {"verdict": "VALID" if not errors else "INVALID", "errors": errors, "events": len(events), "head": previous}
+        integrity = {"verdict": "VALID" if not errors else "INVALID", "errors": errors, "events": len(events), "head": previous}
+        return (None if errors else envelope), integrity
 
     def query(self, *, namespace: str, actor_id: str | None = None,
               verification_state: str | None = None) -> list[dict[str, Any]]:

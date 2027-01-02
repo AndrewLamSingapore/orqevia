@@ -545,3 +545,44 @@ def test_verified_read_binds_envelope_and_chain_to_same_snapshot(tmp_path, monke
     assert integrity["verdict"] == "VALID" and integrity["head"] == before_head
     envelope, integrity = ledger.read_with_integrity(item.action_id, namespace="demo")
     assert envelope is None and integrity["verdict"] == "INVALID"
+
+
+def test_verified_read_and_replays_decode_envelope_once(tmp_path, monkeypatch):
+    ledger = EvidenceLedger(tmp_path / "decode.db")
+    request = dict(namespace="demo", objective="Decode fixture",
+                   actor={"type": "SERVICE", "id": "fixture"},
+                   authority={"scope": "test", "source": "fixture"},
+                   idempotency_key="create:fixture")
+    envelope = ledger.create(**request)
+    action_id = envelope["action_id"]
+    mutation = dict(namespace="demo", event_type="FIXTURE",
+                    idempotency_key="mutate:fixture", request={"fixture": True})
+    ledger.mutate(action_id, apply=lambda value: None, **mutation)
+    with sqlite3.connect(ledger.path) as db:
+        raw = db.execute("select envelope_json from evidence_actions where action_id=?",
+                         (action_id,)).fetchone()[0]
+    original = json.loads
+    decodes = []
+
+    def counted(value, *args, **kwargs):
+        if value == raw:
+            decodes.append(value)
+        return original(value, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", counted)
+    read, integrity = ledger.read_with_integrity(action_id, namespace="demo")
+    assert read == envelope and integrity["verdict"] == "VALID"
+    assert len(decodes) == 1
+    assert ledger.create(**request) == envelope
+    assert len(decodes) == 2
+
+    def forbidden(value):
+        raise AssertionError("idempotent replay reapplied mutation")
+
+    assert ledger.mutate(action_id, apply=forbidden, **mutation) == envelope
+    assert len(decodes) == 3
+    read["objective"] = "caller mutation"
+    assert ledger.read_with_integrity(action_id, namespace="demo")[0] == envelope
+    assert len(decodes) == 4
+    assert ledger.verify_chain(action_id, namespace="demo")["verdict"] == "VALID"
+    assert len(decodes) == 5
