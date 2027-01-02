@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import math
+import sys
 from collections import deque
+from operator import mul
 from typing import Any, Iterable
+
+_MIN_NORMAL_NORM = math.sqrt(sys.float_info.min)
 
 
 class RelationalMatrix:
@@ -36,21 +40,47 @@ class VectorStore:
             raise ValueError("vector cannot be empty")
         self.vectors[key] = [float(value) for value in vector]
 
-    def _cosine(self, left: list[float], right: list[float]) -> float:
+    def _cosine(self, left: list[float], right: list[float], *, left_norm: float | None = None) -> float:
         if len(left) != len(right):
             return 0.0
-        dot = sum(a * b for a, b in zip(left, right))
-        norm_l = math.sqrt(sum(a * a for a in left))
-        norm_r = math.sqrt(sum(b * b for b in right))
-        if norm_l == 0 or norm_r == 0:
+        dot = sum(map(mul, left, right))
+        norm_l = math.sqrt(sum(map(mul, left, left))) if left_norm is None else left_norm
+        norm_r = math.sqrt(sum(map(mul, right, right)))
+        denominator = norm_l * norm_r
+        # Preserve the existing calculation for ordinary finite magnitudes.
+        # Squared magnitudes below the normal range can lose precision even
+        # before underflow to zero; rescale those inputs as well.
+        if (norm_l >= _MIN_NORMAL_NORM
+                and norm_r >= _MIN_NORMAL_NORM
+                and math.isfinite(denominator) and math.isfinite(dot)):
+            cosine = dot / denominator
+            if cosine > 1.0:
+                return 1.0
+            if cosine < -1.0:
+                return -1.0
+            return cosine
+        if not left or not right:
             return 0.0
-        return dot / (norm_l * norm_r)
+        if not (all(map(math.isfinite, left)) and all(map(math.isfinite, right))):
+            raise ValueError("cosine vectors must be finite")
+        scale_l = max(map(abs, left))
+        scale_r = max(map(abs, right))
+        if scale_l == 0 or scale_r == 0:
+            return 0.0
+        a = [value / scale_l for value in left]
+        b = [value / scale_r for value in right]
+        cosine = math.fsum(x * y for x, y in zip(a, b)) / (math.hypot(*a) * math.hypot(*b))
+        return max(-1.0, min(1.0, cosine))
 
     def search(self, query: list[float], top_k: int = 5) -> list[tuple[str, float]]:
         if top_k < 1:
             raise ValueError("top_k must be positive")
+        if not self.vectors:
+            return []
+        # Compute once within this request, not in a persistent mutable cache.
+        left_norm = math.sqrt(sum(map(mul, query, query)))
         scored = sorted(
-            ((key, self._cosine(query, vector)) for key, vector in self.vectors.items()),
+            ((key, self._cosine(query, vector, left_norm=left_norm)) for key, vector in self.vectors.items()),
             key=lambda pair: -pair[1],
         )
         return scored[:top_k]
