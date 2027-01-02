@@ -338,6 +338,7 @@ class JobQueue:
         self._validate_local_request_binding(receipt, expected_attempt)
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
+            self._require_current_guardian(c)
             row = c.execute("SELECT attempts,status,provider,cloud_inflight,lease_until,priority,local_inflight FROM compute_jobs WHERE id=?", (job_id,)).fetchone()
             if (row is None or row['attempts'] != expected_attempt or row['provider'] != provider
                     or row['cloud_inflight'] or row['status'] != 'running'
@@ -1113,10 +1114,19 @@ class JobQueue:
         )
         return float(min(PRIORITIES["critical"] - 1, row["priority"] + boost))
 
+    def _require_current_guardian(self, c):
+        # A worker created before guardian installation, or launched without
+        # its configuration, must not acquire new execution authority.
+        if self.guardian is None:
+            from .resource_guardian import durable_guardian_required
+            if durable_guardian_required(c):
+                raise PermissionError("Installed resource guardian requires configured admission")
+
     @traced('queue.claim',{'component':'compute-queue','operation':'claim'})
     def claim(self, worker_id: str, providers: list[Provider], *, held_job_id: str | None = None) -> dict | None:
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
+            self._require_current_guardian(c)
             claim_time = time.time()
             if self.policy.coordinated:
                 from .home_eco import resource_observation
@@ -1228,6 +1238,7 @@ class JobQueue:
             return None
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
+            self._require_current_guardian(c)
             row = c.execute("SELECT * FROM compute_jobs WHERE id=? AND status='queued' AND local_inflight=0 AND cloud_inflight=0", (job_id,)).fetchone()
             if row is None:
                 return None
@@ -1488,6 +1499,10 @@ class JobQueue:
             settlement_required = c.execute("""SELECT count(*) FROM compute_jobs
                 WHERE local_inflight=1 AND lifecycle_state='SETTLEMENT_REQUIRED'""").fetchone()[0]
             resource_guardian = self.guardian.status(c) if self.guardian is not None else {'configured': False}
+            if self.guardian is None:
+                from .resource_guardian import durable_guardian_required
+                if durable_guardian_required(c):
+                    resource_guardian['admission'] = 'INSTALLED_GUARDIAN_CONFIGURATION_REQUIRED'
             resource_estimates = self.guardian.estimates(c) if self.guardian is not None else []
         return {"statuses":statuses,"running":running,"cloud_inflight":inflight,"daily_spend_usd":spend,"policy":asdict(self.policy),
                 'inference_lifecycle': stages, 'actual_local_slot_owners': sum(r['local_inflight'] for r in stages),

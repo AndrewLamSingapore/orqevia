@@ -1607,3 +1607,88 @@ def test_guardian_identity_rejects_ambiguous_or_truncated_response(monkeypatch, 
     monkeypatch.setattr("urllib.request.build_opener", lambda *handlers: SimpleNamespace(open=open_response))
     assert capture_runtime_identity(policy) is False
     assert len(calls) == 1 and calls[0].endswith("/api/version")
+
+
+def test_unconfigured_worker_cannot_downgrade_installed_guardian(tmp_path, monkeypatch):
+    monkeypatch.delenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", raising=False)
+    path = tmp_path / "jobs.db"
+    # A previously started worker shares exactly the same existing database.
+    legacy = JobQueue(path, QueuePolicy(coordinated=False))
+    provider = Provider("ollama-deep", "local", "gemma3:12b", 4096, 0, 1)
+    first = legacy.submit(agent="a17", prompt="fixture", model_role="deep", priority="high", ram_mb=128)
+    assert legacy.claim_direct(first["id"], [provider])
+    second = legacy.submit(agent="a17", prompt="next", model_role="deep", priority="high", ram_mb=128)
+    guarded = JobQueue(path, QueuePolicy(coordinated=False), guardian=guardian())
+    for worker in (legacy, JobQueue(path, QueuePolicy(coordinated=False))):
+        with pytest.raises(PermissionError, match="Installed resource guardian"):
+            worker.claim_direct(second["id"], [provider])
+        with pytest.raises(PermissionError, match="Installed resource guardian"):
+            worker.claim("fixture", [provider])
+        with pytest.raises(PermissionError, match="Installed resource guardian"):
+            worker.record_local_request_dispatch(first["id"], provider.name,
+                {"route": "/api/chat", "request_payload_sha256": "a"*64}, expected_attempt=1)
+        assert worker.metrics()["resource_guardian"]["admission"] == "INSTALLED_GUARDIAN_CONFIGURATION_REQUIRED"
+    assert guarded.get(second["id"])["status"] == "queued"
+    assert guarded.get(first["id"])["status"] == "running"
+    # Recovery/observation remain available; refusal is only at new admission.
+    with guarded.connect() as db:
+        assert db.execute("SELECT count(*) FROM compute_events WHERE event_type='local_request_dispatched'").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("kind", ["ollama", "cpu"])
+def test_unconfigured_offqueue_rechecks_shared_coordinator_before_wire(tmp_path, monkeypatch, kind):
+    from app.resource_guardian import local_inference_permit, cpu_embedding_permit
+    from app.settings import SETTINGS
+
+    monkeypatch.delenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", raising=False)
+    path = tmp_path / "jobs.db"
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    permit = (lambda: local_inference_permit("gemma3:12b", SETTINGS.ollama_base_url, context_tokens=4096)
+              ) if kind == "ollama" else (lambda: cpu_embedding_permit("a"*64, 2))
+    # Standalone use must not manufacture a coordinator or a pause record.
+    with permit() as (dispatch, complete):
+        dispatch()
+        complete()
+    assert not path.exists()
+
+    queue = JobQueue(path, QueuePolicy(coordinated=False))
+    with permit() as (dispatch, _):
+        BackgroundAdmission(path).install_paused(actor="TEST", reason="Synthetic pause")
+        with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
+            dispatch()
+    with pytest.raises(PermissionError, match="OWNER_BACKGROUND_PAUSED"):
+        with permit():
+            pytest.fail("paused ledger admitted unclassified inference")
+    # Explicit authorized fixture resume is not implicit legacy initialization.
+    state = BackgroundAdmission(path).state()
+    BackgroundAdmission(path).set_paused(False, expected_generation=state["generation"], actor="TEST", reason="Fixture only")
+    with permit() as (dispatch, _):
+        JobQueue(path, QueuePolicy(coordinated=False), guardian=guardian())
+        with pytest.raises(PermissionError, match="Installed resource guardian"):
+            dispatch()
+    with pytest.raises(PermissionError, match="Installed resource guardian"):
+        with permit():
+            pytest.fail("installed guardian downgraded")
+    assert queue.metrics()["resource_guardian"]["admission"] == "INSTALLED_GUARDIAN_CONFIGURATION_REQUIRED"
+
+
+def test_unconfigured_offqueue_does_not_ignore_unreadable_shared_ledger(tmp_path, monkeypatch):
+    from app.resource_guardian import cpu_embedding_permit
+    monkeypatch.delenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", raising=False)
+    path = tmp_path / "jobs.db"
+    path.write_bytes(b"not a SQLite database")
+    monkeypatch.setenv("ORQEVIA_COMPUTE_QUEUE_DB", str(path))
+    with pytest.raises(PermissionError, match="ledger unavailable"):
+        with cpu_embedding_permit("a"*64, 2):
+            pytest.fail("unreadable shared ledger admitted inference")
+    assert path.read_bytes() == b"not a SQLite database"
+
+
+def test_reservation_only_projection_distinguishes_empty_legacy_and_retained_ownership(tmp_path):
+    from app.resource_guardian import durable_guardian_required
+    queue = JobQueue(tmp_path / "jobs.db", QueuePolicy(coordinated=False))
+    with queue.connect() as db:
+        db.execute("CREATE TABLE compute_resource_job_reservations (job_id TEXT)")
+        assert durable_guardian_required(db) is False
+        db.execute("INSERT INTO compute_resource_job_reservations VALUES ('retained-owner')")
+        assert durable_guardian_required(db) is True

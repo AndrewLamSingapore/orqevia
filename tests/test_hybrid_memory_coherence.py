@@ -328,3 +328,43 @@ def test_index_scan_releases_validated_vectors_without_changing_search(memory):
     assert memory.index_pending()["indexed"] == 1
     assert memory.index_pending()["pending"] == 0
     assert memory.search("unrelated")[0]["retrieval_mode"] == "persistent_hybrid"
+
+
+def test_probe_hash_is_reused_only_for_current_candidate_snapshot(memory, monkeypatch):
+    write(memory, "item", "emerald")
+    memory.index_pending()
+    defer_index(memory, monkeypatch)
+    seen = []
+    original = memory._text
+
+    def track(item):
+        seen.append(item)
+        return original(item)
+
+    monkeypatch.setattr(memory, "_text", track)
+    result = memory.search("emerald")
+    assert result[0]["semantic_score"] == 1.0
+    assert result[0]["retrieval_score"] > 0
+    # Exactly one canonicalization of the detached current row and one of
+    # the separately read lexical row. Never conflate their snapshots.
+    assert len(seen) == 2
+    assert seen[0] is not seen[1]
+    assert "retrieval_score" not in seen[0]
+    assert "retrieval_score" in seen[1]
+
+
+def test_normalized_query_reranking_preserves_exact_cosine():
+    import math
+    import random
+    from app.memory import embedding_cosine, embedding_cosine_to_unit_query
+
+    rng = random.Random(1156)
+    for dimension in (1, 2, 32, 384, 768):
+        for magnitude in (1e-300, 1.0, 1e300):
+            query = [rng.uniform(-1, 1) * magnitude for _ in range(dimension)]
+            norm = math.hypot(*query)
+            unit = tuple(x / norm for x in query)
+            vectors = [[rng.uniform(-1, 1) * magnitude for _ in query] for _ in range(12)]
+            vectors += [query, [-x for x in query], [0.0] * dimension, [float("inf")] * dimension, []]
+            for vector in vectors:
+                assert embedding_cosine_to_unit_query(unit, vector) == embedding_cosine(query, vector)

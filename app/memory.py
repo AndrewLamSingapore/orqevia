@@ -57,6 +57,20 @@ def embedding_cosine(a: list[float], b: list[float]) -> float:
     return max(-1.0, min(1.0, math.fsum((x / na) * (y / nb) for x, y in zip(a, b))))
 
 
+def embedding_cosine_to_unit_query(unit_query: tuple[float, ...], vector: list[float]) -> float:
+    """Score a validated request-local unit query against one current vector.
+
+    The query normalization is invariant across candidates. Keep the same
+    hypot/fsum formula, vector norm check, dimensionality and clipping.
+    """
+    if not unit_query or len(unit_query) != len(vector):
+        return 0.0
+    norm = math.hypot(*vector)
+    if not math.isfinite(norm) or norm <= 0:
+        return 0.0
+    return max(-1.0, min(1.0, math.fsum(x * (y / norm) for x, y in zip(unit_query, vector))))
+
+
 class MemoryStore:
     def __init__(self, path: str | None = None):
         data_dir = os.getenv("ORQEVIA_DATA_DIR", "/data").strip() or "/data"

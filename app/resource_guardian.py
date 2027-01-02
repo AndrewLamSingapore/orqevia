@@ -671,16 +671,81 @@ def background_paused(db):
     return pause is None or bool(pause[0])
 
 
+def durable_guardian_required(db):
+    """An installed coordinator cannot be downgraded by a process environment."""
+    tables = {row[0] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name IN ('compute_resource_policy','compute_resource_permits',"
+        "'compute_resource_job_reservations')"
+    )}
+    if tables & {"compute_resource_policy", "compute_resource_permits"}:
+        return True
+    # A reservation-only projection can exist for legacy occupancy inspection.
+    # It is not an installed coordinator unless it actually retains ownership.
+    return ("compute_resource_job_reservations" in tables and db.execute(
+        "SELECT 1 FROM compute_resource_job_reservations LIMIT 1"
+    ).fetchone() is not None)
+
+
+def _compute_queue_path():
+    return Path(os.getenv("ORQEVIA_COMPUTE_QUEUE_DB", str(Path(os.getenv("ORQEVIA_DATA_DIR", "/data")) / "compute-queue.db")))
+
+
+def _require_legacy_inference_available():
+    """Fence unconfigured producers against an already-governed shared ledger.
+
+    Standalone installations without a compute ledger retain compatibility.
+    Never create a ledger, resume a pause, infer a profile, or bypass an
+    installed guardian. Off-queue calls have no authenticated priority, so
+    an installed Owner background pause holds them until proper admission.
+    """
+    if os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
+        raise PermissionError("Resource guardian configuration changed before dispatch")
+    path = _compute_queue_path()
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise PermissionError("Shared inference ledger unavailable") from exc
+    try:
+        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+        try:
+            db.execute("BEGIN")
+            if durable_guardian_required(db):
+                raise PermissionError("Installed resource guardian requires configured admission")
+            pause_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='compute_background_admission'"
+            ).fetchone()
+            if pause_table:
+                pause = db.execute("SELECT paused FROM compute_background_admission WHERE id=1").fetchone()
+                if pause is None or pause[0] != 0:
+                    raise PermissionError("Shared inference held: OWNER_BACKGROUND_PAUSED")
+        finally:
+            db.close()
+    except sqlite3.Error as exc:
+        raise PermissionError("Shared inference ledger unavailable") from exc
+
+
+@contextmanager
+def _legacy_inference_permit():
+    _require_legacy_inference_available()
+    # Recheck before the actual dispatch rather than relying on a stale
+    # admission decision if a guardian or pause was installed meanwhile.
+    yield (_require_legacy_inference_available, lambda: None)
+
+
 @contextmanager
 def local_inference_permit(model, endpoint, *, context_tokens, output_tokens=None, timeout_seconds=120):
     """Opt-in shared background permit; only a validated closed response settles it.
 
-    No configured guardian preserves the historical path. A configured guardian
-    must use the existing canonical queue database; never create a second one.
+    No configured guardian preserves standalone compatibility only. An installed
+    guardian must use the existing canonical queue database; never create a second one.
     A transport failure retains the reservation until independent reconciliation.
     """
     if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
-        yield (lambda: None, lambda: None)
+        with _legacy_inference_permit() as permit:
+            yield permit
         return
     guardian = ResourceGuardian.from_environment()
     if guardian is None:
@@ -706,7 +771,8 @@ def cpu_embedding_permit(model_sha256, threads, *, bundle_sha256=None,
                          runtime_versions=None, timeout_seconds=75):
     """Reserve the existing inference slot for explicitly measured pinned CPU work."""
     if not os.getenv("ORQEVIA_RESOURCE_GUARDIAN_PROFILE", "").strip():
-        yield (lambda: None, lambda: None)
+        with _legacy_inference_permit() as permit:
+            yield permit
         return
     guardian = ResourceGuardian.from_environment()
     if guardian is None:
@@ -728,7 +794,7 @@ def cpu_embedding_permit(model_sha256, threads, *, bundle_sha256=None,
 def _shared_inference_permit(guardian, workload, timeout_seconds):
     data = guardian.profile.data
     number(timeout_seconds, minimum=0.001, maximum=86400)
-    path = Path(os.getenv("ORQEVIA_COMPUTE_QUEUE_DB", str(Path(os.getenv("ORQEVIA_DATA_DIR", "/data")) / "compute-queue.db")))
+    path = _compute_queue_path()
     uri = path.resolve().as_uri() + "?mode=rw"
     permit = uuid.uuid4().hex
 
