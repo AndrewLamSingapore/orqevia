@@ -684,12 +684,14 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
                 if actor != 'a04' or body.capability != 'responsibility.a04':
                     raise ValueError('Weighted decisions belong to a04')
                 from .weighted_decision import solve_from_context
+                # Bind the calculator input and its evidence to identical bytes.
+                context_bytes = body.context.encode('utf-8')
                 calculation_action = ActionRecord(task_id,actor,'decision.weighted.calculate',
                     'weighted-calculator',classification=body.classification,
                     model_backend='deterministic',parameters_summary={
-                        'input_sha256':hashlib.sha256(body.context.encode('utf-8')).hexdigest()})
+                        'input_sha256':hashlib.sha256(context_bytes).hexdigest()})
                 data = DirectExecutor(action_ledger()).execute(calculation_action,
-                    lambda:solve_from_context(body.context.encode('utf-8')))
+                    lambda:solve_from_context(context_bytes))
             else:
                 if runtime_status:
                     data = build_report(task_id, root)

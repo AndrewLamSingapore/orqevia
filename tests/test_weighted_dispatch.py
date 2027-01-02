@@ -46,6 +46,9 @@ def test_a04_dispatch_calculates_persists_artifact_and_records_real_tool_actions
     assert {r["action_type"] for r in completed} == {"decision.weighted.calculate", "decision.weighted.artifact"}
     assert all(r["agent_id"] == "a04" and r["success"] is True for r in completed)
     assert result["calculation_action_id"] in {r["action_id"] for r in completed}
+    from hashlib import sha256
+    calculation = next(r for r in completed if r["action_type"] == "decision.weighted.calculate")
+    assert calculation["parameters_summary"]["input_sha256"] == sha256(body["context"].encode("utf-8")).hexdigest()
 
 
 def test_explicit_weighted_objective_routes_to_a04_and_displays_the_persisted_calculation(api, monkeypatch):

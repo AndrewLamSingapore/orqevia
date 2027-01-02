@@ -573,7 +573,7 @@ class Factory:
                 or pocket["reason"] != "QUALITY_FAILURE"
                 or pocket["version"] != proposal.from_version
                 or evaluation["proposal_id"] != proposal_id
-                or evaluation["candidate_sha256"] != digest(proposal.proposed_change)
+                or evaluation["candidate_sha256"] != (candidate_sha256 := digest(proposal.proposed_change))
                 or evaluation["provenance"]["source_revision"] != self.store.revision
                 or proposal.provenance.source_revision != self.store.revision
                 or evaluation["suite_sha256"] != self.academy.suite_digest()
@@ -601,7 +601,7 @@ class Factory:
                 approver=principal.actor,
                 approved=True,
                 reason=reason,
-                candidate_sha256=digest(proposal.proposed_change),
+                candidate_sha256=candidate_sha256,
                 previous_version=previous.version,
                 promoted_version=promoted.version,
                 audit_refs=(proposal_id, evaluation_id),

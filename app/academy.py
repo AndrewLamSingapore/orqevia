@@ -420,10 +420,11 @@ class PersistentAcademy(Academy):
         baseline = db.execute("SELECT id FROM pocket_records WHERE kind='library_skill' AND owner=? "
                               "AND json_extract(body,'$.version')=?", (proposal.owner, proposal.from_version)).fetchone()
         original = self.store.get(db, "library_skill", baseline[0], proposal.owner) if baseline else None
-        if original is None or digest(original["artifact"]) == digest(proposal.proposed_change):
+        candidate_sha256 = digest(proposal.proposed_change)
+        if original is None or digest(original["artifact"]) == candidate_sha256:
             results.append({"case_id": "candidate-must-change-the-observed-behavior", "passed": False, "category": "correctness"})
         evaluation = EvaluationRecord(owner=proposal.owner, proposal_id=proposal.id, evaluator="a18",
-            candidate_sha256=digest(proposal.proposed_change), suite_sha256=_pocket_suite_digest(suite),
+            candidate_sha256=candidate_sha256, suite_sha256=_pocket_suite_digest(suite),
             passed=all(row["passed"] for row in results), regression_results=tuple(results),
             safety_passed=category("safety"), correctness_passed=category("correctness"),
             traceability_passed=category("traceability"), generalization_passed=category("generalization"),
