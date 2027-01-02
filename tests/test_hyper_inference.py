@@ -280,6 +280,46 @@ class MatrixTests(unittest.TestCase):
         vectors = VectorStore({"a": [1.0, 0.0], "b": [0.0, 1.0]})
         self.assertEqual(vectors.search([1.0, 0.1], top_k=1)[0][0], "a")
 
+    def test_vector_cosine_extreme_finite_values_and_order(self):
+        for scale in (1e300, 1e-300, 1e-160):
+            with self.subTest(scale=scale):
+                vectors = VectorStore({
+                    "first": [scale, scale],
+                    "second": [scale, scale],
+                    "orthogonal": [scale, -scale],
+                    "zero": [0.0, 0.0],
+                    "different_dim": [scale],
+                    "opposed": [-scale, -scale],
+                })
+                result = vectors.search([scale, scale], top_k=6)
+                self.assertEqual([key for key, _ in result], [
+                    "first", "second", "orthogonal", "zero", "different_dim", "opposed",
+                ])
+                for (_, score), expected in zip(result, (1, 1, 0, 0, 0, -1)):
+                    self.assertAlmostEqual(score, expected, places=14)
+        self.assertAlmostEqual(
+            VectorStore({"opposed": [-1e300, 1e300]}).search([1e-300, -1e-300])[0][1],
+            -1.0,
+        )
+
+    def test_vector_cosine_nonfinite_input_fails_closed(self):
+        for invalid in (float("nan"), float("inf"), -float("inf")):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    VectorStore({"bad": [invalid]}).search([1.0])
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    VectorStore({"valid": [1.0]}).search([invalid])
+
+    def test_vector_query_norm_is_request_local(self):
+        query = [1.0, 0.0]
+        vectors = VectorStore({"a": [1.0, 0.0], "b": [0.0, 1.0]})
+        self.assertEqual(vectors.search(query), [("a", 1.0), ("b", 0.0)])
+        query[:] = [0.0, 2.0]
+        self.assertEqual(vectors.search(query), [("b", 1.0), ("a", 0.0)])
+        vectors.vectors["b"][:] = [0.0, -1.0]
+        self.assertEqual(vectors.search(query), [("a", 0.0), ("b", -1.0)])
+        self.assertEqual(VectorStore().search(query), [])
+
     def test_knowledge_graph_and_causal_model(self):
         graph = KnowledgeGraph()
         graph.add_edge("A", "B")
