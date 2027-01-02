@@ -464,13 +464,16 @@ def qualify_experimental_reasoning(manifest, contributions, admit):
         # This selector receives only candidate predictions and available test
         # names, never measured outcomes or the expected surviving rule.
         strategies = []
+        pair_count = len(active) * (len(active) - 1) // 2
         for scenario in sorted(available):
             separated = sum(
                 predict(left, scenario) != predict(right, scenario)
                 for left, right in itertools.combinations(sorted(active), 2)
             )
             if separated:
-                strategies.append(Strategy(scenario, frozenset({"fixture-observation"}), separated, 1.0))
+                # The selector expects gain in [0, 1]; the pair fraction
+                # preserves ordering while satisfying the canonical contract.
+                strategies.append(Strategy(scenario, frozenset({"fixture-observation"}), separated / pair_count, 1.0))
         return select_strategy(strategies, {"fixture-observation"}, 1.0)
 
     def run(read, available, budget):
