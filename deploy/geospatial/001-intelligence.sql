@@ -65,4 +65,12 @@ END $$;
 --     orqevia.observations TO <runtime_role>;
 -- GRANT SELECT ON orqevia.schema_migrations TO <runtime_role>;
 INSERT INTO orqevia.schema_migrations(version) VALUES(1) ON CONFLICT DO NOTHING;
+-- Revision 2: separate logical revision identity from raw upload identity.
+-- NULL retains the original content-addressed ID for every historical row;
+-- no backfill, row-security change, or historical receipt rewrite is needed.
+ALTER TABLE orqevia.document_versions ADD COLUMN IF NOT EXISTS content_sha256
+  text CHECK (content_sha256 ~ '^[a-f0-9]{64}$');
+CREATE INDEX IF NOT EXISTS document_versions_owner_digest
+  ON orqevia.document_versions(owner_id, (COALESCE(content_sha256,document_id)));
+INSERT INTO orqevia.schema_migrations(version) VALUES(2) ON CONFLICT DO NOTHING;
 COMMIT;

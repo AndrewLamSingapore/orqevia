@@ -81,6 +81,40 @@ Read GEOSPATIAL-VECTOR-ASSESSMENT.md before provisioning.
     Only public-reference USGS records are accepted; private observation ingestion
     is deliberately unsupported. Existing authenticated bridge reads remain required.
 
+## Document revision identity (source candidate)
+
+The existing migration script also records schema revision 2. Reapply it as the
+migration owner against a restored **disposable** copy of revision 1 before
+qualifying the candidate adapter; the active FAISS store needs no migration.
+The optional PostgreSQL path remains parked. The runtime role must not apply DDL.
+
+- Historical document IDs and chunk receipts remain unchanged. A NULL
+  `document_versions.content_sha256` means the original ID is the raw content
+  hash. New IDs bind source name, revision number and content hash, while the
+  separate hash identifies the immutable parser input. Treat returned document
+  IDs as opaque 64-character identifiers, not raw file hashes.
+- Only a current revision may satisfy an unchanged upload. For a known source,
+  different bytes advance that source even if already indexed elsewhere. For a
+  previously unseen name, identical bytes of a current source retain the existing
+  renamed-upload deduplication behavior. A historical match alone cannot satisfy
+  the upload. Restoration A → B → A creates revision 3; revisions 1 and 2 remain
+  available as historical metadata but cannot ground a current retrieval.
+- Original bytes are retained once per content hash and extension within the
+  existing private upload namespace. Current duplicates skip extraction and
+  embedding; restored or changed revisions are extracted and embedded again,
+  since historical vectors do not establish current embedding-runtime provenance.
+- Verify both pre-existing and new revision receipts under the runtime role,
+  owner isolation, current-only retrieval and repeat ingestion after reopen.
+  Do not alter old IDs, disable row security or remove historical generations.
+
+After the first revision-2 write, do not run an older ingestion binary against
+the same dataset: it assumes document ID equals content hash. Preserve the
+migration and current receipts; stop writes and use the qualified candidate or a
+separate restored pre-cutover backup for rollback, with explicit reconciliation
+of subsequent writes. This also applies to FAISS generations. There is no
+destructive schema down-migration and no automatic concurrent writer or backend
+switch.
+
 ## Browser qualification
 
 `scripts/verify_geospatial_browser.mjs` uses Playwright against loopback port

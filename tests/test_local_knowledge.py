@@ -281,55 +281,58 @@ def test_exact_index_reuse_and_filtered_search_parity(tmp_path, monkeypatch):
     assert local.retrieve("alpha", document_ids=[first["document_id"], second["document_id"]])["status"] == "NO_EVIDENCE"
 
 
-def test_document_binding_legacy_aliases_and_misattribution():
-    from copy import deepcopy
-    from app.local_knowledge import validate_document_bindings
+def test_restored_content_gets_new_current_revision_and_preserves_legacy(engine, monkeypatch):
+    raw=(engine.documents/'alpha.txt').read_bytes()
+    legacy=engine.list_documents()['documents'][0]
+    assert legacy['document_id']==legacy['sha256']==sha(raw)
+    second=engine.ingest('alpha.txt',b'Alpha revised reference.')
+    restored=engine.ingest('alpha.txt',raw)
+    assert restored['version']==3
+    assert len({legacy['document_id'],second['document_id'],restored['document_id']})==3
+    reopened=KnowledgeEngine(engine.root,encoder=Encoder())
+    docs=reopened.list_documents()['documents']
+    assert [d['sha256'] for d in docs]==[sha(raw),sha(b'Alpha revised reference.'),sha(raw)]
+    assert docs[0]==legacy
+    assert reopened.retrieve('alpha',document_ids=[legacy['document_id'],second['document_id']])['status']=='NO_EVIDENCE'
+    hit=reopened.retrieve('alpha',document_ids=[restored['document_id']])['results'][0]
+    assert hit['document_version']==3 and hit['passage']==raw.decode()
+    monkeypatch.setattr(reopened,'_extract_pages',lambda _: pytest.fail('current duplicate parsed'))
+    monkeypatch.setattr(reopened,'_embed',lambda _: pytest.fail('current duplicate embedded'))
+    assert reopened.ingest('alpha.txt',raw)['document_id']==restored['document_id']
+    assert reopened.ingest('renamed.txt',raw)['document_id']==restored['document_id']
 
-    raw = b'Alpha fixture.'
-    revised = b'Alpha revised.'
-    digest = sha(raw)
-    latest = sha(revised)
-    docs = [
-        dict(document_id=digest, source='alpha.txt', version=1, sha256=digest),
-        # The preserved V2 index may have identical bytes under two sources.
-        dict(document_id=digest, source='legacy-copy.txt', version=1, sha256=digest),
-        dict(document_id=latest, source='alpha.txt', version=2, sha256=latest),
-    ]
-    records = [
-        dict(document_id=digest, source='alpha.txt', document_version=1, text=raw.decode(), sha256=digest),
-        dict(document_id=digest, source='legacy-copy.txt', document_version=1, text=raw.decode(), sha256=digest),
-        dict(document_id=latest, source='alpha.txt', document_version=2, text=revised.decode(), sha256=latest),
-    ]
-    validate_document_bindings(docs, records)
-    for key, value in [('source', 'legacy-copy.txt'), ('document_version', 1),
-                       ('document_id', digest), ('sha256', '0' * 64),
-                       ('document_version', True), ('text', []), ('document_id', [])]:
-        corrupt = deepcopy(records)
-        corrupt[2][key] = value
-        with pytest.raises(ValueError, match='Chunk provenance/integrity binding failed'):
-            validate_document_bindings(docs, corrupt)
-    for key, value in [('sha256', '0' * 64), ('version', True),
-                       ('version', 0), ('source', ''), ('document_id', [])]:
-        corrupt = deepcopy(docs)
-        corrupt[2][key] = value
-        with pytest.raises(ValueError, match='Document revision provenance/integrity binding failed'):
-            validate_document_bindings(corrupt, records)
-    with pytest.raises(ValueError, match='Document revision provenance/integrity binding failed'):
-        validate_document_bindings(docs + [docs[-1]], records)
+
+def test_deduplication_does_not_shadow_known_source_or_return_old_revision(tmp_path):
+    engine=KnowledgeEngine(tmp_path,encoder=Encoder())
+    original=b'Alpha initial content.'
+    revised=b'Alpha revision content.'
+    first=engine.ingest('alpha.txt',original)
+    engine.ingest('alpha.txt',revised)
+    # Only history contains the original: an unseen source must not be
+    # redirected to the now-ineligible historical ID.
+    renamed=engine.ingest('other.txt',original)
+    assert renamed['status']=='INDEXED' and renamed['document_id']!=first['document_id']
+    assert renamed['version']==1
+    # A known source must update even if its new bytes are current elsewhere.
+    restored=engine.ingest('alpha.txt',original)
+    assert restored['version']==3 and restored['document_id']!=renamed['document_id']
+    assert len(list((engine.documents/'uploads').glob('*.txt')))==2
+    assert engine.retrieve('alpha',document_ids=[first['document_id']])['status']=='NO_EVIDENCE'
+    assert engine.retrieve('alpha',document_ids=[restored['document_id']])['results'][0]['source']=='alpha.txt'
 
 
 def test_load_refuses_misattributed_current_chunk_without_rewrite(tmp_path):
     local = KnowledgeEngine(tmp_path, encoder=Encoder())
     original = local.ingest('alpha.txt', b'Alpha original.')
     latest = local.ingest('alpha.txt', b'Alpha revised.')
-    # This batch intentionally preserves the existing on-disk ID format.
-    assert original['document_id'] == sha(b'Alpha original.')
-    assert latest['document_id'] == sha(b'Alpha revised.')
+    from app.local_knowledge import document_revision_id
+    assert original['document_id'] == document_revision_id('alpha.txt', 1, sha(b'Alpha original.'))
+    assert latest['document_id'] == document_revision_id('alpha.txt', 2, sha(b'Alpha revised.'))
     index_path, chunks_path, docs_path = local._files()
     records = json.loads(chunks_path.read_text())
     current = next(row for row in records if row['document_id'] == latest['document_id'])
-    # The older ID is known and the passage hash is correct; the source and
-    # version binding still fails. No observed failure may rewrite evidence.
+    # The older ID is known and the passage hash is valid. That alone is
+    # insufficient: the old revision cannot borrow the current revision tag.
     current['document_id'] = original['document_id']
     chunks_path.write_text(json.dumps(records))
     paths = [local.store / 'CURRENT.json', chunks_path, docs_path, index_path]

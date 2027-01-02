@@ -155,3 +155,37 @@ def test_postgres_ineligible_retrieval_skips_inference(engine, monkeypatch):
                                     database=engine.database)
     monkeypatch.setattr(other, '_embed', lambda _: pytest.fail('empty owner must not embed'))
     assert other.retrieve('selection')['status'] == 'NO_EVIDENCE'
+
+
+def test_restore_legacy_revision_and_owner_scoped_current_dedup(engine, tmp_path, monkeypatch):
+    raw=b'The original operational color is red.'
+    digest=hashlib.sha256(raw).hexdigest()
+    # Exact v1 row contract: old IDs equal raw hashes and the new column is
+    # absent from the INSERT. Original chunk receipts must survive v2 writes.
+    embedding=vector(engine._embed([raw.decode()])[0])
+    with engine.database.transaction(engine.owner) as conn:
+        assert conn.execute('SELECT 1 FROM orqevia.schema_migrations WHERE version=2').fetchone()
+        conn.execute('INSERT INTO orqevia.document_versions(owner_id,document_id,source,version,bytes) VALUES(%s,%s,%s,1,%s)',
+            (engine.owner,digest,'color.txt',len(raw)))
+        conn.execute('INSERT INTO orqevia.document_chunks(owner_id,document_id,ordinal,content,content_sha256,embedding,embedding_model,dimensions) VALUES(%s,%s,0,%s,%s,%s::vector,%s,384)',
+            (engine.owner,digest,raw.decode(),digest,embedding,'sentence-transformers/all-MiniLM-L6-v2'))
+    old=engine.list_documents()['documents'][0]
+    assert old['document_id']==old['sha256']==digest
+    second=engine.ingest('color.txt',b'The revised operational color is blue.')
+    renamed=engine.ingest('renamed.txt',raw)
+    restored=engine.ingest('color.txt',raw)
+    assert renamed['version']==1 and restored['version']==3
+    assert len({digest,second['document_id'],renamed['document_id'],restored['document_id']})==4
+    docs=engine.list_documents()['documents']
+    assert docs[0]==old and docs[2]['sha256']==digest
+    assert engine.retrieve('operational color',document_ids=[digest,second['document_id']])['results']==[]
+    assert engine.retrieve('operational color',document_ids=[restored['document_id']])['results'][0]['document_version']==3
+    assert len(list((engine.documents/'postgres-uploads'/engine.owner).glob('*.txt')))==2
+    other=PostgresKnowledgeEngine(tmp_path,owner=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+        database=engine.database,encoder=engine.encoder)
+    assert other.list_documents()['documents']==[]
+    assert other.retrieve('operational color',document_ids=[restored['document_id']])['results']==[]
+    monkeypatch.setattr(engine,'_extract_pages',lambda _: pytest.fail('current duplicate parsed'))
+    monkeypatch.setattr(engine,'_embed',lambda _: pytest.fail('current duplicate embedded'))
+    assert engine.ingest('color.txt',raw)['document_id']==restored['document_id']
+    assert engine.ingest('unknown-name.txt',raw)['document_id']==restored['document_id']
