@@ -1682,3 +1682,13 @@ def test_unconfigured_offqueue_does_not_ignore_unreadable_shared_ledger(tmp_path
         with cpu_embedding_permit("a"*64, 2):
             pytest.fail("unreadable shared ledger admitted inference")
     assert path.read_bytes() == b"not a SQLite database"
+
+
+def test_reservation_only_projection_distinguishes_empty_legacy_and_retained_ownership(tmp_path):
+    from app.resource_guardian import durable_guardian_required
+    queue = JobQueue(tmp_path / "jobs.db", QueuePolicy(coordinated=False))
+    with queue.connect() as db:
+        db.execute("CREATE TABLE compute_resource_job_reservations (job_id TEXT)")
+        assert durable_guardian_required(db) is False
+        db.execute("INSERT INTO compute_resource_job_reservations VALUES ('retained-owner')")
+        assert durable_guardian_required(db) is True

@@ -673,11 +673,18 @@ def background_paused(db):
 
 def durable_guardian_required(db):
     """An installed coordinator cannot be downgraded by a process environment."""
-    return db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' "
+    tables = {row[0] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' "
         "AND name IN ('compute_resource_policy','compute_resource_permits',"
-        "'compute_resource_job_reservations') LIMIT 1"
-    ).fetchone() is not None
+        "'compute_resource_job_reservations')"
+    )}
+    if tables & {"compute_resource_policy", "compute_resource_permits"}:
+        return True
+    # A reservation-only projection can exist for legacy occupancy inspection.
+    # It is not an installed coordinator unless it actually retains ownership.
+    return ("compute_resource_job_reservations" in tables and db.execute(
+        "SELECT 1 FROM compute_resource_job_reservations LIMIT 1"
+    ).fetchone() is not None)
 
 
 def _compute_queue_path():
