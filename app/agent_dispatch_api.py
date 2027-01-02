@@ -731,8 +731,9 @@ def dispatch_request(body: AgentRequest, authorization: str | None, *, parent_ta
             artifact=DirectExecutor(review_ledger).execute(action,create_artifact)
         else:artifact=create_artifact()
         _,raw=factory.retrieve(artifact['artifact_id'])
-        if json.loads(raw)!=data:raise RuntimeError('Deterministic artifact roundtrip mismatch')
-        if runtime_status:validate_report(json.loads(raw))
+        decoded = json.loads(raw)
+        if decoded != data:raise RuntimeError('Deterministic artifact roundtrip mismatch')
+        if runtime_status:validate_report(decoded)
         if initialization and review_ledger.flush(timeout=1) is not True:
             raise HTTPException(503, 'Initialization action delivery is not durable')
         from .outcome_metrics import OutcomeMetrics

@@ -1276,9 +1276,11 @@ class CollectiveStore:
                 "SELECT body_json FROM registry_records WHERE tenant_id=? AND owner_id=? AND kind='agent_capabilities'",
                 self._scope(p),
             ).fetchall()
-            candidates = [
-                json.loads(row[0])["agent_id"] for row in rows if json.loads(row[0])["capability"] == capability
-            ]
+            candidates = []
+            for row in rows:
+                record = json.loads(row[0])
+                if record["capability"] == capability:
+                    candidates.append(record["agent_id"])
             if not candidates:
                 raise CollectiveError("capability is not defined by the canonical registry")
             owner_agent = data.get("owner_agent_id") or candidates[0]

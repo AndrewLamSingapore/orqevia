@@ -545,3 +545,113 @@ def test_verified_read_binds_envelope_and_chain_to_same_snapshot(tmp_path, monke
     assert integrity["verdict"] == "VALID" and integrity["head"] == before_head
     envelope, integrity = ledger.read_with_integrity(item.action_id, namespace="demo")
     assert envelope is None and integrity["verdict"] == "INVALID"
+
+
+def test_verified_read_and_replays_decode_envelope_once(tmp_path, monkeypatch):
+    ledger = EvidenceLedger(tmp_path / "decode.db")
+    request = dict(namespace="demo", objective="Decode fixture",
+                   actor={"type": "SERVICE", "id": "fixture"},
+                   authority={"scope": "test", "source": "fixture"},
+                   idempotency_key="create:fixture")
+    envelope = ledger.create(**request)
+    action_id = envelope["action_id"]
+    mutation = dict(namespace="demo", event_type="FIXTURE",
+                    idempotency_key="mutate:fixture", request={"fixture": True})
+    ledger.mutate(action_id, apply=lambda value: None, **mutation)
+    with sqlite3.connect(ledger.path) as db:
+        raw = db.execute("select envelope_json from evidence_actions where action_id=?",
+                         (action_id,)).fetchone()[0]
+    original = json.loads
+    decodes = []
+
+    def counted(value, *args, **kwargs):
+        if value == raw:
+            decodes.append(value)
+        return original(value, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", counted)
+    read, integrity = ledger.read_with_integrity(action_id, namespace="demo")
+    assert read == envelope and integrity["verdict"] == "VALID"
+    assert len(decodes) == 1
+    assert ledger.create(**request) == envelope
+    assert len(decodes) == 2
+
+    def forbidden(value):
+        raise AssertionError("idempotent replay reapplied mutation")
+
+    assert ledger.mutate(action_id, apply=forbidden, **mutation) == envelope
+    assert len(decodes) == 3
+    read["objective"] = "caller mutation"
+    assert ledger.read_with_integrity(action_id, namespace="demo")[0] == envelope
+    assert len(decodes) == 4
+    assert ledger.verify_chain(action_id, namespace="demo")["verdict"] == "VALID"
+    assert len(decodes) == 5
+
+
+def test_replays_do_not_reserve_writer_and_keep_snapshot_validation(tmp_path, monkeypatch):
+    ledger = EvidenceLedger(tmp_path / "replay.db")
+    request = dict(namespace="demo", objective="Replay", actor={"type": "SERVICE", "id": "test"},
+                   authority={"scope": "test", "source": "test"}, idempotency_key="create")
+    envelope = ledger.create(**request)
+    aid = envelope["action_id"]
+    mutation = dict(namespace="demo", event_type="FIXTURE", idempotency_key="mutate", request={"x": 1})
+    envelope = ledger.mutate(aid, apply=lambda value: None, **mutation)
+    original = ledger._verify_chain_in_snapshot
+    calls = []
+
+    def check(db, action_id, *, namespace):
+        assert db.in_transaction
+        with sqlite3.connect(ledger.path, timeout=0) as other:
+            other.execute("begin immediate")
+            other.rollback()
+        calls.append(action_id)
+        return original(db, action_id, namespace=namespace)
+
+    monkeypatch.setattr(ledger, "_verify_chain_in_snapshot", check)
+    def forbidden(value):
+        raise AssertionError("replay applied callback")
+    assert ledger.create(**request) == envelope
+    assert ledger.mutate(aid, apply=forbidden, **mutation) == envelope
+    assert calls == [aid, aid]
+
+
+def test_concurrent_first_requests_are_rechecked_under_writer(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, RLock
+    path = tmp_path / "race.db"
+    first, second = EvidenceLedger(path), EvidenceLedger(path)
+    # Simulate separate processes: the local coordination lock is not the
+    # correctness boundary. Independent locks must still reconcile in SQLite.
+    second._lock = RLock()
+    request = dict(namespace="demo", objective="Race", actor={"type": "SERVICE", "id": "test"},
+                   authority={"scope": "test", "source": "test"}, idempotency_key="create")
+    def race(fn):
+        gate = Barrier(2)
+        def call(ledger):
+            gate.wait(timeout=5)
+            return fn(ledger)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            return list(pool.map(call, (first, second)))
+    a, b = race(lambda ledger: ledger.create(**request))
+    assert a == b
+    calls = []
+    def mutate(ledger):
+        def apply(value):
+            calls.append(1)
+            value["observations"].append({"fixture": True})
+        return ledger.mutate(a["action_id"], namespace="demo", event_type="FIXTURE",
+                             idempotency_key="mutate", request={"x": 1}, apply=apply)
+    a2, b2 = race(mutate)
+    assert a2 == b2 and len(calls) == 1
+    assert first.verify_chain(a["action_id"], namespace="demo")["verdict"] == "VALID"
+    assert len(first.events(a["action_id"], namespace="demo")) == 2
+
+
+
+def test_ledger_coordination_is_path_scoped(tmp_path):
+    path = tmp_path / "shared.db"
+    first = EvidenceLedger(path)
+    second = EvidenceLedger(path.resolve(), read_only=True)
+    other = EvidenceLedger(tmp_path / "other.db")
+    assert first._lock is second._lock
+    assert first._lock is not other._lock

@@ -418,7 +418,10 @@ class Phase2Kernel:
             if hard:
                 with closing(self.connect()) as db:
                     checks=db.execute(f"select * from phase2_constraint_checks where objective_id=? and evidence_id in ({','.join('?' for _ in refs)})",(objective_id,*refs.values())).fetchall()
-                    check_events={json.loads(row[0])["evidence_id"]:json.loads(row[0]).get("constraint_check_sha256") for row in db.execute("select details_json from phase2_events where objective_id=? and event_type='EVIDENCE_RECORDED'",(objective_id,))}
+                    check_events = {}
+                    for row in db.execute("select details_json from phase2_events where objective_id=? and event_type='EVIDENCE_RECORDED'", (objective_id,)):
+                        event = json.loads(row[0])
+                        check_events[event["evidence_id"]] = event.get("constraint_check_sha256")
                 if {row["evidence_id"] for row in checks}!=set(refs.values()):raise ValueError("constraint check reconciliation mismatch")
                 observed=False;violations=[]
                 for check in checks:
@@ -455,7 +458,10 @@ class Phase2Kernel:
                             raise ValueError("completion evidence is unverified or belongs to another objective")
                     if hard:
                         checks=db.execute(f"select * from phase2_constraint_checks where objective_id=? and evidence_id in ({','.join('?' for _ in refs)})",(objective_id,*refs.values())).fetchall()
-                        check_events={json.loads(row[0])["evidence_id"]:json.loads(row[0]).get("constraint_check_sha256") for row in db.execute("select details_json from phase2_events where objective_id=? and event_type='EVIDENCE_RECORDED'",(objective_id,))}
+                        check_events = {}
+                        for row in db.execute("select details_json from phase2_events where objective_id=? and event_type='EVIDENCE_RECORDED'", (objective_id,)):
+                            event = json.loads(row[0])
+                            check_events[event["evidence_id"]] = event.get("constraint_check_sha256")
                         if {row["evidence_id"] for row in checks}!=set(refs.values()):raise ValueError("constraint check reconciliation mismatch")
                         atomic_observed=False;atomic_violations=[]
                         for check in checks:

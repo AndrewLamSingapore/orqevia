@@ -211,3 +211,31 @@ def test_conflicting_availability_for_same_identity_is_rejected():
 def test_metacognitive_budget_rejects_invalid_types(budget):
     with pytest.raises(ValueError, match="budget"):
         select_strategy([Strategy("ok", frozenset(), 1, 1)], set(), budget)
+
+
+def test_domain_experiment_uses_bounded_information_gain():
+    import hashlib
+    import json
+    from scripts.qualify_python_domains import qualify_experimental_reasoning
+
+    observations = {
+        "baseline": "all_clear", "missing": "more_information_needed",
+        "stale": "more_information_needed", "nitrite": "needs_attention",
+        "nitrate": "needs_attention",
+    }
+    raw = json.dumps({"result": {"observations": [
+        {"scenario": key, "state": state} for key, state in observations.items()
+    ]}}).encode()
+    contributions = [({"fields": ["fixture", "velyqua"]}, raw)]
+    manifest = {"contributions": {"velyqua": {
+        "artifact_sha256": hashlib.sha256(raw).hexdigest()
+    }}}
+    # Isolated selector-contract regression, not a signed-domain admission test.
+    result = qualify_experimental_reasoning(
+        manifest, contributions,
+        lambda values: manifest if values == contributions else None,
+    )
+    assert result["simulated_rule_recoveries"] == 4
+    assert result["withheld_observations_correct"] == 2
+    assert result["supported_rule"] == "rule-11"
+    assert result["execution_authorized"] is False
