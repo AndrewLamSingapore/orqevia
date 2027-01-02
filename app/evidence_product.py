@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -225,10 +226,21 @@ def _read_bound_envelope(raw, action_id, namespace):
 class EvidenceLedger:
     """SQLite reference ledger: append-only events with a per-action hash chain."""
 
+    _lock_registry = weakref.WeakValueDictionary()
+    _lock_registry_guard = threading.Lock()
+
     def __init__(self, path: str | Path, *, read_only: bool = False):
         self.path = str(path)
         self.read_only = read_only
-        self._lock = threading.RLock()
+        # Coordinate only instances of the same ledger in this process.
+        # SQLite remains authoritative across processes. Weak values avoid a
+        # permanently growing path registry; no evidence is cached.
+        lock_key = str(Path(self.path).resolve())
+        with self._lock_registry_guard:
+            self._lock = self._lock_registry.get(lock_key)
+            if self._lock is None:
+                self._lock = threading.RLock()
+                self._lock_registry[lock_key] = self._lock
         if read_only:
             if not Path(self.path).is_file(): raise FileNotFoundError(self.path)
             return
@@ -260,6 +272,24 @@ class EvidenceLedger:
         finally:
             db.close()
 
+    def _idempotency_snapshot(self, db: sqlite3.Connection, key: str, *, probe: bool = True):
+        """Read established replays without reserving SQLite's sole writer.
+
+        A miss releases the read snapshot before acquiring the writer; the
+        authoritative lookup is repeated under that reservation. Never upgrade
+        a stale read transaction or carry its verification into a write.
+        """
+        lookup = ("select action_id,event_type,payload_json from evidence_events "
+                  "where idempotency_key=?")
+        if probe:
+            db.execute("begin")
+            existing = db.execute(lookup, (key,)).fetchone()
+            if existing is not None:
+                return existing
+            db.rollback()
+        db.execute("begin immediate")
+        return db.execute(lookup, (key,)).fetchone()
+
     def create(self, *, namespace: str, objective: str, actor: dict[str, str], authority: dict[str, str],
                inputs: list[Any] | None = None, action_id: str | None = None,
                idempotency_key: str | None = None) -> dict[str, Any]:
@@ -278,11 +308,10 @@ class EvidenceLedger:
                     "verification": {"state": "UNVERIFIED", "evidence": []},
                     "provenance": {"record_owner": "HOST_SYSTEM", "namespace": namespace}, "relations": []}
         with self._lock, self._connect() as db:
-            # The lock is per instance; SQLite must serialize duplicate requests
-            # arriving through distinct API workers before the idempotency read.
-            db.execute("begin immediate")
-            existing = db.execute("select action_id,event_type,payload_json from evidence_events where idempotency_key=?",
-                                  (idempotency_key or f"create:{action_id}",)).fetchone()
+            existing = self._idempotency_snapshot(
+                db, idempotency_key or f"create:{action_id}",
+                probe=bool(idempotency_key or requested_action_id),
+            )
             if existing:
                 previous = db.execute("select 1 from evidence_actions where action_id=? and namespace=?",
                                       (existing["action_id"], namespace)).fetchone()
@@ -335,11 +364,10 @@ class EvidenceLedger:
                apply: Any, request: dict[str, Any] | None = None) -> dict[str, Any]:
         request_digest = content_digest(canonical_bytes(request))["value"] if request is not None else None
         with self._lock, self._connect() as db:
-            db.execute("begin immediate")
+            duplicate = self._idempotency_snapshot(db, idempotency_key)
             envelope, integrity = self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
             if integrity["verdict"] != "VALID":
                 raise ValueError("LEDGER_INTEGRITY:mutation_denied")
-            duplicate = db.execute("select action_id,event_type,payload_json from evidence_events where idempotency_key=?", (idempotency_key,)).fetchone()
             if duplicate:
                 if duplicate["action_id"] != action_id or duplicate["event_type"] != event_type:
                     raise ValueError("INVALID_REFERENCE:idempotency_collision")
@@ -372,14 +400,14 @@ class EvidenceLedger:
 
     def read_with_integrity(self, action_id: str, *, namespace: str):
         """Return the verified envelope and chain receipt from one read snapshot."""
-        with self._connect() as db:
+        with self._lock, self._connect() as db:
             db.execute("begin")
             return self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
 
     def verify_chain(self, action_id: str, *, namespace: str) -> dict[str, Any]:
         # Read the event chain and head from one SQLite snapshot. Separate
         # connections could observe opposite sides of a concurrent append.
-        with self._connect() as db:
+        with self._lock, self._connect() as db:
             db.execute("begin")
             _, integrity = self._verify_chain_in_snapshot(db, action_id, namespace=namespace)
             return integrity
