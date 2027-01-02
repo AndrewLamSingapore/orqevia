@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections import deque
 from typing import Any, Iterable
 
 
@@ -67,16 +68,23 @@ class KnowledgeGraph:
         return list(self.adjacency.get(node, ()))
 
     def path(self, start: str, goal: str) -> list[str] | None:
-        queue = [(start, [start])]
+        queue = deque([start])
+        parents: dict[str, str] = {}
         seen = {start}
         while queue:
-            node, trail = queue.pop(0)
+            node = queue.popleft()
             if node == goal:
+                trail = [node]
+                while node != start:
+                    node = parents[node]
+                    trail.append(node)
+                trail.reverse()
                 return trail
             for neighbor in self.adjacency.get(node, ()):
                 if neighbor not in seen:
                     seen.add(neighbor)
-                    queue.append((neighbor, trail + [neighbor]))
+                    parents[neighbor] = node
+                    queue.append(neighbor)
         return None
 
 

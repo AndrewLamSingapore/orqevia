@@ -290,6 +290,29 @@ class MatrixTests(unittest.TestCase):
         causal.add_edge("C", "A")
         self.assertFalse(causal.acyclic())
 
+    def test_graph_path_preserves_breadth_first_tie_order(self):
+        graph = KnowledgeGraph()
+        for source, target in (
+            ("start", "first"), ("start", "second"),
+            ("first", "goal"), ("second", "goal"),
+            ("first", "start"), ("start", "first"),
+        ):
+            graph.add_edge(source, target)
+        self.assertEqual(graph.path("start", "goal"), ["start", "first", "goal"])
+        self.assertEqual(graph.path("start", "start"), ["start"])
+        self.assertIsNone(graph.path("goal", "start"))
+        self.assertIsNone(graph.path("absent", "goal"))
+
+    def test_graph_path_handles_deep_and_broad_graphs(self):
+        graph = KnowledgeGraph()
+        for index in range(5000):
+            graph.add_edge(str(index), str(index + 1))
+        self.assertEqual(graph.path("0", "5000"), list(map(str, range(5001))))
+        broad = KnowledgeGraph()
+        for index in range(5000):
+            broad.add_edge("root", str(index))
+        self.assertEqual(broad.path("root", "4999"), ["root", "4999"])
+
     def test_provenance_ledger_hash_chain_verifies(self):
         ledger = ProvenanceLedger()
         ledger.add("route", {"engine": "reasoning.deductive"})
