@@ -275,8 +275,9 @@ def _owned_domains(registry_sha256, agent_id='a19', capability_id='responsibilit
         if (agent_id, capability_id) != ('a19', 'responsibility.a19'):
             owned['selected_capability'] = selected
             owned['selected_capability_sha256'] = sha(canonical(selected))
-        _require(len(canonical(owned)) <= MAX_BYTES // 2, 'INITIALIZATION_DOMAINS_TOO_LARGE')
-        return _parse(canonical(owned), MAX_BYTES)
+        encoded = canonical(owned)
+        _require(len(encoded) <= MAX_BYTES // 2, 'INITIALIZATION_DOMAINS_TOO_LARGE')
+        return _parse(encoded, MAX_BYTES)
     except InitializationError:
         raise
     except Exception:
@@ -328,10 +329,11 @@ def validate_initialization_report(raw, *, task_id, runtime, source_revision,
     expected = build_initialization_report(task_id, runtime=runtime,
         source_revision=source_revision, runtime_image_id=runtime_image_id,
         registry_sha256=registry_sha256, now=captured, agent_id=agent_id, capability_id=capability_id)
-    _require(canonical(report) == canonical(expected), 'INITIALIZATION_REPORT_MISMATCH')
+    encoded_report = canonical(report)
+    _require(encoded_report == canonical(expected), 'INITIALIZATION_REPORT_MISMATCH')
     original = raw.encode('utf-8') if type(raw) is str else raw
     return {'task_id': task_id, 'case': CASE, 'result_sha256': sha(original),
-            'canonical_report_sha256': sha(canonical(report)),
+            'canonical_report_sha256': sha(encoded_report),
             'source_revision': source_revision, 'runtime_image_id': runtime_image_id,
             'registry_sha256': registry_sha256, 'captured_at': report['captured_at'],
             'definition_sha256': report['owned_domains']['definition_sha256'],

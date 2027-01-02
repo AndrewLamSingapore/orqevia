@@ -571,3 +571,31 @@ def test_retry_rechecks_objective_after_concurrent_pause(tmp_path, monkeypatch):
     with sqlite3.connect(store.path) as db:
         assert db.execute("select count(*) from phase2_attempts where objective_id=?",
                           (oid,)).fetchone()[0] == 0
+
+
+def test_event_digest_is_computed_once_before_anchor_write(tmp_path, monkeypatch):
+    from app import phase2_intelligence as phase2
+
+    store = kernel(tmp_path)
+    oid = objective(store)["objective_id"]
+    original = phase2.digest
+    calls = []
+
+    def observed(value):
+        if isinstance(value, dict) and value.get("event_type") == "FIXTURE":
+            calls.append(value.copy())
+        return original(value)
+
+    monkeypatch.setattr(phase2, "digest", observed)
+    with store.connect() as db:
+        store._event(db, oid, "FIXTURE", {"text": "中文"}, NOW)
+        assert len(calls) == 1
+        head = db.execute(
+            "select event_digest from phase2_events where objective_id=? order by rowid desc limit 1", (oid,)
+        ).fetchone()[0]
+        anchor = db.execute(
+            "select head_digest from phase2_event_anchors where objective_id=?", (oid,)
+        ).fetchone()[0]
+        assert head == anchor == original(calls[0])
+        store._validated_records(db, oid)
+    assert len(calls) == 2  # Independent later verification still hashes the event.
