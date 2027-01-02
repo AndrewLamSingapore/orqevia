@@ -323,3 +323,25 @@ def test_collective_probe_uses_exact_wire_evidence_and_does_not_claim_inference(
     assert rt._probe_receipt("knowledge", b'{"index":{"status":"READY"},"embedding_state":"LOADED"}')
     assert rt._probe_receipt("geo", b'{"ok":1}') is None
     assert rt._probe_receipt("unknown", b'{"ok":true}') is None
+
+
+def test_investigation_submission_reuses_immutable_prompt_digest(runtime, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    rt, queue, _, owner = runtime
+    inputs = []
+    actual = hashlib.sha256
+
+    def counted(value):
+        inputs.append(value)
+        return actual(value)
+
+    monkeypatch.setattr(rt, "hashlib", SimpleNamespace(sha256=counted))
+    requested = rt.start_investigation(owner, "a01", "agent:a01", "digest-count-fixture")
+    prompt = queue.get(requested["job_id"])["prompt"]
+    intent = rt.get_store().query(owner, "execution_records", id=requested["intent_id"])
+    expected = actual(prompt.encode()).hexdigest()
+    assert intent["data"]["definition"]["prompt_sha256"] == expected
+    assert intent["data"]["source_sha256"] == expected
+    assert inputs.count(prompt.encode()) == 1

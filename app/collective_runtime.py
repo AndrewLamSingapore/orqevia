@@ -318,13 +318,14 @@ def start_investigation(principal: CollectivePrincipal, agent_id: str, target_id
         idempotency_key="collective-investigation:" + idempotency_key,
     )
     job = queue.submit(**request.model_dump())
+    prompt_sha256 = hashlib.sha256(prompt.encode()).hexdigest()
     system = _configured_principal()
     ev = _command(
         store,
         system,
         "evidence.record",
         {
-            "content": {"job_id": job["id"], "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest()},
+            "content": {"job_id": job["id"], "prompt_sha256": prompt_sha256},
             "source": "owner-authorized-investigation-submission",
             "kind": "SOURCE",
             "environment": os.getenv("ORQEVIA_NODE_ID", "local"),
@@ -341,13 +342,13 @@ def start_investigation(principal: CollectivePrincipal, agent_id: str, target_id
             "definition": {
                 "agent_id": agent_id,
                 "target_id": target_id,
-                "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+                "prompt_sha256": prompt_sha256,
                 "owner_authorized_by": principal.actor_id,
                 "pending_index_target": pending_target,
                 "board_context": board_context,
                 "board_context_sha256": digest(board_context),
             },
-            "source_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+            "source_sha256": prompt_sha256,
             "evidence_ids": [ev["id"]],
             "health": "CONFIGURED",
         },

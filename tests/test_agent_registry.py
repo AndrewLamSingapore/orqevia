@@ -144,3 +144,28 @@ def test_direct_membership_and_ownership_need_no_intermediate_index():
         assert registry.canonical_agent_id(owner) == owner
     with pytest.raises(registry.RegistryError, match='unknown or ambiguous'):
         registry.responsibility_owner('responsibility.invented')
+
+
+def test_builtin_admission_reuses_frozen_artifact_digest(tmp_path, monkeypatch):
+    from app.activity_pockets import store as store_module
+    from app.activity_pockets.contracts import ExtractionConfig
+    from app.agent_registry import AgentLibrary
+
+    store = store_module.Store(tmp_path / "library.db", "a" * 40)
+    library = AgentLibrary(store, None)
+    with store.transaction() as db:
+        original = library.ensure_builtin(db, "lam")
+    calls = []
+    real_digest = store_module.digest
+
+    def counted(value):
+        if isinstance(value, ExtractionConfig):
+            calls.append(value)
+        return real_digest(value)
+
+    monkeypatch.setattr(store_module, "digest", counted)
+    with store.transaction() as db:
+        assert library.ensure_builtin(db, "lam") == original
+    # One admission lookup/check and two independent immutable-version
+    # comparisons during publish, not two hashes just for admission.
+    assert len(calls) == 3

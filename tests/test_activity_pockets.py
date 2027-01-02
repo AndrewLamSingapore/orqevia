@@ -1117,3 +1117,38 @@ def test_record_write_encodes_once_and_independent_read_checks_hash(tmp_path, mo
         assert store.get(db, "output", record.id, record.owner, "fixture") == expected
         assert calls == [expected, expected]
         assert store.verify_events(db)
+
+
+def test_frozen_candidate_digest_is_reused_inside_independent_evaluation_and_promotion(environment, monkeypatch):
+    from app.activity_pockets import factory as factory_module, store as store_module
+
+    factory = environment["make"](("/changed",))
+    body = manifest()
+    factory.create(body, OWNER, "digest-reuse")
+    assert factory.run_one(body.id, OWNER, "failure")["status"] == "PAUSED"
+    proposal = factory.get(body.id, OWNER)["coaching_proposals"][0]
+    expected = digest(proposal["proposed_change"])
+    evaluation_calls, promotion_calls = [], []
+
+    def tracked(value):
+        if isinstance(value, ExtractionConfig) and digest(value) == expected:
+            evaluation_calls.append(value)
+        return digest(value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store_module, "digest", tracked)
+        evaluation = factory.evaluate_pending()
+    assert evaluation["candidate_sha256"] == expected and evaluation["passed"]
+    assert len(evaluation_calls) == 1
+
+    def promotion_digest(value):
+        if isinstance(value, ExtractionConfig) and digest(value) == expected:
+            promotion_calls.append(value)
+        return digest(value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(factory_module, "digest", promotion_digest)
+        promoted = factory.promote(body.id, OWNER, proposal["id"], evaluation["id"], "Scoped approval.")
+    assert promoted["decisions"][0]["candidate_sha256"] == expected
+    assert len(promotion_calls) == 1  # Independent digest of the persisted proposal.
+    assert factory.store.revision == REVISION

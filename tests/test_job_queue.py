@@ -667,3 +667,28 @@ def test_batch_existing_lease_recovery_resumes_only_interrupted_member(tmp_path)
     assert restarted.get(first)['attempts'] == 1
     assert restarted.get(first)['result'] == 'completed before restart'
     assert restarted.get(second)['attempts'] == 2
+
+
+def test_queue_init_reads_schema_once_under_writer_reservation(tmp_path, monkeypatch):
+    import sqlite3
+
+    q = queue(tmp_path)
+    original = q.submit(agent='a19', prompt='durable fixture')
+    with q.connect() as db:
+        db.execute('ALTER TABLE compute_jobs DROP COLUMN classification')
+        db.execute('ALTER TABLE compute_jobs DROP COLUMN harness_envelope')
+    statements = []
+    original_connect = sqlite3.connect
+
+    def traced(*args, **kwargs):
+        db = original_connect(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(sqlite3, 'connect', traced)
+    reopened = JobQueue(q.db_path, q.policy)
+    assert reopened.get(original['id'])['prompt'] == original['prompt']
+    assert reopened.get(original['id'])['classification'] == 'R0'
+    assert reopened.get(original['id'])['harness_envelope'] is None
+    assert statements.count('PRAGMA table_info(compute_jobs)') == 1
+    assert statements.index('BEGIN IMMEDIATE') < statements.index('PRAGMA table_info(compute_jobs)')

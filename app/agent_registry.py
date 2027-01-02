@@ -285,15 +285,16 @@ class AgentLibrary:
         artifact = ExtractionConfig(title_fields=("title",), price_fields=("price",))
         from .activity_pockets.store import digest
         academy = PersistentAcademy(self.store)
+        artifact_sha256 = digest(artifact)
         admission = db.execute("SELECT id FROM pocket_records WHERE kind='skill_validation' AND owner=? "
             "AND json_extract(body,'$.proposal_id')='bundled:1.0.0' AND json_extract(body,'$.candidate_sha256')=? "
             "AND json_extract(body,'$.provenance.source_revision')=? AND json_extract(body,'$.suite_sha256')=?",
-            (owner, digest(artifact), self.store.revision, academy.suite_digest())).fetchone()
+            (owner, artifact_sha256, self.store.revision, academy.suite_digest())).fetchone()
         if admission is None:
             academy.validate_builtin(db, owner, artifact)
         else:
             evidence = self.store.get(db, "skill_validation", admission[0], owner)
-            if (not evidence["passed"] or evidence["candidate_sha256"] != digest(artifact)
+            if (not evidence["passed"] or evidence["candidate_sha256"] != artifact_sha256
                     or evidence["provenance"]["source_revision"] != self.store.revision):
                 raise PermissionError("bundled skill requires current scoped admission")
         return self.publish(db, SkillManifest(owner=owner, version="1.0.0", agent_ids=("a07", "a14"),

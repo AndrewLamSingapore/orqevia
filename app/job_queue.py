@@ -196,11 +196,14 @@ class JobQueue:
             # SQLite write transaction.
             c.execute("BEGIN IMMEDIATE")
 
-            if 'classification' not in {r[1] for r in c.execute('PRAGMA table_info(compute_jobs)')}:
-                c.execute("ALTER TABLE compute_jobs ADD COLUMN classification TEXT DEFAULT 'R0'")
-            if 'harness_envelope' not in {r[1] for r in c.execute('PRAGMA table_info(compute_jobs)')}:
-                c.execute('ALTER TABLE compute_jobs ADD COLUMN harness_envelope TEXT')
+            # The schema snapshot is protected by the same write transaction.
             columns={r[1] for r in c.execute('PRAGMA table_info(compute_jobs)')}
+            if 'classification' not in columns:
+                c.execute("ALTER TABLE compute_jobs ADD COLUMN classification TEXT DEFAULT 'R0'")
+                columns.add('classification')
+            if 'harness_envelope' not in columns:
+                c.execute('ALTER TABLE compute_jobs ADD COLUMN harness_envelope TEXT')
+                columns.add('harness_envelope')
             for name,definition in [('preferred_provider','TEXT'),('data_classification',"TEXT DEFAULT 'LOCAL_ONLY'"),('task_class',"TEXT DEFAULT 'auto'"),('response_format',"TEXT DEFAULT 'text'"),('response_schema','TEXT'),('response_schema_order',"TEXT DEFAULT 'canonical'"),('inference_receipt','TEXT')]:
                 if name not in columns:c.execute(f'ALTER TABLE compute_jobs ADD COLUMN {name} {definition}')
             if 'cloud_inflight' not in columns:

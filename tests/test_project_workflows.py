@@ -321,7 +321,22 @@ def test_worker_executes_all_agents_and_marks_restart_verified(tmp_path, monkeyp
         return original_tasks(run_id)
 
     monkeypatch.setattr(store, "tasks", observe_tasks)
+    original_finalize = service._finalize
+    original_record = project_workflows.agent_record
+    agent_reads = []
+
+    def observe_record(agent_id):
+        agent_reads.append(agent_id)
+        return original_record(agent_id)
+
+    def observe_finalize(run_id):
+        with monkeypatch.context() as scope:
+            scope.setattr(project_workflows, "agent_record", observe_record)
+            return original_finalize(run_id)
+
+    monkeypatch.setattr(service, "_finalize", observe_finalize)
     service._advance(run["run_id"])
+    assert sorted(agent_reads) == sorted(task["agent_id"] for task in original_tasks(run["run_id"]))
     # The 21-agent fixture must not reread all 21 full rows for every task.
     assert len(full_reads) < 21
 

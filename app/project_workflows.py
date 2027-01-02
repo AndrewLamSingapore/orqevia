@@ -1787,8 +1787,8 @@ class ProjectWorkflowService:
             "agents": [
                 {
                     "agent_id": task["agent_id"],
-                    "name": agent_record(task["agent_id"])["name"],
-                    "role": agent_record(task["agent_id"])["role"],
+                    "name": agent["name"],
+                    "role": agent["role"],
                     "responsibility": task["responsibility"],
                     "phase": task["phase"],
                     "task_id": task["task_id"],
@@ -1801,6 +1801,7 @@ class ProjectWorkflowService:
                     "completed_at": task["completed_at"],
                 }
                 for task in tasks
+                for agent in (agent_record(task["agent_id"]),)
             ],
         }
         execution = {
